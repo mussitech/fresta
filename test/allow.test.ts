@@ -13,6 +13,7 @@ test('adds one rule, keeps the other settings, the mode and the link', async () 
   const path = join(home, 'settings.json')
   await writeFile(real, '{"model":"x","permissions":{"deny":["a"],"allow":["b"]}}')
   await chmod(real, 0o640)
+  const { mode } = await stat(real)
   await symlink(real, path)
   await allowInJson(path, 'rule')
   await allowInJson(path, 'rule')
@@ -20,7 +21,7 @@ test('adds one rule, keeps the other settings, the mode and the link', async () 
     model: 'x',
     permissions: { deny: ['a'], allow: ['b', 'rule'] },
   })
-  assert.equal((await stat(real)).mode & 0o777, 0o640)
+  assert.equal((await stat(real)).mode, mode)
 })
 
 test('creates the settings, and never touches a file it does not understand', async () => {
