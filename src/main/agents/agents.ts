@@ -1,0 +1,233 @@
+import { homedir } from 'node:os'
+import { basename } from 'node:path'
+import { nameAgent, type AgentEntry, type AgentState } from '../../shared/agents.ts'
+
+const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
+const KEPT_ENTRIES = 100
+/** An agent thinks between steps; only after this long is it taken as quiet. */
+const QUIET_AFTER = 20_000
+const GREETING = 5_000
+/** Time to read the last message of an agent that left. */
+const FAREWELL = 8_000
+
+export class Agent {
+  readonly id: string
+  readonly name: string
+  readonly folder: string
+  readonly color: string
+  readonly client: string
+  #connected = true
+  readonly #onChange: () => void
+  readonly #entries: AgentEntry[] = []
+  readonly #downloads: string[] = []
+  readonly #downloaded = new Set<string>()
+  #waiters: (() => void)[] = []
+  #nextEntry = 1
+  #paused = false
+  #needs: string | null = null
+  #doing: string | null = null
+  #quiet: NodeJS.Timeout | undefined
+
+  constructor(
+    {
+      id,
+      name,
+      folder,
+      color,
+      client,
+    }: Pick<AgentState, 'id' | 'name' | 'color'> & { client: string; folder: string },
+    onChange: () => void,
+  ) {
+    this.id = id
+    this.name = name
+    this.folder = folder
+    this.color = color
+    this.client = client
+    this.#onChange = onChange
+  }
+
+  get state(): AgentState {
+    return {
+      id: this.id,
+      name: this.name,
+      project: basename(this.folder).slice(0, 60),
+      color: this.color,
+      connected: this.connected,
+      paused: this.#paused,
+      needs: this.#needs,
+      doing: this.#doing,
+      entries: [...this.#entries],
+    }
+  }
+
+  get connected(): boolean {
+    return this.#connected
+  }
+
+  get paused(): boolean {
+    return this.#paused
+  }
+
+  get doing(): string | null {
+    return this.#doing
+  }
+
+  get needs(): string | null {
+    return this.#needs
+  }
+
+  log(kind: AgentEntry['kind'], text: string): void {
+    this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now() })
+    if (this.#entries.length > KEPT_ENTRIES) this.#entries.shift()
+    this.#onChange()
+  }
+
+  /** Welcomes the agent, for the first time or back after it left. */
+  greet(): void {
+    this.#connected = true
+    this.#show('Connected', GREETING)
+    this.log('action', 'Connected')
+  }
+
+  /** Shows a step while it runs, and that the agent is thinking after it. */
+  async during<T>(step: string, work: () => Promise<T>): Promise<T> {
+    this.#show(step)
+    try {
+      return await work()
+    } finally {
+      if (this.connected) this.#show('Thinking', QUIET_AFTER)
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    if (paused === this.#paused) return
+    this.#paused = paused
+    this.#changed()
+  }
+
+  ask(reason: string): void {
+    this.#needs = reason
+    this.log('message', reason)
+  }
+
+  resolveNeed(): void {
+    this.#needs = null
+    this.#changed()
+  }
+
+  addDownload(path: string): void {
+    this.#downloads.push(path)
+    this.#downloaded.add(path)
+    this.#changed()
+  }
+
+  get hasDownload(): boolean {
+    return this.#downloads.length > 0
+  }
+
+  /** Whether the file came from one of its own tabs. */
+  hasDownloaded(path: string): boolean {
+    return this.#downloaded.has(path)
+  }
+
+  takeDownload(): string | undefined {
+    return this.#downloads.shift()
+  }
+
+  /** Waits until `done` holds, checking whenever something about the agent changes. */
+  async until(done: () => boolean, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (!done()) {
+      const left = deadline - Date.now()
+      if (left <= 0 || !this.connected) return false
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left)
+        this.#waiters.push(() => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
+    return true
+  }
+
+  disconnect(): void {
+    this.#connected = false
+    this.#needs = null
+    this.#paused = false
+    this.#changed()
+    this.#show('Finished', FAREWELL)
+  }
+
+  #show(doing: string, forMs?: number): void {
+    clearTimeout(this.#quiet)
+    this.#doing = doing
+    if (forMs !== undefined) {
+      this.#quiet = setTimeout(() => {
+        this.#doing = null
+        this.#onChange()
+      }, forMs)
+    }
+    this.#onChange()
+  }
+
+  #changed(): void {
+    const waiters = this.#waiters
+    this.#waiters = []
+    for (const wake of waiters) wake()
+    this.#onChange()
+  }
+}
+
+export class Agents {
+  readonly #onChange: () => void
+  readonly #agents = new Map<string, Agent>()
+  #nextId = 1
+
+  constructor(onChange: () => void) {
+    this.#onChange = onChange
+  }
+
+  get state(): AgentState[] {
+    return [...this.#agents.values()].map((agent) => agent.state)
+  }
+
+  get(id: string | null): Agent | undefined {
+    return id === null ? undefined : this.#agents.get(id)
+  }
+
+  /** An agent that comes back to the same project gets its name, colour and tabs again. */
+  connect(client: string, path: string): Agent {
+    const home = homedir()
+    const folder = path.startsWith(home) ? `~${path.slice(home.length)}` : path
+    const agents = [...this.#agents.values()]
+    const known = agents.findLast(
+      (agent) => !agent.connected && agent.client === client && agent.folder === folder,
+    )
+    if (known) {
+      known.greet()
+      return known
+    }
+    const name = nameAgent(
+      client,
+      agents.map((agent) => agent.name),
+    )
+    const number = this.#nextId++
+    // The first one nobody has, so a lone agent always looks the same.
+    const color =
+      COLORS.find((one) => agents.every((agent) => agent.color !== one)) ??
+      COLORS[number % COLORS.length] ??
+      COLORS[0]
+    const agent = new Agent({ id: `agent-${number}`, name, folder, color, client }, this.#onChange)
+    this.#agents.set(agent.id, agent)
+    agent.greet()
+    return agent
+  }
+
+  /** Forgets agents that left, once their goodbye was shown and none of their tabs is open. */
+  prune(hasTabs: (id: string) => boolean): void {
+    for (const [id, agent] of this.#agents) {
+      if (!agent.connected && agent.doing === null && !hasTabs(id)) this.#agents.delete(id)
+    }
+  }
+}

@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # A browser is only as safe as its engine: Electron comes in a pull request of its own.
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      others:
+        exclude-patterns: [electron]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ['*']

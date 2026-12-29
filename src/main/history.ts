@@ -1,0 +1,130 @@
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  completionOf,
+  plainAddress,
+  type Suggestion,
+  type Visit,
+  type VisitedBy,
+} from '../shared/visits.ts'
+
+const DAY = 24 * 60 * 60_000
+const KEEP = 90 * DAY
+const MOST = 10_000
+/** The most a screen shows at once: older ones are found by searching. */
+const LISTED = 500
+const SUGGESTED = 6
+const SAVE_AFTER = 1000
+/** Where agents go says little about where the person wants to go. */
+const AGENT_WEIGHT = 0.2
+
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean)
+const isMatch = ({ url, title }: Visit, words: string[]): boolean => {
+  const text = `${url} ${title}`.toLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+/** The pages that were opened, the newest last. */
+export class History {
+  readonly #path: string
+  readonly #onChange: () => void
+  #visits: Visit[] = []
+  #timer: NodeJS.Timeout | undefined
+  /** Grows with each change, so that a screen knows when to ask again. */
+  version = 0
+
+  constructor(path: string, onChange: () => void) {
+    this.#path = path
+    this.#onChange = onChange
+    try {
+      const oldest = Date.now() - KEEP
+      const visits = JSON.parse(readFileSync(path, 'utf8')) as Visit[]
+      this.#visits = visits.filter(({ at }) => at > oldest)
+    } catch {
+      // First run, or a damaged file: starts empty.
+    }
+  }
+
+  add(address: string, title: string, agent: string | null): void {
+    if (!/^https?:/i.test(address) || !URL.canParse(address)) return
+    const parsed = new URL(address)
+    parsed.username = ''
+    parsed.password = ''
+    const url = parsed.href
+    const last = this.#visits.findLast((visit) => visit.agent === agent)
+    // Reloading, or moving inside a page, is not another visit.
+    if (last && last.url.split('#')[0] === url.split('#')[0]) {
+      Object.assign(last, { at: Date.now(), title: title || last.title })
+      this.#visits = [...this.#visits.filter((visit) => visit !== last), last]
+    } else {
+      const id = (this.#visits.reduce((most, visit) => Math.max(most, visit.id), 0) || 0) + 1
+      this.#visits = [...this.#visits, { id, url, title, at: Date.now(), agent }].slice(-MOST)
+    }
+    this.#changed()
+  }
+
+  /** Pages say their title only after they opened. */
+  setTitle(url: string, title: string, agent: string | null): void {
+    const visit = this.#visits.findLast((one) => one.agent === agent && one.url === url)
+    if (!visit || visit.title === title) return
+    visit.title = title
+    this.#changed()
+  }
+
+  /** The newest first. */
+  list(text: string, by: VisitedBy): Visit[] {
+    const words = wordsOf(text)
+    return this.#visits
+      .filter((visit) => by === 'all' || (visit.agent === null) === (by === 'person'))
+      .filter((visit) => isMatch(visit, words))
+      .slice(-LISTED)
+      .reverse()
+  }
+
+  /** Where the person most likely wants to go: often, lately, and starting with what they typed. */
+  suggest(text: string): Suggestion[] {
+    const words = wordsOf(text)
+    if (words.length === 0) return []
+    const now = Date.now()
+    const found = new Map<string, Suggestion & { score: number }>()
+    for (const visit of this.#visits) {
+      if (!isMatch(visit, words)) continue
+      const key = plainAddress(visit.url)
+      const age = (now - visit.at) / DAY
+      const weight = (visit.agent === null ? 1 : AGENT_WEIGHT) / (1 + age / 7)
+      const start = completionOf(text.trim(), visit) ? 100 : 0
+      const score = Math.max(found.get(key)?.score ?? 0, start) + weight
+      found.set(key, { url: visit.url, title: visit.title, score })
+    }
+    return [...found.values()]
+      .sort((one, other) => other.score - one.score || one.url.length - other.url.length)
+      .slice(0, SUGGESTED)
+      .map(({ url, title }) => ({ url, title }))
+  }
+
+  remove(id: number): void {
+    this.#visits = this.#visits.filter((visit) => visit.id !== id)
+    this.#changed()
+  }
+
+  clear(): void {
+    this.#visits = []
+    this.#changed()
+    this.save()
+  }
+
+  save(): void {
+    if (this.#timer === undefined) return
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    writeFileSync(`${this.#path}.tmp`, JSON.stringify(this.#visits), { mode: 0o600 })
+    renameSync(`${this.#path}.tmp`, this.#path)
+  }
+
+  #changed(): void {
+    this.version++
+    this.#timer ??= setTimeout(() => {
+      this.save()
+    }, SAVE_AFTER)
+    this.#onChange()
+  }
+}

@@ -1,0 +1,44 @@
+export interface AgentEntry {
+  id: number
+  kind: 'message' | 'action'
+  text: string
+  at: number
+}
+
+export interface AgentState {
+  id: string
+  name: string
+  /** The folder the agent works in, to tell two of the same kind apart. */
+  project: string
+  color: string
+  connected: boolean
+  paused: boolean
+  /** What the agent is doing right now; null while it is quiet. */
+  doing: string | null
+  /** What the agent is waiting for the person to do, if anything. */
+  needs: string | null
+  entries: AgentEntry[]
+}
+
+const KNOWN: [RegExp, string][] = [
+  [/claude/i, 'Claude'],
+  [/codex/i, 'Codex'],
+  [/antigravity|\bagy\b/i, 'Antigravity'],
+  [/gemini/i, 'Gemini'],
+  [/cursor/i, 'Cursor'],
+]
+
+/** A short name for the client that connected; a second one of the same kind gets a number. */
+export function nameAgent(client: string, taken: readonly string[]): string {
+  const known = KNOWN.find(([pattern]) => pattern.test(client))?.[1]
+  const base =
+    known ??
+    (client
+      .replace(/[^\p{L}\p{N} ._-]/gu, '')
+      .trim()
+      .slice(0, 32) ||
+      'Agent')
+  let name = base
+  for (let count = 2; taken.includes(name); count++) name = `${base} ${count}`
+  return name
+}

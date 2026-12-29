@@ -1,0 +1,87 @@
+import { WebContentsView, type BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { TOOLBAR_HEIGHT } from '../shared/types.ts'
+
+type Place = (window: { width: number; height: number }, height: number) => Rectangle
+
+const HUD_WIDTH = 360
+/** The cards in the corner that show what agents are doing. */
+export const HUD_PLACE: Place = (window, height) => ({
+  x: window.width - HUD_WIDTH,
+  y: window.height - height,
+  width: HUD_WIDTH,
+  height,
+})
+
+const ASK_WIDTH = 480
+/** What an agent asks: over the lower part of the toolbar, where no page can draw. */
+export const ASK_PLACE: Place = (window, height) => ({
+  x: Math.round((window.width - ASK_WIDTH) / 2),
+  y: 72,
+  width: ASK_WIDTH,
+  height,
+})
+
+const FIND_WIDTH = 372
+/** Finding text: in the corner of the page, beside the agents' panel when it is open. */
+export const findPlace =
+  (panelWidth: () => number): Place =>
+  (window, height) => ({
+    x: window.width - panelWidth() - FIND_WIDTH,
+    y: TOOLBAR_HEIGHT,
+    width: FIND_WIDTH,
+    height,
+  })
+
+/** Cards on top of any page. */
+export class Cards {
+  readonly view: WebContentsView
+  readonly #window: BrowserWindow
+  readonly #place: Place
+  #height = 0
+  #allowed = true
+
+  constructor(window: BrowserWindow, preload: string, place: Place) {
+    this.#window = window
+    this.#place = place
+    this.view = new WebContentsView({
+      webPreferences: {
+        preload,
+        sandbox: true,
+        contextIsolation: true,
+        // It decides when to appear, so it has to run while out of sight.
+        backgroundThrottling: false,
+        focusOnNavigation: false,
+      },
+    })
+    this.view.setBackgroundColor('#00000000')
+    window.contentView.addChildView(this.view)
+    window.on('resize', () => {
+      this.layout()
+    })
+    this.layout()
+  }
+
+  get contents(): WebContents {
+    return this.view.webContents
+  }
+
+  setHeight(height: number): void {
+    this.#height = Math.max(0, Math.ceil(height))
+    this.layout()
+  }
+
+  /** The agents' panel says the same and more, so the cards leave while it is open. */
+  setAllowed(allowed: boolean): void {
+    this.#allowed = allowed
+    this.layout()
+  }
+
+  layout(): void {
+    // Its page may still report a size while the browser closes.
+    if (this.#window.isDestroyed()) return
+    const [width = 0, height = 0] = this.#window.getContentSize()
+    // Only as large as the cards: everything around them still belongs to the page.
+    this.view.setBounds(this.#place({ width, height }, Math.max(1, this.#height)))
+    this.view.setVisible(this.#allowed && this.#height > 0)
+  }
+}

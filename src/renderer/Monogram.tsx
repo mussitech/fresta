@@ -1,0 +1,31 @@
+import type { CSSProperties } from 'react'
+
+/** Always the same color for the same name. */
+const colorFor = (name: string): CSSProperties =>
+  ({
+    '--hue': Array.from(name).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360, 7),
+  }) as CSSProperties
+
+/** The initial of a site. */
+export function Monogram({ host }: { host: string }) {
+  const name = host.replace(/^www\./, '')
+  return (
+    <span className="monogram" style={colorFor(name)}>
+      {name.charAt(0)}
+    </span>
+  )
+}
+
+/** The initials of an account: small enough for a tab, where its name does not fit. */
+export function Initials({ account, live = false }: { account: string; live?: boolean }) {
+  const words = account.match(/[\p{L}\p{N}]+/gu) ?? [account]
+  return (
+    <span
+      className={live ? 'monogram initials live' : 'monogram initials'}
+      style={colorFor(account)}
+      aria-hidden="true"
+    >
+      {words.slice(0, 2).map((word) => word.charAt(0))}
+    </span>
+  )
+}

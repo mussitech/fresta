@@ -1,0 +1,134 @@
+/**
+ * The MCP server that agents start. It runs as plain Node, outside the browser window, and
+ * passes calls to the browser. It opens the browser only when a tool is really used.
+ */
+import { spawn } from 'node:child_process'
+import { connect, type Socket } from 'node:net'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { homepage, version } from '../../package.json'
+import { onMessages } from '../shared/lines.ts'
+import {
+  INSTRUCTIONS,
+  TOOLS,
+  type FromBrowser,
+  type ToBrowser,
+  type ToolResult,
+} from '../shared/tools.ts'
+import { addressIn } from './agents/address.ts'
+import { sleep } from './sleep.ts'
+
+const START_TIMEOUT = 20_000
+const PRESENCE_INTERVAL = 3000
+
+const [, , socketPath, ...browserArgs] = process.argv
+if (!socketPath) throw new Error('Usage: connector <socket> [browser arguments]')
+
+const server = new McpServer(
+  { name: 'fresta', title: 'Fresta', version, websiteUrl: homepage },
+  { instructions: INSTRUCTIONS },
+)
+const waiting = new Map<number, (result: ToolResult) => void>()
+let nextId = 1
+let connection: Promise<Socket> | null = null
+
+const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
+const send = (socket: Socket, message: ToBrowser): void => {
+  socket.write(`${JSON.stringify(message)}\n`)
+}
+
+function join(path: string): Promise<Socket> {
+  connection ??= new Promise<Socket>((resolve, reject) => {
+    const socket = connect(addressIn(path))
+    socket.on('error', reject)
+    socket.on('connect', () => {
+      send(socket, {
+        type: 'hello',
+        client: server.server.getClientVersion()?.name ?? 'Agent',
+        folder: process.cwd(),
+      })
+      resolve(socket)
+    })
+    socket.on('close', () => {
+      connection = null
+      for (const answer of waiting.values()) {
+        answer(failure('The browser was closed. Call the tool again to reopen it.'))
+      }
+      waiting.clear()
+    })
+    onMessages(socket, (message) => {
+      const { id, result } = message as FromBrowser
+      waiting.get(id)?.(result)
+      waiting.delete(id)
+    })
+  })
+  return connection
+}
+
+function startBrowser(): void {
+  const env = { ...process.env }
+  delete env['ELECTRON_RUN_AS_NODE']
+  const args = ['--started-by-agent', ...browserArgs]
+  const bundle = /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath)?.[1]
+  // `open -g` is what keeps macOS from bringing the new window to the front.
+  const child =
+    process.platform === 'darwin' && bundle
+      ? spawn('/usr/bin/open', ['-g', '-n', '-a', bundle, '--args', ...args], {
+          env,
+          stdio: 'ignore',
+        })
+      : spawn(process.execPath, args, { env, stdio: 'ignore', detached: true })
+  child.on('error', () => {
+    // The caller reports that the browser did not answer.
+  })
+  child.unref()
+}
+
+async function reachBrowser(path: string): Promise<Socket> {
+  try {
+    return await join(path)
+  } catch {
+    startBrowser()
+  }
+  const deadline = Date.now() + START_TIMEOUT
+  for (;;) {
+    await sleep(250)
+    try {
+      return await join(path)
+    } catch (error) {
+      if (Date.now() > deadline) throw error
+    }
+  }
+}
+
+for (const [name, { title, description, input, ...tool }] of Object.entries(TOOLS)) {
+  const annotations = { title, readOnlyHint: 'readOnly' in tool, openWorldHint: true }
+  server.registerTool(
+    name,
+    { title, description, inputSchema: input.shape, annotations },
+    async (args: unknown) => {
+      const socket = await reachBrowser(socketPath).catch((error: unknown) => {
+        throw new Error(`Could not open Fresta: ${String(error)}`)
+      })
+      const { content, isError = false } = await new Promise<ToolResult>((resolve) => {
+        const id = nextId++
+        waiting.set(id, resolve)
+        send(socket, { type: 'call', id, tool: name, input: args })
+      })
+      return { content, isError }
+    },
+  )
+}
+
+// Shows this agent as connected whenever the browser is open, without ever opening it.
+server.server.oninitialized = () => {
+  const appear = (): void => {
+    join(socketPath).catch(() => {
+      // The browser is closed.
+    })
+  }
+  appear()
+  setInterval(appear, PRESENCE_INTERVAL)
+}
+process.stdin.on('end', () => process.exit(0))
+void server.connect(new StdioServerTransport())

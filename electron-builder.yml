@@ -1,0 +1,21 @@
+appId: tech.mussi.fresta
+productName: Fresta
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+directories: { buildResources: build }
+files: [out, package.json]
+# `runAsNode` stays on: it is how agents run the connector without installing Node.
+electronFuses:
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+mac:
+  category: public.app-category.productivity
+  target: [dmg, zip]
+  # shortcut: ad hoc signature, until there is an Apple Developer ID for releases and auto-update.
+  identity: '-'
+win: { target: nsis }
+linux:
+  target: [AppImage, deb]
+  category: Network
+  maintainer: Mussi Tech <noreply@mussi.tech>

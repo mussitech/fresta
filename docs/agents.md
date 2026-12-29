@@ -1,0 +1,64 @@
+# Agents
+
+Fresta is an [MCP](https://modelcontextprotocol.io) server. An agent starts a small connector, which
+talks to the browser on the same computer and opens it on the first call. No port is opened.
+
+## Connect
+
+Press **Connect your agents** on a new tab, or choose them in Settings, **Agents**
+(`fresta://settings/agents`). For each program, Fresta:
+
+1. adds the MCP server `fresta` to its settings, for your user;
+2. installs the skill `fresta`, where the program supports skills;
+3. lets it call Fresta's tools without asking each time, in Claude Code, Codex, Antigravity and Gemini
+   CLI. The others follow their own settings.
+
+It keeps everything else in those files, and does not touch one it cannot read. Sessions that were
+already open have to be started again. If you move the app, connect again. The skill is kept up to date
+when Fresta starts; its text is in [`skills/fresta/SKILL.md`](../skills/fresta/SKILL.md).
+
+## Any other MCP client
+
+Give it this server, with the full paths of your computer:
+
+```json
+{
+  "mcpServers": {
+    "fresta": {
+      "command": "/Applications/Fresta.app/Contents/MacOS/Fresta",
+      "args": [
+        "/Applications/Fresta.app/Contents/Resources/app.asar/out/main/connector.js",
+        "/Users/you/Library/Application Support/Fresta/agents.sock"
+      ],
+      "env": { "ELECTRON_RUN_AS_NODE": "1" }
+    }
+  }
+}
+```
+
+On Linux, the `.deb` installs to `/opt/Fresta`: the command is `/opt/Fresta/fresta`, the connector is in
+`/opt/Fresta/resources/app.asar/out/main/connector.js` and the socket is `~/.config/Fresta/agents.sock`.
+On Windows, connect any supported program and copy its settings.
+
+## Tools
+
+| For                 | Tools                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| Tabs                | `open_tab` `list_tabs` `close_tab` `keep_tab` `release_tab` `navigate`                        |
+| Reading             | `read_page` `screenshot` `scroll` `wait_for_text` `page_problems`                             |
+| Acting              | `click` `click_at` `type_text` `press_key` `select_option` `upload_files` `wait_for_download` |
+| Signing in          | `list_logins` `login` `request_login`                                                         |
+| Talking to a person | `say` `ask_human` `wait_for_human`                                                            |
+
+Each tool describes itself to the agent. The definitions are in
+[`src/shared/tools.ts`](../src/shared/tools.ts).
+
+## How it behaves
+
+- A tab belongs to the agent that opened it until the person releases it. It is still there when the
+  agent comes back.
+- If the person uses a page where an agent is working, the agent stops until they give it back.
+- An agent asks before it uses an account for the first time. The person can allow it once or always,
+  for that program in that project folder, and take it back in Settings, **Accounts**.
+- It asks before it sends a file to a site, unless its own tabs downloaded the file.
+- For an SMS code or a captcha, the agent calls the person and waits.

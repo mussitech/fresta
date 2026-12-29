@@ -1,0 +1,126 @@
+import { useState } from 'react'
+import type { AgentState } from '../shared/agents.ts'
+import { groupTabs } from '../shared/tab-order.ts'
+import type { SettingsTab, TabState } from '../shared/types.ts'
+import { colorOf, statusOf } from './agent-status.ts'
+import { CLOSE, PLUS, SLIDERS } from './icons.tsx'
+import { Initials } from './Monogram.tsx'
+import { SiteIcon } from './SiteIcon.tsx'
+
+function Tab({ tab, active, busy }: { tab: TabState; active: boolean; busy: boolean }) {
+  const { run } = window.browser
+  return (
+    <div className={active ? 'tab active' : 'tab'}>
+      <button
+        className="tab-title"
+        aria-current={active}
+        title={tab.account === null ? tab.title : `${tab.title}, as ${tab.account}`}
+        onClick={() => void run({ type: 'select-tab', id: tab.id })}
+      >
+        {tab.account === null ? (
+          <SiteIcon tab={tab} busy={tab.loading || busy} />
+        ) : (
+          <Initials account={tab.account} live={tab.loading || busy} />
+        )}
+        <span className="label">{tab.title}</span>
+      </button>
+      <button
+        className="icon small"
+        aria-label={`Close ${tab.title}`}
+        onClick={() => void run({ type: 'close-tab', id: tab.id })}
+      >
+        {CLOSE}
+      </button>
+    </div>
+  )
+}
+
+/** The browser's own tab: an icon instead of a dot tells it from any page. */
+function Settings({ active }: { active: boolean }) {
+  const { run } = window.browser
+  return (
+    <div className={active ? 'tab own active' : 'tab own'}>
+      <button
+        className="tab-title"
+        aria-current={active}
+        title="Settings"
+        onClick={() => void run({ type: 'open-settings' })}
+      >
+        {SLIDERS}
+        <span className="label">Settings</span>
+      </button>
+      <button
+        className="icon small"
+        aria-label="Close Settings"
+        onClick={() => void run({ type: 'close-settings' })}
+      >
+        {CLOSE}
+      </button>
+    </div>
+  )
+}
+
+interface Props {
+  tabs: TabState[]
+  agents: AgentState[]
+  activeId: number | null
+  settings: SettingsTab | null
+}
+
+/** All the tabs of one agent, side by side. Folded, only the one on screen stays visible. */
+function TabGroup({
+  agent,
+  tabs,
+  activeId,
+}: Omit<Props, 'agents' | 'settings'> & { agent: AgentState }) {
+  const [folded, setFolded] = useState(false)
+  const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
+  const working = agent.connected && agent.doing !== null
+  return (
+    <div className="tab-group" role="group" aria-label={agent.name} style={colorOf(agent)}>
+      <button
+        className="group-name"
+        aria-expanded={!folded}
+        title={`${agent.name}: ${statusOf(agent, tabs.length)}`}
+        onClick={() => {
+          setFolded(!folded)
+        }}
+      >
+        {agent.name}
+        {folded && <span className="count">{tabs.length}</span>}
+      </button>
+      {shown.map((tab) => (
+        <Tab key={tab.id} tab={tab} active={tab.id === activeId} busy={working} />
+      ))}
+    </div>
+  )
+}
+
+export function TabStrip({ tabs, agents, activeId, settings }: Props) {
+  return (
+    <nav
+      className="tabs"
+      aria-label="Tabs"
+      onClick={(event) => {
+        // A mouse click leaves no focus behind; the keyboard (detail 0) keeps it.
+        if (event.detail > 0 && document.activeElement instanceof HTMLElement)
+          document.activeElement.blur()
+      }}
+    >
+      {groupTabs(tabs).map((group) => {
+        const [tab] = group
+        const agent = agents.find((candidate) => candidate.id === tab.agentId)
+        if (!agent) return <Tab key={tab.id} tab={tab} active={tab.id === activeId} busy={false} />
+        return <TabGroup key={agent.id} agent={agent} tabs={group} activeId={activeId} />
+      })}
+      {settings && <Settings active={settings.active} />}
+      <button
+        className="icon"
+        aria-label="New tab"
+        onClick={() => void window.browser.run({ type: 'new-tab' })}
+      >
+        {PLUS}
+      </button>
+    </nav>
+  )
+}

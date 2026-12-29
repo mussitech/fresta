@@ -1,0 +1,42 @@
+# Contributing
+
+You need Node.js 24 or newer.
+
+```sh
+npm ci
+npm run dev             # the browser, with live reload
+npm run check           # types, lint, unit tests and build
+npm run package:dir     # the packaged app, in dist/
+npm run test:e2e        # an agent drives the packaged app, with no window
+```
+
+`npm run dev` uses the same data folder as the installed app, and only one of them can run at a time. To
+keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
+
+## Where things are
+
+| Folder                  | What it holds                                                         |
+| ----------------------- | --------------------------------------------------------------------- |
+| `src/main`              | The browser: windows, tabs, history, permissions                      |
+| `src/main/agents`       | The tools agents use, and the setup of each agent program (`apps.ts`) |
+| `src/main/vault`        | Accounts, 2FA codes and who may use them                              |
+| `src/main/connector.ts` | The MCP server that agents start; it runs outside the browser         |
+| `src/renderer`          | The browser's own screens, in React                                   |
+| `src/preload`           | The bridges to those screens and to web pages                         |
+| `src/shared`            | Types and rules that both sides use, with no Electron in them         |
+
+## Rules
+
+- A password must never reach an agent, a log, an error message or the browser's own screens.
+- Nothing an agent does may take the focus, the mouse or the keyboard of the person.
+- Do not disguise the browser or get around captchas.
+- No `any`, casts to silence the compiler, disabled lint rules or skipped tests.
+- Reuse before you add. A new dependency needs a reason in the pull request.
+- Say in the pull request what you checked, and on which systems.
+
+To support another agent program, add it to `src/main/agents/apps.ts` and to the table in the README.
+
+## Releases
+
+A maintainer changes `version` in `package.json`, and pushes the tag `v<version>`. The workflow builds
+the installers of the three systems into a draft release, to be read and published by hand.

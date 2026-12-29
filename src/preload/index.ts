@@ -1,0 +1,30 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AgentApp, BrowserApi, BrowserState } from '../shared/types.ts'
+import type { Suggestion, Visit } from '../shared/visits.ts'
+
+const api: BrowserApi = {
+  getState: () => ipcRenderer.invoke('get-state') as Promise<BrowserState>,
+  run: (command) => ipcRenderer.invoke('run', command) as Promise<void>,
+  preview: (tabId) => ipcRenderer.invoke('preview', tabId) as Promise<string>,
+  icon: (tabId) => ipcRenderer.invoke('icon', tabId) as Promise<string>,
+  history: (text, by) => ipcRenderer.invoke('history', text, by) as Promise<Visit[]>,
+  suggest: (text) => ipcRenderer.invoke('suggest', text) as Promise<Suggestion[]>,
+  agentApps: () => ipcRenderer.invoke('agent-apps') as Promise<AgentApp[]>,
+  connectAgentApp: (id) => ipcRenderer.invoke('connect-agent-app', id) as Promise<void>,
+  onState: (listener) => {
+    const handler = (_event: unknown, state: BrowserState): void => {
+      listener(state)
+    }
+    ipcRenderer.on('state', handler)
+    return () => ipcRenderer.off('state', handler)
+  },
+  onFocusAddress: (listener) => {
+    const handler = (): void => {
+      listener()
+    }
+    ipcRenderer.on('focus-address', handler)
+    return () => ipcRenderer.off('focus-address', handler)
+  },
+}
+
+contextBridge.exposeInMainWorld('browser', api)

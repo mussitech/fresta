@@ -1,0 +1,485 @@
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import SKILL from '../../skills/fresta/SKILL.md?raw'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Notification,
+  session,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron'
+import { resolveAddress } from '../shared/address.ts'
+import { parseSettings, SEARCH_ENGINES, settingsSectionOf } from '../shared/settings.ts'
+import {
+  PANEL_WIDTH,
+  type BrowserCommand,
+  type BrowserState,
+  type SettingsTab,
+} from '../shared/types.ts'
+import type { SuggestionList, VisitedBy } from '../shared/visits.ts'
+import { Agents, type Agent } from './agents/agents.ts'
+import { AgentApps } from './agents/apps.ts'
+import { saveAgentDownloads } from './agents/downloads.ts'
+import { ToolRunner } from './agents/run-tool.ts'
+import { socketPathFor } from './agents/address.ts'
+import { listenForAgents } from './agents/server.ts'
+import { History } from './history.ts'
+import { ASK_PLACE, Cards, findPlace, HUD_PLACE } from './cards.ts'
+import { DropList, heightOf } from './drop-list.ts'
+import { Finder } from './finder.ts'
+import { installMenu } from './menu.ts'
+import { refusePasskeys } from './passkeys.ts'
+import { Permissions } from './permissions.ts'
+import { readSettings, writeSettings } from './settings-file.ts'
+import { partitionOf, PROFILE, Tabs } from './tabs.ts'
+import { LoginDesk } from './vault/login-desk.ts'
+import { LoginFiller } from './vault/login-filler.ts'
+import { systemCipher } from './vault/system-cipher.ts'
+import { hearTypedLogins } from './vault/typed-logins.ts'
+import { Vault } from './vault/vault.ts'
+import { HIDDEN, STARTED_BY_AGENT } from './hidden.ts'
+
+/** The browser's own screens never go anywhere else. */
+function lockToOwnPage(contents: WebContents): void {
+  contents.on('will-navigate', (event) => {
+    event.preventDefault()
+  })
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+
+/** Also those of accounts, even while the accounts themselves cannot be read. */
+async function savedPartitions(): Promise<string[]> {
+  const folder = join(app.getPath('userData'), 'Partitions')
+  const names = await readdir(folder).catch(() => [])
+  return [...new Set([PROFILE, ...names.map((name) => `persist:${name}`)])]
+}
+
+const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
+  'new-tab',
+  'reopen-tab',
+  'select-tab',
+  'select-place',
+  'step-tab',
+  'navigate',
+]
+
+function createWindow(): void {
+  const preload = join(__dirname, '../preload/index.js')
+  const window = new BrowserWindow({
+    show: !HIDDEN && !STARTED_BY_AGENT,
+    width: 1360,
+    height: 880,
+    minWidth: 640,
+    minHeight: 480,
+    backgroundColor: '#0e0e11',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    webPreferences: {
+      preload,
+      sandbox: true,
+      contextIsolation: true,
+      // The toolbar follows the agents also while another window covers this one.
+      backgroundThrottling: false,
+    },
+  })
+  if (STARTED_BY_AGENT && !HIDDEN) {
+    window.once('ready-to-show', () => {
+      window.showInactive()
+    })
+  }
+  const ui = window.webContents
+  const hud = new Cards(window, preload, HUD_PLACE)
+  const ask = new Cards(window, preload, ASK_PLACE)
+  let panelOpen = false
+  const find = new Cards(
+    window,
+    preload,
+    findPlace(() => (panelOpen ? PANEL_WIDTH : 0)),
+  )
+  const suggestions = new DropList(window, preload)
+  const accounts = new DropList(window, preload)
+  /** Drawn over the page, each by the part of the interface with that name. */
+  const overPage = {
+    hud: hud.contents,
+    ask: ask.contents,
+    find: find.contents,
+    suggestions: suggestions.contents,
+    fill: accounts.contents,
+  }
+  const screens = [ui, ...Object.values(overPage)]
+  screens.forEach(lockToOwnPage)
+
+  const settingsPath = join(app.getPath('userData'), 'settings.json')
+  let settings = readSettings(settingsPath)
+  let settingsTab: SettingsTab | null = null
+  /** What to go back to once the form an agent asked for is dealt with. */
+  let beforeDraft: SettingsTab | null = null
+  let suggested: SuggestionList | null = null
+
+  const resolve = (input: string): string =>
+    resolveAddress(input, SEARCH_ENGINES[settings.searchEngine].url)
+  const state = (): BrowserState => ({
+    ...tabs.state,
+    settings,
+    settingsTab,
+    prompt: permissions.prompt,
+    logins: vault.list(),
+    sites: vault.sites(),
+    accountsOpen: vault.isOpen,
+    loginPrompt: desk.prompt,
+    loginDraft: desk.draft,
+    agents: agents.state.map((agent) =>
+      desk.askedBy === agent.id ? { ...agent, doing: 'Waiting for your OK' } : agent,
+    ),
+    suggestions: suggested,
+    fill: filler.offer,
+    find: finder.state,
+    historyVersion: history.version,
+    panelOpen,
+  })
+  const publish = (): void => {
+    agents.prune((id) => tabs.ownedBy(id).length > 0)
+    app.dock?.setBadge(desk.askedBy === null ? '' : '1')
+    filler.check()
+    finder.check(tabs.onScreen)
+    for (const screen of screens) {
+      if (!screen.isDestroyed()) screen.send('state', state())
+    }
+  }
+  const agents = new Agents(publish)
+  const tabs = new Tabs(window, resolve, publish)
+  tabs.overlays = [hud.view, find.view, ask.view]
+  const permissions = new Permissions(publish)
+  const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
+  const filler = new LoginFiller(
+    vault,
+    accounts,
+    (page) => {
+      // Agents sign in on their own tabs with `login`, which asks the person first.
+      const isPersonal = tabs.ownerOf(page.id) === undefined
+      const isHere = HIDDEN || window.isFocused()
+      return isPersonal && isHere && vault.isOpen ? tabs.placeOf(page.id) : null
+    },
+    publish,
+  )
+  const finder = new Finder(window, find, publish)
+  const closeFiller = (): void => {
+    filler.close()
+  }
+  ui.on('focus', closeFiller)
+  window.on('blur', closeFiller)
+  window.on('resize', closeFiller)
+  void vault.ready.then(publish)
+
+  const history = new History(join(app.getPath('userData'), 'history.json'), publish)
+  window.on('close', () => {
+    history.save()
+  })
+  tabs.onVisit = (tab, url, title) => {
+    // Some sites repeat the password in the address.
+    if (!tools.holdsGiven(`${url} ${title}`)) history.add(url, title, agentOf(tab)?.name ?? null)
+  }
+  tabs.onTitle = (tab, url, title) => {
+    if (!tools.holdsGiven(title)) history.setTitle(url, title, agentOf(tab)?.name ?? null)
+  }
+
+  const agentOf = (tab: number): Agent | undefined => agents.get(tabs.ownerOf(tab) ?? null)
+  const showPanel = (open: boolean): void => {
+    panelOpen = open
+    hud.setAllowed(!open)
+    tabs.setPanelWidth(open ? PANEL_WIDTH : 0)
+    find.layout()
+    publish()
+  }
+  const notify = (agent: { name: string }, request: string, onClick: () => void): void => {
+    const notification = new Notification({ title: `${agent.name} needs you`, body: request })
+    notification.on('click', () => {
+      window.show()
+      onClick()
+    })
+    notification.show()
+  }
+  // The question itself is a card above whatever page is open.
+  const desk = new LoginDesk(vault, publish, (agent, request) => {
+    if (window.isFocused()) return
+    notify(agent, request, () => undefined)
+    // Asks for attention without coming to the front.
+    if (process.platform === 'darwin') app.dock?.bounce('informational')
+    else window.flashFrame(true)
+  })
+  const tools = new ToolRunner(tabs, { vault, desk }, (agent, request, tab) => {
+    notify(agent, request, () => {
+      showPanel(true)
+      if (tab !== null) void run({ type: 'select-tab', id: tab })
+    })
+  })
+  hearTypedLogins(
+    (page) => tabs.contentsOf(page) !== undefined && tools.isPersonTyping(page),
+    (login) => {
+      tools.learn(login)
+      void vault.ready.then(() => {
+        desk.offer(login)
+      })
+    },
+  )
+  tabs.onAgentTabInput = (tab) => {
+    const agent = agentOf(tab)
+    if (!agent || tools.isActing(tab)) return
+    tools.take(tab)
+    // Looking around in the page of an agent that is doing nothing is not taking it over.
+    if (agent.doing === null || !agent.connected || agent.paused) return
+    agent.setPaused(true)
+    agent.log('action', 'You took control')
+  }
+  tabs.onSession = (own) => {
+    permissions.watch(own)
+    refusePasskeys(own)
+    saveAgentDownloads(own, agentOf)
+  }
+  const socketPath = socketPathFor(app.getPath('userData'))
+  listenForAgents(
+    socketPath,
+    agents,
+    (agent, tool, input) => tools.run(agent, tool, input),
+    (agent) => {
+      tools.arrive(agent)
+    },
+    (agent) => {
+      if (window.isDestroyed()) return
+      tools.leave(agent)
+      desk.forget(agent.id)
+    },
+  )
+  const agentApps = new AgentApps(
+    [process.execPath, join(__dirname, 'connector.js'), socketPath],
+    SKILL,
+  )
+  agentApps.refresh().catch((error: unknown) => {
+    console.error('The skill was not updated:', error)
+  })
+
+  const showSettings = (next: SettingsTab | null): void => {
+    if (!next?.active) desk.dropDraft()
+    settingsTab = next
+    tabs.setCovered(next?.active ?? false)
+  }
+  const leaveSettings = (): void => {
+    showSettings(settingsTab && { ...settingsTab, active: false })
+  }
+  const run = async (command: BrowserCommand): Promise<void> => {
+    switch (command.type) {
+      case 'open-settings':
+        showSettings({
+          section: command.section ?? settingsTab?.section ?? 'accounts',
+          active: true,
+        })
+        return
+      case 'suggest':
+        suggested = command.list
+        if (command.list) suggestions.show(command.field, heightOf(command.list.items.length))
+        else suggestions.hide()
+        publish()
+        return
+      case 'fill-login':
+        filler.fill(command.id)
+        return
+      case 'find-open':
+        finder.open(tabs.onScreen)
+        return
+      case 'find':
+        finder.search(command.text)
+        return
+      case 'find-step':
+        finder.step(command.forward)
+        return
+      case 'find-close':
+        finder.close()
+        tabs.focusActive()
+        return
+      case 'find-size':
+        find.setHeight(command.height)
+        return
+      case 'remove-visit':
+        history.remove(command.id)
+        return
+      case 'clear-history':
+        history.clear()
+        return
+      case 'close-settings':
+        showSettings(null)
+        return
+      case 'save-settings':
+        settings = parseSettings(command.settings, settings)
+        writeSettings(settingsPath, settings)
+        publish()
+        return
+      case 'clear-data':
+        await Promise.all(
+          (await savedPartitions()).map((partition) =>
+            session.fromPartition(partition).clearData(),
+          ),
+        )
+        permissions.forgetAnswers()
+        tabs.forgetClosed()
+        history.clear()
+        return
+      case 'answer-permission':
+        permissions.answer(command.id, command.allowed)
+        return
+      case 'toggle-panel':
+        showPanel(!panelOpen)
+        return
+      case 'ask-size':
+        ask.setHeight(command.height)
+        return
+      case 'hud-size':
+        hud.setHeight(command.height)
+        return
+      case 'pause-agent':
+        if (!command.paused) tools.giveBack(command.id)
+        agents.get(command.id)?.setPaused(command.paused)
+        return
+      case 'release-tabs':
+        for (const id of tabs.ownedBy(command.agentId)) tools.release(id)
+        agents.get(command.agentId)?.setPaused(false)
+        return
+      case 'answer-login':
+        await desk.answer(command.id, command.answer)
+        if (desk.draft) {
+          beforeDraft = settingsTab
+          showSettings({ section: 'accounts', active: true })
+        }
+        return
+      case 'save-login':
+        // The form came up by itself for an agent, so it also goes away by itself.
+        if (desk.draft) {
+          await desk.save(command.form, command.allowAgent)
+          showSettings(beforeDraft)
+        } else await desk.save(command.form, false)
+        return
+      case 'drop-login-draft':
+        if (desk.draft) {
+          desk.dropDraft()
+          showSettings(beforeDraft)
+        }
+        return
+      case 'save-site':
+        await vault.saveSite(command.site)
+        publish()
+        return
+      case 'remove-login':
+        await vault.remove(command.id)
+        tabs.closeAccount(command.id)
+        await session.fromPartition(partitionOf(command.id)).clearData()
+        publish()
+        return
+      case 'revoke-login':
+        await desk.revoke(command.id, command.agent)
+        publish()
+        return
+      case 'open-login': {
+        const login = vault.list().find(({ id }) => id === command.id)
+        if (!login) return
+        leaveSettings()
+        tabs.open(login.origin, login)
+        return
+      }
+      case 'resolve-agent': {
+        const agent = agents.get(command.id)
+        tools.giveBack(command.id)
+        agent?.setPaused(false)
+        agent?.resolveNeed()
+        return
+      }
+      default:
+        if (command.type === 'navigate') {
+          const section = settingsSectionOf(command.input)
+          if (section) {
+            showSettings({ section, active: true })
+            return
+          }
+          // The page behind the settings is not the one the person means to replace.
+          if (settingsTab?.active) tabs.run({ type: 'new-tab' })
+        }
+        if (LEAVE_SETTINGS.includes(command.type)) leaveSettings()
+        // Going back, reloading or zooming is for the page on screen, not for one behind.
+        else if (settingsTab?.active && command.type !== 'close-tab') return
+        tabs.run(command)
+    }
+  }
+
+  const fromUi = (event: IpcMainInvokeEvent): void => {
+    if (!screens.includes(event.sender)) throw new Error('Only the browser UI may call this')
+  }
+  ipcMain.handle('get-state', (event) => {
+    fromUi(event)
+    return state()
+  })
+  ipcMain.handle('preview', async (event, tab: number) => {
+    fromUi(event)
+    const picture = await tabs.contentsOf(tab)?.capturePage()
+    if (!picture || picture.isEmpty()) return ''
+    const small = picture.resize({ width: 592, quality: 'good' })
+    return `data:image/jpeg;base64,${small.toJPEG(70).toString('base64')}`
+  })
+  ipcMain.handle('icon', (event, tab: number) => {
+    fromUi(event)
+    return tabs.icons.imageOf(tab)
+  })
+  ipcMain.handle('history', (event, text: string, by: VisitedBy) => {
+    fromUi(event)
+    return history.list(text, by)
+  })
+  ipcMain.handle('suggest', (event, text: string) => {
+    fromUi(event)
+    return history.suggest(text)
+  })
+  ipcMain.handle('agent-apps', (event) => {
+    fromUi(event)
+    return agentApps.list()
+  })
+  ipcMain.handle('connect-agent-app', async (event, id: string) => {
+    fromUi(event)
+    await agentApps.connect(id)
+  })
+  ipcMain.handle('run', async (event, command: BrowserCommand) => {
+    fromUi(event)
+    await run(command)
+  })
+
+  installMenu({
+    run: (command) => {
+      run(command).catch((error: unknown) => {
+        console.error(`${command.type} failed:`, error)
+      })
+    },
+    closeTab: () => {
+      if (settingsTab?.active) void run({ type: 'close-settings' })
+      else tabs.closeActive()
+    },
+    focusAddress: () => {
+      ui.focus()
+      ui.send('focus-address')
+    },
+  })
+
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const page = join(__dirname, '../renderer/index.html')
+  void (devUrl ? window.loadURL(devUrl) : window.loadFile(page))
+  for (const [hash, contents] of Object.entries(overPage)) {
+    void (devUrl ? contents.loadURL(`${devUrl}#${hash}`) : contents.loadFile(page, { hash }))
+  }
+  tabs.open(process.env['FRESTA_START_URL'] ?? resolve(settings.homePage))
+}
+
+if (app.requestSingleInstanceLock()) {
+  if (HIDDEN) app.dock?.hide()
+  void app.whenReady().then(createWindow)
+  // shortcut: one window per run, until multi-window needs its own state per window.
+  app.on('window-all-closed', () => {
+    app.quit()
+  })
+} else {
+  app.quit()
+}

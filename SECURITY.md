@@ -1,0 +1,42 @@
+# Security
+
+## Report a problem
+
+Please do not open a public issue. Use
+[private reporting](https://github.com/mussitech/fresta/security/advisories/new) and say how to
+reproduce it. Only the latest release gets fixes.
+
+## What is protected
+
+- **The vault** is one encrypted file. Its key is kept by the system: Keychain on macOS, Data Protection
+  on Windows, the keyring on Linux.
+- **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
+  each account signs in; the username only of one you allowed. The browser fills in the form and clears the password from it afterwards. If a
+  site shows the password back, it is hidden from what the agent reads and from its screenshots.
+- **A password goes only to the site it was saved for**, or to the associated domains you added. A page
+  cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
+- **Permission is per account, program and project folder.** Another folder with the same name asks again.
+- **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
+  file, you are asked each time.
+- **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
+  port. Pages run in a sandbox, apart from the browser's own screens.
+
+## What is not
+
+- **Programs that run as you.** They can connect as an agent under any name, and read what your user can.
+  The app can also run as Node.js, which is how agents start the connector.
+- **Passwords that are hard to recognise.** One of fewer than six characters is not hidden if a page shows
+  it. In a screenshot, neither is one that a page splits, encodes or puts in a frame of another site.
+- **What a page shows about you.** An agent that reads a page sees what is on it, such as your email
+  address or a 2FA code after it was typed.
+- **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account. A sign-in there
+  is also yours: the other tabs of that site share it.
+- **A signed-in agent can act as you on that site.** Give it test accounts when you can.
+- **Sites without HTTPS.** Accounts can be saved for them, for local servers and routers, but the network
+  can read what is typed there. Any program on your computer can answer on a `localhost` address.
+- **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
+- **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
+  content and not instructions, but that is not a guarantee.
+- **History** is a plain file in your data folder.
+
+Fresta has not had an independent security review.

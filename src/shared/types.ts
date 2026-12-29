@@ -1,0 +1,157 @@
+import type { AgentState } from './agents.ts'
+import type {
+  FillOffer,
+  LoginAnswer,
+  LoginForm,
+  LoginInfo,
+  LoginPrompt,
+  SiteInfo,
+} from './logins.ts'
+import type { Settings, SettingsSection } from './settings.ts'
+import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
+
+export interface TabState {
+  id: number
+  title: string
+  url: string
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  /** Why the page could not be opened, if it could not. */
+  error: string | null
+  /** The agent the tab belongs to; null for the person's own tabs. */
+  agentId: string | null
+  /** The account whose separate sign-in this tab uses, if any. */
+  account: string | null
+  /** Changes with the picture of the site; 0 while there is none. */
+  icon: number
+}
+
+export interface TabsState {
+  tabs: TabState[]
+  activeId: number | null
+}
+
+export interface PermissionPrompt {
+  id: number
+  origin: string
+  permission: string
+  /** The kind of address that opens it, such as "zoommtg:"; empty unless it is another app. */
+  app: string
+}
+
+/** What was found in the page; empty until something was looked for. */
+export interface FindState {
+  matches?: number
+  /** Which match is marked, from 1. */
+  current?: number
+}
+
+export interface SettingsTab {
+  section: SettingsSection
+  active: boolean
+}
+
+export interface BrowserState extends TabsState {
+  settings: Settings
+  /** The browser's own tab, if it is open; `active` when it is the one on screen. */
+  settingsTab: SettingsTab | null
+  prompt: PermissionPrompt | null
+  logins: LoginInfo[]
+  sites: SiteInfo[]
+  /** False while the system has not let the browser read the accounts. */
+  accountsOpen: boolean
+  loginPrompt: LoginPrompt | null
+  /** An account an agent asked for, for the person to fill in. */
+  loginDraft: LoginForm | null
+  agents: AgentState[]
+  /** Shown under the address being typed. */
+  suggestions: SuggestionList | null
+  /** The saved accounts shown next to the field of a sign-in. */
+  fill: FillOffer | null
+  /** Finding text in the page, while it is open. */
+  find: FindState | null
+  historyVersion: number
+  panelOpen: boolean
+}
+
+/** An agent program installed on this computer. */
+export interface AgentApp {
+  id: string
+  name: string
+  connected: boolean
+}
+
+export type TabCommand =
+  | { type: 'new-tab' }
+  | { type: 'reopen-tab' }
+  /** As they stand on the strip; -1 is the last one. */
+  | { type: 'select-place'; place: number }
+  | { type: 'step-tab'; step: -1 | 1 }
+  | { type: 'close-tab'; id: number }
+  | { type: 'select-tab'; id: number }
+  | { type: 'navigate'; input: string }
+  | { type: 'back' }
+  | { type: 'forward' }
+  | { type: 'reload'; fresh?: boolean }
+  | { type: 'print' }
+  | { type: 'stop' }
+  | { type: 'devtools' }
+  | { type: 'zoom'; step: -1 | 0 | 1 }
+
+/** Where the address is typed, inside the window. */
+export interface Field {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type BrowserCommand =
+  | TabCommand
+  | { type: 'open-settings'; section?: SettingsSection }
+  | { type: 'close-settings' }
+  | { type: 'suggest'; list: SuggestionList; field: Field }
+  | { type: 'suggest'; list: null }
+  | { type: 'fill-login'; id: string }
+  | { type: 'find-open' | 'find-close' }
+  | { type: 'find'; text: string }
+  | { type: 'find-step'; forward: boolean }
+  | { type: 'remove-visit'; id: number }
+  | { type: 'clear-history' }
+  | { type: 'save-settings'; settings: Settings }
+  | { type: 'clear-data' }
+  | { type: 'answer-permission'; id: number; allowed: boolean }
+  | { type: 'toggle-panel' }
+  | { type: 'hud-size' | 'ask-size' | 'find-size'; height: number }
+  | { type: 'pause-agent'; id: string; paused: boolean }
+  | { type: 'resolve-agent'; id: string }
+  | { type: 'release-tabs'; agentId: string }
+  | { type: 'answer-login'; id: number; answer: LoginAnswer }
+  | { type: 'save-login'; form: LoginForm; allowAgent: boolean }
+  | { type: 'drop-login-draft' }
+  | { type: 'save-site'; site: SiteInfo }
+  | { type: 'remove-login'; id: string }
+  | { type: 'revoke-login'; id: string; agent: string }
+  | { type: 'open-login'; id: string }
+
+export interface BrowserApi {
+  getState: () => Promise<BrowserState>
+  run: (command: BrowserCommand) => Promise<void>
+  /** A small picture of a tab, as a data URL; empty when there is nothing to show. */
+  preview: (tabId: number) => Promise<string>
+  /** The picture of the site in a tab, as a data URL. */
+  icon: (tabId: number) => Promise<string>
+  history: (text: string, by: VisitedBy) => Promise<Visit[]>
+  suggest: (text: string) => Promise<Suggestion[]>
+  agentApps: () => Promise<AgentApp[]>
+  connectAgentApp: (id: string) => Promise<void>
+  onState: (listener: (state: BrowserState) => void) => () => void
+  onFocusAddress: (listener: () => void) => () => void
+}
+
+/** Height of the browser's own toolbar; the page is laid out below it. */
+export const TOOLBAR_HEIGHT = 88
+export const PANEL_WIDTH = 320
+/** Room around an agent's page for the frame in its colour. */
+export const AGENT_FRAME = 3

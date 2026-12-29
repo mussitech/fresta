@@ -1,0 +1,68 @@
+import type { ReactNode } from 'react'
+
+const icon = (shape: ReactNode) => (
+  <svg viewBox="0 0 24 24" className="glyph" aria-hidden="true">
+    {shape}
+  </svg>
+)
+
+export const SEARCH = icon(
+  <>
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="m15.5 15.5 5 5" />
+  </>,
+)
+export const CODE = icon(<path d="m8 7-5 5 5 5M16 7l5 5-5 5" />)
+export const SLIDERS = icon(
+  <>
+    <path d="M3.5 8h8M17 8h3.5M3.5 16H7M12.5 16h8" />
+    <circle cx="14.3" cy="8" r="2.7" />
+    <circle cx="9.8" cy="16" r="2.7" />
+  </>,
+)
+export const KEY = icon(
+  <>
+    <circle cx="8" cy="15" r="4.5" />
+    <path d="m11.2 11.8 8.3-8.3M16 7l3 3" />
+  </>,
+)
+export const ORBIT = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="2.5" />
+    <circle cx="18" cy="6" r="1.5" />
+  </>,
+)
+export const GLOBE = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17" />
+  </>,
+)
+export const SHIELD = icon(<path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.3 7 9 4.1-1.7 7-4.7 7-9V6z" />)
+export const CLOCK = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7v5l3.5 2" />
+  </>,
+)
+export const INFO = icon(
+  <>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 11v5M12 7.8v.2" />
+  </>,
+)
+export const FILE = icon(
+  <path d="M6 5.5a2 2 0 0 1 2-2h5.5L18.5 8.5v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM13 3.5V9h5.5" />,
+)
+export const BACK = icon(<path d="m14.5 6-6 6 6 6" />)
+export const UP = icon(<path d="m6 14.5 6-6 6 6" />)
+export const DOWN = icon(<path d="m6 9.5 6 6 6-6" />)
+export const CLOSE = icon(<path d="m7 7 10 10M17 7 7 17" />)
+export const PENCIL = icon(<path d="m5 19 .8-3.8L16 5a2 2 0 0 1 3 3L8.8 18.2zM14 7l3 3" />)
+export const TRASH = icon(
+  <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.3 10.5v5.5M13.7 10.5v5.5" />,
+)
+export const FORWARD = icon(<path d="m9.5 6 6 6-6 6" />)
+export const RELOAD = icon(<path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6L18.5 9.3M18.5 5v4.3h-4.3" />)
+export const PLUS = icon(<path d="M12 5.5v13M5.5 12h13" />)
