@@ -4,6 +4,9 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      # These follow the version of Node.js in .nvmrc.
+      - { dependency-name: '@types/node', update-types: ['version-update:semver-major'] }
     groups:
       others:
         exclude-patterns: [electron]
