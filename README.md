@@ -26,9 +26,12 @@ browser, and your agents work beside you in their own tabs, without an extension
   and choose one.
 - **Many accounts at once.** Open a tab as an account and it has a session of its own, so an admin and a
   customer can be signed in side by side.
+- **Private tabs.** Hold or right-click the button for a new tab. Each one has its own sign-ins, stays out
+  of the history and is erased when it closes.
 - **Made for testing too.** Agents see script errors and failed requests, download files and take
   screenshots.
-- **Local.** No Fresta account, no server and no telemetry.
+- **Local.** No Fresta account, no server and no telemetry. It only asks GitHub for new versions, and you
+  can turn that off.
 
 ## Install
 
@@ -61,9 +64,7 @@ Then start a new agent session and ask: _"Open example.com in Fresta and tell me
 Fresta is young, and these limits are known:
 
 - No passkeys, on any system. Use another way to sign in where a site offers one.
-- Sign-in forms inside an iframe or a pop-up are not filled in for agents.
-- Tabs come back after a restart, but without their back and forward history. There is no automatic
-  update yet.
+- On macOS, Fresta tells you about a new version, but you install it yourself.
 - It has not had an independent security review. [SECURITY.md](SECURITY.md) says what is protected and
   what is not.
 

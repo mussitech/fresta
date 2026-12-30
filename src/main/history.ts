@@ -100,9 +100,12 @@ export class History {
       .map(({ url, title }) => ({ url, title }))
   }
 
-  remove(id: number): void {
+  /** Answers with the address that was there. */
+  remove(id: number): string | undefined {
+    const url = this.#visits.find((visit) => visit.id === id)?.url
     this.#visits = this.#visits.filter((visit) => visit.id !== id)
     this.#changed()
+    return url
   }
 
   clear(): void {

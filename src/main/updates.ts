@@ -1,0 +1,98 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { app } from 'electron'
+import { AppImageUpdater, autoUpdater, DebUpdater } from 'electron-updater'
+import type { UpdateState } from '../shared/types.ts'
+
+const FIRST_CHECK = 15_000
+const EVERY = 6 * 60 * 60_000
+
+/** Squirrel only installs what an Apple certificate signed, and public builds have none. */
+const BY_HAND = process.platform === 'darwin'
+
+/** Says where the releases are. A copy that someone built for themselves may not have it. */
+const FEED = join(process.resourcesPath, 'app-update.yml')
+
+/** Looks for a newer release, brings it here, and installs it when the person says so. */
+export class Updates {
+  state: UpdateState
+  readonly #publish: () => void
+
+  constructor(publish: () => void) {
+    this.#publish = publish
+    this.state = { step: autoUpdater.isUpdaterActive() && existsSync(FEED) ? 'idle' : 'off' }
+    autoUpdater.logger = null
+    autoUpdater.autoDownload = !BY_HAND
+    // Closing the browser must not end in a question for the administrator password.
+    autoUpdater.autoInstallOnAppQuit = !(autoUpdater instanceof DebUpdater)
+    // The library would send a number that is always the same for this computer.
+    autoUpdater.requestHeaders = { 'x-user-staging-id': '0' }
+    autoUpdater.on('error', (error) => {
+      console.error('Update:', error.message)
+    })
+  }
+
+  /** Checks by itself from now on, for as long as `isWanted` says so. */
+  watch(isWanted: () => boolean): void {
+    const check = (): void => {
+      if (isWanted()) void this.check()
+    }
+    setTimeout(check, FIRST_CHECK)
+    setInterval(check, EVERY)
+  }
+
+  async check(): Promise<void> {
+    if (!['idle', 'latest', 'failed'].includes(this.state.step)) return
+    this.#set({ step: 'checking' })
+    try {
+      const found = await autoUpdater.checkForUpdates()
+      if (!found?.isUpdateAvailable) {
+        this.#set({ step: 'latest' })
+        return
+      }
+      const { version } = found.updateInfo
+      if (!BY_HAND) {
+        this.#set({ step: 'downloading', version })
+        await found.downloadPromise
+      }
+      this.#set({ step: BY_HAND ? 'by-hand' : 'ready', version, isAnnounced: true })
+    } catch {
+      this.#set({ step: 'failed' })
+    }
+  }
+
+  /** The card leaves; the settings still offer the update. */
+  putAway(): void {
+    if ('isAnnounced' in this.state) this.#set({ ...this.state, isAnnounced: false })
+  }
+
+  /** Closes the browser and opens the new version. */
+  install(): void {
+    if (this.state.step !== 'ready') return
+    const { version } = this.state
+    const giveUp = (): void => {
+      this.#set({ step: 'by-hand', version, isAnnounced: true })
+    }
+    if (autoUpdater instanceof AppImageUpdater) {
+      // The library opens the new version while this one is still saving the tabs.
+      let file = process.env['APPIMAGE']
+      autoUpdater.once('appimage-filename-updated', (path) => {
+        file = path
+      })
+      if (!autoUpdater.install(true) || file === undefined) {
+        giveUp()
+        return
+      }
+      app.relaunch({ execPath: file, args: process.argv.slice(1) })
+      app.quit()
+      return
+    }
+    autoUpdater.once('error', giveUp)
+    autoUpdater.quitAndInstall(true, true)
+  }
+
+  #set(state: UpdateState): void {
+    this.state = state
+    this.#publish()
+  }
+}

@@ -44,4 +44,5 @@ its settings follow the system.
 ## Releases
 
 A maintainer changes `version` in `package.json`, and pushes the tag `v<version>`. The workflow builds
-the installers of the three systems into a draft release, to be read and published by hand.
+the installers of the three systems into a draft release, to be read and published by hand. Keep the
+`latest*.yml` and `.blockmap` files in it: installed copies read them to update. They ignore a pre-release.

@@ -21,6 +21,15 @@ export const ASK_PLACE: Place = (window, height) => ({
   height,
 })
 
+const UPDATE_WIDTH = 396
+/** A new version: in the corner that agents leave free. */
+export const UPDATE_PLACE: Place = (window, height) => ({
+  x: 0,
+  y: window.height - height,
+  width: UPDATE_WIDTH,
+  height,
+})
+
 const FIND_WIDTH = 372
 /** Finding text: in the corner of the page, beside the agents' panel when it is open. */
 export const findPlace =

@@ -35,16 +35,17 @@ import { socketPathFor } from './agents/address.ts'
 import { listenForAgents } from './agents/server.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { History } from './history.ts'
-import { ASK_PLACE, Cards, findPlace, HUD_PLACE } from './cards.ts'
+import { ASK_PLACE, Cards, findPlace, HUD_PLACE, UPDATE_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { language, setLanguage, texts } from './language.ts'
-import { installMenu, openMenu } from './menu.ts'
+import { installMenu, openMenu, openTabMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
-import { SavedTabs } from './saved-tabs.ts'
+import { SavedTabs, type PastPage } from './saved-tabs.ts'
 import { readSettings, writeSettings } from './settings-file.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
+import { Updates } from './updates.ts'
 import { LoginDesk } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
@@ -80,6 +81,8 @@ const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'navigate',
 ]
 
+const RELEASES = 'https://github.com/mussitech/fresta/releases'
+
 const BACKGROUND = '#0e0e11'
 /** The tabs are the title bar. Outside macOS the system draws its buttons at their end. */
 const FRAME: BrowserWindowConstructorOptions =
@@ -114,6 +117,7 @@ function createWindow(): void {
     })
   }
   const ui = window.webContents
+  const news = new Cards(window, preload, UPDATE_PLACE)
   const hud = new Cards(window, preload, HUD_PLACE)
   const ask = new Cards(window, preload, ASK_PLACE)
   let panelOpen = false
@@ -127,6 +131,7 @@ function createWindow(): void {
   /** Drawn over the page, each by the part of the interface with that name. */
   const overPage = {
     hud: hud.contents,
+    update: news.contents,
     ask: ask.contents,
     find: find.contents,
     suggestions: suggestions.contents,
@@ -165,6 +170,7 @@ function createWindow(): void {
     historyVersion: history.version,
     bookmarksVersion: bookmarks.version,
     panelOpen,
+    update: updates.state,
   })
   const publish = (): void => {
     agents.prune((id) => tabs.ownedBy(id).length > 0)
@@ -177,22 +183,28 @@ function createWindow(): void {
     }
   }
   const agents = new Agents(publish)
+  const updates = new Updates(publish)
+  // A test or an agent's own browser never changes what is installed by itself.
+  if (!HIDDEN && !QUIET) updates.watch(() => settings.updates === 'auto')
   const tabs = new Tabs(window, resolve, publish)
   const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
     const { tabs: open, active } = tabs.session
+    const holdsGiven = ({ url, title }: PastPage): boolean => tools.holdsGiven(`${url} ${title}`)
     // Turned off, nothing is kept. Some sites repeat the password in the address.
-    const kept = open.filter(
-      ({ url, title }) => settings.startWith === 'tabs' && !tools.holdsGiven(`${url} ${title}`),
-    )
+    const kept = open.filter((tab) => settings.startWith === 'tabs' && !holdsGiven(tab))
     return {
-      tabs: kept,
+      tabs: kept.map((tab) => ({
+        ...tab,
+        back: tab.back.filter((page) => !holdsGiven(page)),
+        forward: tab.forward.filter((page) => !holdsGiven(page)),
+      })),
       active: Math.max(
         0,
         kept.findIndex((tab) => tab === open[active]),
       ),
     }
   })
-  tabs.overlays = [hud.view, find.view, ask.view]
+  tabs.overlays = [news.view, hud.view, find.view, ask.view]
   const permissions = new Permissions(publish)
   const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
   const filler = new LoginFiller(
@@ -224,10 +236,12 @@ function createWindow(): void {
     savedTabs.finish()
   })
   tabs.onVisit = (tab, url, title) => {
+    if (tabs.isPrivate(tab)) return
     // Some sites repeat the password in the address.
     if (!tools.holdsGiven(`${url} ${title}`)) history.add(url, title, agentOf(tab)?.name ?? null)
   }
   tabs.onTitle = (tab, url, title) => {
+    if (tabs.isPrivate(tab)) return
     if (!tools.holdsGiven(title)) history.setTitle(url, title, agentOf(tab)?.name ?? null)
   }
 
@@ -268,8 +282,9 @@ function createWindow(): void {
   })
   hearTypedLogins(
     (page) => tabs.contentsOf(page) !== undefined && tools.isPersonTyping(page),
-    (login) => {
+    (login, page) => {
       tools.learn(login)
+      if (tabs.isPrivate(page)) return
       void vault.ready.then(() => {
         desk.offer(login)
       })
@@ -315,6 +330,12 @@ function createWindow(): void {
     if (!next?.active) desk.dropDraft()
     settingsTab = next
     tabs.setCovered(next?.active ?? false)
+    if (!next && tabs.isEmpty) tabs.open()
+  }
+  tabs.onLastClosed = () => {
+    // The settings are a tab too: they stay until the person closes them.
+    if (settingsTab) showSettings({ ...settingsTab, active: true })
+    else window.close()
   }
   const leaveSettings = (): void => {
     showSettings(settingsTab && { ...settingsTab, active: false })
@@ -336,6 +357,11 @@ function createWindow(): void {
       case 'open-menu':
         openMenu(window, command.x, command.y)
         return
+      case 'open-tab-menu':
+        openTabMenu(window, command.x, command.y, (isPrivate) => {
+          void run({ type: 'new-tab', isPrivate })
+        })
+        return
       case 'fill-login':
         filler.fill(command.id)
         return
@@ -355,10 +381,13 @@ function createWindow(): void {
       case 'find-size':
         find.setHeight(command.height)
         return
-      case 'remove-visit':
-        history.remove(command.id)
+      case 'remove-visit': {
+        const url = history.remove(command.id)
+        if (url !== undefined) tabs.forgetPast(url)
         return
+      }
       case 'clear-history':
+        tabs.forgetPast()
         history.clear()
         return
       case 'toggle-bookmark': {
@@ -374,7 +403,8 @@ function createWindow(): void {
         bookmarks.remove(command.url)
         return
       case 'close-settings':
-        showSettings(null)
+        if (tabs.isEmpty) window.close()
+        else showSettings(null)
         return
       case 'save-settings':
         settings = parseSettings(command.settings, settings)
@@ -391,7 +421,7 @@ function createWindow(): void {
           ),
         )
         permissions.forgetAnswers()
-        tabs.forgetClosed()
+        tabs.forgetPast()
         history.clear()
         return
       case 'answer-permission':
@@ -405,6 +435,25 @@ function createWindow(): void {
         return
       case 'hud-size':
         hud.setHeight(command.height)
+        return
+      case 'update-size':
+        news.setHeight(command.height)
+        return
+      case 'check-updates':
+        await updates.check()
+        return
+      case 'install-update':
+        updates.install()
+        return
+      case 'put-away-update':
+        updates.putAway()
+        return
+      case 'open-release':
+        if (!('version' in updates.state)) return
+        // Reading about a version that is ready must not take its button away.
+        if (updates.state.step === 'by-hand') updates.putAway()
+        leaveSettings()
+        tabs.open(`${RELEASES}/tag/v${updates.state.version}`)
         return
       case 'pause-agent':
         if (!command.paused) tools.giveBack(command.id)
@@ -476,6 +525,8 @@ function createWindow(): void {
         // Going back, reloading or zooming is for the page on screen, not for one behind.
         else if (settingsTab?.active && command.type !== 'close-tab') return
         tabs.run(command)
+        // Nothing to reopen or to go to: the settings do not leave the window without a tab.
+        if (tabs.isEmpty && settingsTab?.active === false) tabs.open()
     }
   }
 

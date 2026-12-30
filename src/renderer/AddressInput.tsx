@@ -88,8 +88,12 @@ export function AddressInput({ input, address, label, placeholder, icon, autoFoc
         event.preventDefault()
         const text = draft ?? address
         if (text.trim() === '') return
-        void run({ type: 'navigate', input: completed?.title === text ? completed.url : text })
-        setDraft(null)
+        const target = completed?.title === text ? completed.url : text
+        setDraft(text)
+        // What was typed stays until the address of the page takes its place.
+        void run({ type: 'navigate', input: target }).finally(() => {
+          setDraft((now) => (now === text ? null : now))
+        })
         close()
         input.current?.blur()
       }}

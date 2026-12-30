@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
+import { AskedAccount } from './AskedAccount.tsx'
 import { colorOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
@@ -34,7 +35,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
   const { title, why } = wordsOf(prompt, texts)
   const button = (
     label: string,
-    type: Exclude<LoginAnswer['type'], 'save'>,
+    type: Exclude<LoginAnswer['type'], 'save' | 'fill'>,
     look = 'secondary',
   ) => (
     <button
@@ -82,11 +83,15 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
         <p className="ask-warning">{ask.notEncrypted}</p>
       )}
       {error && <p role="alert">{error}</p>}
-      <footer>
-        {button(prompt.kind === 'add' ? texts.common.notNow : ask.deny, 'no')}
-        {prompt.kind === 'use' && button(ask.always, 'always')}
-        {button(ask.yes[prompt.kind], 'now', 'primary')}
-      </footer>
+      {prompt.kind === 'add' ? (
+        <AskedAccount prompt={prompt} />
+      ) : (
+        <footer>
+          {button(ask.deny, 'no')}
+          {prompt.kind === 'use' && button(ask.always, 'always')}
+          {button(ask.yes[prompt.kind], 'now', 'primary')}
+        </footer>
+      )}
     </section>
   )
 }

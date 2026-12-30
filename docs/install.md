@@ -101,7 +101,21 @@ installer.
 
 ## Update
 
-Install the new version over the old one. Your accounts, sessions and history stay.
+Fresta asks GitHub for a new release when it opens and every six hours. When there is one, a card says so.
+Nothing restarts until you click, and your accounts, sessions and history stay.
+
+| System         | What happens                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| Windows        | It downloads by itself. **Restart now** installs it; so does closing Fresta                |
+| Linux AppImage | The same, and the file is replaced where it is                                             |
+| Linux deb      | It downloads by itself. **Restart now** asks for your system password                      |
+| macOS          | **Download** opens the release. Apple only lets an app with its paid signature do the rest |
+
+To look for one yourself, or to turn this off: Settings, **About**. Only full releases count, not the
+pre-releases. You can always install a new version over the old one by hand too.
+
+On Windows, the update also closes the connections of the agents that are open, because they run from the
+same program. Reconnect `fresta` in them, or restart them.
 
 ## Uninstall
 

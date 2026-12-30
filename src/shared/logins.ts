@@ -68,7 +68,7 @@ export type AgentPrompt = AskedLogin &
   (
     | { kind: 'use'; agent: string; folder: string; name: string; env: string }
     | { kind: 'files'; agent: string; paths: string[] }
-    | { kind: 'add'; agent: string; name: string }
+    | { kind: 'add'; agent: string; name: string; username: string }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
@@ -82,7 +82,12 @@ export const isAgentPrompt = (prompt: LoginPrompt): prompt is AgentPrompt =>
   prompt.kind === 'use' || prompt.kind === 'add' || prompt.kind === 'files'
 
 export type LoginAnswer =
-  { type: 'no' } | { type: 'now' } | { type: 'always' } | { type: 'save'; name: string }
+  | { type: 'no' }
+  | { type: 'now' }
+  | { type: 'always' }
+  | { type: 'save'; name: string }
+  /** The account an agent asked for. */
+  | { type: 'fill'; username: string; password: string }
 
 /** The site an address belongs to; https unless it says otherwise. */
 export function siteOf(input: string): string | null {

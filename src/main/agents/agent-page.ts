@@ -1,14 +1,12 @@
 import type { WebContents } from 'electron'
 import { sleep } from '../sleep.ts'
-import { createCursor, type CursorLook, type Point } from './cursor-script.ts'
+import { AgentError } from './agent-error.ts'
+import type { CursorLook, Point } from './cursor-script.ts'
 import { parseKey } from './keys.ts'
-import {
-  createPageTools,
-  type LoginField,
-  type LoginView,
-  type PageTools,
-  type Target,
-} from './page-script.ts'
+import { PageFrames, type Frame } from './page-frames.ts'
+import type { PageTools, Target } from './page-script.ts'
+import { signIn, signInSites, type Credentials, type SignIn } from './sign-in.ts'
+import { TYPING_PAUSE, typedSteps } from './typing.ts'
 
 const LOAD_TIMEOUT = 20_000
 const COMMAND_TIMEOUT = 15_000
@@ -16,31 +14,7 @@ const KEPT_PROBLEMS = 50
 const LONGEST_PROBLEM = 8000
 /** Long enough to see the press before the page reacts to it. */
 const TAP = 110
-const TYPING_STEPS = 24
-const TYPING_PAUSE = 28
 const SCROLL_STEPS = 18
-/** How long a site may take to react to a step of its sign-in. */
-const SIGN_IN_STEP = 12_000
-const SIGN_IN_STEPS = 8
-
-/** Something the agent can act on, in words meant for it. */
-export class AgentError extends Error {}
-
-export interface Credentials {
-  /** Every site that may get them. */
-  origins: string[]
-  /** Empty when the site asks only for a password. */
-  username: string
-  /** Empty when the site sends a code or a link by email instead. */
-  password: string
-  code: (() => string) | null
-}
-
-/** Where a sign-in stopped. */
-export type SignIn =
-  | { end: 'done' | 'needs-code' | 'needs-username' | 'email-sent' | 'no-form' }
-  | { end: 'refused'; reason: string }
-  | { end: 'elsewhere'; origin: string }
 
 interface Driver {
   readonly name: string
@@ -59,6 +33,8 @@ interface ProtocolEvents {
     type: string
     args: { value?: string | number | boolean | null; description?: string }[]
   }
+  'Target.attachedToTarget': { sessionId: string }
+  'Target.detachedFromTarget': { sessionId: string }
   'Network.responseReceived': { response: { url: string; status: number } }
 }
 
@@ -70,20 +46,12 @@ function easedSteps(distance: number): number[] {
   })
 }
 
-/** What a field holds after each step of typing: letter by letter, in larger steps if it is long. */
-function typedSteps(text: string): string[] {
-  const letters = Array.from(text)
-  const count = Math.min(letters.length, TYPING_STEPS)
-  return Array.from({ length: count }, (_, index) =>
-    letters.slice(0, Math.ceil((letters.length * (index + 1)) / count)).join(''),
-  )
-}
-
 /** Drives one tab from inside the browser: no system mouse, no keyboard, no focus. */
 export class AgentPage {
   readonly #page: WebContents
   readonly #driver: Driver
   readonly #isWatched: () => boolean
+  readonly #frames = new PageFrames((...command) => this.#send(...command))
   #cursor: Point | null = null
   #ready: Promise<void> | null = null
   #queue: Promise<unknown> = Promise.resolve()
@@ -299,11 +267,18 @@ export class AgentPage {
     return target.label
   }
 
-  /** `secrets` are the ones the site already has: they come out as dots. */
-  async screenshot(fullPage: boolean, secrets: string[]): Promise<string> {
+  /** What each site already has, as `secretsOf` tells, comes out as dots. */
+  async screenshot(fullPage: boolean, secretsOf: (origin: string) => string[]): Promise<string> {
     await this.#call('showCursor', false)
+    let veiled: Frame[] = []
     try {
-      await this.#call('veil', secrets)
+      veiled = (await this.#frames.all()).filter(
+        ({ parent, origin }) => !parent || secretsOf(origin).length > 0,
+      )
+      // A frame that cannot be covered means no picture.
+      await Promise.all(
+        veiled.map((frame) => this.#frames.call(frame, 'veil', secretsOf(frame.origin))),
+      )
       const { data } = await this.#send<{ data: string }>('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: fullPage,
@@ -311,7 +286,7 @@ export class AgentPage {
       })
       return data
     } finally {
-      await this.#call('unveil')
+      await this.#frames.callEach(veiled, 'unveil')
       await this.#call('showCursor', true)
     }
   }
@@ -339,114 +314,31 @@ export class AgentPage {
     }
   }
 
-  /**
-   * Goes through a sign-in, whatever its order: looks at what the page asks for, gives it that,
-   * and looks again. It is one step for the agent, which sees nothing until it ends.
-   */
-  async signIn(credentials: Credentials): Promise<SignIn> {
-    try {
-      return await this.#fillSignIn(credentials)
-    } finally {
-      // Some sites keep the form, hidden or disabled: "show password" would then reveal it.
-      await this.#call('clearLogin').catch(() => undefined)
-    }
+  /** The sites of the sign-in forms here, also of those inside a frame. */
+  signInSites(): Promise<{ secret: string[]; other: string[] }> {
+    return signInSites(this.#frames)
   }
 
-  async #fillSignIn({ origins, username, password, code }: Credentials): Promise<SignIn> {
-    const given = new Set<LoginField | 'use-password'>()
-    let view = await this.#call('viewLogin')
-    for (let step = 0; step < SIGN_IN_STEPS; step++) {
-      if (this.#driver.paused) throw new AgentError('The person took control during the sign-in.')
-      const { origin } = view
-      if (!origins.includes(origin)) {
-        return given.size > 0 ? { end: 'elsewhere', origin } : { end: 'no-form' }
-      }
-      let next: LoginField | 'use-password'
-      if (view.code && !view.password) {
-        if (!code) return { end: 'needs-code' }
-        next = 'code'
-      } else if (view.password && password !== '') next = 'password'
-      else if (view.username && given.size === 0 && username === '') {
-        return { end: 'needs-username' }
-      } else if (view.username && !given.has('username') && username !== '') next = 'username'
-      else if (view.usePassword && password !== '') next = 'use-password'
-      else if (given.has('password') || given.has('code')) {
-        return view.username ? { end: 'refused', reason: view.alert } : { end: 'done' }
-      } else if (given.has('username')) {
-        if (password !== '' && view.username) return { end: 'refused', reason: view.alert }
-        return password === '' ? { end: 'email-sent' } : { end: 'no-form' }
-      } else return { end: 'no-form' }
-
-      if (given.has(next)) return { end: 'refused', reason: view.alert }
-      given.add(next)
-      if (next === 'use-password') {
-        if (view.usePassword) await this.clickAt(view.usePassword.x, view.usePassword.y)
-      } else {
-        if (next === 'password' && view.username && username !== '') {
-          given.add('username')
-          await this.#enter(origin, 'username', username)
-        }
-        const value = { username, password, code: code?.() ?? '' }[next]
-        if (!(await this.#enter(origin, next, value))) return { end: 'no-form' }
-        await this.#sendLogin(next)
-      }
-      view = await this.#afterStep(view)
-    }
-    return { end: 'no-form' }
-  }
-
-  /** Fills a field in. When the person is watching, the pointer goes there and the text is typed. */
-  async #enter(origin: string, field: LoginField, value: string): Promise<boolean> {
-    const place = this.#isWatched() ? await this.#call('loginField', field) : null
-    if (place) {
-      await this.#glide(place)
-      await this.#call('tapCursor')
-      await sleep(TAP)
-      for (const typed of typedSteps(value).slice(0, -1)) {
-        if (!(await this.#call('fillLogin', origin, field, typed))) return false
-        await sleep(TYPING_PAUSE)
-      }
-    }
-    return this.#call('fillLogin', origin, field, value)
-  }
-
-  /** Presses the button of the form; many only work a moment after the field is filled. */
-  async #sendLogin(field: LoginField): Promise<void> {
-    const deadline = Date.now() + 2000
-    while (Date.now() < deadline) {
-      await sleep(100)
-      const button = await this.#call('loginButton', field)
-      if (button) {
-        await this.clickAt(button.x, button.y)
-        return
-      }
-    }
-    // Some send themselves once the last digit is in.
-    await this.press('Enter')
-  }
-
-  /** Waits for the page to answer a step: other fields, another page, or a complaint. */
-  async #afterStep(before: LoginView): Promise<LoginView> {
-    const keyOf = ({ origin, username, password, code, usePassword, alert }: LoginView): string =>
-      JSON.stringify([origin, username, password, code, usePassword !== null, alert])
-    const deadline = Date.now() + SIGN_IN_STEP
-    let last = before
-    let stable = 0
-    while (Date.now() < deadline) {
-      await sleep(200)
-      // Between two pages there is a moment with no page to ask.
-      const now = await this.#call('viewLogin').catch(() => null)
-      if (!now || this.#page.isLoadingMainFrame()) {
-        stable = 0
-        continue
-      }
-      stable = keyOf(now) === keyOf(last) ? stable + 1 : 0
-      last = now
-      // A page that is still drawing itself shows nothing for a moment.
-      const isBlank = !now.username && !now.password && !now.code && now.usePassword === null
-      if (keyOf(now) !== keyOf(before) && stable >= (isBlank ? 6 : 2)) return now
-    }
-    return last
+  /** One step for the agent, which sees nothing until it ends. */
+  signIn(credentials: Credentials): Promise<SignIn> {
+    const page = this.#page
+    return signIn(
+      {
+        frames: this.#frames,
+        isWatched: this.#isWatched,
+        isPaused: () => this.#driver.paused,
+        isClosed: () => page.isDestroyed(),
+        isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
+        pointAt: async (place) => {
+          await this.#glide(place)
+          await this.#call('tapCursor')
+          await sleep(TAP)
+        },
+        clickAt: (x, y) => this.clickAt(x, y),
+        press: (key) => this.press(key),
+      },
+      credentials,
+    )
   }
 
   /** Page errors and failed requests since the last call. */
@@ -521,6 +413,7 @@ export class AgentPage {
         this.#send('Page.enable'),
         this.#send('Runtime.enable'),
         this.#send('Network.enable'),
+        this.#frames.watch(),
         this.#send('Page.setInterceptFileChooserDialog', { enabled: true }),
         // The page behaves as if it were in use, without ever taking the person's focus.
         this.#send('Emulation.setFocusEmulationEnabled', { enabled: true }),
@@ -532,29 +425,18 @@ export class AgentPage {
     return this.#ready
   }
 
-  async #call<Name extends keyof PageTools>(
+  #call<Name extends keyof PageTools>(
     name: Name,
     ...args: Parameters<PageTools[Name]>
   ): Promise<ReturnType<PageTools[Name]>> {
-    const { frameTree } = await this.#send<{ frameTree: { frame: { id: string } } }>(
-      'Page.getFrameTree',
-    )
-    const { executionContextId } = await this.#send<{ executionContextId: number }>(
-      'Page.createIsolatedWorld',
-      { frameId: frameTree.frame.id, worldName: 'fresta' },
-    )
-    const expression = `(globalThis[Symbol.for('fresta')] ??= (${createPageTools.toString()})((${createCursor.toString()})())).${name}(...${JSON.stringify(args)})`
-    const { result, exceptionDetails } = await this.#send<{
-      result: { value?: unknown }
-      exceptionDetails?: { exception?: { description?: string }; text: string }
-    }>('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true })
-    if (exceptionDetails) {
-      throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-    }
-    return result.value as ReturnType<PageTools[Name]>
+    return this.#frames.callPage(name, ...args)
   }
 
-  async #send<Result = unknown>(method: string, params: object = {}): Promise<Result> {
+  async #send<Result = unknown>(
+    method: string,
+    params: object = {},
+    session?: string,
+  ): Promise<Result> {
     const isInput = method.startsWith('Input.')
     if (isInput) this.#acting++
     let timer: NodeJS.Timeout | undefined
@@ -565,7 +447,7 @@ export class AgentPage {
     })
     try {
       return (await Promise.race([
-        this.#page.debugger.sendCommand(method, params),
+        this.#page.debugger.sendCommand(method, params, session),
         tooLate,
       ])) as Result
     } finally {
@@ -616,6 +498,12 @@ export class AgentPage {
           this.#problem(`dialog: ${String(error)}`)
         },
       )
+    })
+    on('Target.attachedToTarget', ({ sessionId }) => {
+      this.#frames.onAttached(sessionId)
+    })
+    on('Target.detachedFromTarget', ({ sessionId }) => {
+      this.#frames.onDetached(sessionId)
     })
     on('Page.fileChooserOpened', ({ backendNodeId }) => {
       if (backendNodeId !== undefined) this.#onFileChooser?.(backendNodeId)

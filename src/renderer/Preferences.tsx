@@ -4,16 +4,19 @@ import { LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
+import { UpdateButton } from './UpdateCard.tsx'
+import type { UpdateState } from '../shared/types.ts'
 import { useText } from './text.ts'
+
+const save = (settings: Settings, change: object): void => {
+  void window.browser.run({
+    type: 'save-settings',
+    settings: parseSettings({ ...settings, ...change }),
+  })
+}
 
 export function Browsing({ settings }: { settings: Settings }) {
   const { browsing: words, common, settings: settingsWords } = useText()
-  const save = (change: object): void => {
-    void window.browser.run({
-      type: 'save-settings',
-      settings: parseSettings({ ...settings, ...change }),
-    })
-  }
   return (
     <>
       <header>
@@ -29,7 +32,7 @@ export function Browsing({ settings }: { settings: Settings }) {
           <select
             value={settings.language}
             onChange={(event) => {
-              save({ language: event.target.value })
+              save(settings, { language: event.target.value })
             }}
           >
             <option value="system">{words.systemLanguage}</option>
@@ -48,7 +51,7 @@ export function Browsing({ settings }: { settings: Settings }) {
           <select
             value={settings.searchEngine}
             onChange={(event) => {
-              save({ searchEngine: event.target.value })
+              save(settings, { searchEngine: event.target.value })
             }}
           >
             {Object.entries(SEARCH_ENGINES).map(([id, engine]) => (
@@ -66,7 +69,7 @@ export function Browsing({ settings }: { settings: Settings }) {
           <select
             value={settings.startWith}
             onChange={(event) => {
-              save({ startWith: event.target.value })
+              save(settings, { startWith: event.target.value })
             }}
           >
             <option value="tabs">{words.lastTabs}</option>
@@ -83,7 +86,7 @@ export function Browsing({ settings }: { settings: Settings }) {
             placeholder={common.newTab}
             spellCheck={false}
             onBlur={(event) => {
-              save({ homePage: event.target.value })
+              save(settings, { homePage: event.target.value })
             }}
           />
         </label>
@@ -139,12 +142,26 @@ export function Privacy() {
 
 const chromium = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1]
 
-export function About() {
-  const { about: words, common, settings } = useText()
+function statusOf(update: UpdateState, { about, update: words }: Texts): string {
+  switch (update.step) {
+    case 'downloading':
+      return about.downloading(update.version)
+    case 'ready':
+      return words.ready(update.version)
+    case 'by-hand':
+      return words.byHand(update.version)
+    default:
+      return about.state[update.step]
+  }
+}
+
+export function About({ settings, update }: { settings: Settings; update: UpdateState }) {
+  const texts = useText()
+  const { about: words, common } = texts
   return (
     <>
       <header>
-        <h1>{settings.about}</h1>
+        <h1>{texts.settings.about}</h1>
         <p>{words.intro}</p>
       </header>
       <section className="card">
@@ -152,6 +169,30 @@ export function About() {
           <span>Fresta</span>
           <span className="value">{version}</span>
         </div>
+        <div className="setting">
+          <span>
+            {words.updates}
+            <small role="status">{statusOf(update, texts)}</small>
+          </span>
+          <UpdateButton update={update} />
+        </div>
+        {update.step !== 'off' && (
+          <label className="setting">
+            <span>
+              {words.checkBy}
+              <small>{words.checkByHint}</small>
+            </span>
+            <select
+              value={settings.updates}
+              onChange={(event) => {
+                save(settings, { updates: event.target.value })
+              }}
+            >
+              <option value="auto">{words.auto}</option>
+              <option value="manual">{words.manual}</option>
+            </select>
+          </label>
+        )}
         <div className="setting">
           <span>Chromium</span>
           <span className="value">{chromium}</span>

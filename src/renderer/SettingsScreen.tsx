@@ -9,6 +9,7 @@ import { AgentsSection } from './AgentsSection.tsx'
 import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
 import { useText } from './text.ts'
+import type { UpdateState } from '../shared/types.ts'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */
@@ -23,6 +24,7 @@ interface Props {
   agents: AgentState[]
   historyVersion: number
   bookmarksVersion: number
+  update: UpdateState
 }
 
 /** What each part of the menu answers for, in its order. */
@@ -48,6 +50,7 @@ export function SettingsScreen({
   agents,
   historyVersion,
   bookmarksVersion,
+  update,
 }: Props) {
   const { common, settings: words } = useText()
   const areas: Record<SettingsSection, Area> = {
@@ -84,7 +87,12 @@ export function SettingsScreen({
       show: () => <Browsing settings={settings} />,
     },
     privacy: { group: 'browser', title: words.privacy, icon: SHIELD, show: () => <Privacy /> },
-    about: { group: 'browser', title: words.about, icon: INFO, show: () => <About /> },
+    about: {
+      group: 'browser',
+      title: words.about,
+      icon: INFO,
+      show: () => <About settings={settings} update={update} />,
+    },
   }
   return (
     <div className="settings" hidden={hidden}>

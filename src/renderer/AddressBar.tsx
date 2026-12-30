@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
-import { BACK, CLOSE, CODE, FORWARD, MORE, RELOAD, SLIDERS, STAR } from './icons.tsx'
+import { BACK, CLOSE, CODE, FORWARD, MASK, MORE, RELOAD, SLIDERS, STAR } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
@@ -22,7 +22,7 @@ interface Props {
 }
 
 export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVersion }: Props) {
-  const { toolbar: words, common } = useText()
+  const { toolbar: words, common, newTab } = useText()
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
   const page = keptAddress(tab?.url ?? '')
@@ -74,6 +74,12 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         >
           {STAR}
         </button>
+      )}
+      {tab?.isPrivate && (
+        <span className="signed-as private" title={newTab.privateErased}>
+          {MASK}
+          <span className="label">{common.privateTab}</span>
+        </span>
       )}
       {tab?.account != null && (
         <span className="signed-as" title={words.onlyFor(tab.account)}>

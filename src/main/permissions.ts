@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Session } from 'electron'
 import { policyFor } from '../shared/permissions.ts'
 import type { PermissionPrompt } from '../shared/types.ts'
@@ -23,17 +24,20 @@ export class Permissions {
 
   /** Decides for the sites of this session too. */
   watch(session: Session): void {
+    // What was allowed in a tab that leaves nothing behind is only for that tab, and the reverse.
+    const scope = session.isPersistent() ? '' : `${randomUUID()} `
     session.setPermissionCheckHandler((_page, permission, origin) => {
       const policy = policyFor(permission)
       if (policy !== 'ask') return policy === 'allow'
-      return this.#answers.get(`${originOf(origin)} ${permission}`) === true
+      return this.#answers.get(`${scope}${originOf(origin)} ${permission}`) === true
     })
     session.setPermissionRequestHandler((_page, permission, callback, details) => {
       const origin = originOf(details.requestingUrl)
       const policy = policyFor(permission)
       // One answer per app: letting a site open one does not let it open the others.
       const app = 'externalURL' in details ? schemeOf(details.externalURL) : ''
-      if (policy === 'ask' && origin !== 'null') this.#ask({ origin, permission, app }, callback)
+      if (policy === 'ask' && origin !== 'null')
+        this.#ask({ origin, permission, app }, scope, callback)
       else callback(policy === 'allow')
     })
   }
@@ -58,8 +62,12 @@ export class Permissions {
     this.#answers.clear()
   }
 
-  #ask(asked: Omit<PermissionPrompt, 'id'>, callback: (allowed: boolean) => void): void {
-    const key = [asked.origin, asked.permission, asked.app].join(' ').trim()
+  #ask(
+    asked: Omit<PermissionPrompt, 'id'>,
+    scope: string,
+    callback: (allowed: boolean) => void,
+  ): void {
+    const key = scope + [asked.origin, asked.permission, asked.app].join(' ').trim()
     const known = this.#answers.get(key)
     if (known !== undefined) {
       callback(known)

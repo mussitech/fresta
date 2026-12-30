@@ -144,10 +144,21 @@ export class LoginDesk {
     if (added()) return 'yes'
     if (this.#draft?.key === key) return this.#until(added, waitMs)
     return this.#ask(key, added, waitMs, {
-      prompt: { kind: 'add', agent: agent.name, name: form.name, origin: form.origin },
-      answer: () => {
-        this.#draft = { form, agent, key }
-        return Promise.resolve()
+      prompt: {
+        kind: 'add',
+        agent: agent.name,
+        name: form.name,
+        username: form.username,
+        origin: form.origin,
+      },
+      answer: async (answer) => {
+        if (answer.type !== 'fill') {
+          this.#draft = { form, agent, key }
+          return
+        }
+        const { username, password } = answer
+        const login = await this.#vault.save({ ...form, username, password })
+        await this.#vault.allow(login.id, agent)
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyAdd(form.name))

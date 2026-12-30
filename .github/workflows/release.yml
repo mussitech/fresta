@@ -45,6 +45,8 @@ jobs:
             dist/*.exe
             dist/*.AppImage
             dist/*.deb
+            dist/*.blockmap
+            dist/latest*.yml
   release:
     needs: build
     if: github.ref_type == 'tag'

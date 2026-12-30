@@ -3,6 +3,7 @@ import type { Texts } from './en.ts'
 export const pt: Texts = {
   locale: 'pt-BR',
   common: {
+    privateTab: 'Aba anônima',
     account: 'Conta',
     accounts: 'Contas',
     agents: 'Agentes',
@@ -26,6 +27,7 @@ export const pt: Texts = {
     site: 'Site',
   },
   toolbar: {
+    newTabHint: 'Nova aba. Clique com o botão direito ou segure para abrir uma anônima',
     menu: 'Menu',
     address: 'Endereço',
     addressHint: 'Pesquise ou digite um endereço',
@@ -56,6 +58,9 @@ export const pt: Texts = {
     crashed: (reason) => `A página parou de funcionar (${reason})`,
   },
   newTab: {
+    privateApart: 'Os logins são só dela: nenhuma outra aba os divide, nem outra anônima.',
+    privateErased: 'Ela não entra no histórico, e fechar apaga os cookies e os logins.',
+    privateLimits: 'Downloads e favoritos ficam. Os sites e a sua rede ainda veem você.',
     label: 'Pesquise ou vá para um site',
     hint: 'Para onde vamos?',
     watch: (agent) => `Ver o que ${agent} está fazendo`,
@@ -88,6 +93,21 @@ export const pt: Texts = {
     openPanel: 'Abrir o painel de agentes',
     yours: (agent) =>
       `A página é sua por enquanto. Clique em Continuar quando ${agent} puder seguir.`,
+  },
+  update: {
+    ready: (version) => `Fresta ${version} está pronto`,
+    byHand: (version) => `Saiu o Fresta ${version}`,
+    tabsBack: 'Reinicie para usar. Suas abas voltam.',
+    restartHint: 'Reinicie para usar. É rápido.',
+    agentsStop: (count) =>
+      count === 1
+        ? 'Reinicie para usar. O agente que está trabalhando vai parar.'
+        : `Reinicie para usar. Os ${count} agentes que estão trabalhando vão parar.`,
+    byHandHint: 'Baixe e instale por cima deste. Seus dados ficam.',
+    restart: 'Reiniciar agora',
+    download: 'Baixar',
+    later: 'Depois',
+    news: 'Novidades',
   },
   connect: {
     title: 'Neste computador',
@@ -175,6 +195,20 @@ export const pt: Texts = {
   },
   about: {
     intro: 'Um navegador para as pessoas e seus agentes.',
+    updates: 'Atualizações',
+    check: 'Verificar agora',
+    checkBy: 'Buscar novas versões',
+    checkByHint: 'Pergunta ao GitHub, sem enviar nada sobre você',
+    auto: 'Automaticamente',
+    manual: 'Só quando eu pedir',
+    state: {
+      off: 'Esta cópia não se atualiza sozinha',
+      idle: 'Ainda não verificado',
+      checking: 'Verificando…',
+      latest: 'Você tem a versão mais recente',
+      failed: 'Não foi possível verificar. Tente mais tarde',
+    },
+    downloading: (version) => `Baixando ${version}…`,
     license: 'Licença',
     madeBy: 'Feito por',
   },
@@ -279,13 +313,15 @@ export const pt: Texts = {
       count === 1 ? `Deixar ${agent} enviar um arquivo?` : `Deixar ${agent} enviar arquivos?`,
     filesWhy: 'O site vai ficar com uma cópia. Permita só se você esperava por isso.',
     add: (agent) => `${agent} precisa de uma conta`,
-    addWhy: (agent) => `Você preenche aqui, dentro do navegador. ${agent} nunca vê a senha.`,
+    addWhy: (agent) =>
+      `Fica salva neste navegador. ${agent} pode entrar com ela, sem nunca ver a senha.`,
+    moreOptions: 'Mais opções',
     worksIn: (folder) => `Trabalha em ${folder}`,
     waiting: 'Está esperando sua resposta',
     notEncrypted: 'Este site não é criptografado: outras pessoas na rede podem ler os dados.',
     deny: 'Não',
     always: 'Sempre',
-    yes: { use: 'Só nesta sessão', files: 'Enviar', add: 'Adicionar conta' },
+    yes: { use: 'Só nesta sessão', files: 'Enviar', add: 'Salvar' },
     notifyUse: (account) => `Pode usar a conta "${account}"?`,
     notifyFiles: (host) => `Pode enviar um arquivo para ${host}?`,
     notifyAdd: (account) => `Você pode adicionar a conta "${account}"?`,
@@ -368,12 +404,14 @@ export const pt: Texts = {
   },
   menu: {
     about: 'Sobre o Fresta',
+    checkUpdates: 'Buscar Atualizações…',
     settings: 'Configurações…',
     hide: 'Ocultar Fresta',
     hideOthers: 'Ocultar Outros',
     quit: 'Encerrar Fresta',
     file: 'Arquivo',
     newTab: 'Nova Aba',
+    newPrivateTab: 'Nova Aba Anônima',
     reopenTab: 'Reabrir Aba Fechada',
     closeTab: 'Fechar Aba',
     openLocation: 'Abrir Endereço',

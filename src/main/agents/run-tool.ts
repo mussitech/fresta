@@ -9,7 +9,9 @@ import type { LoginInfo } from '../../shared/logins.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
 import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
-import { AgentError, AgentPage, type SignIn } from './agent-page.ts'
+import { AgentError } from './agent-error.ts'
+import { AgentPage } from './agent-page.ts'
+import type { SignIn } from './sign-in.ts'
 import { sleep } from '../sleep.ts'
 import { GivenPasswords } from './given.ts'
 
@@ -44,7 +46,10 @@ function describeSignIn(result: SignIn, { name, username }: LoginInfo): string {
     case 'refused':
       return `The site did not accept "${name}"${result.reason ? `: ${result.reason}` : ''}. Do not try again and again, sites block accounts: tell the person`
     case 'elsewhere':
-      return `The sign-in went on to another site, ${result.origin}. Read the page; that site needs its own account (list_logins)`
+      if (result.origin === 'null') {
+        return 'The sign-in form here is in a frame that does not say which site it is, so no account goes there. Ask the person to sign in'
+      }
+      return `The sign-in form here is from another site, ${result.origin}, and "${name}" is not for it. That site needs its own account (list_logins with its url)`
     case 'no-form':
       return 'There is no sign-in form here that the browser understands. Read the page, open the sign-in form and call login again'
   }
@@ -211,7 +216,10 @@ export class ToolRunner {
 
   /** The ones its site already has. */
   #secretsIn(tab: number): string[] {
-    const origin = this.#originOf(tab)
+    return this.#secretsAt(this.#originOf(tab))
+  }
+
+  #secretsAt(origin: string): string[] {
     const { passwords, origins } = this.#vault.passwordsOf(origin)
     for (const password of passwords) this.#given.add(password, origins)
     return this.#given.of(origin)
@@ -238,6 +246,16 @@ export class ToolRunner {
     return new URL(address).origin
   }
 
+  /** Whose accounts fit here: the form may be in a frame of another site than the tab. */
+  async #sitesFor(agent: Agent, url?: string): Promise<[string, ...string[]]> {
+    const site = this.#siteFor(agent, url)
+    if (url !== undefined) return [site]
+    const page = this.#pageOf(agent, this.#tabOf(agent))
+    const { secret, other } = await page.do(() => page.signInSites())
+    const [first = site, ...rest] = new Set([...secret, site, ...other])
+    return [first, ...rest]
+  }
+
   #originOf(tab: number): string {
     const url = this.#tabs.stateOf(tab)?.url ?? ''
     return URL.canParse(url) ? new URL(url).origin : ''
@@ -252,14 +270,26 @@ export class ToolRunner {
     )
   }
 
-  #findLogin(origin: string, name: string): LoginInfo {
-    const logins = this.#vault.list(origin)
+  #findLogin(sites: string[], name: string): LoginInfo {
+    const logins = sites.flatMap((site) => this.#vault.list(site))
     const login = logins.find((one) => one.name.toLowerCase() === name.toLowerCase())
     if (login) return login
     const names = logins.map((one) => `"${one.name}"`).join(', ') || 'none'
     throw new AgentError(
-      `No account "${name}" is saved for ${origin}. Saved: ${names}. To ask the person for it, call request_login.`,
+      `No account "${name}" is saved for ${sites.join(' or ')}. Saved: ${names}. To ask the person for it, call request_login.`,
     )
+  }
+
+  #listLogins(origin: string): string[] {
+    const logins = this.#vault.list(origin)
+    if (logins.length === 0) return []
+    const { group, env } = this.#vault.siteFor(origin)
+    const about = [group, env].filter((text) => text !== '').join(', ')
+    const lines = logins.map(({ name, kind, hasCode }) => {
+      const how = kind === 'password' ? 'password' : 'code or link by email'
+      return `"${name}": ${how}${hasCode ? ', 2FA code' : ''}`
+    })
+    return [`Accounts for ${origin}${about && ` (${about})`}:`, ...lines]
   }
 
   /** Goes on only if the person lets this agent use the account. */
@@ -354,7 +384,12 @@ export class ToolRunner {
   }
 
   readonly #handlers: Handlers = {
-    open_tab: async (agent, { url, as }) => {
+    open_tab: async (agent, { url, as, session }) => {
+      if (as !== undefined && session !== undefined) {
+        throw new AgentError(
+          'Give as or session, not both: an account already has its own sign-in.',
+        )
+      }
       const target = url === undefined ? undefined : toUrl(url)
       if (as !== undefined && target === undefined) {
         throw new AgentError('Give the url of the site to open it as an account.')
@@ -362,11 +397,15 @@ export class ToolRunner {
       if (as !== undefined) await this.#unlock()
       const account =
         as !== undefined && target !== undefined
-          ? this.#findLogin(new URL(target).origin, as)
+          ? this.#findLogin([new URL(target).origin], as)
           : undefined
       if (account) await this.#mayUse(agent, account)
+      const apart =
+        session === undefined
+          ? undefined
+          : { id: `${agent.id}-${session}`, name: session, isTemporary: true }
       const others = this.#tabs.ownedBy(agent.id)
-      const id = await this.#tabs.openFor(agent.id, account)
+      const id = await this.#tabs.openFor(agent.id, account ?? apart)
       const opened = await this.#act(agent, id, async (page) => {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
@@ -379,25 +418,18 @@ export class ToolRunner {
       return `${opened}\nYou also have these tabs. Close or reuse the ones you do not need:\n${list}`
     },
     list_logins: async (agent, { url }) => {
-      const origin = this.#siteFor(agent, url)
+      const sites = await this.#sitesFor(agent, url)
       await this.#unlock()
-      const lines = this.#vault.list(origin).map(({ name, kind, hasCode }) => {
-        const how = kind === 'password' ? 'password' : 'code or link by email'
-        return `"${name}": ${how}${hasCode ? ', 2FA code' : ''}`
-      })
-      if (lines.length > 0) {
-        const { group, env } = this.#vault.siteFor(origin)
-        const about = [group, env].filter((text) => text !== '').join(', ')
-        return [`Accounts for ${origin}${about && ` (${about})`}:`, ...lines].join('\n')
-      }
-      return `No account is saved for ${origin}. To ask the person for one, call request_login.`
+      const lists = sites.flatMap((origin) => this.#listLogins(origin))
+      if (lists.length > 0) return lists.join('\n')
+      return `No account is saved for ${sites.join(' or ')}. To ask the person for one, call request_login.`
     },
     login: async (agent, { account, tab }) => {
       const id = this.#tabOf(agent, tab)
       await this.#unlock()
-      const login = this.#findLogin(this.#siteFor(agent), account)
+      const login = this.#findLogin(await this.#sitesFor(agent), account)
       const own = this.#tabs.accountOf(id)
-      if (own && own.id !== login.id) {
+      if (own && !own.isTemporary && own.id !== login.id) {
         throw new AgentError(
           `This tab belongs to "${own.name}": open another with open_tab and as.`,
         )
@@ -416,7 +448,7 @@ export class ToolRunner {
       })
     },
     request_login: async (agent, { account, username = '', url }) => {
-      const origin = this.#siteFor(agent, url)
+      const [origin] = await this.#sitesFor(agent, url)
       await this.#unlock()
       const outcome = await this.#desk.request(
         agent,
@@ -526,7 +558,9 @@ export class ToolRunner {
       }
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const data = await page.do(() => page.screenshot(fullPage, this.#secretsIn(id)))
+      const data = await page.do(() =>
+        page.screenshot(fullPage, (origin) => this.#secretsAt(origin)),
+      )
       if (path !== undefined) await savePicture(path, data)
       agent.log('action', texts().log.screenshot)
       return {

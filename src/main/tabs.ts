@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
   session,
@@ -9,7 +10,7 @@ import {
 } from 'electron'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
-import type { SavedSession } from './saved-tabs.ts'
+import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { groupTabs } from '../shared/tab-order.ts'
@@ -31,10 +32,19 @@ const ERR_ABORTED = -3
 export interface TabAccount {
   id: string
   name: string
+  /** Not a saved account: a sign-in apart that is gone when the browser closes. */
+  isTemporary?: boolean
+  /** A private tab of the person, with those opened from it. */
+  isPrivate?: boolean
 }
 /** How many closed tabs can be opened again. */
 const KEPT_CLOSED = 25
 export const partitionOf = (accountId: string): string => `persist:account-${accountId}`
+/** Electron keeps on disk only what starts with `persist:`. */
+const partitionFor = (account: TabAccount | undefined): string => {
+  if (!account) return PROFILE
+  return account.isTemporary ? `apart-${account.id}` : partitionOf(account.id)
+}
 
 const PAGE_PREFERENCES = {
   partition: PROFILE,
@@ -71,10 +81,15 @@ export class Tabs {
   readonly #lastSeen = new Map<string, number>()
   /** Where each tab is, for when its page is gone. */
   readonly #addresses = new Map<number, string>()
-  /** Tabs whose page did not open yet, with the title to show meanwhile. */
-  readonly #asleep = new Map<number, { url: string; title: string }>()
+  /** Tabs whose page did not open yet: where they go, and the title to show meanwhile. */
+  readonly #asleep = new Map<
+    number,
+    { url: string; title: string; isRestored: boolean; trail: Trail | null }
+  >()
   #closed: { url: string; account: TabAccount | undefined }[] = []
   #activeId: number | null = null
+  /** The tabs that the person is closing, unlike those that an agent or a page closes. */
+  readonly #dismissed = new Set<number>()
   #covered = false
   #panelWidth = 0
   #front: WebContentsView | null = null
@@ -90,6 +105,8 @@ export class Tabs {
   /** Called when a page opened, and again when it says another title. */
   onVisit: (id: number, url: string, title: string) => void = () => undefined
   onTitle: (id: number, url: string, title: string) => void = () => undefined
+  /** Called when the person closes the last tab. */
+  onLastClosed: () => void = () => undefined
   /** Called before the first page of each session. */
   onSession: (session: Session) => void = () => undefined
 
@@ -113,6 +130,10 @@ export class Tabs {
   get state(): TabsState {
     const tabs = [...this.#views].map(([id, view]) => this.#describe(id, view.webContents))
     return { tabs, activeId: this.#activeId }
+  }
+
+  get isEmpty(): boolean {
+    return this.#views.size === 0
   }
 
   get activeId(): number | null {
@@ -163,6 +184,11 @@ export class Tabs {
     this.contentsOf(id)?.close()
   }
 
+  #dismiss(id: number): void {
+    this.#dismissed.add(id)
+    this.close(id)
+  }
+
   /** Whether this is the last page of its agent that the person had in front of them. */
   isLastSeen(id: number): boolean {
     return this.#lastSeen.get(this.#owners.get(id) ?? '') === id
@@ -182,6 +208,10 @@ export class Tabs {
     this.#layout()
   }
 
+  isPrivate(id: number): boolean {
+    return this.#accounts.get(id)?.isPrivate === true
+  }
+
   accountOf(id: number): TabAccount | undefined {
     return this.#accounts.get(id)
   }
@@ -189,7 +219,8 @@ export class Tabs {
   /** The person's tabs, to bring back at the next start. Those of agents end with their work. */
   get session(): SavedSession {
     const kept = this.state.tabs.filter(
-      ({ url, agentId }) => agentId === null && keptAddress(url) !== null,
+      ({ id, url, agentId }) =>
+        agentId === null && keptAddress(url) !== null && !this.#accounts.get(id)?.isTemporary,
     )
     return {
       tabs: kept.map(({ id, url, title }) => ({
@@ -197,6 +228,7 @@ export class Tabs {
         title,
         icon: this.icons.keptOf(id),
         accountId: this.#accounts.get(id)?.id ?? null,
+        ...this.#trailOf(id),
       })),
       active: Math.max(
         0,
@@ -207,12 +239,12 @@ export class Tabs {
 
   /** Brings the tabs back. Each page opens when the person goes to it, so many cost nothing. */
   restore({ tabs, active }: SavedSession): void {
-    const ids = tabs.map(({ url, title, icon, accountId }) => {
+    const ids = tabs.map(({ url, title, icon, accountId, back, forward }) => {
       // Names are in the encrypted file, which opens later.
       const account =
         accountId === null ? undefined : { id: accountId, name: texts().common.account }
       const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
-      this.#asleep.set(id, { url, title })
+      this.#asleep.set(id, { url, title, isRestored: true, trail: { back, forward } })
       this.#addresses.set(id, url)
       this.icons.restore(id, url, icon)
       return id
@@ -236,12 +268,42 @@ export class Tabs {
     for (const [id, account] of this.#accounts) if (account.id === accountId) this.close(id)
   }
 
-  forgetClosed(): void {
-    this.#closed = []
+  /** Forgets where the tabs have been, or only one page of it. Each stays where it is. */
+  forgetPast(url?: string): void {
+    const isGone = (page: { url: string }): boolean => url === undefined || page.url === url
+    this.#closed = this.#closed.filter((tab) => !isGone(tab))
+    for (const { trail } of this.#asleep.values()) {
+      if (!trail) continue
+      trail.back = trail.back.filter((page) => !isGone(page))
+      trail.forward = trail.forward.filter((page) => !isGone(page))
+    }
+    for (const { webContents } of this.#views.values()) {
+      const { navigationHistory } = webContents
+      const entries = navigationHistory.getAllEntries()
+      // From the end, so that the places of the others do not change.
+      for (let index = entries.length - 1; index >= 0; index--) {
+        const entry = entries[index]
+        if (entry && isGone(entry) && index !== navigationHistory.getActiveIndex()) {
+          navigationHistory.removeEntryAtIndex(index)
+        }
+      }
+    }
+    this.#refresh()
+  }
+
+  #trailOf(id: number): Trail {
+    const trail = this.#asleep.get(id)?.trail
+    if (trail) return trail
+    const history = this.contentsOf(id)?.navigationHistory
+    if (!history) return { back: [], forward: [] }
+    // What Chromium also keeps of each page has what was typed in its forms: that stays out.
+    const pages = history.getAllEntries().map(({ url, title }) => ({ url, title }))
+    const now = history.getActiveIndex()
+    return { back: pages.slice(0, Math.max(0, now)), forward: pages.slice(now + 1) }
   }
 
   #viewFor(preferences: typeof PAGE_PREFERENCES, account?: TabAccount): WebContentsView {
-    const partition = account ? partitionOf(account.id) : PROFILE
+    const partition = partitionFor(account)
     const own = session.fromPartition(partition)
     if (!this.#sessions.has(own)) {
       this.#sessions.add(own)
@@ -255,15 +317,15 @@ export class Tabs {
     const page = this.contentsOf(id)
     if (page && url === 'about:blank') this.#load(page, url)
     else {
-      // The tab is not an empty one while its page is on the way.
-      this.#asleep.set(id, { url, title: (URL.canParse(url) && new URL(url).host) || url })
-      page?.once('did-stop-loading', () => {
-        // Nothing opened and nothing failed: it was a download, or the person stopped it.
-        if (!isBlank(page) || this.#errors.has(id) || !this.#asleep.delete(id)) return
-        this.#refresh()
-      })
+      this.#head(id, url)
     }
     this.#select(id)
+  }
+
+  /** From now on the tab says where it is going, not where it was. */
+  #head(id: number, url: string): void {
+    const title = (URL.canParse(url) && new URL(url).host) || url
+    this.#asleep.set(id, { url, title, isRestored: false, trail: null })
   }
 
   #describe(id: number, page: WebContents): TabState {
@@ -271,14 +333,17 @@ export class Tabs {
     return {
       id,
       title:
-        asleep?.title ?? (page.getTitle().replace(/^about:blank$/, '') || texts().common.newTab),
+        asleep?.title ??
+        (page.getTitle().replace(/^about:blank$/, '') ||
+          (this.isPrivate(id) ? texts().common.privateTab : texts().common.newTab)),
       url: asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL()),
       loading: page.isLoading(),
       canGoBack: page.navigationHistory.canGoBack(),
       canGoForward: page.navigationHistory.canGoForward(),
       error: this.#errors.get(id) ?? null,
       agentId: this.#owners.get(id) ?? null,
-      account: this.#accounts.get(id)?.name ?? null,
+      account: this.isPrivate(id) ? null : (this.#accounts.get(id)?.name ?? null),
+      isPrivate: this.isPrivate(id),
       icon: this.icons.versionOf(id),
     }
   }
@@ -329,9 +394,15 @@ export class Tabs {
     installContextMenu(page, (link) => {
       this.open(link, account)
     })
-    page.on('did-stop-loading', changed)
+    page.on('did-stop-loading', () => {
+      // Nothing opened and nothing failed: it was a download, or the person stopped it.
+      const isOver = !page.isLoading() && !this.#errors.has(id)
+      if (isOver && this.#asleep.get(id)?.isRestored === false) this.#asleep.delete(id)
+      changed()
+    })
     page.on('did-navigate', (_event, url, status) => {
-      this.#asleep.delete(id)
+      // An empty tab opens a blank page of its own, maybe after the person typed an address.
+      if (url !== 'about:blank') this.#asleep.delete(id)
       this.#addresses.set(id, url)
       // An address that does not exist is not worth suggesting later.
       if (status < 400) this.onVisit(id, url, '')
@@ -357,7 +428,9 @@ export class Tabs {
     const page = this.#activePage()
     switch (command.type) {
       case 'new-tab': {
-        this.open()
+        // Each has its own session, so several accounts of a site fit side by side.
+        const alone = { id: randomUUID(), name: '', isTemporary: true, isPrivate: true }
+        this.open(undefined, command.isPrivate ? alone : undefined)
         return
       }
       case 'reopen-tab': {
@@ -372,15 +445,19 @@ export class Tabs {
         this.#selectAt(command.step, this.#activeId)
         return
       case 'close-tab':
-        this.close(command.id)
+        this.#dismiss(command.id)
         return
       case 'select-tab': {
         this.#select(command.id)
         return
       }
       case 'navigate': {
-        if (page) this.#load(page, this.#resolve(command.input))
-        this.#awaited = this.#activeId
+        if (!page) return
+        const url = this.#resolve(command.input)
+        this.#head(page.id, url)
+        this.#load(page, url)
+        this.#awaited = page.id
+        this.#refresh()
         return
       }
       case 'back':
@@ -421,7 +498,7 @@ export class Tabs {
   }
 
   closeActive(): void {
-    this.#activePage()?.close()
+    if (this.#activeId !== null) this.#dismiss(this.#activeId)
   }
 
   #activePage(): WebContents | undefined {
@@ -435,7 +512,7 @@ export class Tabs {
   }
 
   #guard(page: WebContents, account: TabAccount | undefined, tab?: number): void {
-    const partition = account ? partitionOf(account.id) : PROFILE
+    const partition = partitionFor(account)
     page.setWindowOpenHandler(({ url, disposition }) => {
       if (!isWebUrl(url)) return { action: 'deny' }
       // Asked every time: an agent can give its tab to the person.
@@ -519,7 +596,15 @@ export class Tabs {
     const page = this.contentsOf(id)
     const asleep = this.#asleep.get(id)
     if (!page || !asleep || page.isLoading()) return
-    this.#load(page, asleep.url)
+    const { url, title, trail } = asleep
+    // Only a page that never opened anything can be given a past.
+    asleep.trail = null
+    if (trail && trail.back.length + trail.forward.length > 0) {
+      const entries = [...trail.back, { url, title }, ...trail.forward]
+      page.navigationHistory.restore({ entries, index: trail.back.length }).catch(() => {
+        // did-fail-load already recorded why.
+      })
+    } else this.#load(page, url)
     this.#awaited = id
   }
 
@@ -532,12 +617,21 @@ export class Tabs {
   #forget(id: number): void {
     const view = this.#views.get(id)
     if (!view || this.#window.isDestroyed()) return
-    // The person goes back to a tab of theirs, never to one an agent is using.
+    const isOwn = !this.#owners.has(id)
+    const isDismissed = this.#dismissed.delete(id)
+    // The person goes back to a tab of theirs before one that an agent is using.
     const ids = [...this.#views.keys()].filter((other) => other === id || !this.#owners.has(other))
     const next = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1]
     const url = this.#addresses.get(id)
-    if (url !== undefined && isWebUrl(url) && url !== 'about:blank' && !this.#owners.has(id)) {
-      this.#closed = [...this.#closed, { url, account: this.#accounts.get(id) }].slice(-KEPT_CLOSED)
+    const account = this.#accounts.get(id)
+    if (
+      url !== undefined &&
+      isWebUrl(url) &&
+      url !== 'about:blank' &&
+      isOwn &&
+      !account?.isPrivate
+    ) {
+      this.#closed = [...this.#closed, { url, account }].slice(-KEPT_CLOSED)
     }
     this.#addresses.delete(id)
     this.#asleep.delete(id)
@@ -545,10 +639,31 @@ export class Tabs {
     this.#errors.delete(id)
     this.#owners.delete(id)
     this.#accounts.delete(id)
+    if (account?.isPrivate) this.#erase(account)
     this.#window.contentView.removeChildView(view)
-    if (this.#activeId !== id) this.#refresh()
-    else if (next === undefined) this.open()
-    else this.#select(next)
+    if (this.#activeId !== id) {
+      this.#refresh()
+      return
+    }
+    // A new tab in place of the one just closed would look like it did not close.
+    const other = next ?? (isOwn && isDismissed ? [...this.#views.keys()].at(-1) : undefined)
+    if (other !== undefined) this.#select(other)
+    else if (isOwn && isDismissed) {
+      this.#activeId = null
+      this.#refresh()
+      this.onLastClosed()
+    } else this.open()
+  }
+
+  /** What a private tab held goes with the last tab that shares it. */
+  #erase(account: TabAccount): void {
+    if ([...this.#accounts.values()].some(({ id }) => id === account.id)) return
+    session
+      .fromPartition(partitionFor(account))
+      .clearData()
+      .catch((error: unknown) => {
+        console.error('A private tab was not erased:', error)
+      })
   }
 
   #layout(): void {

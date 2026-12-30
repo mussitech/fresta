@@ -19,7 +19,7 @@ export function useFollowAgents(state: BrowserState): void {
     if (!active || state.settingsTab?.active || isTyping()) return
     const next = opened.find((tab) =>
       active.agentId === null
-        ? active.url === '' && !active.loading
+        ? active.url === '' && !active.loading && !active.isPrivate
         : tab.agentId === active.agentId,
     )
     if (next) void window.browser.run({ type: 'select-tab', id: next.id })

@@ -53,15 +53,20 @@ void test('completes the site first, and the whole address after a slash', () =>
 void test('tabs and bookmarks survive a restart, hold no password, and a damaged file is no trouble', () => {
   const folder = mkdtempSync(join(tmpdir(), 'kept-'))
   const page = { url: 'https://ana:secret@shop.test/', title: 'Shop', icon: '' }
+  const past = { back: [{ url: page.url, title: 'Before' }], forward: [] }
   const [tabs, marks] = [join(folder, 'tabs'), join(folder, 'marks')]
   const opened = (): SavedTabs =>
-    new SavedTabs(tabs, () => ({ tabs: [{ ...page, accountId: 'x' }], active: 0 }))
+    new SavedTabs(tabs, () => ({ tabs: [{ ...page, accountId: 'x', ...past }], active: 0 }))
   const marked = (): Bookmarks => new Bookmarks(marks, () => undefined)
   marked().toggle(page)
   opened().finish()
   for (const path of [tabs, marks]) assert.doesNotMatch(readFileSync(path, 'utf8'), /secret/)
   const kept = { ...page, url: 'https://shop.test/' }
-  assert.deepEqual(opened().read(), { tabs: [{ ...kept, accountId: 'x' }], active: 0 })
+  const back = [{ url: kept.url, title: 'Before' }]
+  assert.deepEqual(opened().read(), {
+    tabs: [{ ...kept, accountId: 'x', back, forward: [] }],
+    active: 0,
+  })
   assert.deepEqual(marked().list, [kept])
   marked().toggle(page)
   assert.deepEqual(marked().list, [])

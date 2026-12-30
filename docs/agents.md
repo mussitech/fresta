@@ -61,6 +61,8 @@ Each tool describes itself to the agent. The definitions are in
 - A tab belongs to the agent that opened it until the person releases it. It is still there when the
   agent comes back.
 - If the person uses a page where an agent is working, the agent stops until they give it back.
+- Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
+  its own: signing in or out there changes no other tab. It is gone when the browser closes.
 - An agent asks before it uses an account for the first time. The person can allow it once or always,
   for that program in that project folder, and take it back in Settings, **Accounts**.
 - To let every agent use every saved account without asking, choose **Always allow** in Settings,

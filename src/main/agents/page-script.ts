@@ -14,11 +14,12 @@ export interface LoginView {
   username: boolean
   password: boolean
   code: boolean
-  /** Where to click to sign in with a password, on pages that start with something else. */
-  usePassword: Point | null
+  /** Offers to sign in with a password, on a page that starts with something else. */
+  usePassword: boolean
   alert: string
 }
 export type LoginField = 'username' | 'password' | 'code'
+export type LoginStep = LoginField | 'use-password'
 
 export interface PageTools extends CursorTools {
   read: () => string
@@ -28,15 +29,15 @@ export interface PageTools extends CursorTools {
   selectText: () => void
   choose: (ref: number, option: string) => string | null
   viewLogin: () => LoginView
-  /** Where the field is, to point at it before filling it. */
+  /** Where the field is inside its frame, to point at it before filling it. */
   loginField: (field: LoginField) => Point | null
   /** Fills a field only if the page is still of that site. */
   fillLogin: (origin: string, field: LoginField, value: string) => boolean
-  /** The button that sends the field; null while there is none that works. */
-  loginButton: (field: LoginField) => Point | null
+  /** The button of that step; null while there is none that works. */
+  loginButton: (step: LoginStep) => Point | null
   /** Empties every field a secret went into, wherever the page has put it since. */
   clearLogin: () => void
-  /** Turns those fields, and any text with one of the secrets, into dots; or back. */
+  /** Turns those fields, and any text of this frame with one of the secrets, into dots; or back. */
   veil: (secrets: string[]) => void
   unveil: () => void
 }
@@ -335,35 +336,37 @@ export function createPageTools(cursor: CursorTools): PageTools {
     return { username: username ? [username] : [], password: password.slice(0, 1), code }
   }
 
-  function viewLogin(): LoginView {
-    const { username, password, code } = loginFields()
-    const controls = all('button,a,[role="button"],[role="tab"]')
-    const usePassword = controls.find(
+  const passwordChoice = (): Element | undefined =>
+    all('button,a,[role="button"],[role="tab"]').find(
       (control) =>
         isVisible(control) &&
         !control.matches(':disabled') &&
         USE_PASSWORD.test(nameOf(control)) &&
         !ELSEWHERE.test(nameOf(control)),
     )
+
+  function viewLogin(): LoginView {
+    const { username, password, code } = loginFields()
     const alert = all('[role="alert"],[aria-live="assertive"]').find(
       (element) => isVisible(element) && clean(element.textContent) !== '',
     )
     return {
-      origin: location.origin,
+      origin: window.origin,
       username: username.length > 0,
       password: password.length > 0,
       code: code.length > 0,
-      usePassword: usePassword ? pointOf(usePassword) : null,
+      usePassword: passwordChoice() !== undefined,
       alert: short(clean(alert?.textContent)),
     }
   }
 
+  /** Inside its own frame, which may be of another site than the page around it. */
   function pointOf(element: Element): Point {
-    if (mustScroll(element)) {
+    if (mustScroll(element) || window !== window.top) {
       element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
     }
-    const { x, y } = aim(element)
-    return { x, y }
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2 }
   }
 
   const filled = new Set<HTMLInputElement>()
@@ -381,7 +384,8 @@ export function createPageTools(cursor: CursorTools): PageTools {
   }
 
   function fillLogin(origin: string, field: LoginField, value: string): boolean {
-    if (location.origin !== origin) return false
+    // Unlike the address, this also tells a frame that was cut off from its site.
+    if (window.origin !== origin) return false
     const inputs = loginFields()[field]
     inputs.forEach((input, index) => {
       if (field !== 'username') filled.add(input)
@@ -390,8 +394,12 @@ export function createPageTools(cursor: CursorTools): PageTools {
     return inputs.length > 0
   }
 
-  function loginButton(field: LoginField): Point | null {
-    const [input] = loginFields()[field]
+  function loginButton(step: LoginStep): Point | null {
+    if (step === 'use-password') {
+      const choice = passwordChoice()
+      return choice ? pointOf(choice) : null
+    }
+    const [input] = loginFields()[step]
     if (!input) return null
     const SELECTOR = 'button,input[type="submit"],[role="button"]'
     let scope: Element | null = input.form ?? input.parentElement
@@ -418,24 +426,15 @@ export function createPageTools(cursor: CursorTools): PageTools {
 
   const veiled = new Map<HTMLElement, string>()
 
-  function documents(root: Document = document): Document[] {
-    const inner = [...root.querySelectorAll('iframe')].flatMap(({ contentDocument }) =>
-      contentDocument ? documents(contentDocument) : [],
-    )
-    return [root, ...inner]
-  }
-
   function veil(secrets: string[]): void {
     const holds = (text: string | null): boolean =>
       text !== null && secrets.some((secret) => text.includes(secret))
-    const found = documents().flatMap((root) =>
-      all('*', root).filter((element) =>
-        isTag(element, 'input') || isTag(element, 'textarea')
-          ? holds(element.value) || filled.has(element as HTMLInputElement)
-          : [...element.childNodes].some(({ nodeType, data }: Node & { data?: string }) =>
-              nodeType === Node.TEXT_NODE ? holds(data ?? null) : false,
-            ),
-      ),
+    const found = all('*').filter((element) =>
+      isTag(element, 'input') || isTag(element, 'textarea')
+        ? holds(element.value) || filled.has(element as HTMLInputElement)
+        : [...element.childNodes].some(({ nodeType, data }: Node & { data?: string }) =>
+            nodeType === Node.TEXT_NODE ? holds(data ?? null) : false,
+          ),
     ) as HTMLElement[]
     for (const element of found) {
       veiled.set(element, element.style.getPropertyValue('-webkit-text-security'))

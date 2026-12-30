@@ -38,6 +38,7 @@ export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
   common: {
+    privateTab: 'Private tab',
     account: 'Account',
     accounts: 'Accounts',
     agents: 'Agents',
@@ -61,6 +62,7 @@ export const en = {
     site: 'Site',
   },
   toolbar: {
+    newTabHint: 'New tab. Right-click or hold for a private one',
     menu: 'Menu',
     address: 'Address',
     addressHint: 'Search or enter address',
@@ -91,6 +93,10 @@ export const en = {
     crashed: (reason: string) => `The page stopped working (${reason})`,
   },
   newTab: {
+    privateApart:
+      'Its sign-ins are its own: no other tab shares them, not even another private one.',
+    privateErased: 'It stays out of your history, and closing it erases its cookies and sign-ins.',
+    privateLimits: 'Downloads and bookmarks stay. Sites and your network can still see you.',
     label: 'Search or go to a site',
     hint: 'Where to?',
     watch: (agent: string) => `See what ${agent} is doing`,
@@ -122,6 +128,21 @@ export const en = {
     watch: 'Watch this agent',
     openPanel: 'Open the agents panel',
     yours: (agent: string) => `The page is yours for now. Click Continue when ${agent} can go on.`,
+  },
+  update: {
+    ready: (version: string) => `Fresta ${version} is ready`,
+    byHand: (version: string) => `Fresta ${version} is out`,
+    tabsBack: 'Restart to use it. Your tabs come back.',
+    restartHint: 'Restart to use it. It takes a moment.',
+    agentsStop: (count: number) =>
+      count === 1
+        ? 'Restart to use it. The agent at work will stop.'
+        : `Restart to use it. The ${count} agents at work will stop.`,
+    byHandHint: 'Download it and install it over this one. Your data stays.',
+    restart: 'Restart now',
+    download: 'Download',
+    later: 'Later',
+    news: 'What’s new',
   },
   connect: {
     title: 'On this computer',
@@ -210,6 +231,20 @@ export const en = {
   },
   about: {
     intro: 'A browser for people and their agents.',
+    updates: 'Updates',
+    check: 'Check now',
+    checkBy: 'Look for new versions',
+    checkByHint: 'Asks GitHub, and sends nothing about you',
+    auto: 'Automatically',
+    manual: 'Only when I ask',
+    state: {
+      off: 'This copy does not update itself',
+      idle: 'Not checked yet',
+      checking: 'Checking…',
+      latest: 'You have the latest version',
+      failed: 'Could not check. Try again later',
+    },
+    downloading: (version: string) => `Downloading ${version}…`,
     license: 'License',
     madeBy: 'Made by',
   },
@@ -321,13 +356,14 @@ export const en = {
     filesWhy: 'The site will have a copy. Allow it only if you expected this.',
     add: (agent: string) => `${agent} needs an account`,
     addWhy: (agent: string) =>
-      `You fill it in here, inside the browser. ${agent} never sees the password.`,
+      `It is saved in this browser. ${agent} can sign in with it, and never sees the password.`,
+    moreOptions: 'More options',
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',
     notEncrypted: 'This site is not encrypted: others on the network can read it.',
     deny: 'Don’t allow',
     always: 'Always allow',
-    yes: { use: 'Allow this session', files: 'Send', add: 'Add account' },
+    yes: { use: 'Allow this session', files: 'Send', add: 'Save' },
     notifyUse: (account: string) => `Can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyAdd: (account: string) => `Can you add the account "${account}"?`,
@@ -387,12 +423,14 @@ export const en = {
   },
   menu: {
     about: 'About Fresta',
+    checkUpdates: 'Check for Updates…',
     settings: 'Settings…',
     hide: 'Hide Fresta',
     hideOthers: 'Hide Others',
     quit: 'Quit Fresta',
     file: 'File',
     newTab: 'New Tab',
+    newPrivateTab: 'New Private Tab',
     reopenTab: 'Reopen Closed Tab',
     closeTab: 'Close Tab',
     openLocation: 'Open Location',

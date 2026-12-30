@@ -15,6 +15,9 @@ export type StartWith = 'tabs' | 'home'
 /** Whether an agent has to ask before it uses a saved account for the first time. */
 export type AgentAccounts = 'ask' | 'allow'
 
+/** Whether the browser looks for new versions by itself. */
+export type UpdateCheck = 'auto' | 'manual'
+
 export interface Settings {
   /** Of the browser itself. */
   language: Language | 'system'
@@ -24,6 +27,7 @@ export interface Settings {
   /** Opened at start when there are no tabs to bring back; empty for a blank tab. */
   homePage: string
   agentAccounts: AgentAccounts
+  updates: UpdateCheck
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -32,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   startWith: 'tabs',
   homePage: '',
   agentAccounts: 'ask',
+  updates: 'auto',
 }
 
 const isEngine = (value: unknown): value is SearchEngine =>
@@ -45,6 +50,7 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
     startWith?: unknown
     homePage?: unknown
     agentAccounts?: unknown
+    updates?: unknown
   } = typeof value === 'object' && value !== null ? value : {}
   return {
     language:
@@ -57,6 +63,7 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
       raw.agentAccounts === 'ask' || raw.agentAccounts === 'allow'
         ? raw.agentAccounts
         : fallback.agentAccounts,
+    updates: raw.updates === 'auto' || raw.updates === 'manual' ? raw.updates : fallback.updates,
   }
 }
 

@@ -3,6 +3,7 @@ import type { Texts } from './en.ts'
 export const es: Texts = {
   locale: 'es',
   common: {
+    privateTab: 'Pestaña privada',
     account: 'Cuenta',
     accounts: 'Cuentas',
     agents: 'Agentes',
@@ -26,6 +27,7 @@ export const es: Texts = {
     site: 'Sitio',
   },
   toolbar: {
+    newTabHint: 'Nueva pestaña. Haz clic derecho o mantén pulsado para abrir una privada',
     menu: 'Menú',
     address: 'Dirección',
     addressHint: 'Busca o escribe una dirección',
@@ -56,6 +58,11 @@ export const es: Texts = {
     crashed: (reason) => `La página dejó de funcionar (${reason})`,
   },
   newTab: {
+    privateApart:
+      'Sus sesiones son solo suyas: ninguna otra pestaña las comparte, ni otra privada.',
+    privateErased: 'No entra en el historial, y al cerrarla se borran sus cookies y sesiones.',
+    privateLimits:
+      'Las descargas y los marcadores se quedan. Los sitios y tu red aún pueden verte.',
     label: 'Busca o ve a un sitio',
     hint: '¿A dónde vamos?',
     watch: (agent) => `Ver qué está haciendo ${agent}`,
@@ -88,6 +95,21 @@ export const es: Texts = {
     openPanel: 'Abrir el panel de agentes',
     yours: (agent) =>
       `La página es tuya por ahora. Haz clic en Continuar cuando ${agent} pueda seguir.`,
+  },
+  update: {
+    ready: (version) => `Fresta ${version} está listo`,
+    byHand: (version) => `Ya salió Fresta ${version}`,
+    tabsBack: 'Reinicia para usarlo. Tus pestañas vuelven.',
+    restartHint: 'Reinicia para usarlo. Es rápido.',
+    agentsStop: (count) =>
+      count === 1
+        ? 'Reinicia para usarlo. El agente que está trabajando se detendrá.'
+        : `Reinicia para usarlo. Los ${count} agentes que están trabajando se detendrán.`,
+    byHandHint: 'Descárgalo e instálalo sobre este. Tus datos se quedan.',
+    restart: 'Reiniciar ahora',
+    download: 'Descargar',
+    later: 'Después',
+    news: 'Novedades',
   },
   connect: {
     title: 'En esta computadora',
@@ -176,6 +198,20 @@ export const es: Texts = {
   },
   about: {
     intro: 'Un navegador para las personas y sus agentes.',
+    updates: 'Actualizaciones',
+    check: 'Buscar ahora',
+    checkBy: 'Buscar versiones nuevas',
+    checkByHint: 'Pregunta a GitHub, sin enviar nada sobre ti',
+    auto: 'Automáticamente',
+    manual: 'Solo cuando yo lo pida',
+    state: {
+      off: 'Esta copia no se actualiza sola',
+      idle: 'Aún no se ha buscado',
+      checking: 'Buscando…',
+      latest: 'Tienes la versión más reciente',
+      failed: 'No se pudo buscar. Inténtalo más tarde',
+    },
+    downloading: (version) => `Descargando ${version}…`,
     license: 'Licencia',
     madeBy: 'Hecho por',
   },
@@ -280,13 +316,15 @@ export const es: Texts = {
       count === 1 ? `¿Dejar que ${agent} envíe un archivo?` : `¿Dejar que ${agent} envíe archivos?`,
     filesWhy: 'El sitio tendrá una copia. Permítelo solo si lo esperabas.',
     add: (agent) => `${agent} necesita una cuenta`,
-    addWhy: (agent) => `La completas aquí, dentro del navegador. ${agent} nunca ve la contraseña.`,
+    addWhy: (agent) =>
+      `Se guarda en este navegador. ${agent} puede entrar con ella, sin ver nunca la contraseña.`,
+    moreOptions: 'Más opciones',
     worksIn: (folder) => `Trabaja en ${folder}`,
     waiting: 'Está esperando tu respuesta',
     notEncrypted: 'Este sitio no está cifrado: otras personas en la red pueden leer los datos.',
     deny: 'No',
     always: 'Siempre',
-    yes: { use: 'Solo en esta sesión', files: 'Enviar', add: 'Añadir cuenta' },
+    yes: { use: 'Solo en esta sesión', files: 'Enviar', add: 'Guardar' },
     notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyAdd: (account) => `¿Puedes añadir la cuenta "${account}"?`,
@@ -370,12 +408,14 @@ export const es: Texts = {
   },
   menu: {
     about: 'Acerca de Fresta',
+    checkUpdates: 'Buscar actualizaciones…',
     settings: 'Configuración…',
     hide: 'Ocultar Fresta',
     hideOthers: 'Ocultar otros',
     quit: 'Salir de Fresta',
     file: 'Archivo',
     newTab: 'Nueva pestaña',
+    newPrivateTab: 'Nueva pestaña privada',
     reopenTab: 'Reabrir pestaña cerrada',
     closeTab: 'Cerrar pestaña',
     openLocation: 'Abrir dirección',

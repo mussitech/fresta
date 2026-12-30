@@ -2,6 +2,9 @@ import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'elect
 import type { BrowserCommand } from '../shared/types.ts'
 import { texts } from './language.ts'
 
+const NEW_TAB = 'CmdOrCtrl+T'
+const NEW_PRIVATE_TAB = 'CmdOrCtrl+Shift+N'
+
 interface MenuActions {
   run: (command: BrowserCommand) => void
   closeTab: () => void
@@ -11,6 +14,29 @@ interface MenuActions {
 /** The same menus, as a list that opens at a point of the window. */
 export function openMenu(window: BrowserWindow, x: number, y: number): void {
   Menu.getApplicationMenu()?.popup({ window, x: Math.round(x), y: Math.round(y) })
+}
+
+/** What the button for a new tab can open. */
+export function openTabMenu(
+  window: BrowserWindow,
+  x: number,
+  y: number,
+  open: (isPrivate: boolean) => void,
+): void {
+  const { menu } = texts()
+  const item = (label: string, accelerator: string, isPrivate: boolean) => ({
+    label,
+    accelerator,
+    // Only shown here: the menus of the browser already answer to it.
+    registerAccelerator: false,
+    click: () => {
+      open(isPrivate)
+    },
+  })
+  Menu.buildFromTemplate([
+    item(menu.newTab, NEW_TAB, false),
+    item(menu.newPrivateTab, NEW_PRIVATE_TAB, true),
+  ]).popup({ window, x: Math.round(x), y: Math.round(y) })
 }
 
 export function installMenu({ run, closeTab, focusAddress }: MenuActions): void {
@@ -36,10 +62,18 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
     type: 'open-settings',
     section: 'bookmarks',
   })
+  const updates = {
+    label: menu.checkUpdates,
+    click: () => {
+      run({ type: 'open-settings', section: 'about' })
+      run({ type: 'check-updates' })
+    },
+  }
   const appMenu: MenuItemConstructorOptions = {
     role: 'appMenu',
     submenu: [
       { role: 'about', label: menu.about },
+      updates,
       settings,
       { type: 'separator' },
       { role: 'hide', label: menu.hide },
@@ -54,7 +88,8 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
       {
         label: menu.file,
         submenu: [
-          command(menu.newTab, 'CmdOrCtrl+T', { type: 'new-tab' }),
+          command(menu.newTab, NEW_TAB, { type: 'new-tab' }),
+          command(menu.newPrivateTab, NEW_PRIVATE_TAB, { type: 'new-tab', isPrivate: true }),
           command(menu.reopenTab, 'CmdOrCtrl+Shift+T', { type: 'reopen-tab' }),
           item(menu.closeTab, 'CmdOrCtrl+W', closeTab),
           item(menu.openLocation, 'CmdOrCtrl+L', focusAddress),
@@ -62,7 +97,7 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
           command(menu.print, 'CmdOrCtrl+P', { type: 'print' }),
           bookmarks,
           history,
-          ...(mac ? [] : [settings]),
+          ...(mac ? [] : [settings, updates]),
         ],
       },
       {

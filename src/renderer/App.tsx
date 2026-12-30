@@ -4,6 +4,7 @@ import { AgentPanel } from './AgentPanel.tsx'
 import { AddressBar } from './AddressBar.tsx'
 import { LoginBar } from './LoginBar.tsx'
 import { NewTab } from './NewTab.tsx'
+import { PrivateTab } from './PrivateTab.tsx'
 import { PermissionBar } from './PermissionBar.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
@@ -61,6 +62,7 @@ export function App({ state }: { state: BrowserState }) {
           historyVersion={state.historyVersion}
           bookmarksVersion={state.bookmarksVersion}
           agents={state.agents}
+          update={state.update}
         />
       )}
       {active?.error ? (
@@ -72,7 +74,10 @@ export function App({ state }: { state: BrowserState }) {
           </button>
         </main>
       ) : (
-        active?.url === '' && (
+        active?.url === '' &&
+        (active.isPrivate ? (
+          <PrivateTab key={active.id} />
+        ) : (
           <NewTab
             key={active.id}
             agents={state.agents}
@@ -80,7 +85,7 @@ export function App({ state }: { state: BrowserState }) {
             panelOpen={state.panelOpen}
             bookmarksVersion={state.bookmarksVersion}
           />
-        )
+        ))
       )}
       {state.panelOpen && (
         <AgentPanel agents={state.agents} tabs={state.tabs} activeId={activeId} />

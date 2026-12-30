@@ -8,7 +8,7 @@ const SHOWN = 4
 const APART = 72
 
 /** The brand's orbit, with a point for each agent that is connected. */
-function OrbitMark({ agents, live }: { agents: AgentState[]; live: boolean }) {
+export function OrbitMark({ agents, live }: { agents: AgentState[]; live: boolean }) {
   return (
     <svg className={live ? 'orbit-mark live' : 'orbit-mark'} viewBox="0 0 32 32" aria-hidden="true">
       <path className="orbit-ring" d="M19.1 27.6A12 12 0 1 1 27.6 19.1" />

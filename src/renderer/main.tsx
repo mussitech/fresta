@@ -8,6 +8,7 @@ import { FillList } from './FillList.tsx'
 import { FindBar } from './FindBar.tsx'
 import { Hud } from './Hud.tsx'
 import { Suggestions } from './Suggestions.tsx'
+import { UpdateCard } from './UpdateCard.tsx'
 import { TextContext } from './text.ts'
 import { useBrowserState } from './useBrowserState.ts'
 import { IS_MAC } from './system.ts'
@@ -22,6 +23,7 @@ const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> =
   '#find': FindBar,
   '#hud': Hud,
   '#suggestions': Suggestions,
+  '#update': UpdateCard,
 }
 const Screen = OVER_PAGE[location.hash] ?? App
 document.documentElement.classList.toggle('over-page', Screen !== App)

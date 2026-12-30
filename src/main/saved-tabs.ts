@@ -2,8 +2,21 @@ import { keptAddress } from '../shared/bookmarks.ts'
 import { readJson, writeJson } from './json-file.ts'
 
 const SAVE_AFTER = 1000
+/** How many pages a tab can go back, and forward, after a restart. */
+const KEPT_STEPS = 25
 
-export interface SavedTab {
+export interface PastPage {
+  url: string
+  title: string
+}
+
+/** The pages before and after the one a tab shows, in the order they were opened. */
+export interface Trail {
+  back: PastPage[]
+  forward: PastPage[]
+}
+
+export interface SavedTab extends Trail {
   url: string
   title: string
   icon: string
@@ -15,6 +28,15 @@ export interface SavedSession {
   tabs: SavedTab[]
   /** The place of the tab that was on screen. */
   active: number
+}
+
+/** Only pages of the web, and without a password in their address. */
+function pagesIn(list: unknown): PastPage[] {
+  return (Array.isArray(list) ? (list as unknown[]) : []).flatMap((entry) => {
+    const raw = (entry ?? {}) as Partial<Record<keyof PastPage, unknown>>
+    const url = typeof raw.url === 'string' ? keptAddress(raw.url) : null
+    return url === null ? [] : [{ url, title: typeof raw.title === 'string' ? raw.title : url }]
+  })
 }
 
 /** The person's tabs, for the next start. */
@@ -44,6 +66,8 @@ export class SavedTabs {
             title: typeof raw.title === 'string' ? raw.title : url,
             icon: typeof raw.icon === 'string' ? raw.icon : '',
             accountId: typeof raw.accountId === 'string' ? raw.accountId : null,
+            back: pagesIn(raw.back).slice(-KEPT_STEPS),
+            forward: pagesIn(raw.forward).slice(0, KEPT_STEPS),
           },
         ]
       }),
@@ -70,7 +94,15 @@ export class SavedTabs {
     clearTimeout(this.#timer)
     this.#timer = undefined
     const { tabs, active } = this.#current()
-    const session = { tabs: tabs.map((tab) => ({ ...tab, url: keptAddress(tab.url) })), active }
+    const session = {
+      tabs: tabs.map((tab) => ({
+        ...tab,
+        url: keptAddress(tab.url),
+        back: pagesIn(tab.back).slice(-KEPT_STEPS),
+        forward: pagesIn(tab.forward).slice(0, KEPT_STEPS),
+      })),
+      active,
+    }
     const text = JSON.stringify(session)
     if (text === this.#written) return
     this.#written = text

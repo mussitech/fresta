@@ -3,6 +3,7 @@ import { siteOf, type LoginForm, type SiteInfo } from '../shared/logins.ts'
 import { CLOSE } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
+import { SecretInput } from './SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from './text.ts'
 
@@ -57,7 +58,6 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
   const [typed, setTyped] = useState<{ site: string | undefined; text: SiteText } | null>(null)
   const siteText = typed && typed.site === known?.origin ? typed.text : null
   const [allowAgent, setAllowAgent] = useState(true)
-  const [isShown, setShown] = useState(false)
   const [error, setError] = useState('')
   const isEdit = start.id !== undefined
   const kept = isEdit ? words.keepSaved : ''
@@ -133,22 +133,11 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
       {form.kind === 'password' && (
         <label>
           {common.password}
-          <span className="secret">
-            <input
-              {...field('password')}
-              type={isShown ? 'text' : 'password'}
-              placeholder={kept}
-              autoFocus={isEdit || start.username !== ''}
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setShown(!isShown)
-              }}
-            >
-              {isShown ? words.hide : words.show}
-            </button>
-          </span>
+          <SecretInput
+            {...field('password')}
+            placeholder={kept}
+            autoFocus={isEdit || start.username !== ''}
+          />
         </label>
       )}
       <label className="wide">

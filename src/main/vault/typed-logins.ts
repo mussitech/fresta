@@ -7,7 +7,7 @@ const KEEP = 60_000
 /** Hears from the pages about sign-ins the person typed, and tells once the site let them in. */
 export function hearTypedLogins(
   isPersonTyping: (page: number) => boolean,
-  onLogin: (login: TypedLogin) => void,
+  onLogin: (login: TypedLogin, page: number) => void,
 ): void {
   const typed = new Map<number, TypedLogin & { at: number }>()
   ipcMain.on('page-login', (event: IpcMainEvent, raw: { username: unknown; password: unknown }) => {
@@ -29,7 +29,7 @@ export function hearTypedLogins(
     const login = typed.get(event.sender.id)
     if (!login) return
     typed.delete(event.sender.id)
-    if (Date.now() - login.at < KEEP) onLogin(login)
+    if (Date.now() - login.at < KEEP) onLogin(login, event.sender.id)
     // The password step may still come, and then without the email in sight.
     if (login.password === '') typed.set(event.sender.id, { ...login, at: 0 })
   })

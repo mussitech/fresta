@@ -25,6 +25,8 @@ export interface TabState {
   agentId: string | null
   /** The account whose separate sign-in this tab uses, if any. */
   account: string | null
+  /** Leaves nothing behind: no history, and its own sign-ins only until it closes. */
+  isPrivate: boolean
   /** Changes with the picture of the site; 0 while there is none. */
   icon: number
 }
@@ -54,6 +56,13 @@ export interface SettingsTab {
   active: boolean
 }
 
+/** `off`: this copy cannot update itself. `by-hand`: the person installs it, from the site. */
+export type UpdateState =
+  | { step: 'off' | 'idle' | 'checking' | 'latest' | 'failed' }
+  | { step: 'downloading'; version: string }
+  /** `isAnnounced` until the person puts the card away. */
+  | { step: 'ready' | 'by-hand'; version: string; isAnnounced: boolean }
+
 export interface BrowserState extends TabsState {
   settings: Settings
   /** The one in use, also when the settings leave it to the system. */
@@ -78,6 +87,7 @@ export interface BrowserState extends TabsState {
   historyVersion: number
   bookmarksVersion: number
   panelOpen: boolean
+  update: UpdateState
 }
 
 /** An agent program installed on this computer. */
@@ -89,7 +99,7 @@ export interface AgentApp {
 }
 
 export type TabCommand =
-  | { type: 'new-tab' }
+  | { type: 'new-tab'; isPrivate?: boolean }
   | { type: 'reopen-tab' }
   /** As they stand on the strip; -1 is the last one. */
   | { type: 'select-place'; place: number }
@@ -135,7 +145,10 @@ export type BrowserCommand =
   | { type: 'toggle-panel' }
   /** The menus, where the system has no bar for them. */
   | { type: 'open-menu'; x: number; y: number }
-  | { type: 'hud-size' | 'ask-size' | 'find-size'; height: number }
+  /** The kinds of tab there are to open. */
+  | { type: 'open-tab-menu'; x: number; y: number }
+  | { type: 'hud-size' | 'ask-size' | 'find-size' | 'update-size'; height: number }
+  | { type: 'check-updates' | 'install-update' | 'open-release' | 'put-away-update' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
   | { type: 'release-tabs'; agentId: string }

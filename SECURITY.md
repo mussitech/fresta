@@ -23,12 +23,16 @@ reproduce it. Only the latest release gets fixes.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
 
+- **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
+  SHA-512 published with them. The installers have no certificate, so whoever controls the repository
+  controls the updates. No identifier of yours is sent.
+
 ## What is not
 
 - **Programs that run as you.** They can connect as an agent under any name, and read what your user can.
   The app can also run as Node.js, which is how agents start the connector.
 - **Passwords that are hard to recognise.** One of fewer than six characters is not hidden if a page shows
-  it. In a screenshot, neither is one that a page splits, encodes or puts in a frame of another site.
+  it. In a screenshot, neither is one that a page splits or encodes.
 - **What a page shows about you.** An agent that reads a page sees what is on it, such as your email
   address or a 2FA code after it was typed.
 - **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account. A sign-in there
@@ -39,6 +43,7 @@ reproduce it. Only the latest release gets fixes.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
-- **History, bookmarks and open tabs** are plain files in your data folder.
+- **History, bookmarks and open tabs**, with the pages each tab can go back to, are plain files in your
+  data folder. Those of private tabs are never written there.
 
 Fresta has not had an independent security review.
