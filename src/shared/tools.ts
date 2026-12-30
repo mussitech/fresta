@@ -178,7 +178,7 @@ export const TOOLS = {
   upload_files: {
     title: 'Send files',
     description:
-      'Give files to a file field or to the button that asks for them. The person is asked first, unless your tabs downloaded the file.',
+      'Give files to a file field or to the button that asks for them. The person is asked first, unless they always allow it on that site or your tabs downloaded the file.',
     input: z.object({
       ref,
       paths: z.array(z.string()).min(1).describe('Absolute paths on this computer.'),

@@ -29,7 +29,9 @@ reproduce it. Only the latest release gets fixes.
   You can turn the question off for all accounts in Settings, **Agents**. Then any program that connects
   can sign in with any of them.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
-  file, you are asked each time.
+  file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
+  file, until you take that back in Settings, **Privacy**.
+- **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
 

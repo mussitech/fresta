@@ -1,7 +1,9 @@
 import { en, type Texts } from './i18n/en.ts'
 
 /** What a site has to ask the person for. */
-export type Permission = keyof Texts['permission']['names']
+export type Permission = keyof Texts['permission']['uses']
+/** What an answer can be kept about; `files` are the ones that agents send to the site. */
+export type RuleSubject = keyof Texts['permission']['names']
 
 export interface PermissionPrompt {
   id: number
@@ -14,13 +16,29 @@ export interface PermissionPrompt {
   canKeep: boolean
 }
 
+/** A screen or a window, with a small picture of it as a data URL. */
+export interface ShareSource {
+  id: string
+  name: string
+  picture: string
+}
+/** What the person lets a site see; `system` asks the system first. */
+export type ShareChoice =
+  | { type: 'system' }
+  | { type: 'tab'; tab: number }
+  | ({ type: 'source' } & Omit<ShareSource, 'picture'>)
+
+/** Asked every time, with what to show: no answer to this is kept. */
+export const isShare = (permissions: readonly RuleSubject[]): boolean =>
+  permissions.includes('display-capture')
+
 /** `always` is kept; the others last until the browser closes. */
 export type PermissionAnswer = 'no' | 'now' | 'always'
 
 /** What the person answered, to look at and take back. */
 export interface SiteRule {
   origin: string
-  permission: Permission
+  permission: RuleSubject
   app: string
   answer: PermissionAnswer
 }
@@ -40,6 +58,8 @@ const ALLOW = new Set([
 
 /** Whether the person is asked, in words that every language has. */
 export const isPermission = (name: string): name is Permission =>
+  Object.hasOwn(en.permission.uses, name)
+export const isRuleSubject = (name: string): name is RuleSubject =>
   Object.hasOwn(en.permission.names, name)
 
 const MEDIA: Permission[] = ['camera', 'microphone']

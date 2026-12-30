@@ -335,7 +335,11 @@ input:focus-visible {
 .pill[aria-expanded='true'] {
   background: #ffffff14;
 }
+.group-name .label {
+  max-width: 160px;
+}
 .pill strong {
+  max-width: 260px;
   padding-right: 4px;
   color: var(--agent);
 }
@@ -954,6 +958,62 @@ input:focus-visible {
   /* The whole path, always: its end alone could hide where the file comes from. */
   overflow-wrap: anywhere;
 }
+/* Always as tall, so that nothing moves under the pointer when the pictures arrive. */
+.share {
+  height: 264px;
+  overflow-y: auto;
+}
+.share ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.share li button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  text-align: left;
+}
+.share li button:is(:hover, :focus-visible) {
+  background: #ffffff14;
+}
+.share .sources {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.share .sources button {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  background: #ffffff0d;
+}
+.share .sources button:is(:hover, :focus-visible) {
+  background: #ffffff24;
+}
+.share .sources img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  object-fit: contain;
+}
+.share-system {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  height: 100%;
+  text-align: center;
+}
+.share-system button {
+  height: 36px;
+  border-radius: 11px;
+}
 .ask-card .ask-warning {
   color: #ffc145;
 }
@@ -1134,10 +1194,13 @@ input:focus-visible {
   --at: calc(var(--spin) + var(--angle));
   position: absolute;
   top: calc(var(--middle) - 6px);
-  left: calc(50% - 70px);
+  /* As wide as the room between the orbit's side and the window's edge. */
+  --room: min(220px, 20cqw);
+  left: calc(50% - var(--room) / 2);
   display: grid;
+  grid-template-columns: 100%;
   justify-items: center;
-  width: 140px;
+  width: var(--room);
   line-height: 1.35;
   transform: translate(calc(sin(var(--at)) * var(--wide)), calc(cos(var(--at)) * var(--tall) * -1));
 }
@@ -1154,6 +1217,8 @@ input:focus-visible {
 }
 .satellite .label {
   max-width: 100%;
+}
+.satellite span.label {
   color: var(--muted);
   font-size: 11px;
 }

@@ -44,6 +44,7 @@ import { language, setLanguage, texts } from './language.ts'
 import { installMenu, openMenu, openTabMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
+import { give, listSources, streamsOf } from './screen-share.ts'
 import { SavedTabs, type PastPage } from './saved-tabs.ts'
 import { readSettings, writeSettings } from './settings-file.ts'
 import { watchForErrors, writeToSupport } from './support.ts'
@@ -293,7 +294,13 @@ function createWindow(): void {
     if (process.platform === 'darwin') app.dock?.bounce('informational')
     else window.flashFrame(true)
   }
-  const desk = new LoginDesk(vault, publish, callPerson, () => settings.agentAccounts === 'allow')
+  const desk = new LoginDesk(
+    vault,
+    publish,
+    callPerson,
+    () => settings.agentAccounts === 'allow',
+    permissions,
+  )
   const tools = new ToolRunner(tabs, { vault, desk }, (agent, request, tab) => {
     notify(agent, request, () => {
       showPanel(true)
@@ -447,6 +454,16 @@ function createWindow(): void {
       case 'answer-permission':
         await permissions.answer(command.id, command.answer)
         return
+      case 'share': {
+        const page = permissions.sharingWith(command.id)
+        const streams = await streamsOf(command.choice, (tab) => tabs.openedPage(tab))
+        // The page may have left while the person was choosing.
+        if (!page || !streams || permissions.sharingWith(command.id) !== page) return
+        give(page, streams, () => {
+          permissions.share(command.id)
+        })
+        return
+      }
       case 'forget-permission':
         permissions.forget(command.rule)
         return
@@ -603,6 +620,10 @@ function createWindow(): void {
   ipcMain.handle('bookmarks', (event) => {
     fromUi(event)
     return bookmarks.list
+  })
+  ipcMain.handle('share-sources', (event) => {
+    fromUi(event)
+    return listSources()
   })
   ipcMain.handle('agent-apps', (event) => {
     fromUi(event)

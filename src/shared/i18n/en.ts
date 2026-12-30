@@ -365,6 +365,7 @@ export const en = {
       notifications: 'show notifications',
       'clipboard-read': 'read what you copied',
       openExternal: 'open another app',
+      'display-capture': 'see your screen',
     },
     call: 'use your camera and microphone',
     names: {
@@ -374,8 +375,20 @@ export const en = {
       notifications: 'Notifications',
       'clipboard-read': 'Clipboard',
       openExternal: 'Other apps',
+      files: 'Files sent by agents',
+      'display-capture': 'Screen',
     },
     why: 'You can change this later in Settings, Privacy.',
+    share: {
+      what: 'What to show',
+      kinds: { tab: 'Tab', window: 'Window', screen: 'Whole screen' },
+      choose: 'Choose',
+      system: 'The system shows what is open, or asks you to let Fresta see the screen.',
+      blocked:
+        'In the settings that opened, turn on Fresta. Then close and open Fresta, and share again.',
+      looking: 'Looking for what is open…',
+      why: 'The site sees it until you stop sharing there.',
+    },
     once: 'This time',
     systemBlocks: (name: string) =>
       `The system is not letting Fresta use this: ${name}. Turn it on in System Settings, Privacy & Security.`,
@@ -395,7 +408,8 @@ export const en = {
       `The browser types the password; ${agent} never sees it. Once signed in, it can act as this account.`,
     files: (agent: string, count: number) =>
       count === 1 ? `Let ${agent} send a file?` : `Let ${agent} send files?`,
-    filesWhy: 'The site will have a copy. Allow it only if you expected this.',
+    filesWhy:
+      'The site will have a copy. Allow it only if you expected this. “Always here” lets agents send any file to this site without asking.',
     add: (agent: string) => `${agent} needs an account`,
     addWhy: (agent: string) =>
       `It is saved in this browser. ${agent} can sign in with it, and never sees the password.`,

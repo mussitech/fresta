@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { AgentEntry, AgentState } from '../shared/agents.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
-import { colorOf, statusOf } from './agent-status.ts'
+import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { useText } from './text.ts'
 
 const MAX_CARDS = 3
@@ -42,7 +42,7 @@ function Card({ agent, tab, watching }: CardProps) {
   const { run } = window.browser
   const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
   return (
-    <section className="hud-card" style={colorOf(agent)} aria-label={agent.name}>
+    <section className="hud-card" style={colorOf(agent)} aria-label={titleOf(agent)}>
       <header>
         <button
           className="hud-who"
@@ -52,7 +52,7 @@ function Card({ agent, tab, watching }: CardProps) {
           }
         >
           <span className={agent.doing === null || !agent.connected ? 'beacon' : 'beacon live'} />
-          <strong>{agent.name}</strong>
+          <strong className="label">{titleOf(agent)}</strong>
           <span key={statusOf(agent, 1, texts)} className="label hud-status" role="status">
             {statusOf(agent, tab ? 1 : 0, texts)}
           </span>
@@ -79,7 +79,7 @@ function Card({ agent, tab, watching }: CardProps) {
       {agent.needs !== null ? (
         <p className="hud-message">{agent.needs}</p>
       ) : agent.paused ? (
-        <p className="hud-message">{words.yours(agent.name)}</p>
+        <p className="hud-message">{words.yours(titleOf(agent))}</p>
       ) : (
         message && <Message key={message.id} entry={message} />
       )}

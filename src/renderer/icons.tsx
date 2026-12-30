@@ -20,6 +20,12 @@ export const WINDOW = icon(
     <path d="M3.5 9.5h17" />
   </>,
 )
+export const SCREEN = icon(
+  <>
+    <rect x="3" y="4.5" width="18" height="12" rx="2.5" />
+    <path d="M8.5 20h7M12 16.5V20" />
+  </>,
+)
 export const CHECK = icon(<path d="m5.5 12.5 4 4 9-9" />)
 export const SLIDERS = icon(
   <>

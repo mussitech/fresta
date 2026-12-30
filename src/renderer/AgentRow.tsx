@@ -1,16 +1,16 @@
 import type { AgentState } from '../shared/agents.ts'
-import { colorOf, statusOf } from './agent-status.ts'
+import { colorOf, placeOf, statusOf, titleOf } from './agent-status.ts'
 import { useText } from './text.ts'
 
 /** Who an agent is, the same everywhere: first the name of the session, when it has one. */
 export function AgentIdentity({ agent }: { agent: AgentState }) {
-  const { name, project, session } = agent
+  const title = titleOf(agent)
   return (
     <>
-      <span className="face">{name.charAt(0)}</span>
+      <span className="face">{title.charAt(0)}</span>
       <span className="who">
-        <strong>{session ?? name}</strong>
-        <small>{session === null ? project : `${name} · ${project}`}</small>
+        <strong className="label">{title}</strong>
+        <small className="label">{placeOf(agent)}</small>
       </span>
     </>
   )

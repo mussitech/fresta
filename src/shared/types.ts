@@ -1,4 +1,10 @@
-import type { PermissionAnswer, PermissionPrompt, SiteRule } from './permissions.ts'
+import type {
+  PermissionAnswer,
+  PermissionPrompt,
+  ShareChoice,
+  ShareSource,
+  SiteRule,
+} from './permissions.ts'
 import type { AgentState } from './agents.ts'
 import type { Bookmark } from './bookmarks.ts'
 import type { Language } from './i18n/languages.ts'
@@ -138,6 +144,7 @@ export type BrowserCommand =
   | { type: 'save-settings'; settings: Settings }
   | { type: 'clear-data' }
   | { type: 'answer-permission'; id: number; answer: PermissionAnswer }
+  | { type: 'share'; id: number; choice: ShareChoice }
   | { type: 'forget-permission'; rule: SiteRule }
   | { type: 'toggle-panel' }
   /** The menus, where the system has no bar for them. */
@@ -169,6 +176,8 @@ export interface BrowserApi {
   history: (text: string, by: VisitedBy) => Promise<Visit[]>
   bookmarks: () => Promise<Bookmark[]>
   suggest: (text: string) => Promise<Suggestion[]>
+  /** The screens and windows to share; null when the system has to be asked first. */
+  shareSources: () => Promise<ShareSource[] | null>
   agentApps: () => Promise<AgentApp[]>
   connectAgentApp: (id: string) => Promise<void>
   /** Asks who is at the computer first; null when it is not the owner, or they gave up. */

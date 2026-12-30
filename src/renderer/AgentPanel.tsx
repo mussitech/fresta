@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
-import { colorOf, statusOf } from './agent-status.ts'
+import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { AgentIdentity, AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { SLIDERS } from './icons.tsx'
@@ -78,7 +78,7 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
   const { run } = window.browser
   const latest = tabs.at(-1)
   return (
-    <section className="agent" style={colorOf(agent)} aria-label={agent.name}>
+    <section className="agent" style={colorOf(agent)} aria-label={titleOf(agent)}>
       <header>
         <AgentIdentity agent={agent} />
         {tabs.length > 0 && (

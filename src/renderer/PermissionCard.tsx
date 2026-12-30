@@ -1,11 +1,14 @@
 import { useState } from 'react'
+import { ShareChoices } from './ShareChoices.tsx'
+import type { TabState } from '../shared/types.ts'
 import {
+  isShare,
   questionOf,
   type Permission,
   type PermissionAnswer,
   type PermissionPrompt,
 } from '../shared/permissions.ts'
-import { BELL, CAMERA, COPY, MICROPHONE, PIN, WINDOW } from './icons.tsx'
+import { BELL, CAMERA, COPY, MICROPHONE, PIN, SCREEN, WINDOW } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { useText } from './text.ts'
@@ -18,16 +21,18 @@ const ICONS: Record<Permission, typeof CAMERA> = {
   notifications: BELL,
   'clipboard-read': COPY,
   openExternal: WINDOW,
+  'display-capture': SCREEN,
 }
 
 /** What a site asks for, in the same card as what agents ask. */
-export function PermissionCard({ prompt }: { prompt: PermissionPrompt }) {
+export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tabs: TabState[] }) {
   const texts = useText()
   const { ask, permission: words } = texts
   const isReady = useReady()
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const [first] = prompt.permissions
+  const isSharing = isShare(prompt.permissions)
   const button = (label: string, answer: PermissionAnswer, look = 'secondary') => (
     <button
       className={look}
@@ -57,11 +62,14 @@ export function PermissionCard({ prompt }: { prompt: PermissionPrompt }) {
         </div>
       </div>
       {prompt.canKeep && <p id="why">{words.why}</p>}
+      {isSharing && (
+        <ShareChoices id={prompt.id} tabs={tabs} isReady={isReady} onError={setError} />
+      )}
       {error && <p role="alert">{error}</p>}
       <footer>
         {button(ask.deny, 'no')}
         {prompt.canKeep && button(ask.alwaysHere, 'always')}
-        {button(words.once, 'now', 'primary')}
+        {!isSharing && button(words.once, 'now', 'primary')}
       </footer>
     </section>
   )

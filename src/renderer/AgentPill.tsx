@@ -1,6 +1,6 @@
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
-import { colorOf, placeOf, statusOf } from './agent-status.ts'
+import { colorOf, placeOf, statusOf, titleOf } from './agent-status.ts'
 import { useText } from './text.ts'
 
 const SHOWN = 4
@@ -50,7 +50,7 @@ export function AgentPill({ agents, tabs, open }: Props) {
   const needy = present.find((agent) => agent.needs !== null)
   const hidden = present.length - SHOWN
   const summary = connected
-    .map((agent) => `${agent.name} (${placeOf(agent)}): ${statusOf(agent, 0, texts)}`)
+    .map((agent) => `${titleOf(agent)} (${placeOf(agent)}): ${statusOf(agent, 0, texts)}`)
     .join('\n')
   return (
     <button
@@ -70,13 +70,13 @@ export function AgentPill({ agents, tabs, open }: Props) {
               className={isWorking(agent) ? 'face live' : 'face'}
               style={colorOf(agent)}
             >
-              {agent.name.charAt(0)}
+              {titleOf(agent).charAt(0)}
             </span>
           ))}
         </span>
       )}
       {hidden > 0 && <span>+{hidden}</span>}
-      {needy && <strong>{texts.status.agentNeedsYou(needy.name)}</strong>}
+      {needy && <strong className="label">{texts.status.agentNeedsYou(titleOf(needy))}</strong>}
     </button>
   )
 }

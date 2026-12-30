@@ -22,6 +22,12 @@ export interface TypedLogin {
 export type Outcome = 'yes' | 'no' | 'waiting'
 type Agent = Asker & { readonly id: string }
 
+/** The sites that take files from agents without asking. */
+export interface FileRules {
+  takesFiles: (origin: string) => boolean
+  takeFiles: (origin: string) => void
+}
+
 interface Pending {
   prompt: LoginPrompt
   key: string
@@ -37,6 +43,7 @@ export class LoginDesk {
   readonly #onChange: () => void
   readonly #notify: (agent: Agent, request: string) => void
   readonly #allowsAll: () => boolean
+  readonly #fileRules: FileRules
   readonly #now = new Set<string>()
   readonly #refused = new Map<string, number>()
   /** Where an agent may go on creating accounts, for the ones it creates to say so. */
@@ -53,7 +60,9 @@ export class LoginDesk {
     notify: (agent: Agent, request: string) => void,
     /** The person chose that agents need not ask to use any account. */
     allowsAll: () => boolean,
+    fileRules: FileRules,
   ) {
+    this.#fileRules = fileRules
     this.#allowsAll = allowsAll
     this.#notify = notify
     this.#vault = vault
@@ -181,26 +190,38 @@ export class LoginDesk {
     this.#onChange()
   }
 
-  /** Takes away the questions that the person's settings now answer. */
+  /** Takes away the questions that the person has answered for good. */
   settle(): void {
-    if (!this.#allowsAll()) return
-    const settled = this.#pending.filter(({ prompt: { kind } }) => kind === 'use' || kind === 'new')
+    const settled = this.#pending.filter(({ prompt: { kind, origin } }) => {
+      if (kind === 'files') return this.maySend(origin)
+      return this.#allowsAll() && (kind === 'use' || kind === 'new')
+    })
     for (const pending of settled) {
       this.#close(pending)
     }
   }
 
-  /** Whether the agent may give these files to the site. Each answer is for one time. */
+  /** The person said that agents need not ask to send files to this site. */
+  maySend(origin: string): boolean {
+    return this.#fileRules.takesFiles(origin)
+  }
+
+  /** Whether the agent may give these files to the site: this time, or always on that site. */
   async allowFiles(
     agent: Agent,
     { origin, paths }: { origin: string; paths: string[] },
     waitMs: number,
   ): Promise<Outcome> {
+    if (this.maySend(origin)) return 'yes'
     const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
-    const outcome = await this.#ask(key, () => this.#now.has(key), waitMs, {
+    const allowed = (): boolean => this.#now.has(key) || this.maySend(origin)
+    const outcome = await this.#ask(key, allowed, waitMs, {
       prompt: { kind: 'files', agent: agent.name, origin, paths },
-      answer: () => {
-        this.#now.add(key)
+      answer: ({ type }) => {
+        if (type === 'always') {
+          this.#fileRules.takeFiles(origin)
+          this.settle()
+        } else this.#now.add(key)
         return Promise.resolve()
       },
       notify: () => {

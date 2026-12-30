@@ -5,8 +5,12 @@ import type { Texts } from '../shared/i18n/en.ts'
 export const colorOf = (agent: AgentState): CSSProperties =>
   ({ '--agent': agent.color }) as CSSProperties
 
-/** What tells an agent apart from others of its kind. */
-export const placeOf = (agent: AgentState): string => agent.session ?? agent.project
+/** The name that the person gave to its session says more than the name of the program. */
+export const titleOf = ({ session, name }: AgentState): string => session ?? name
+
+/** What goes under the title. */
+export const placeOf = ({ session, name, project }: AgentState): string =>
+  session === null ? project : `${name} · ${project}`
 
 export function statusOf(agent: AgentState, tabs: number, { status }: Texts): string {
   if (agent.needs !== null) return status.needsYou

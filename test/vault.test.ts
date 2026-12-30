@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { codeAt, parseCodeKey } from '../src/main/vault/one-time-code.ts'
 import { generatePassword } from '../src/main/vault/generate-password.ts'
-import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import { LoginDesk, type FileRules } from '../src/main/vault/login-desk.ts'
 import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import { SECRET_SHOWN_FOR, siteOf, type LoginPrompt } from '../src/shared/logins.ts'
@@ -26,12 +26,17 @@ const form = {
   code: '',
 }
 const agent = { id: 'agent-1', client: 'claude-code', folder: '~/shop', name: 'Claude' }
+const fileRulesOf = (sites = new Set<string>()): FileRules => ({
+  takesFiles: (origin) => sites.has(origin),
+  takeFiles: (origin) => sites.add(origin),
+})
 const deskOf = (vault: Vault, allowsAll = () => false): LoginDesk =>
   new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
     allowsAll,
+    fileRulesOf(),
   )
 const promptOf = (desk: LoginDesk): LoginPrompt | null => desk.prompt
 const newPath = (): string => join(mkdtempSync(join(tmpdir(), 'vault-')), 'vault')
@@ -123,6 +128,23 @@ void test('agents ask for no account while the person allows them all, but still
   assert.equal(await desk.allowFiles(agent, { origin: site, paths: ['/a'] }, 5), 'waiting')
   all = false
   assert.equal(await desk.allow(agent, login, 5), 'waiting')
+})
+
+void test('files are asked for each time, until the person always allows them on that site', async () => {
+  const desk = deskOf(new Vault(newPath(), cipher))
+  const files = { origin: site, paths: ['/a'] }
+  const once = desk.allowFiles(agent, files, 1000)
+  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
+  assert.equal(await once, 'yes')
+  const asked = desk.allowFiles(agent, files, 1000)
+  const alsoAsked = desk.allowFiles({ ...agent, id: 'agent-2' }, files, 1000)
+  await desk.answer(desk.prompt?.id ?? 0, { type: 'always' })
+  assert.deepEqual(await Promise.all([asked, alsoAsked]), ['yes', 'yes'])
+  assert.equal(await desk.allowFiles(agent, { origin: site, paths: ['/b'] }, 5), 'yes')
+  assert.equal(
+    await desk.allowFiles(agent, { origin: 'https://other.test', paths: ['/a'] }, 5),
+    'waiting',
+  )
 })
 
 void test('access is taken from one agent at a time, along with what was "for now"', async () => {

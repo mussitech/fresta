@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
 import { AskedAccount } from './AskedAccount.tsx'
-import { colorOf } from './agent-status.ts'
+import { colorOf, titleOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -15,8 +15,11 @@ import { useText } from './text.ts'
 const isOwnComputer = (host: string): boolean =>
   /^(localhost|127\.[\d.]+|\[::1\]|.*\.localhost)(:\d+)?$/.test(host)
 
-function wordsOf(prompt: AgentPrompt, { ask }: Texts): { title: string; why: string } {
-  const { agent } = prompt
+function wordsOf(
+  prompt: AgentPrompt,
+  agent: string,
+  { ask }: Texts,
+): { title: string; why: string } {
   switch (prompt.kind) {
     case 'use':
       return { title: ask.use(agent), why: ask.useWhy(agent) }
@@ -31,14 +34,14 @@ function wordsOf(prompt: AgentPrompt, { ask }: Texts): { title: string; why: str
   }
 }
 
-function Card({ prompt }: { prompt: AgentPrompt }) {
+function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const texts = useText()
   const { ask } = texts
   const isReady = useReady()
   const [error, setError] = useState('')
   const { origin } = prompt
   const { host, protocol } = new URL(origin)
-  const { title, why } = wordsOf(prompt, texts)
+  const { title, why } = wordsOf(prompt, agent, texts)
   const button = (
     label: string,
     type: Exclude<LoginAnswer['type'], 'save' | 'fill'>,
@@ -97,7 +100,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
         <footer>
           {button(ask.deny, 'no')}
           {prompt.kind === 'use' && button(ask.always, 'always')}
-          {prompt.kind === 'new' && button(ask.alwaysHere, 'always')}
+          {(prompt.kind === 'new' || prompt.kind === 'files') && button(ask.alwaysHere, 'always')}
           {button(ask.yes[prompt.kind], 'now', 'primary')}
         </footer>
       )}
@@ -105,20 +108,33 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
   )
 }
 
+function fitView(): void {
+  const height = document.getElementById('root')?.offsetHeight ?? 0
+  void window.browser.run({ type: 'ask-size', height })
+}
+
 /** What an agent asks about accounts, or a site about this computer, or an offer to save, in a view of its own above the page. */
 export function AskCard({ state }: { state: BrowserState }) {
   // Only as tall as the card, so it never covers more of the page.
+  useLayoutEffect(fitView)
   useLayoutEffect(() => {
-    const height = document.getElementById('root')?.offsetHeight ?? 0
-    void window.browser.run({ type: 'ask-size', height })
-  })
+    const root = document.getElementById('root')
+    if (!root) return
+    // It also grows by itself, when something arrives later or goes wrong. This alone is not
+    // enough: nothing is observed in a view that is out of sight, as this one is until it has a size.
+    const sizes = new ResizeObserver(fitView)
+    sizes.observe(root)
+    return () => {
+      sizes.disconnect()
+    }
+  }, [])
   const prompt = state.loginPrompt
   if (!prompt || !isAgentPrompt(prompt)) {
     if (!state.prompt && !prompt) return null
     return (
       <div className="ask">
         {state.prompt ? (
-          <PermissionCard key={state.prompt.id} prompt={state.prompt} />
+          <PermissionCard key={state.prompt.id} prompt={state.prompt} tabs={state.tabs} />
         ) : (
           prompt && <SaveCard key={prompt.id} prompt={prompt} />
         )}
@@ -128,7 +144,7 @@ export function AskCard({ state }: { state: BrowserState }) {
   const agent = state.agents.find((one) => one.name === prompt.agent)
   return (
     <div className="ask" style={agent && colorOf(agent)}>
-      <Card key={prompt.id} prompt={prompt} />
+      <Card key={prompt.id} prompt={prompt} agent={agent ? titleOf(agent) : prompt.agent} />
     </div>
   )
 }

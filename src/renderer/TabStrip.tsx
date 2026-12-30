@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import { groupTabs } from '../shared/tab-order.ts'
 import type { SettingsTab, TabState } from '../shared/types.ts'
-import { colorOf, statusOf } from './agent-status.ts'
+import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { CLOSE, MASK, PLUS, SLIDERS } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import { SiteIcon } from './SiteIcon.tsx'
@@ -83,16 +83,16 @@ function TabGroup({
   const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
   const working = agent.connected && agent.doing !== null
   return (
-    <div className="tab-group" role="group" aria-label={agent.name} style={colorOf(agent)}>
+    <div className="tab-group" role="group" aria-label={titleOf(agent)} style={colorOf(agent)}>
       <button
         className="group-name"
         aria-expanded={!folded}
-        title={`${agent.name}: ${statusOf(agent, tabs.length, texts)}`}
+        title={`${titleOf(agent)}: ${statusOf(agent, tabs.length, texts)}`}
         onClick={() => {
           setFolded(!folded)
         }}
       >
-        {agent.name}
+        <span className="label">{titleOf(agent)}</span>
         {folded && <span className="count">{tabs.length}</span>}
       </button>
       {shown.map((tab) => (

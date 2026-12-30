@@ -325,6 +325,7 @@ export const pt: Texts = {
       notifications: 'mostrar notificações',
       'clipboard-read': 'ler o que você copiou',
       openExternal: 'abrir outro aplicativo',
+      'display-capture': 'ver sua tela',
     },
     call: 'usar sua câmera e seu microfone',
     names: {
@@ -334,8 +335,20 @@ export const pt: Texts = {
       notifications: 'Notificações',
       'clipboard-read': 'Área de transferência',
       openExternal: 'Outros aplicativos',
+      files: 'Arquivos enviados por agentes',
+      'display-capture': 'Tela',
     },
     why: 'Você pode mudar isso depois em Ajustes, Privacidade.',
+    share: {
+      what: 'O que mostrar',
+      kinds: { tab: 'Aba', window: 'Janela', screen: 'Tela inteira' },
+      choose: 'Escolher',
+      system: 'O sistema mostra o que está aberto, ou pede para você deixar o Fresta ver a tela.',
+      blocked:
+        'Nos ajustes que abriram, ligue o Fresta. Depois feche e abra o Fresta e compartilhe de novo.',
+      looking: 'Procurando o que está aberto…',
+      why: 'O site vê até você parar de compartilhar nele.',
+    },
     once: 'Só desta vez',
     systemBlocks: (name) =>
       `O sistema não está deixando o Fresta usar: ${name}. Libere em Ajustes do Sistema, Privacidade e Segurança.`,
@@ -355,7 +368,8 @@ export const pt: Texts = {
       `O navegador digita a senha; ${agent} nunca a vê. Depois de entrar, pode agir como esta conta.`,
     files: (agent, count) =>
       count === 1 ? `Deixar ${agent} enviar um arquivo?` : `Deixar ${agent} enviar arquivos?`,
-    filesWhy: 'O site vai ficar com uma cópia. Permita só se você esperava por isso.',
+    filesWhy:
+      'O site vai ficar com uma cópia. Permita só se você esperava por isso. “Sempre aqui” deixa os agentes enviarem qualquer arquivo a este site sem perguntar.',
     add: (agent) => `${agent} precisa de uma conta`,
     addWhy: (agent) =>
       `Fica salva neste navegador. ${agent} pode entrar com ela, sem nunca ver a senha.`,

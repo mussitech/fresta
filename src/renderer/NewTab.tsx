@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
-import { colorOf, placeOf } from './agent-status.ts'
+import { colorOf, placeOf, titleOf } from './agent-status.ts'
 import { ConnectAll } from './ConnectAgents.tsx'
 import { SEARCH } from './icons.tsx'
 import { MadeBy } from './MadeBy.tsx'
@@ -88,7 +88,9 @@ function Orbit({ agents }: { agents: AgentState[] }) {
             } as CSSProperties
           }
         >
-          <strong>{agent.name}</strong>
+          <strong className="label" title={titleOf(agent)}>
+            {titleOf(agent)}
+          </strong>
           <span className="label">{placeOf(agent)}</span>
         </div>
       ))}
@@ -139,15 +141,15 @@ export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
             <button
               key={agent.id}
               className="shortcut"
-              title={words.watch(agent.name)}
+              title={words.watch(titleOf(agent))}
               style={colorOf(agent)}
               onClick={() => void run({ type: 'select-tab', id: tab.id })}
             >
               <span className={agent.doing === null ? 'face' : 'face live'}>
-                {agent.name.charAt(0)}
+                {titleOf(agent).charAt(0)}
               </span>
               <span>
-                <strong className="label">{agent.name}</strong>
+                <strong className="label">{titleOf(agent)}</strong>
                 <span className="label">{tab.title}</span>
               </span>
             </button>

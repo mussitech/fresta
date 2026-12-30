@@ -3,6 +3,8 @@ import { ipcMain, systemPreferences, webContents, type Session, type WebContents
 import {
   askedBy,
   isPermission,
+  isRuleSubject,
+  isShare,
   type Permission,
   type PermissionAnswer,
   type PermissionPrompt,
@@ -37,7 +39,7 @@ function parse(value: unknown): SiteRule[] {
       typeof entry === 'object' && entry !== null ? entry : {}
     const { origin, permission, app } = raw
     if (typeof origin !== 'string' || originOf(origin) !== origin) return []
-    if (typeof permission !== 'string' || !isPermission(permission)) return []
+    if (typeof permission !== 'string' || !isRuleSubject(permission)) return []
     return [{ origin, permission, app: typeof app === 'string' ? app : '', answer: 'always' }]
   })
 }
@@ -118,7 +120,7 @@ export class Permissions {
     const asked = this.#pending.find(({ page }) => !this.#isBehind(page))
     if (!asked) return null
     const { id, origin, permissions, app, scope } = asked
-    return { id, origin, permissions, app, canKeep: scope === '' }
+    return { id, origin, permissions, app, canKeep: scope === '' && !isShare(permissions) }
   }
 
   get rules(): SiteRule[] {
@@ -129,6 +131,10 @@ export class Permissions {
     const asked = this.#pending.find((pending) => pending.id === id)
     if (!asked) return
     const { origin, permissions, app, scope } = asked
+    if (isShare(permissions)) {
+      if (answer === 'no') this.#settle((pending) => (pending === asked ? false : undefined))
+      return
+    }
     if (answer !== 'no') {
       for (const permission of permissions) {
         if (!(await systemAllows(permission))) {
@@ -145,6 +151,29 @@ export class Permissions {
     // The same site may be asking in other tabs too.
     this.#settle((pending) => this.#known(pending))
     this.#changed()
+  }
+
+  /** The page that waits to be shown something. */
+  sharingWith(id: number): WebContents | undefined {
+    return this.#pending.find((pending) => pending.id === id && isShare(pending.permissions))?.page
+  }
+
+  /** Only `give` knows what the page may see, so nothing else can say yes. */
+  share(id: number): void {
+    this.#settle((pending) => (pending.id === id ? true : undefined))
+  }
+
+  /** Whether agents may send files to the site without asking. */
+  takesFiles(origin: string): boolean {
+    return this.#rules.has(keyOf({ origin, permission: 'files', app: '' }))
+  }
+
+  /** From now on, until the person takes it back. */
+  takeFiles(origin: string): void {
+    const rule: SiteRule = { origin, permission: 'files', app: '', answer: 'always' }
+    this.#rules.set(keyOf(rule), rule)
+    this.#save()
+    this.#onChange()
   }
 
   /** The site has to ask again. */
@@ -170,6 +199,7 @@ export class Permissions {
 
   /** What was answered already; undefined while something is still to be asked. */
   #known({ origin, permissions, app, scope }: Asked): boolean | undefined {
+    if (isShare(permissions)) return undefined
     const rules = scope === '' ? this.#rules : this.#passing
     const answers = permissions.map(
       (permission) => rules.get(keyOf({ origin, permission, app }, scope))?.answer,

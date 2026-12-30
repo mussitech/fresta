@@ -327,7 +327,7 @@ export class ToolRunner {
   async #maySend(agent: Agent, origin: string, files: string[]): Promise<void> {
     const paths = files.filter((file) => !agent.hasDownloaded(file))
     if (paths.length === 0) return
-    if (HIDDEN) {
+    if (HIDDEN && !this.#desk.maySend(origin)) {
       throw new AgentError(
         'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded can be sent.',
       )

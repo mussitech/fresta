@@ -52,8 +52,9 @@ const PAGE_PREFERENCES = {
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
-  // Passkeys are not supported: saying so makes sites offer the password instead of waiting forever.
-  disableBlinkFeatures: 'WebAuth',
+  // Not supported by Electron, though pages are told that they are. Without passkeys a site offers
+  // the password instead of waiting forever, and without floating pages it does not try to open one.
+  disableBlinkFeatures: 'WebAuth,DocumentPictureInPictureAPI',
   // By default a page takes the keyboard when it loads, even from an address being typed.
   focusOnNavigation: false,
 }
@@ -589,6 +590,28 @@ export class Tabs {
     }
     this.focusActive()
     this.#wake(id)
+  }
+
+  /** The page of a tab, opened first when it did not open yet: until then there is nothing to see. */
+  async openedPage(id: number): Promise<WebContents | undefined> {
+    const page = this.contentsOf(id)
+    if (page && this.#asleep.has(id)) {
+      const opened = new Promise<void>((resolve) => {
+        const done = (): void => {
+          page.off('did-navigate', done)
+          page.off('did-stop-loading', done)
+          page.off('destroyed', done)
+          resolve()
+        }
+        // It may also not load, or be closed meanwhile.
+        page.on('did-navigate', done)
+        page.on('did-stop-loading', done)
+        page.on('destroyed', done)
+      })
+      this.#wake(id)
+      await opened
+    }
+    return this.contentsOf(id)
   }
 
   /** Opens the page of a tab that did not open yet. */

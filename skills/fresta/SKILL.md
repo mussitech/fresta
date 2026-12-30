@@ -34,7 +34,8 @@ mouse, keyboard or focus. They can watch you work and take over at any time.
 ## Files
 
 - After a click that downloads: `wait_for_download` returns the path.
-- `upload_files` asks the person first, unless your tabs downloaded the file.
+- `upload_files` asks the person first, unless they always allow it on that site or your tabs downloaded
+  the file.
 
 ## Test a site
 
