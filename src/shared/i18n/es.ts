@@ -3,6 +3,7 @@ import type { Texts } from './en.ts'
 export const es: Texts = {
   locale: 'es',
   common: {
+    account: 'Cuenta',
     accounts: 'Cuentas',
     agents: 'Agentes',
     bookmarks: 'Marcadores',

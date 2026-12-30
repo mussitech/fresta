@@ -14,6 +14,8 @@ export type Language = keyof typeof LANGUAGES
 export const isLanguage = (value: unknown): value is Language =>
   typeof value === 'string' && Object.hasOwn(LANGUAGES, value)
 
-/** The first of the languages a person reads, such as "pt-BR", that the browser speaks. */
-export const languageFrom = (preferred: readonly string[]): Language =>
-  preferred.map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find(isLanguage) ?? 'en'
+/** What the browser speaks to a person whose system is in this language, such as "pt-BR". */
+export function languageFrom(locale: string): Language {
+  const [language] = locale.toLowerCase().split(/[-_]/)
+  return isLanguage(language) ? language : 'en'
+}

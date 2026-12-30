@@ -65,12 +65,9 @@ async function savedPartitions(): Promise<string[]> {
   return [...new Set([PROFILE, ...names.map((name) => `persist:${name}`)])]
 }
 
-/** `--lang`, as in any Chromium, goes before the languages of the system. */
-function languageOf({ language: chosen }: Settings): Language {
-  if (chosen !== 'system') return chosen
-  const forced = app.commandLine.getSwitchValue('lang')
-  return languageFrom(forced === '' ? app.getPreferredSystemLanguages() : [forced])
-}
+/** `getLocale` is the language of the system, or the one of `--lang`, as in any Chromium. */
+const languageOf = ({ language: chosen }: Settings): Language =>
+  chosen === 'system' ? languageFrom(app.getLocale()) : chosen
 
 const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'new-tab',

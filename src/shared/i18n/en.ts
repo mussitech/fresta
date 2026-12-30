@@ -38,6 +38,7 @@ export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
   common: {
+    account: 'Account',
     accounts: 'Accounts',
     agents: 'Agents',
     bookmarks: 'Bookmarks',

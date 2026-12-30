@@ -210,7 +210,7 @@ export class Tabs {
     const ids = tabs.map(({ url, title, icon, accountId }) => {
       // Names are in the encrypted file, which opens later.
       const account =
-        accountId === null ? undefined : { id: accountId, name: texts().common.accounts }
+        accountId === null ? undefined : { id: accountId, name: texts().common.account }
       const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
       this.#asleep.set(id, { url, title })
       this.#addresses.set(id, url)
