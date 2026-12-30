@@ -71,7 +71,7 @@ export class Tabs {
   readonly #lastSeen = new Map<string, number>()
   /** Where each tab is, for when its page is gone. */
   readonly #addresses = new Map<number, string>()
-  /** Tabs from last time whose page did not open yet, with the title it had. */
+  /** Tabs whose page did not open yet, with the title to show meanwhile. */
   readonly #asleep = new Map<number, { url: string; title: string }>()
   #closed: { url: string; account: TabAccount | undefined }[] = []
   #activeId: number | null = null
@@ -253,9 +253,17 @@ export class Tabs {
   open(url = 'about:blank', account?: TabAccount): void {
     const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
     const page = this.contentsOf(id)
+    if (page && url === 'about:blank') this.#load(page, url)
+    else {
+      // The tab is not an empty one while its page is on the way.
+      this.#asleep.set(id, { url, title: (URL.canParse(url) && new URL(url).host) || url })
+      page?.once('did-stop-loading', () => {
+        // Nothing opened and nothing failed: it was a download, or the person stopped it.
+        if (!isBlank(page) || this.#errors.has(id) || !this.#asleep.delete(id)) return
+        this.#refresh()
+      })
+    }
     this.#select(id)
-    if (page) this.#load(page, url)
-    if (url !== 'about:blank') this.#awaited = id
   }
 
   #describe(id: number, page: WebContents): TabState {
@@ -506,7 +514,7 @@ export class Tabs {
     this.#wake(id)
   }
 
-  /** Opens the page of a tab from last time. */
+  /** Opens the page of a tab that did not open yet. */
   #wake(id: number): void {
     const page = this.contentsOf(id)
     const asleep = this.#asleep.get(id)
