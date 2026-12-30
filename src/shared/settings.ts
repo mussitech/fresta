@@ -1,3 +1,4 @@
+import { isLocalHost } from './address.ts'
 import { isLanguage, type Language } from './i18n/languages.ts'
 
 export const SEARCH_ENGINES = {
@@ -18,6 +19,10 @@ export type AgentAccounts = 'ask' | 'allow'
 /** Whether the browser looks for new versions by itself. */
 export type UpdateCheck = 'auto' | 'manual'
 
+/** Corners of the visible page area where the agent HUD can dock. */
+export const HUD_CORNERS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const
+export type HudCorner = (typeof HUD_CORNERS)[number]
+
 export interface Settings {
   /** Of the browser itself. */
   language: Language | 'system'
@@ -28,6 +33,92 @@ export interface Settings {
   homePage: string
   agentAccounts: AgentAccounts
   updates: UpdateCheck
+  /** Blocks common ad networks and trackers while browsing. */
+  adBlock: boolean
+  /** Normalized hostnames where the ad blocker is paused. */
+  adBlockAllow: string[]
+  /** Corner of the page area where the agent HUD docks. */
+  hudCorner: HudCorner
+  /** Whether the agent HUD starts collapsed to a compact indicator badge. */
+  hudCompact: boolean
+}
+
+export const MAX_AD_BLOCK_ALLOW = 500
+
+const MAX_HOST_LENGTH = 253
+const IPV6_LITERAL = /^\[[0-9a-f:.]+\]$/
+
+/** Normalizes a host for ad-block allowlist matching, returning empty string when invalid. */
+export function normalizeAdBlockHost(host: unknown): string {
+  if (typeof host !== 'string') return ''
+  const trimmed = host.trim().toLowerCase()
+  if (trimmed === '' || trimmed.length > MAX_HOST_LENGTH) return ''
+  if (trimmed.includes('://') || /[\s/?#@\\]/.test(trimmed)) return ''
+  if (trimmed.includes('[') || trimmed.includes(']')) {
+    if (!IPV6_LITERAL.test(trimmed)) return ''
+    try {
+      const normalized = new URL(`https://${trimmed}`).hostname
+      return normalized === '' || normalized.length > MAX_HOST_LENGTH ? '' : normalized
+    } catch {
+      return ''
+    }
+  }
+  if (trimmed.includes(':')) return ''
+  const stripped = trimmed.endsWith('.') ? trimmed.slice(0, -1) : trimmed
+  if (
+    stripped === '' ||
+    stripped.startsWith('.') ||
+    stripped.endsWith('.') ||
+    stripped.includes('..')
+  ) {
+    return ''
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(`https://${stripped}`)
+  } catch {
+    return ''
+  }
+  if (parsed.username !== '' || parsed.password !== '' || parsed.port !== '') return ''
+  const normalized = parsed.hostname.endsWith('.') ? parsed.hostname.slice(0, -1) : parsed.hostname
+  return normalized === '' || normalized.length > MAX_HOST_LENGTH || normalized.includes('..')
+    ? ''
+    : normalized
+}
+
+/**
+ * Parses an untrusted ad-block allowlist into deduplicated, normalized remote hosts
+ * capped at `MAX_AD_BLOCK_ALLOW` with FIFO eviction of the oldest entries.
+ */
+export function parseAdBlockAllow(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const hosts = new Set<string>()
+  for (const entry of raw) {
+    const host = normalizeAdBlockHost(entry)
+    if (host === '' || isLocalHost(host)) continue
+    if (!hosts.has(host)) {
+      if (hosts.size >= MAX_AD_BLOCK_ALLOW) {
+        const oldest = hosts.values().next().value
+        if (oldest !== undefined) hosts.delete(oldest)
+      }
+      hosts.add(host)
+    }
+  }
+  return [...hosts]
+}
+
+/** Extracts the normalized hostname of an http(s) URL, or null for any other address. */
+export function siteHostOf(url: string): string | null {
+  if (url === '') return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  const host = normalizeAdBlockHost(parsed.hostname)
+  return host === '' ? null : host
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -37,10 +128,17 @@ export const DEFAULT_SETTINGS: Settings = {
   homePage: '',
   agentAccounts: 'ask',
   updates: 'auto',
+  adBlock: true,
+  adBlockAllow: [],
+  hudCorner: 'bottom-right',
+  hudCompact: false,
 }
 
 const isEngine = (value: unknown): value is SearchEngine =>
   typeof value === 'string' && Object.hasOwn(SEARCH_ENGINES, value)
+
+const isHudCorner = (value: unknown): value is HudCorner =>
+  HUD_CORNERS.some((corner) => corner === value)
 
 /** Reads settings from an untrusted value, falling back field by field. */
 export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
@@ -51,6 +149,10 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
     homePage?: unknown
     agentAccounts?: unknown
     updates?: unknown
+    adBlock?: unknown
+    adBlockAllow?: unknown
+    hudCorner?: unknown
+    hudCompact?: unknown
   } = typeof value === 'object' && value !== null ? value : {}
   return {
     language:
@@ -64,6 +166,12 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
         ? raw.agentAccounts
         : fallback.agentAccounts,
     updates: raw.updates === 'auto' || raw.updates === 'manual' ? raw.updates : fallback.updates,
+    adBlock: typeof raw.adBlock === 'boolean' ? raw.adBlock : fallback.adBlock,
+    adBlockAllow: Array.isArray(raw.adBlockAllow)
+      ? parseAdBlockAllow(raw.adBlockAllow)
+      : parseAdBlockAllow(fallback.adBlockAllow),
+    hudCorner: isHudCorner(raw.hudCorner) ? raw.hudCorner : fallback.hudCorner,
+    hudCompact: typeof raw.hudCompact === 'boolean' ? raw.hudCompact : fallback.hudCompact,
   }
 }
 

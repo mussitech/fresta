@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
+import { isLocalHost } from '../shared/address.ts'
 import type { AgentState } from '../shared/agents.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
-import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
+import { settingsAddress, siteHostOf, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
 import {
   BACK,
@@ -13,6 +14,7 @@ import {
   MORE,
   RELOAD,
   SHIELD,
+  SHIELD_OFF,
   SLIDERS,
   STAR,
   WARN,
@@ -38,6 +40,7 @@ interface Props {
   settings: SettingsSection | null
   bookmarksVersion: number
   downloadsSummary: DownloadsSummary
+  adBlockEnabled: boolean
 }
 
 export function AddressBar({
@@ -49,6 +52,7 @@ export function AddressBar({
   settings,
   bookmarksVersion,
   downloadsSummary,
+  adBlockEnabled,
 }: Props) {
   const { toolbar: words, common, newTab, security } = useText()
   const { run } = window.browser
@@ -101,6 +105,50 @@ export function AddressBar({
       </button>
     )
   })()
+  const adBlockPill = (() => {
+    if (
+      !adBlockEnabled ||
+      settings !== null ||
+      tab === undefined ||
+      tab.certificateError !== null ||
+      tab.error !== null
+    ) {
+      return undefined
+    }
+    const siteHost = siteHostOf(tab.url)
+    if (siteHost === null || isLocalHost(siteHost)) return undefined
+    const isPaused = tab.adBlockPaused
+    const { blocked } = tab
+    const blockedLabel = blocked > 999 ? '999+' : String(blocked)
+    const hint = isPaused
+      ? words.adBlockPaused(siteHost)
+      : blocked > 0
+        ? words.adBlockBlocked(blocked, siteHost)
+        : words.adBlockActive(siteHost)
+    const pillClass = isPaused
+      ? 'adblock-pill paused'
+      : blocked > 0
+        ? 'adblock-pill active'
+        : 'adblock-pill'
+    return (
+      <button
+        type="button"
+        className={pillClass}
+        data-adblock={isPaused ? 'paused' : 'active'}
+        data-blocked={blocked}
+        aria-pressed={!isPaused}
+        title={hint}
+        aria-label={hint}
+        onMouseDown={(event) => {
+          event.preventDefault()
+        }}
+        onClick={() => void run({ type: 'toggle-ad-block-site', host: siteHost })}
+      >
+        {isPaused ? SHIELD_OFF : SHIELD}
+        {!isPaused && blocked > 0 && <span className="adblock-count">{blockedLabel}</span>}
+      </button>
+    )
+  })()
   const hasActiveDownloads = downloadsSummary.active > 0
   const downloadProgress = downloadsSummary.progress
   const isIndeterminate = hasActiveDownloads && downloadProgress === null
@@ -139,6 +187,7 @@ export function AddressBar({
         label={words.address}
         placeholder={words.addressHint}
         leading={securityPill}
+        trailing={adBlockPill}
         hiddenPrefix={hasHttpsPrefix ? 'https://' : undefined}
         autoFocus={tab?.url === ''}
       />

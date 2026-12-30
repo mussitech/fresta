@@ -22,6 +22,8 @@ export interface SavedTab extends Trail {
   icon: string
   /** The account whose separate sign-in it uses. Its name stays in the encrypted file. */
   accountId: string | null
+  /** Present and true only for pinned tabs. */
+  pinned?: boolean
 }
 
 export interface SavedSession {
@@ -66,6 +68,7 @@ export class SavedTabs {
             title: typeof raw.title === 'string' ? raw.title : url,
             icon: typeof raw.icon === 'string' ? raw.icon : '',
             accountId: typeof raw.accountId === 'string' ? raw.accountId : null,
+            ...(raw.pinned === true ? { pinned: true } : {}),
             back: pagesIn(raw.back).slice(-KEPT_STEPS),
             forward: pagesIn(raw.forward).slice(0, KEPT_STEPS),
           },
@@ -95,9 +98,10 @@ export class SavedTabs {
     this.#timer = undefined
     const { tabs, active } = this.#current()
     const session = {
-      tabs: tabs.map((tab) => ({
+      tabs: tabs.map(({ pinned, ...tab }) => ({
         ...tab,
         url: keptAddress(tab.url),
+        ...(pinned === true ? { pinned: true } : {}),
         back: pagesIn(tab.back).slice(-KEPT_STEPS),
         forward: pagesIn(tab.forward).slice(0, KEPT_STEPS),
       })),

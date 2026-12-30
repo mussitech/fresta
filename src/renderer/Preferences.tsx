@@ -4,6 +4,8 @@ import type { Texts } from '../shared/i18n/en.ts'
 import { LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
 import type { SiteRule } from '../shared/permissions.ts'
+import { SHIELD, TRASH } from './icons.tsx'
+import { Segments } from './Segments.tsx'
 import { SitePermissions } from './SitePermissions.tsx'
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
@@ -100,8 +102,8 @@ export function Browsing({ settings }: { settings: Settings }) {
 
 type ClearStatus = keyof Texts['privacy']['clear']
 
-export function Privacy({ rules }: { rules: SiteRule[] }) {
-  const { privacy: words, settings } = useText()
+export function Privacy({ rules, settings }: { rules: SiteRule[]; settings: Settings }) {
+  const { privacy: words, settings: settingsWords } = useText()
   const [clear, setClear] = useState<ClearStatus>('idle')
   const clearData = (): void => {
     if (clear !== 'confirm') {
@@ -121,9 +123,61 @@ export function Privacy({ rules }: { rules: SiteRule[] }) {
   return (
     <>
       <header>
-        <h1>{settings.privacy}</h1>
+        <h1>{settingsWords.privacy}</h1>
         <p>{words.intro}</p>
       </header>
+      <section className="card" data-adblock-settings="">
+        <div className="setting">
+          <span className="app-icon">{SHIELD}</span>
+          <span>
+            {words.adBlock}
+            <small>{words.adBlockHint}</small>
+          </span>
+          <Segments<'on' | 'off'>
+            label={words.adBlock}
+            name="ad-block"
+            options={[
+              { value: 'on', text: words.adBlockOn },
+              { value: 'off', text: words.adBlockOff },
+            ]}
+            value={settings.adBlock ? 'on' : 'off'}
+            onPick={(value) => {
+              save(settings, { adBlock: value === 'on' })
+            }}
+          />
+        </div>
+        {settings.adBlockAllow.length > 0 && (
+          <>
+            <div className="setting">
+              <span>
+                {words.adBlockAllow}
+                <small>{words.adBlockAllowHint}</small>
+              </span>
+            </div>
+            <ul className="grants site-rules" aria-label={words.adBlockAllow}>
+              {settings.adBlockAllow.map((host) => (
+                <li key={host}>
+                  <span className="grant">
+                    <strong className="label">{host}</strong>
+                    <small className="label">{words.adBlockSitePaused}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="icon remove"
+                    aria-label={words.adBlockRemove(host)}
+                    title={words.adBlockRemove(host)}
+                    onClick={() => {
+                      void window.browser.run({ type: 'remove-ad-block-allow', host })
+                    }}
+                  >
+                    {TRASH}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
       <SitePermissions rules={rules} />
       <section className="card">
         <div className="setting">

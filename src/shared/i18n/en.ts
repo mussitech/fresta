@@ -81,8 +81,16 @@ export const en = {
     devtools: 'Developer tools',
     tabs: 'Tabs',
     closeTab: (title: string) => `Close ${title}`,
+    muteTab: (title: string) => `Mute ${title}`,
+    unmuteTab: (title: string) => `Unmute ${title}`,
     tabAs: (title: string, account: string) => `${title}, as ${account}`,
     suggestions: 'Suggestions',
+    adBlockActive: (host: string) => `Ad blocker on for ${host} — click to pause`,
+    adBlockBlocked: (count: number, host: string) =>
+      count === 1
+        ? `1 ad or tracker blocked on ${host} — click to pause`
+        : `${count} ads and trackers blocked on ${host} — click to pause`,
+    adBlockPaused: (host: string) => `Ad blocker paused on ${host} — click to resume`,
   },
   find: {
     label: 'Find in page',
@@ -161,6 +169,11 @@ export const en = {
     watch: 'Watch this agent',
     openPanel: 'Open the agents panel',
     yours: (agent: string) => `The page is yours for now. Click Continue when ${agent} can go on.`,
+    collapse: 'Collapse agent bar',
+    pillHint: (title: string, status: string, count: number) =>
+      count > 1
+        ? `${title} (+${count - 1}) · ${status} — click to expand, drag to move`
+        : `${title} · ${status} — click to expand, drag to move`,
   },
   update: {
     ready: (version: string) => `Fresta ${version} is ready`,
@@ -284,6 +297,14 @@ export const en = {
   },
   privacy: {
     intro: 'What sites may use, and what they keep on this computer.',
+    adBlock: 'Ad and tracker blocker',
+    adBlockHint: 'Blocks common ad networks and trackers as pages load.',
+    adBlockOn: 'On',
+    adBlockOff: 'Off',
+    adBlockAllow: 'Paused on these sites',
+    adBlockAllowHint: 'Ads and trackers are allowed to load here.',
+    adBlockSitePaused: 'Blocking paused',
+    adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
       'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts stay.',
@@ -610,6 +631,12 @@ export const en = {
     newPrivateTab: 'New Private Tab',
     reopenTab: 'Reopen Closed Tab',
     closeTab: 'Close Tab',
+    closeOtherTabs: 'Close Other Tabs',
+    duplicateTab: 'Duplicate Tab',
+    pinTab: 'Pin Tab',
+    unpinTab: 'Unpin Tab',
+    muteTab: 'Mute Tab',
+    unmuteTab: 'Unmute Tab',
     openLocation: 'Open Location',
     print: 'Print…',
     edit: 'Edit',

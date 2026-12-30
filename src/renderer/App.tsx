@@ -95,6 +95,7 @@ export function App({ state }: { state: BrowserState }) {
           settings={settingsTab?.active ? settingsTab.section : null}
           bookmarksVersion={state.bookmarksVersion}
           downloadsSummary={state.downloadsSummary}
+          adBlockEnabled={state.settings.adBlock}
         />
       </header>
       {watched && (

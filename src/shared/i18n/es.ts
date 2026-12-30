@@ -44,8 +44,16 @@ export const es: Texts = {
     devtools: 'Herramientas para desarrolladores',
     tabs: 'Pestañas',
     closeTab: (title) => `Cerrar ${title}`,
+    muteTab: (title) => `Silenciar ${title}`,
+    unmuteTab: (title) => `Activar sonido de ${title}`,
     tabAs: (title, account) => `${title}, como ${account}`,
     suggestions: 'Sugerencias',
+    adBlockActive: (host) => `Bloqueador de anuncios activo en ${host} — haz clic para pausar`,
+    adBlockBlocked: (count, host) =>
+      count === 1
+        ? `1 anuncio o rastreador bloqueado en ${host} — haz clic para pausar`
+        : `${count} anuncios y rastreadores bloqueados en ${host} — haz clic para pausar`,
+    adBlockPaused: (host) => `Bloqueador de anuncios pausado en ${host} — haz clic para reanudar`,
   },
   find: {
     label: 'Buscar en la página',
@@ -126,6 +134,11 @@ export const es: Texts = {
     openPanel: 'Abrir el panel de agentes',
     yours: (agent) =>
       `La página es tuya por ahora. Haz clic en Continuar cuando ${agent} pueda seguir.`,
+    collapse: 'Contraer barra del agente',
+    pillHint: (title, status, count) =>
+      count > 1
+        ? `${title} (+${count - 1}) · ${status} — haz clic para expandir, arrastra para mover`
+        : `${title} · ${status} — haz clic para expandir, arrastra para mover`,
   },
   update: {
     ready: (version) => `Fresta ${version} está listo`,
@@ -248,6 +261,14 @@ export const es: Texts = {
   },
   privacy: {
     intro: 'Lo que los sitios pueden usar y lo que guardan en este equipo.',
+    adBlock: 'Bloqueador de anuncios y rastreadores',
+    adBlockHint: 'Bloquea redes de anuncios y rastreadores conocidos al cargar páginas.',
+    adBlockOn: 'Activado',
+    adBlockOff: 'Desactivado',
+    adBlockAllow: 'Pausado en estos sitios',
+    adBlockAllowHint: 'Los anuncios y rastreadores pueden cargarse en estos sitios.',
+    adBlockSitePaused: 'Bloqueo pausado',
+    adBlockRemove: (host) => `Reanudar bloqueo en ${host}`,
     data: 'Datos de navegación',
     dataHint:
       'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas se quedan.',
@@ -601,6 +622,12 @@ export const es: Texts = {
     newPrivateTab: 'Nueva pestaña privada',
     reopenTab: 'Reabrir pestaña cerrada',
     closeTab: 'Cerrar pestaña',
+    closeOtherTabs: 'Cerrar otras pestañas',
+    duplicateTab: 'Duplicar pestaña',
+    pinTab: 'Fijar pestaña',
+    unpinTab: 'Desfijar pestaña',
+    muteTab: 'Silenciar pestaña',
+    unmuteTab: 'Activar sonido de pestaña',
     openLocation: 'Abrir dirección',
     print: 'Imprimir…',
     edit: 'Edición',

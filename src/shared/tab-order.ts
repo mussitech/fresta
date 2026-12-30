@@ -1,13 +1,137 @@
-import type { TabState } from './types.ts'
+export type TabZone = 'pinned' | 'agent' | 'normal'
 
-/** Tabs as they stand on the strip: all those of an agent together, where its first one is. */
-export function groupTabs(tabs: readonly TabState[]): [TabState, ...TabState[]][] {
-  const groups = new Map<string | number, [TabState, ...TabState[]]>()
+export type DropPosition = 'before' | 'after'
+
+export const isDropPosition = (value: unknown): value is DropPosition =>
+  value === 'before' || value === 'after'
+
+export interface TabOrderItem {
+  id: number
+  agentId: string | null
+  pinned: boolean
+}
+
+/**
+ * Visual zone of a tab on the strip:
+ * 1. `pinned` — pinned human tabs at the start of the strip
+ * 2. `agent` — agent-owned tabs, grouped by owner agent in first-seen order
+ * 3. `normal` — unpinned human tabs
+ *
+ * Agent tabs can never be pinned; an agent owner always places the tab in the `agent` zone.
+ */
+export function tabZoneOf(tab: Pick<TabOrderItem, 'agentId' | 'pinned'>): TabZone {
+  if (tab.agentId !== null) return 'agent'
+  return tab.pinned ? 'pinned' : 'normal'
+}
+
+/** Whether two tabs belong to the same reorderable zone (pinned, normal, or same agent group). */
+export function canReorderTogether(
+  a: Pick<TabOrderItem, 'agentId' | 'pinned'>,
+  b: Pick<TabOrderItem, 'agentId' | 'pinned'>,
+): boolean {
+  const zone = tabZoneOf(a)
+  if (zone !== tabZoneOf(b)) return false
+  return zone !== 'agent' || a.agentId === b.agentId
+}
+
+/**
+ * Tabs as they stand on the strip: pinned tabs first, then agent groups in first-seen agent order,
+ * then normal unpinned tabs.
+ */
+export function groupTabs<T extends TabOrderItem>(tabs: readonly T[]): [T, ...T[]][] {
+  const pinned: [T][] = []
+  const agentGroups = new Map<string, [T, ...T[]]>()
+  const normal: [T][] = []
   for (const tab of tabs) {
-    const key = tab.agentId ?? tab.id
-    const group = groups.get(key)
-    if (group) group.push(tab)
-    else groups.set(key, [tab])
+    const zone = tabZoneOf(tab)
+    if (zone === 'pinned') {
+      pinned.push([tab])
+    } else if (zone === 'agent' && tab.agentId !== null) {
+      const group = agentGroups.get(tab.agentId)
+      if (group) group.push(tab)
+      else agentGroups.set(tab.agentId, [tab])
+    } else {
+      normal.push([tab])
+    }
   }
-  return [...groups.values()]
+  return [...pinned, ...agentGroups.values(), ...normal]
+}
+
+/** Flattened strip order enforcing the 3-zone invariant: pinned -> agent groups -> normal. */
+export function sortTabsByZone<T extends TabOrderItem>(tabs: readonly T[]): T[] {
+  return groupTabs(tabs).flat()
+}
+
+function canonicalIds(
+  order: readonly number[],
+  tabsById: ReadonlyMap<number, TabOrderItem>,
+): number[] {
+  const seen = new Set<number>()
+  const items: TabOrderItem[] = []
+  for (const id of order) {
+    const item = tabsById.get(id)
+    if (item && !seen.has(id)) {
+      seen.add(id)
+      items.push(item)
+    }
+  }
+  return sortTabsByZone(items).map(({ id }) => id)
+}
+
+/**
+ * Reorders `draggedId` before or after `targetId`, strictly within the same zone
+ * (pinned among pinned, normal among normal, agent tabs within the same agent group).
+ * Cross-zone or invalid moves leave the order unchanged.
+ */
+export function reorderTabIds(
+  order: readonly number[],
+  tabsById: ReadonlyMap<number, TabOrderItem>,
+  draggedId: number,
+  targetId: number,
+  position: unknown,
+): number[] {
+  if (!isDropPosition(position)) return [...order]
+  if (draggedId === targetId) return [...order]
+  const dragged = tabsById.get(draggedId)
+  const target = tabsById.get(targetId)
+  if (!dragged || !target || !canReorderTogether(dragged, target)) return [...order]
+  const canonical = canonicalIds(order, tabsById)
+  if (!canonical.includes(draggedId) || !canonical.includes(targetId)) return [...order]
+  const without = canonical.filter((id) => id !== draggedId)
+  const targetIndex = without.indexOf(targetId)
+  if (targetIndex === -1) return [...order]
+  const insertAt = position === 'before' ? targetIndex : targetIndex + 1
+  without.splice(insertAt, 0, draggedId)
+  return without
+}
+
+/**
+ * Computes the new tab ID order when toggling a human tab's pinned state:
+ * - pinning moves it to the end of the pinned zone
+ * - unpinning moves it to the start of the normal zone
+ * Agent tabs cannot be pinned and leave the order unchanged.
+ */
+export function placePinnedTabIds(
+  order: readonly number[],
+  tabsById: ReadonlyMap<number, TabOrderItem>,
+  id: number,
+  pinned: boolean,
+): number[] {
+  const tab = tabsById.get(id)
+  if (!tab || tab.agentId !== null || !order.includes(id)) return [...order]
+  if (tab.pinned === pinned) return canonicalIds(order, tabsById)
+  const others = canonicalIds(order, tabsById).filter((other) => other !== id)
+  const pinnedIds: number[] = []
+  const agentIds: number[] = []
+  const normalIds: number[] = []
+  for (const otherId of others) {
+    const other = tabsById.get(otherId)
+    if (!other) continue
+    const zone = tabZoneOf(other)
+    if (zone === 'pinned') pinnedIds.push(otherId)
+    else if (zone === 'agent') agentIds.push(otherId)
+    else normalIds.push(otherId)
+  }
+  if (pinned) return [...pinnedIds, id, ...agentIds, ...normalIds]
+  return [...pinnedIds, ...agentIds, id, ...normalIds]
 }

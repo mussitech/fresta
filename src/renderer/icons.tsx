@@ -54,6 +54,12 @@ export const GLOBE = icon(
   </>,
 )
 export const SHIELD = icon(<path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.3 7 9 4.1-1.7 7-4.7 7-9V6z" />)
+export const SHIELD_OFF = icon(
+  <>
+    <path d="M12 3.5 5 6v5.5c0 4.3 2.9 7.3 7 9 4.1-1.7 7-4.7 7-9V6z" />
+    <path d="m4.5 19.5 15-15" />
+  </>,
+)
 export const CLOCK = icon(
   <>
     <circle cx="12" cy="12" r="8.5" />
@@ -90,6 +96,7 @@ export const MASK = icon(
   </>,
 )
 export const PLUS = icon(<path d="M12 5.5v13M5.5 12h13" />)
+export const MINUS = icon(<path d="M5.5 12h13" />)
 export const CAMERA = icon(
   <>
     <rect x="3.5" y="6.5" width="11.5" height="11" rx="2.5" />
@@ -144,6 +151,18 @@ export const FOLDER = icon(
 )
 export const PAUSE = icon(<path d="M9 6.5v11M15 6.5v11" />)
 export const PLAY = icon(<path d="M8.5 6.5 18 12l-9.5 5.5z" />)
+export const VOLUME = icon(
+  <>
+    <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" />
+    <path d="M16.2 9.2a4 4 0 0 1 0 5.6M18.8 6.8a7.5 7.5 0 0 1 0 10.4" />
+  </>,
+)
+export const VOLUME_OFF = icon(
+  <>
+    <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" />
+    <path d="m16.5 9.5 5 5M21.5 9.5l-5 5" />
+  </>,
+)
 export const WARN = icon(
   <>
     <path d="M10.44 4.7 3.24 17.2a1.8 1.8 0 0 0 1.56 2.7h14.4a1.8 1.8 0 0 0 1.56-2.7L13.56 4.7a1.8 1.8 0 0 0-3.12 0z" />

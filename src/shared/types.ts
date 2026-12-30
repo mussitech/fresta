@@ -9,6 +9,7 @@ import type {
 import type { AgentState } from './agents.ts'
 import type { Bookmark } from './bookmarks.ts'
 import type { DownloadItemInfo, DownloadsSummary } from './downloads.ts'
+import type { HudBounds } from './hud.ts'
 import type { Language } from './i18n/languages.ts'
 import type {
   FillOffer,
@@ -72,6 +73,16 @@ export interface TabState {
   isPrivate: boolean
   /** Changes with the picture of the site; 0 while there is none. */
   icon: number
+  /** Number of ad and tracker requests blocked on the current page. */
+  blocked: number
+  /** Whether ad blocking is paused for this tab's current site (session-scoped when private). */
+  adBlockPaused: boolean
+  /** Pinned tabs sit compactly at the start of the strip and stay open on Cmd/Ctrl+W. */
+  pinned: boolean
+  /** Whether the page is currently playing audio. */
+  audible: boolean
+  /** Whether the tab's audio is muted. */
+  muted: boolean
 }
 
 export interface TabsState {
@@ -138,6 +149,8 @@ export interface BrowserState extends TabsState {
   update: UpdateState
   /** Shown when a 2FA sign-in detects a large clock difference with the site. */
   clockWarning: ClockWarning | null
+  /** Live bounds of the agent HUD overlay inside the window, or null when hidden. */
+  hudBounds: HudBounds | null
 }
 
 /** An agent program installed on this computer. */
@@ -155,6 +168,11 @@ export type TabCommand =
   | { type: 'select-place'; place: number }
   | { type: 'step-tab'; step: -1 | 1 }
   | { type: 'close-tab'; id: number }
+  | { type: 'close-other-tabs'; id: number }
+  | { type: 'duplicate-tab'; id: number }
+  | { type: 'pin-tab'; id: number; pinned?: boolean }
+  | { type: 'mute-tab'; id: number; muted?: boolean }
+  | { type: 'move-tab'; id: number; targetId: number; position: 'before' | 'after' }
   | { type: 'select-tab'; id: number }
   | { type: 'navigate'; input: string }
   | { type: 'back' }
@@ -201,6 +219,8 @@ export type BrowserCommand =
   | { type: 'remove-download'; id: number }
   | { type: 'clear-downloads' }
   | { type: 'save-settings'; settings: Settings }
+  | { type: 'toggle-ad-block-site'; host: string }
+  | { type: 'remove-ad-block-allow'; host: string }
   | { type: 'clear-data' }
   | { type: 'answer-permission'; id: number; answer: PermissionAnswer }
   | { type: 'share'; id: number; choice: ShareChoice }
@@ -210,11 +230,20 @@ export type BrowserCommand =
   | { type: 'open-menu'; x: number; y: number }
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }
+  /** Context menu for a tab in the strip. */
+  | { type: 'open-tab-context-menu'; id: number; x: number; y: number }
+  /** Closes the active screen (settings, or active tab unless it is pinned). */
+  | { type: 'close-active-tab' }
   | { type: 'toggle-site-info'; x: number; y: number; width: number; height: number }
   | { type: 'close-site-info' }
   | { type: 'revoke-certificate'; tabId: number }
+  | { type: 'hud-size'; height: number; width?: number }
+  | { type: 'hud-compact'; compact: boolean }
+  | { type: 'hud-drag'; dx: number; dy: number }
+  | { type: 'hud-drop'; instant?: boolean }
+  | { type: 'hud-drag-cancel'; instant?: boolean }
   | {
-      type: 'hud-size' | 'ask-size' | 'find-size' | 'update-size' | 'security-size'
+      type: 'ask-size' | 'find-size' | 'update-size' | 'security-size'
       height: number
     }
   | { type: 'write-to-support' }

@@ -41,7 +41,8 @@ input:focus-visible {
   -webkit-app-region: drag;
 }
 .toolbar button,
-.toolbar form {
+.toolbar form,
+.toolbar .tab {
   -webkit-app-region: no-drag;
 }
 .tabs {
@@ -50,24 +51,90 @@ input:focus-visible {
   gap: 4px;
   height: 42px;
   /* Leaves room for the buttons of the window, which Windows and Linux draw at the end. */
-  padding: 6px calc(100vw - env(titlebar-area-width, 100vw) + 12px) 0 12px;
+  margin: 0 calc(100vw - env(titlebar-area-width, 100vw) + 12px) 0 12px;
+  padding-top: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 /* macOS draws them at the start, and takes them away in full screen. */
 .mac .toolbar:not(.full-screen) .tabs {
-  padding: 6px 12px 0 84px;
+  margin: 0 12px 0 84px;
+}
+.tabs > .icon {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+.tabs > .icon:hover:enabled {
+  background: color-mix(in srgb, #ffffff 8%, var(--bg));
 }
 .tab {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 0 1 220px;
   gap: 4px;
-  min-width: 0;
+  min-width: 64px;
   height: 32px;
   /* The same room around the button that closes it, on its three sides. */
   padding-right: 4px;
   border-radius: 8px;
+  overflow: hidden;
   color: var(--muted);
+  user-select: none;
   transition: background 0.15s;
+}
+.tab:not(.pinned):has(> .audio-button) {
+  min-width: 88px;
+}
+.tab.pinned {
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.tab.pinned .tab-title {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+.tab.pinned.has-audio {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  gap: 2px;
+  padding: 0 4px 0 8px;
+}
+.tab.pinned.has-audio .tab-title {
+  flex: 0 0 auto;
+}
+.tab.dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.tab.drop-before::before,
+.tab.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 1;
+}
+.tab.drop-before::before {
+  left: 0;
+}
+.tab.drop-after::after {
+  right: 0;
 }
 .tab:hover,
 .tab.active {
@@ -95,6 +162,19 @@ input:focus-visible {
 }
 .tab > .icon {
   border-radius: 5px;
+}
+.tab > .icon.audio-button {
+  color: var(--accent);
+}
+.tab > .icon.audio-button:hover {
+  background: #ffffff14;
+  color: var(--text);
+}
+.tab > .icon.audio-button.muted {
+  color: var(--muted);
+}
+.tab > .icon.audio-button.muted:hover {
+  color: var(--text);
 }
 .tab .glyph {
   width: 15px;
@@ -171,17 +251,18 @@ input:focus-visible {
 .address-row form {
   display: flex;
   align-items: center;
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   height: 32px;
   border-radius: 16px;
   background: var(--surface);
+  overflow: hidden;
 }
 .address-row form:has(> input:focus-visible) {
   outline: 1px solid var(--accent);
 }
 .address-row input {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   height: 100%;
   padding: 0 14px;
@@ -285,6 +366,90 @@ form[data-editing] .security-pill.secure .security-scheme {
 .security-pill.danger[aria-expanded='true'] {
   background: color-mix(in srgb, var(--danger) 30%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 68%, transparent);
+}
+.address-trailing {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding-right: 4px;
+}
+.address-row form:not([data-draft]):has(> .address-trailing) input {
+  padding-right: 6px;
+}
+form[data-draft] .address-trailing {
+  display: none;
+}
+.adblock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  max-width: 64px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s,
+    color 0.15s;
+}
+.adblock-pill .glyph {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+.adblock-pill:hover {
+  background: #ffffff14;
+  color: var(--text);
+}
+.adblock-pill.active {
+  padding: 0 7px 0 6px;
+  background: #ffffff12;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+  color: var(--text);
+}
+.adblock-pill.active .glyph {
+  color: #9cb8ea;
+  fill: color-mix(in srgb, #9cb8ea 24%, transparent);
+}
+.adblock-pill.active:hover {
+  background: #ffffff1e;
+  box-shadow: inset 0 0 0 1px #ffffff38;
+  color: #ffffff;
+}
+.adblock-pill.active:hover .glyph {
+  color: #b8cdf4;
+}
+.adblock-pill.paused {
+  background: #ffffff0d;
+  box-shadow: inset 0 0 0 1px #ffffff22;
+  color: #b8b8c4;
+}
+.adblock-pill.paused:hover {
+  background: #ffffff1a;
+  box-shadow: inset 0 0 0 1px #ffffff36;
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .security-pill.secure {
+    padding: 0 6px;
+  }
+  .security-pill.secure .security-scheme {
+    display: none;
+  }
+  .signed-as {
+    max-width: 112px;
+  }
 }
 
 .primary,
@@ -457,7 +622,7 @@ form[data-editing] .security-pill.secure .security-scheme {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  min-width: min-content;
   height: 32px;
   padding: 0 4px;
   border-radius: 10px;
@@ -465,7 +630,7 @@ form[data-editing] .security-pill.secure .security-scheme {
   box-shadow: inset 0 -2px var(--agent);
 }
 .tab-group .tab {
-  width: 200px;
+  flex: 0 1 200px;
   /* Leaves the group's line in sight below. */
   height: 26px;
   margin-bottom: 2px;
@@ -479,6 +644,10 @@ form[data-editing] .security-pill.secure .security-scheme {
 }
 .tab-group .tab:is(:hover, .active) {
   background: color-mix(in srgb, var(--agent) 14%, var(--surface));
+}
+.tab-group .tab.drop-before::before,
+.tab-group .tab.drop-after::after {
+  background: var(--agent);
 }
 .group-name {
   display: flex;
@@ -983,25 +1152,39 @@ form[data-editing] .security-pill.secure .security-scheme {
   display: flow-root;
 }
 .hud #root {
+  display: block;
+  width: 360px;
+}
+html.hud.compact-hud #root {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 5px;
+}
+.hud-stack {
   display: grid;
   /* A long page title is cut instead of widening the card. */
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  user-select: none;
+  touch-action: none;
 }
 .hud-card {
-  margin: 0 18px;
-  padding: 12px 12px 12px 16px;
+  margin: 0 12px;
+  padding: 12px 10px 12px 14px;
   border: 1px solid color-mix(in srgb, var(--agent) 40%, #26262d);
   border-radius: 16px;
   background: #141418f5;
-  box-shadow: 0 6px 16px #0008;
+  box-shadow: 0 6px 14px #0008;
+  cursor: grab;
   animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .hud-card:first-child {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 .hud-card:last-child {
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 @keyframes rise {
   from {
@@ -1009,20 +1192,129 @@ form[data-editing] .security-pill.secure .security-scheme {
     transform: translateY(12px);
   }
 }
+@keyframes hud-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+}
 .hud-card header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .hud-who {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   min-height: 28px;
   padding: 0;
   text-align: left;
+  cursor: grab;
+}
+.hud-action {
+  flex: none;
+  cursor: pointer;
+}
+.hud-collapse {
+  color: var(--muted);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.hud-collapse:hover {
+  color: var(--text);
+}
+.hud-stack.hud-dragging,
+.hud-stack.hud-dragging .hud-card,
+.hud-stack.hud-dragging .hud-who {
+  cursor: grabbing;
+}
+.hud-pill {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--agent) 48%, #2a2a33);
+  border-radius: 50%;
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--agent) 18%, transparent),
+      transparent 70%
+    )
+    #141418f5;
+  box-shadow:
+    0 1px 4px #0009,
+    inset 0 1px 0 #ffffff14;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  animation: hud-pop 0.18s ease-out;
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.hud-pill:hover:not(.hud-dragging) {
+  transform: scale(1.04);
+  border-color: color-mix(in srgb, var(--agent) 78%, #3c3c48);
+  box-shadow:
+    0 1px 3px #000c,
+    0 0 0 1px color-mix(in srgb, var(--agent) 28%, transparent),
+    inset 0 1px 0 #ffffff24;
+}
+.hud-pill:active,
+.hud-pill.hud-dragging {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+.hud-pill:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+.hud-pill .beacon {
+  width: 10px;
+  height: 10px;
+}
+.hud-pill.paused {
+  border-color: color-mix(in srgb, var(--warning) 52%, #2a2a33);
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--warning) 16%, transparent),
+      transparent 70%
+    )
+    #141418f5;
+}
+.hud-pill.paused .beacon {
+  background: var(--warning);
+}
+.hud-pill.needs {
+  border-color: color-mix(in srgb, var(--agent) 85%, #ffffff30);
+}
+.hud-count {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 0 0 1.5px #141418,
+    inset 0 0 0 1px #ffffff24;
+  pointer-events: none;
 }
 .hud-status {
   color: var(--muted);
@@ -1530,13 +1822,6 @@ form[data-editing] .security-pill.secure .security-scheme {
   content: '·';
   margin: 0 8px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .moving,
-  .agent-frame.live,
-  .beacon.live::after {
-    animation: none;
-  }
-}
 .new-tab form {
   position: absolute;
   top: calc(var(--middle) - 6px);
@@ -1726,7 +2011,9 @@ form[data-editing] .security-pill.secure .security-scheme {
   white-space: pre-line;
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -1735,8 +2022,9 @@ form[data-editing] .security-pill.secure .security-scheme {
   display: flex;
   align-items: center;
   gap: 7px;
-  flex: none;
-  max-width: 220px;
+  flex: 0 1 auto;
+  min-width: 32px;
+  max-width: 180px;
   height: 32px;
   padding: 0 12px 0 7px;
   border-radius: 16px;

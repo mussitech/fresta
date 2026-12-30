@@ -44,8 +44,16 @@ export const pt: Texts = {
     devtools: 'Ferramentas do desenvolvedor',
     tabs: 'Abas',
     closeTab: (title) => `Fechar ${title}`,
+    muteTab: (title) => `Silenciar ${title}`,
+    unmuteTab: (title) => `Ativar som de ${title}`,
     tabAs: (title, account) => `${title}, como ${account}`,
     suggestions: 'Sugestões',
+    adBlockActive: (host) => `Bloqueador de anúncios ativo em ${host} — clique para pausar`,
+    adBlockBlocked: (count, host) =>
+      count === 1
+        ? `1 anúncio ou rastreador bloqueado em ${host} — clique para pausar`
+        : `${count} anúncios e rastreadores bloqueados em ${host} — clique para pausar`,
+    adBlockPaused: (host) => `Bloqueador de anúncios pausado em ${host} — clique para retomar`,
   },
   find: {
     label: 'Buscar na página',
@@ -125,6 +133,11 @@ export const pt: Texts = {
     openPanel: 'Abrir o painel de agentes',
     yours: (agent) =>
       `A página é sua por enquanto. Clique em Continuar quando ${agent} puder seguir.`,
+    collapse: 'Recolher barra do agente',
+    pillHint: (title, status, count) =>
+      count > 1
+        ? `${title} (+${count - 1}) · ${status} — clique para expandir, arraste para mover`
+        : `${title} · ${status} — clique para expandir, arraste para mover`,
   },
   update: {
     ready: (version) => `Fresta ${version} está pronto`,
@@ -247,6 +260,14 @@ export const pt: Texts = {
   },
   privacy: {
     intro: 'O que os sites podem usar e o que guardam neste computador.',
+    adBlock: 'Bloqueador de anúncios e rastreadores',
+    adBlockHint: 'Bloqueia redes de anúncios e rastreadores conhecidos ao abrir páginas.',
+    adBlockOn: 'Ativado',
+    adBlockOff: 'Desativado',
+    adBlockAllow: 'Pausado nestes sites',
+    adBlockAllowHint: 'Anúncios e rastreadores podem carregar nestes sites.',
+    adBlockSitePaused: 'Bloqueio pausado',
+    adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
       'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas ficam.',
@@ -597,6 +618,12 @@ export const pt: Texts = {
     newPrivateTab: 'Nova Aba Anônima',
     reopenTab: 'Reabrir Aba Fechada',
     closeTab: 'Fechar Aba',
+    closeOtherTabs: 'Fechar Outras Abas',
+    duplicateTab: 'Duplicar Aba',
+    pinTab: 'Fixar Aba',
+    unpinTab: 'Desafixar Aba',
+    muteTab: 'Silenciar Aba',
+    unmuteTab: 'Ativar Som da Aba',
     openLocation: 'Abrir Endereço',
     print: 'Imprimir…',
     edit: 'Editar',

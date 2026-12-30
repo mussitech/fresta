@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
+import { AdBlocker, SessionAllowlist } from './ad-block.ts'
 import {
   CertificateAllowlist,
   certOriginOf,
@@ -13,9 +14,18 @@ import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
 import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
-import { securityOf, type PageSecurity } from '../shared/address.ts'
+import { isLocalHost, securityOf, type PageSecurity } from '../shared/address.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
-import { groupTabs } from '../shared/tab-order.ts'
+import { normalizeAdBlockHost, siteHostOf } from '../shared/settings.ts'
+import {
+  isDropPosition,
+  placePinnedTabIds,
+  reorderTabIds,
+  sortTabsByZone,
+  tabZoneOf,
+  type DropPosition,
+  type TabOrderItem,
+} from '../shared/tab-order.ts'
 import {
   AGENT_FRAME,
   TOOLBAR_HEIGHT,
@@ -75,6 +85,8 @@ const AGENT_PREFERENCES = {
 
 const isBlank = (page: WebContents): boolean => ['', 'about:blank'].includes(page.getURL())
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url) || url === 'about:blank'
+const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
+  value === undefined || typeof value === 'boolean'
 
 interface PendingCertificate extends CertificateProblem {
   origin: string
@@ -109,7 +121,12 @@ export class Tabs {
   readonly #navGen = new Map<number, number>()
   readonly #owners = new Map<number, string>()
   readonly #accounts = new Map<number, TabAccount>()
+  /** Explicit visual order of tab IDs: pinned -> agent groups -> normal. */
+  #order: number[] = []
+  readonly #pinned = new Set<number>()
+  readonly #audible = new Set<number>()
   readonly #sessions = new Set<Session>()
+  readonly #privateSessions = new WeakSet<Session>()
   readonly #lastSeen = new Map<string, number>()
   /** Where each tab is, for when its page is gone. */
   readonly #addresses = new Map<number, string>()
@@ -132,6 +149,12 @@ export class Tabs {
   })
   readonly certificates = new CertificateAllowlist()
   readonly siteCerts = new SiteCertStore()
+  readonly adBlock = new AdBlocker(() => {
+    this.#refresh()
+  })
+  readonly privateAdBlock = new SessionAllowlist()
+  /** Checks whether a normalized host is in the persistent global ad-block allowlist. */
+  isAdBlockAllowlisted: (host: string) => boolean = () => false
   /** Views that stay above every page, the last one on top. */
   overlays: WebContentsView[] = []
   /** Called when input reaches an agent's tab, from the person or from the agent. */
@@ -170,7 +193,11 @@ export class Tabs {
   }
 
   get state(): TabsState {
-    const tabs = [...this.#views].map(([id, view]) => this.#describe(id, view.webContents))
+    const tabs: TabState[] = []
+    for (const id of this.#order) {
+      const page = this.contentsOf(id)
+      if (page) tabs.push(this.#describe(id, page))
+    }
     return { tabs, activeId: this.#activeId }
   }
 
@@ -188,7 +215,8 @@ export class Tabs {
   }
 
   contentsOf(id: number): WebContents | undefined {
-    return this.#views.get(id)?.webContents
+    const page: WebContents | undefined = this.#views.get(id)?.webContents
+    return page && !page.isDestroyed() ? page : undefined
   }
 
   hasPage(id: number): boolean {
@@ -492,7 +520,8 @@ export class Tabs {
 
   /** The page the person has in front of them. */
   get onScreen(): WebContents | undefined {
-    return this.#front?.webContents
+    const page: WebContents | undefined = this.#front?.webContents
+    return page && !page.isDestroyed() ? page : undefined
   }
 
   /** Whether this is the page the person has in front of them. */
@@ -535,8 +564,82 @@ export class Tabs {
     const view = this.#views.get(id)
     if (!view || !this.#owners.delete(id)) return
     view.setBorderRadius(0)
-    view.webContents.setBackgroundThrottling(true)
+    const page = this.contentsOf(id)
+    if (page) page.setBackgroundThrottling(true)
+    this.#normalizeOrder()
     this.#refresh()
+  }
+
+  /** Pins or unpins a human tab; agent tabs are never pinned. */
+  setPinned(id: number, pinned?: boolean): void {
+    if (!isOptionalBoolean(pinned)) return
+    if (!this.#views.has(id) || this.#owners.has(id)) return
+    const next = pinned ?? !this.#pinned.has(id)
+    if (next === this.#pinned.has(id)) return
+    this.#order = placePinnedTabIds(this.#order, this.#orderMap(), id, next)
+    if (next) this.#pinned.add(id)
+    else this.#pinned.delete(id)
+    this.#refresh()
+  }
+
+  /** Mutes or unmutes a tab's audio output. */
+  setMuted(id: number, muted?: boolean): void {
+    if (!isOptionalBoolean(muted)) return
+    const page = this.contentsOf(id)
+    if (!page || page.isDestroyed()) return
+    const next = muted ?? !page.isAudioMuted()
+    page.setAudioMuted(next)
+    this.#refresh()
+  }
+
+  /** Moves a tab before or after another tab within the same zone. */
+  moveTab(id: number, targetId: number, position: DropPosition): void {
+    if (!isDropPosition(position)) return
+    const next = reorderTabIds(this.#order, this.#orderMap(), id, targetId, position)
+    if (
+      next.length === this.#order.length &&
+      next.every((item, index) => item === this.#order[index])
+    ) {
+      return
+    }
+    this.#order = next
+    this.#refresh()
+  }
+
+  /** Opens a new normal tab at the same address and session next to the source tab. */
+  duplicateTab(id: number): boolean {
+    const page = this.contentsOf(id)
+    if (!page || page.isDestroyed()) return false
+    const asleep = this.#asleep.get(id)
+    const certError = this.#certErrors.get(id)
+    const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
+    const url = isWebUrl(rawUrl) ? rawUrl : 'about:blank'
+    const account = this.#accounts.get(id)
+    const newId = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account, afterId: id })
+    const newPage = this.contentsOf(newId)
+    if (newPage && url === 'about:blank') this.#load(newPage, url)
+    else this.#head(newId, url)
+    this.#select(newId)
+    return true
+  }
+
+  /** Other tabs that "Close other tabs" may close: unpinned human tabs, never pinned or agent tabs. */
+  closableOtherTabs(id: number): number[] {
+    if (!this.#views.has(id)) return []
+    return this.#order.filter(
+      (other) => other !== id && !this.#pinned.has(other) && !this.#owners.has(other),
+    )
+  }
+
+  /** Closes all other unpinned human tabs, keeping `id`, pinned tabs and agent-owned tabs open. */
+  closeOtherTabs(id: number): void {
+    const targets = this.closableOtherTabs(id)
+    if (targets.length === 0) return
+    if (this.#activeId !== null && targets.includes(this.#activeId)) {
+      if (this.#covered) this.#activeId = id
+      else this.#select(id)
+    }
+    for (const other of targets) this.#dismiss(other)
   }
 
   setPanelWidth(width: number): void {
@@ -546,6 +649,10 @@ export class Tabs {
 
   isPrivate(id: number): boolean {
     return (this.#accounts.get(id) ?? this.#popups.get(id)?.account)?.isPrivate === true
+  }
+
+  isPrivateSession(own: Session): boolean {
+    return this.#privateSessions.has(own)
   }
 
   accountOf(id: number): TabAccount | undefined {
@@ -559,11 +666,12 @@ export class Tabs {
         agentId === null && keptAddress(url) !== null && !this.#accounts.get(id)?.isTemporary,
     )
     return {
-      tabs: kept.map(({ id, url, title }) => ({
+      tabs: kept.map(({ id, url, title, pinned }) => ({
         url,
         title,
         icon: this.icons.keptOf(id),
         accountId: this.#accounts.get(id)?.id ?? null,
+        ...(pinned ? { pinned: true } : {}),
         ...this.#trailOf(id),
       })),
       active: Math.max(
@@ -575,11 +683,14 @@ export class Tabs {
 
   /** Brings the tabs back. Each page opens when the person goes to it, so many cost nothing. */
   restore({ tabs, active }: SavedSession): void {
-    const ids = tabs.map(({ url, title, icon, accountId, back, forward }) => {
+    const ids = tabs.map(({ url, title, icon, accountId, pinned, back, forward }) => {
       // Names are in the encrypted file, which opens later.
       const account =
         accountId === null ? undefined : { id: accountId, name: texts().common.account }
-      const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
+      const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), {
+        account,
+        pinned: pinned === true,
+      })
       this.#asleep.set(id, { url, title, isRestored: true, trail: { back, forward } })
       this.#addresses.set(id, url)
       this.icons.restore(id, url, icon)
@@ -616,8 +727,10 @@ export class Tabs {
       trail.back = trail.back.filter((page) => !isGone(page))
       trail.forward = trail.forward.filter((page) => !isGone(page))
     }
-    for (const { webContents } of this.#views.values()) {
-      const { navigationHistory } = webContents
+    for (const id of this.#views.keys()) {
+      const page = this.contentsOf(id)
+      if (!page) continue
+      const { navigationHistory } = page
       const entries = navigationHistory.getAllEntries()
       // From the end, so that the places of the others do not change.
       for (let index = entries.length - 1; index >= 0; index--) {
@@ -644,6 +757,7 @@ export class Tabs {
   #viewFor(preferences: typeof PAGE_PREFERENCES, account?: TabAccount): WebContentsView {
     const partition = partitionFor(account)
     const own = session.fromPartition(partition)
+    if (account?.isPrivate) this.#privateSessions.add(own)
     if (!this.#sessions.has(own)) {
       this.#sessions.add(own)
       this.onSession(own, partition)
@@ -695,6 +809,13 @@ export class Tabs {
     const fallbackTitle = this.isPrivate(id) ? texts().common.privateTab : texts().common.newTab
     const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
     const url = rawUrl === 'about:blank' ? '' : rawUrl
+    const siteHost = siteHostOf(url)
+    const adBlockPaused =
+      siteHost !== null &&
+      !isLocalHost(siteHost) &&
+      (this.isPrivate(id)
+        ? !page.isDestroyed() && this.privateAdBlock.has(page.session, siteHost)
+        : this.isAdBlockAllowlisted(siteHost))
     return {
       id,
       title:
@@ -721,17 +842,95 @@ export class Tabs {
       account: this.isPrivate(id) ? null : (this.#accounts.get(id)?.name ?? null),
       isPrivate: this.isPrivate(id),
       icon: this.icons.versionOf(id),
+      blocked: this.adBlock.countOf(id),
+      adBlockPaused,
+      pinned: this.#pinned.has(id),
+      audible: this.#audible.has(id),
+      muted: !page.isDestroyed() && page.isAudioMuted(),
     }
+  }
+
+  #orderMap(): Map<number, TabOrderItem> {
+    const map = new Map<number, TabOrderItem>()
+    for (const id of this.#views.keys()) {
+      map.set(id, {
+        id,
+        agentId: this.#owners.get(id) ?? null,
+        pinned: this.#pinned.has(id),
+      })
+    }
+    return map
+  }
+
+  #normalizeOrder(): void {
+    const byId = this.#orderMap()
+    const ordered: TabOrderItem[] = []
+    const seen = new Set<number>()
+    for (const id of this.#order) {
+      const item = byId.get(id)
+      if (item && !seen.has(id)) {
+        seen.add(id)
+        ordered.push(item)
+      }
+    }
+    for (const [id, item] of byId) {
+      if (!seen.has(id)) ordered.push(item)
+    }
+    this.#order = sortTabsByZone(ordered).map(({ id }) => id)
+  }
+
+  #insertInOrder(id: number, afterId?: number): void {
+    const byId = this.#orderMap()
+    const item = byId.get(id)
+    if (!item) return
+    if (afterId !== undefined && tabZoneOf(item) === 'normal') {
+      const source = byId.get(afterId)
+      if (source && tabZoneOf(source) === 'normal') {
+        const index = this.#order.indexOf(afterId)
+        if (index !== -1) {
+          this.#order = [...this.#order.slice(0, index + 1), id, ...this.#order.slice(index + 1)]
+          this.#normalizeOrder()
+          return
+        }
+      } else if (source) {
+        const firstNormal = this.#order.findIndex((other) => {
+          const entry = byId.get(other)
+          return entry !== undefined && tabZoneOf(entry) === 'normal'
+        })
+        if (firstNormal !== -1) {
+          this.#order = [
+            ...this.#order.slice(0, firstNormal),
+            id,
+            ...this.#order.slice(firstNormal),
+          ]
+          this.#normalizeOrder()
+          return
+        }
+      }
+    }
+    this.#order = [...this.#order, id]
+    this.#normalizeOrder()
   }
 
   #add(
     view: WebContentsView,
-    { owner, account }: { owner?: string; account?: TabAccount | undefined },
+    {
+      owner,
+      account,
+      pinned = false,
+      afterId,
+    }: {
+      owner?: string
+      account?: TabAccount | undefined
+      pinned?: boolean
+      afterId?: number
+    },
   ): number {
     const page = view.webContents
     const id = page.id
     this.#views.set(id, view)
     if (account) this.#accounts.set(id, account)
+    if (pinned && owner === undefined) this.#pinned.add(id)
     if (owner !== undefined) {
       this.#owners.set(id, owner)
       const touched = (): void => {
@@ -742,13 +941,16 @@ export class Tabs {
       })
       page.on('before-input-event', touched)
     }
+    this.#insertInOrder(id, afterId)
     if (owner !== undefined) view.setBorderRadius(8)
     this.#window.contentView.addChildView(view, 0)
 
     const changed = (): void => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       this.#refresh()
     }
     page.on('page-title-updated', (_event, title) => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       this.onTitle(id, page.getURL(), title)
       changed()
     })
@@ -809,9 +1011,16 @@ export class Tabs {
     })
     page.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit') return
+      this.#audible.delete(id)
       this.#certErrors.delete(id)
       this.#stagedCerts.delete(id)
       this.#errors.set(id, texts().page.crashed(reason))
+      changed()
+    })
+    page.on('audio-state-changed', () => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
+      if (page.isCurrentlyAudible()) this.#audible.add(id)
+      else this.#audible.delete(id)
       changed()
     })
     this.icons.watch(id, page)
@@ -819,6 +1028,7 @@ export class Tabs {
       this.open(link, account)
     })
     page.on('did-stop-loading', () => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       // Nothing opened and nothing failed: it was a download, or the person stopped it.
       const isOver = !page.isLoading() && !this.#errors.has(id)
       if (isOver && this.#asleep.get(id)?.isRestored === false) this.#asleep.delete(id)
@@ -837,12 +1047,14 @@ export class Tabs {
         this.#asleep.delete(id)
       }
       this.#addresses.set(id, url)
+      this.adBlock.reset(id)
       // An address that does not exist is not worth suggesting later.
       if (status < 400) this.onVisit(id, url, '')
       changed()
       if (this.#awaited === id && id === this.#activeId) this.focusActive()
     })
     page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       if (isMainFrame) {
         this.#addresses.set(id, url)
         this.onVisit(id, url, page.getTitle())
@@ -879,6 +1091,21 @@ export class Tabs {
         return
       case 'close-tab':
         this.#dismiss(command.id)
+        return
+      case 'close-other-tabs':
+        this.closeOtherTabs(command.id)
+        return
+      case 'duplicate-tab':
+        this.duplicateTab(command.id)
+        return
+      case 'pin-tab':
+        this.setPinned(command.id, command.pinned)
+        return
+      case 'mute-tab':
+        this.setMuted(command.id, command.muted)
+        return
+      case 'move-tab':
+        this.moveTab(command.id, command.targetId, command.position)
         return
       case 'select-tab': {
         this.#select(command.id)
@@ -974,7 +1201,22 @@ export class Tabs {
   }
 
   closeActive(): void {
-    if (this.#activeId !== null) this.#dismiss(this.#activeId)
+    if (this.#activeId === null || this.#pinned.has(this.#activeId)) return
+    this.#dismiss(this.#activeId)
+  }
+
+  /** Reloads only the active tab without cache when it is on `host`, so an ad-block toggle applies at once. */
+  reloadActiveSite(host: string): void {
+    const id = this.#activeId
+    if (id === null || this.#certErrors.has(id) || this.#asleep.get(id)?.isRestored) return
+    const target = normalizeAdBlockHost(host)
+    if (target === '') return
+    const page = this.contentsOf(id)
+    if (!page || page.isDestroyed()) return
+    const url = this.#asleep.get(id)?.url ?? page.getURL()
+    if (siteHostOf(url) !== target) return
+    if (sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
+    else this.#load(page, url)
   }
 
   /** Closes all alive human pop-up windows cleanly. */
@@ -985,7 +1227,7 @@ export class Tabs {
   }
 
   #activePage(): WebContents | undefined {
-    return this.#activeId === null ? undefined : this.#views.get(this.#activeId)?.webContents
+    return this.#activeId === null ? undefined : this.contentsOf(this.#activeId)
   }
 
   #load(page: WebContents, url: string): void {
@@ -1071,9 +1313,8 @@ export class Tabs {
 
   /** Counts from the first tab, or from another one and then goes around. */
   #selectAt(place: number, from: number | null = null): void {
-    const ids = groupTabs(this.state.tabs)
-      .flat()
-      .map(({ id }) => id)
+    const ids = this.state.tabs.map(({ id }) => id)
+    if (ids.length === 0) return
     const start = from === null ? 0 : ids.indexOf(from)
     const id = ids.at(from === null ? place : (start + place) % ids.length)
     if (id !== undefined) this.#select(id)
@@ -1139,9 +1380,10 @@ export class Tabs {
     if (!view || this.#window.isDestroyed()) return
     const isOwn = !this.#owners.has(id)
     const isDismissed = this.#dismissed.delete(id)
-    // The person goes back to a tab of theirs before one that an agent is using.
-    const ids = [...this.#views.keys()].filter((other) => other === id || !this.#owners.has(other))
-    const next = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1]
+    // The person goes back to a tab of theirs before one that an agent is using, following visual order.
+    const ids = this.#order.filter((other) => other === id || !this.#owners.has(other))
+    const index = ids.indexOf(id)
+    const next = index === -1 ? undefined : (ids[index + 1] ?? ids[index - 1])
     const url = this.#addresses.get(id)
     const account = this.#accounts.get(id)
     if (
@@ -1153,6 +1395,9 @@ export class Tabs {
     ) {
       this.#closed = [...this.#closed, { url, account }].slice(-KEPT_CLOSED)
     }
+    this.#order = this.#order.filter((other) => other !== id)
+    this.#pinned.delete(id)
+    this.#audible.delete(id)
     this.#addresses.delete(id)
     this.#asleep.delete(id)
     this.#views.delete(id)
@@ -1162,6 +1407,7 @@ export class Tabs {
     this.#navGen.delete(id)
     this.#owners.delete(id)
     this.#accounts.delete(id)
+    this.adBlock.forget(id)
     if (account?.isPrivate) this.#erase(account)
     this.#window.contentView.removeChildView(view)
     if (this.#activeId !== id) {
@@ -1169,7 +1415,7 @@ export class Tabs {
       return
     }
     // A new tab in place of the one just closed would look like it did not close.
-    const other = next ?? (isOwn && isDismissed ? [...this.#views.keys()].at(-1) : undefined)
+    const other = next ?? (isOwn && isDismissed ? this.#order.at(-1) : undefined)
     if (other !== undefined) this.#select(other)
     else if (isOwn && isDismissed) {
       this.#activeId = null
@@ -1188,6 +1434,7 @@ export class Tabs {
     }
     const own = session.fromPartition(partitionFor(account))
     this.#sessions.delete(own)
+    this.#privateSessions.delete(own)
     this.onSessionEnd(own)
     own.clearData().catch((error: unknown) => {
       console.error('A private tab was not erased:', error)
@@ -1198,7 +1445,9 @@ export class Tabs {
     const [width = 0, height = 0] = this.#window.getContentSize()
     let front: WebContentsView | null = null
     for (const [id, view] of this.#views) {
-      const blank = isBlank(view.webContents) || this.#asleep.get(id)?.url === 'about:blank'
+      const page = this.contentsOf(id)
+      if (!page) continue
+      const blank = isBlank(page) || this.#asleep.get(id)?.url === 'about:blank'
       const shown =
         id === this.#activeId &&
         !this.#covered &&

@@ -1,5 +1,5 @@
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
-import type { BrowserCommand } from '../shared/types.ts'
+import type { BrowserCommand, TabState } from '../shared/types.ts'
 import { texts } from './language.ts'
 
 const NEW_TAB = 'CmdOrCtrl+T'
@@ -37,6 +37,74 @@ export function openTabMenu(
     item(menu.newTab, NEW_TAB, false),
     item(menu.newPrivateTab, NEW_PRIVATE_TAB, true),
   ]).popup({ window, x: Math.round(x), y: Math.round(y) })
+}
+
+export interface TabContextMenuHandlers {
+  onPin: (pinned: boolean) => void
+  onMute: (muted: boolean) => void
+  onDuplicate: () => void
+  onClose: () => void
+  onCloseOthers: () => void
+  hasClosableOthers: boolean
+}
+
+/** Context menu for a tab in the tab strip. */
+export function openTabContextMenu(
+  window: BrowserWindow,
+  tab: TabState,
+  coords: { x: number; y: number },
+  handlers: TabContextMenuHandlers,
+): void {
+  if (window.isDestroyed()) return
+  const [width = 0, height = 0] = window.getContentSize()
+  const x = Math.min(Math.max(0, Math.round(coords.x)), Math.max(0, width - 1))
+  const y = Math.min(Math.max(0, Math.round(coords.y)), Math.max(0, height - 1))
+  const { menu } = texts()
+  const isAgent = tab.agentId !== null
+  const template: MenuItemConstructorOptions[] = [
+    ...(!isAgent
+      ? [
+          {
+            label: tab.pinned ? menu.unpinTab : menu.pinTab,
+            click: () => {
+              handlers.onPin(!tab.pinned)
+            },
+          },
+        ]
+      : []),
+    {
+      label: tab.muted ? menu.unmuteTab : menu.muteTab,
+      click: () => {
+        handlers.onMute(!tab.muted)
+      },
+    },
+    {
+      label: menu.duplicateTab,
+      click: () => {
+        handlers.onDuplicate()
+      },
+    },
+    { type: 'separator' },
+    {
+      label: menu.closeTab,
+      click: () => {
+        handlers.onClose()
+      },
+    },
+    {
+      label: menu.closeOtherTabs,
+      enabled: handlers.hasClosableOthers,
+      click: () => {
+        handlers.onCloseOthers()
+      },
+    },
+  ]
+  if (window.isDestroyed()) return
+  Menu.buildFromTemplate(template).popup({
+    window,
+    x,
+    y,
+  })
 }
 
 export function installMenu({ run, closeTab, focusAddress }: MenuActions): void {

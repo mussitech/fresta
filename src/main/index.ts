@@ -19,13 +19,16 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
-import { resolveAddress } from '../shared/address.ts'
+import { isLocalHost, resolveAddress } from '../shared/address.ts'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { isAgentPrompt } from '../shared/logins.ts'
 import {
+  normalizeAdBlockHost,
+  parseAdBlockAllow,
   parseSettings,
   SEARCH_ENGINES,
   settingsSectionOf,
+  siteHostOf,
   type Settings,
 } from '../shared/settings.ts'
 import {
@@ -38,6 +41,7 @@ import {
   type SettingsTab,
 } from '../shared/types.ts'
 import type { SuggestionList, VisitedBy } from '../shared/visits.ts'
+import { decideBeforeRequest } from './ad-block.ts'
 import { Agents, type Agent } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
 import { ToolRunner } from './agents/run-tool.ts'
@@ -47,11 +51,19 @@ import { Bookmarks } from './bookmarks.ts'
 import { toSiteCertificate } from './certificates.ts'
 import { Downloads } from './downloads.ts'
 import { History } from './history.ts'
-import { askPlace, Cards, findPlace, HUD_PLACE, securityPlace, UPDATE_PLACE } from './cards.ts'
+import {
+  askPlace,
+  Cards,
+  findPlace,
+  hudArea,
+  hudPlace,
+  securityPlace,
+  updatePlace,
+} from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { language, setLanguage, texts } from './language.ts'
-import { installMenu, openMenu, openTabMenu } from './menu.ts'
+import { installMenu, openMenu, openTabContextMenu, openTabMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
 import { give, listSources, streamsOf } from './screen-share.ts'
@@ -140,6 +152,15 @@ const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'navigate',
 ]
 
+/** Tab-strip actions that still work on tabs in the strip while settings are on screen. */
+const WHILE_SETTINGS: readonly BrowserCommand['type'][] = [
+  'close-tab',
+  'pin-tab',
+  'mute-tab',
+  'move-tab',
+  'close-other-tabs',
+]
+
 const RELEASES = 'https://github.com/mussitech/fresta/releases'
 
 const BACKGROUND = '#0e0e11'
@@ -182,10 +203,30 @@ function createWindow(): void {
     })
   }
   const ui = window.webContents
-  const news = new Cards(window, preload, UPDATE_PLACE)
-  const hud = new Cards(window, preload, HUD_PLACE)
+  const settingsPath = join(app.getPath('userData'), 'settings.json')
+  let settings = readSettings(settingsPath)
+  let adBlockAllowSet = new Set(settings.adBlockAllow)
+  setLanguage(languageOf(settings))
   let panelOpen = false
   const panelWidth = (): number => (panelOpen ? PANEL_WIDTH : 0)
+  let hudCard: Cards | null = null
+  let findCard: Cards | null = null
+  const news = new Cards(
+    window,
+    preload,
+    updatePlace((size) => hudCard?.dockedBounds(size) ?? null),
+  )
+  const hud = new Cards(
+    window,
+    preload,
+    hudPlace(
+      () => settings.hudCorner,
+      panelWidth,
+      () => findCard?.visibleHeight ?? 0,
+    ),
+    hudArea(panelWidth),
+  )
+  hudCard = hud
   /** The card on screen only offers to save an account. */
   let isOffering = false
   const ask = new Cards(
@@ -194,6 +235,13 @@ function createWindow(): void {
     askPlace(() => isOffering, panelWidth),
   )
   const find = new Cards(window, preload, findPlace(panelWidth))
+  findCard = find
+  find.onLayout = () => {
+    hud.layout()
+  }
+  hud.onLayout = () => {
+    news.layout()
+  }
   let siteInfoOpen: OpenSiteInfo | null = null
   const securityCard = new Cards(
     window,
@@ -226,9 +274,6 @@ function createWindow(): void {
   const popupLists = new Map<Electron.BrowserWindow, DropList>()
   let closingMain = false
 
-  const settingsPath = join(app.getPath('userData'), 'settings.json')
-  let settings = readSettings(settingsPath)
-  setLanguage(languageOf(settings))
   let settingsTab: SettingsTab | null = null
   /** What to go back to once the form an agent asked for is dealt with. */
   let beforeDraft: SettingsTab | null = null
@@ -264,6 +309,7 @@ function createWindow(): void {
     isFullScreen: window.isFullScreen(),
     update: updates.state,
     clockWarning,
+    hudBounds: hud.visibleBounds,
   })
   const publish = (): void => {
     // Closing takes the pages away one by one, and each may still have something to tell.
@@ -289,6 +335,9 @@ function createWindow(): void {
       if (!screen.isDestroyed()) screen.send('state', state())
     }
   }
+  hud.onSettle = () => {
+    publish()
+  }
   const setClockWarning = (warning: ClockWarning | null): void => {
     if (clockWarning?.offsetMs === warning?.offsetMs && clockWarning?.host === warning?.host) {
       return
@@ -301,6 +350,7 @@ function createWindow(): void {
   // A test or an agent's own browser never changes what is installed by itself.
   if (!HIDDEN && !QUIET) updates.watch(() => settings.updates === 'auto')
   const tabs = new Tabs(window, resolve, publish)
+  tabs.isAdBlockAllowlisted = (host) => adBlockAllowSet.has(host)
   const onCertificateError = (
     event: ElectronEvent,
     webContents: WebContents,
@@ -320,7 +370,9 @@ function createWindow(): void {
   }
   app.on('certificate-error', onCertificateError)
   window.on('closed', () => {
+    hud.dispose()
     detachSiteInfo()
+    tabs.adBlock.dispose()
     app.off('certificate-error', onCertificateError)
   })
   const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
@@ -551,23 +603,63 @@ function createWindow(): void {
     agent.log('action', texts().log.tookControl)
   }
   tabs.onSession = (own, partition) => {
+    const isPrivate = tabs.isPrivateSession(own)
     permissions.watch(own)
     refusePasskeys(own)
     downloads.watch(own, agentOf, partition)
-    own.webRequest.onBeforeRequest({ urls: ['https://*/*', 'wss://*/*'] }, (details, callback) => {
-      let cancel = false
-      try {
-        const tabId = details.webContentsId
-        if (tabId !== undefined && tabs.isAgentCertBlocked(tabId, details.url)) {
-          cancel = true
-          if (details.resourceType === 'mainFrame') {
-            tabs.blockAgentCertificate(tabId, details.url)
+    own.webRequest.onBeforeRequest(
+      { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+      (details, callback) => {
+        let cancel = false
+        try {
+          const tabId = details.webContentsId
+          const trackedPage = tabId !== undefined ? tabs.contentsOf(tabId) : undefined
+          let pageUrl: string | undefined
+          try {
+            pageUrl = trackedPage && !trackedPage.isDestroyed() ? trackedPage.getURL() : undefined
+          } catch {
+            pageUrl = undefined
           }
+          let topUrl: string | undefined
+          try {
+            topUrl = details.frame?.top?.url
+          } catch {
+            topUrl = undefined
+          }
+          const decision = decideBeforeRequest({
+            url: details.url,
+            resourceType: details.resourceType,
+            webContentsId: tabId,
+            topUrl,
+            pageUrl,
+            initiatorOrigin: details.initiatorOrigin,
+            referrer: details.referrer,
+            isAgentCertBlocked: (id, targetUrl) => tabs.isAgentCertBlocked(id, targetUrl),
+            adBlockEnabled: settings.adBlock,
+            adBlockAllowlist: isPrivate ? tabs.privateAdBlock.allowlistOf(own) : adBlockAllowSet,
+          })
+          if (decision.action === 'block-agent-cert') {
+            cancel = true
+            if (decision.stageMainFrame && tabId !== undefined) {
+              tabs.blockAgentCertificate(tabId, details.url)
+            }
+          } else if (decision.action === 'block-ad') {
+            cancel = true
+            if (
+              decision.creditTabId !== null &&
+              trackedPage !== undefined &&
+              !trackedPage.isDestroyed()
+            ) {
+              tabs.adBlock.record(decision.creditTabId)
+            }
+          }
+        } catch {
+          // Never allow unexpected getter/handler errors to escape webRequest.onBeforeRequest.
+        } finally {
+          callback(cancel ? { cancel: true } : {})
         }
-      } finally {
-        callback(cancel ? { cancel: true } : {})
-      }
-    })
+      },
+    )
     own.setCertificateVerifyProc((request, callback) => {
       try {
         if (request.errorCode === 0) {
@@ -582,6 +674,7 @@ function createWindow(): void {
     downloads.forgetSession(own)
     tabs.certificates.forgetSession(own)
     tabs.siteCerts.forgetSession(own)
+    tabs.privateAdBlock.forgetSession(own)
   }
   const socketPath = socketPathFor(app.getPath('userData'))
   listenForAgents(
@@ -648,6 +741,51 @@ function createWindow(): void {
         openTabMenu(window, command.x, command.y, (isPrivate) => {
           void run({ type: 'new-tab', isPrivate })
         })
+        return
+      case 'open-tab-context-menu': {
+        closeSiteInfo()
+        if (window.isDestroyed()) return
+        const tab = tabs.stateOf(command.id)
+        if (!tab || ![command.x, command.y].every(Number.isFinite)) return
+        const [width = 0, height = 0] = window.getContentSize()
+        const x = Math.min(Math.max(0, Math.round(command.x)), Math.max(0, width - 1))
+        const y = Math.min(Math.max(0, Math.round(command.y)), Math.max(0, height - 1))
+        openTabContextMenu(
+          window,
+          tab,
+          { x, y },
+          {
+            onPin: (pinned) => {
+              void run({ type: 'pin-tab', id: tab.id, pinned })
+            },
+            onMute: (muted) => {
+              void run({ type: 'mute-tab', id: tab.id, muted })
+            },
+            onDuplicate: () => {
+              void run({ type: 'duplicate-tab', id: tab.id })
+            },
+            onClose: () => {
+              void run({ type: 'close-tab', id: tab.id })
+            },
+            onCloseOthers: () => {
+              void run({ type: 'close-other-tabs', id: tab.id })
+            },
+            hasClosableOthers: tabs.closableOtherTabs(tab.id).length > 0,
+          },
+        )
+        return
+      }
+      case 'duplicate-tab': {
+        const wasInSettings = settingsTab?.active === true
+        if (tabs.duplicateTab(command.id) && wasInSettings) {
+          leaveSettings()
+          tabs.focusActive()
+        }
+        return
+      }
+      case 'close-active-tab':
+        if (settingsTab?.active) await run({ type: 'close-settings' })
+        else tabs.closeActive()
         return
       case 'toggle-site-info': {
         const activeId = tabs.activeId
@@ -763,14 +901,74 @@ function createWindow(): void {
         if (tabs.isEmpty) window.close()
         else showSettings(null)
         return
-      case 'save-settings':
-        settings = parseSettings(command.settings, settings)
+      case 'save-settings': {
+        const parsed = parseSettings(
+          {
+            ...command.settings,
+            hudCorner: settings.hudCorner,
+            hudCompact: settings.hudCompact,
+          },
+          settings,
+        )
+        // Preserve main's authoritative allowlist and HUD state so Preferences edits cannot clobber them.
+        settings = { ...parsed, adBlockAllow: settings.adBlockAllow }
         writeSettings(settingsPath, settings)
         setLanguage(languageOf(settings))
+        hud.layout()
         showMenu()
         desk.settle()
         publish()
         return
+      }
+      case 'toggle-ad-block-site': {
+        if (!settings.adBlock || settingsTab?.active) return
+        const host = normalizeAdBlockHost(command.host)
+        if (host === '' || isLocalHost(host)) return
+        const activeId = tabs.activeId
+        if (activeId === null) return
+        const page = tabs.contentsOf(activeId)
+        const activeTab = tabs.stateOf(activeId)
+        if (
+          !page ||
+          page.isDestroyed() ||
+          !activeTab ||
+          activeTab.certificateError !== null ||
+          activeTab.error !== null ||
+          siteHostOf(activeTab.url) !== host
+        ) {
+          return
+        }
+        if (tabs.isPrivate(activeId)) {
+          if (tabs.privateAdBlock.toggle(page.session, host) === null) return
+          publish()
+        } else {
+          const nextAllow = adBlockAllowSet.has(host)
+            ? settings.adBlockAllow.filter((item) => item !== host)
+            : parseAdBlockAllow([...settings.adBlockAllow, host])
+          settings = { ...settings, adBlockAllow: nextAllow }
+          adBlockAllowSet = new Set(settings.adBlockAllow)
+          writeSettings(settingsPath, settings)
+          publish()
+        }
+        const agent = agentOf(activeId)
+        const isRunningAgent =
+          agent !== undefined &&
+          (tools.isActing(activeId) || (agent.connected && !agent.paused && agent.doing !== null))
+        if (!isRunningAgent) tabs.reloadActiveSite(host)
+        return
+      }
+      case 'remove-ad-block-allow': {
+        const host = normalizeAdBlockHost(command.host)
+        if (host === '' || !adBlockAllowSet.has(host)) return
+        settings = {
+          ...settings,
+          adBlockAllow: settings.adBlockAllow.filter((item) => item !== host),
+        }
+        adBlockAllowSet = new Set(settings.adBlockAllow)
+        writeSettings(settingsPath, settings)
+        publish()
+        return
+      }
       case 'clear-data':
         await Promise.all(
           (await savedPartitions()).map(async (partition) => {
@@ -807,7 +1005,34 @@ function createWindow(): void {
         ask.setHeight(command.height)
         return
       case 'hud-size':
-        hud.setHeight(command.height)
+        hud.setSize(command.height, command.width)
+        return
+      case 'hud-compact':
+        if (settings.hudCompact === command.compact) return
+        settings = parseSettings({ ...settings, hudCompact: command.compact }, settings)
+        try {
+          writeSettings(settingsPath, settings)
+        } catch (error) {
+          console.error('Could not save HUD mode:', error)
+        }
+        publish()
+        return
+      case 'hud-drag':
+        hud.dragBy(command.dx, command.dy)
+        return
+      case 'hud-drop':
+        hud.dropToCorner((corner) => {
+          if (settings.hudCorner === corner) return
+          settings = parseSettings({ ...settings, hudCorner: corner }, settings)
+          try {
+            writeSettings(settingsPath, settings)
+          } catch (error) {
+            console.error('Could not save HUD corner:', error)
+          }
+        }, command.instant === true)
+        return
+      case 'hud-drag-cancel':
+        hud.cancelDrag(command.instant === true)
         return
       case 'update-size':
         news.setHeight(command.height)
@@ -906,7 +1131,7 @@ function createWindow(): void {
         }
         if (LEAVE_SETTINGS.includes(command.type)) leaveSettings()
         // Going back, reloading or zooming is for the page on screen, not for one behind.
-        else if (settingsTab?.active && command.type !== 'close-tab') return
+        else if (settingsTab?.active && !WHILE_SETTINGS.includes(command.type)) return
         tabs.run(command)
         // Nothing to reopen or to go to: the settings do not leave the window without a tab.
         if (tabs.isEmpty && settingsTab?.active === false) tabs.open()
@@ -921,8 +1146,7 @@ function createWindow(): void {
         })
       },
       closeTab: () => {
-        if (settingsTab?.active) void run({ type: 'close-settings' })
-        else tabs.closeActive()
+        void run({ type: 'close-active-tab' })
       },
       focusAddress: () => {
         closeSiteInfo()

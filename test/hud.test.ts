@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { readSettings, writeSettings } from '../src/main/settings-file.ts'
+import {
+  clampHudPosition,
+  HUD_COMPACT_SIZE,
+  HUD_MARGIN,
+  HUD_WIDTH,
+  hudBounds,
+  hudBoundsForCorner,
+  nearestHudCorner,
+  updateOverlayBounds,
+  type HudArea,
+  type HudBounds,
+} from '../src/shared/hud.ts'
+import { HUD_CORNERS, parseSettings } from '../src/shared/settings.ts'
+import { PANEL_WIDTH, TOOLBAR_HEIGHT } from '../src/shared/types.ts'
+
+const CONTENT: HudArea = { left: 0, top: TOOLBAR_HEIGHT, right: 1360, bottom: 880 }
+const WINDOW_SIZE = { width: 1360, height: 880 }
+const FIND_SIZE = { width: 372, height: 72 }
+const UPDATE_WIDTH = 396
+
+const rectsOverlap = (a: HudBounds, b: HudBounds): boolean =>
+  a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
+
+test('clampHudPosition keeps the HUD inside the visible page area, survives tiny viewports, and handles non-finite inputs', () => {
+  assert.deepEqual(clampHudPosition(200.4, 300.6, HUD_WIDTH, 120, CONTENT), { x: 200, y: 301 })
+  assert.deepEqual(clampHudPosition(-500, -100, HUD_WIDTH, 120, CONTENT), {
+    x: HUD_MARGIN,
+    y: TOOLBAR_HEIGHT + HUD_MARGIN,
+  })
+  assert.deepEqual(clampHudPosition(5000, 5000, HUD_WIDTH, 120, CONTENT), {
+    x: CONTENT.right - HUD_WIDTH - HUD_MARGIN,
+    y: CONTENT.bottom - 120 - HUD_MARGIN,
+  })
+
+  // Viewport narrower than HUD + 2*margin but >= HUD width clamps inside [left, right - width].
+  const tight: HudArea = { left: 0, top: TOOLBAR_HEIGHT, right: HUD_WIDTH + 6, bottom: 214 }
+  assert.deepEqual(clampHudPosition(100, 500, HUD_WIDTH, 120, tight), { x: 6, y: 94 })
+
+  // Tiny viewport smaller than HUD never overlaps the toolbar.
+  const tiny: HudArea = { left: 0, top: TOOLBAR_HEIGHT, right: 200, bottom: 140 }
+  assert.deepEqual(clampHudPosition(100, 100, HUD_WIDTH, 120, tiny), { x: 0, y: TOOLBAR_HEIGHT })
+
+  // +Infinity clamps to max, -Infinity clamps to min, and NaN falls back to min.
+  assert.deepEqual(
+    clampHudPosition(Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, HUD_WIDTH, 100, CONTENT),
+    { x: CONTENT.right - HUD_WIDTH - HUD_MARGIN, y: TOOLBAR_HEIGHT + HUD_MARGIN },
+  )
+  assert.deepEqual(
+    clampHudPosition(Number.NaN, Number.POSITIVE_INFINITY, HUD_WIDTH, 100, CONTENT),
+    { x: HUD_MARGIN, y: CONTENT.bottom - 100 - HUD_MARGIN },
+  )
+})
+
+test('hudBounds docks cleanly in all 4 corners and respects the toolbar and open side panel', () => {
+  assert.deepEqual(hudBounds('bottom-right', HUD_WIDTH, 120, CONTENT), {
+    x: 1360 - HUD_WIDTH - HUD_MARGIN,
+    y: 880 - 120 - HUD_MARGIN,
+    width: HUD_WIDTH,
+    height: 120,
+  })
+  assert.deepEqual(hudBounds('bottom-left', HUD_WIDTH, 120, CONTENT), {
+    x: HUD_MARGIN,
+    y: 880 - 120 - HUD_MARGIN,
+    width: HUD_WIDTH,
+    height: 120,
+  })
+  assert.deepEqual(hudBounds('top-right', HUD_COMPACT_SIZE, HUD_COMPACT_SIZE, CONTENT), {
+    x: 1360 - HUD_COMPACT_SIZE - HUD_MARGIN,
+    y: TOOLBAR_HEIGHT + HUD_MARGIN,
+    width: HUD_COMPACT_SIZE,
+    height: HUD_COMPACT_SIZE,
+  })
+  assert.deepEqual(hudBounds('top-left', HUD_COMPACT_SIZE, HUD_COMPACT_SIZE, CONTENT), {
+    x: HUD_MARGIN,
+    y: TOOLBAR_HEIGHT + HUD_MARGIN,
+    width: HUD_COMPACT_SIZE,
+    height: HUD_COMPACT_SIZE,
+  })
+
+  const withPanel: HudArea = {
+    left: 0,
+    top: TOOLBAR_HEIGHT,
+    right: 1360 - PANEL_WIDTH,
+    bottom: 880,
+  }
+  assert.deepEqual(hudBounds('bottom-right', HUD_COMPACT_SIZE, HUD_COMPACT_SIZE, withPanel), {
+    x: 1360 - PANEL_WIDTH - HUD_COMPACT_SIZE - HUD_MARGIN,
+    y: 880 - HUD_COMPACT_SIZE - HUD_MARGIN,
+    width: HUD_COMPACT_SIZE,
+    height: HUD_COMPACT_SIZE,
+  })
+})
+
+test('overlay collision helpers keep Find and Update cards clear of the HUD in all 4 corners', () => {
+  const findRect: HudBounds = {
+    x: CONTENT.right - FIND_SIZE.width,
+    y: TOOLBAR_HEIGHT,
+    width: FIND_SIZE.width,
+    height: FIND_SIZE.height,
+  }
+  for (const corner of HUD_CORNERS) {
+    for (const [w, h] of [
+      [HUD_WIDTH, 120],
+      [HUD_COMPACT_SIZE, HUD_COMPACT_SIZE],
+    ] as const) {
+      const hud = hudBoundsForCorner(corner, w, h, CONTENT, FIND_SIZE)
+      assert.equal(rectsOverlap(hud, findRect), false)
+      const update = updateOverlayBounds(WINDOW_SIZE, UPDATE_WIDTH, 160, TOOLBAR_HEIGHT, hud)
+      assert.equal(rectsOverlap(update, hud), false)
+    }
+  }
+
+  // Top-right HUD shifts below Find by Find's height + margin; top-left stays at toolbar edge when wide.
+  const topRightCompact = hudBoundsForCorner(
+    'top-right',
+    HUD_COMPACT_SIZE,
+    HUD_COMPACT_SIZE,
+    CONTENT,
+    FIND_SIZE,
+  )
+  assert.equal(topRightCompact.y, TOOLBAR_HEIGHT + FIND_SIZE.height + HUD_MARGIN)
+  assert.equal(
+    hudBoundsForCorner('top-left', HUD_WIDTH, 120, CONTENT, FIND_SIZE).y,
+    TOOLBAR_HEIGHT + HUD_MARGIN,
+  )
+
+  // Narrow 640px window avoids horizontal collisions with both Find (top-left) and Update (bottom-right).
+  const narrowArea: HudArea = { left: 0, top: TOOLBAR_HEIGHT, right: 640, bottom: 480 }
+  const narrowFind: HudBounds = {
+    x: 640 - FIND_SIZE.width,
+    y: TOOLBAR_HEIGHT,
+    width: FIND_SIZE.width,
+    height: FIND_SIZE.height,
+  }
+  const narrowTopLeft = hudBoundsForCorner('top-left', HUD_WIDTH, 120, narrowArea, FIND_SIZE)
+  assert.equal(rectsOverlap(narrowTopLeft, narrowFind), false)
+
+  const narrowBottomRight = hudBoundsForCorner('bottom-right', HUD_WIDTH, 120, narrowArea)
+  const narrowUpdate = updateOverlayBounds(
+    { width: 640, height: 480 },
+    UPDATE_WIDTH,
+    160,
+    TOOLBAR_HEIGHT,
+    narrowBottomRight,
+  )
+  assert.equal(rectsOverlap(narrowUpdate, narrowBottomRight), false)
+  assert.equal(narrowUpdate.y, narrowBottomRight.y - 160)
+
+  // Bottom-left HUD stacks Update cleanly above it; hidden HUD keeps Update anchored to bottom.
+  const bottomLeftHud = hudBoundsForCorner('bottom-left', HUD_WIDTH, 120, CONTENT)
+  assert.equal(
+    updateOverlayBounds(WINDOW_SIZE, UPDATE_WIDTH, 160, TOOLBAR_HEIGHT, bottomLeftHud).y,
+    bottomLeftHud.y - 160,
+  )
+  assert.equal(
+    updateOverlayBounds(WINDOW_SIZE, UPDATE_WIDTH, 160, TOOLBAR_HEIGHT, null).y,
+    WINDOW_SIZE.height - 160,
+  )
+})
+
+test('nearestHudCorner selects the closest quadrant and breaks exact ties deterministically', () => {
+  const w = HUD_COMPACT_SIZE
+  const h = HUD_COMPACT_SIZE
+
+  assert.equal(nearestHudCorner({ x: 40, y: 120, width: w, height: h }, CONTENT), 'top-left')
+  assert.equal(nearestHudCorner({ x: 1200, y: 120, width: w, height: h }, CONTENT), 'top-right')
+  assert.equal(nearestHudCorner({ x: 40, y: 780, width: w, height: h }, CONTENT), 'bottom-left')
+  assert.equal(nearestHudCorner({ x: 1200, y: 780, width: w, height: h }, CONTENT), 'bottom-right')
+
+  const midX = (CONTENT.left + CONTENT.right) / 2 - w / 2
+  const midY = (CONTENT.top + CONTENT.bottom) / 2 - h / 2
+  assert.equal(nearestHudCorner({ x: midX, y: midY, width: w, height: h }, CONTENT), 'bottom-right')
+})
+
+test('settings validate and persist hudCorner and hudCompact with safe defaults', () => {
+  for (const corner of HUD_CORNERS) {
+    const parsed = parseSettings({ hudCorner: corner, hudCompact: true })
+    assert.equal(parsed.hudCorner, corner)
+    assert.equal(parsed.hudCompact, true)
+  }
+
+  const base = parseSettings({ hudCorner: 'top-left', hudCompact: true })
+  const invalid = parseSettings({ hudCorner: 'toString', hudCompact: 'yes' }, base)
+  assert.equal(invalid.hudCorner, 'top-left')
+  assert.equal(invalid.hudCompact, true)
+
+  const invalidDefaults = parseSettings({ hudCorner: 'center', hudCompact: 1 })
+  assert.equal(invalidDefaults.hudCorner, 'bottom-right')
+  assert.equal(invalidDefaults.hudCompact, false)
+
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-hud-settings-'))
+  try {
+    const file = join(dir, 'settings.json')
+    writeSettings(file, parseSettings({ hudCorner: 'top-right', hudCompact: true }))
+    const loaded = readSettings(file)
+    assert.equal(loaded.hudCorner, 'top-right')
+    assert.equal(loaded.hudCompact, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

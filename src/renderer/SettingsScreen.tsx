@@ -106,7 +106,7 @@ export function SettingsScreen({
       group: 'browser',
       title: words.privacy,
       icon: SHIELD,
-      show: () => <Privacy rules={siteRules} />,
+      show: () => <Privacy rules={siteRules} settings={settings} />,
     },
     about: {
       group: 'browser',

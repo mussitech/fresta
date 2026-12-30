@@ -10,6 +10,7 @@ interface Props {
   placeholder: string
   icon?: ReactNode
   leading?: ReactNode
+  trailing?: ReactNode
   /** Leading prefix (such as "https://") shown in the leading pill while not editing. */
   hiddenPrefix?: string
   autoFocus?: boolean
@@ -23,6 +24,7 @@ export function AddressInput({
   placeholder,
   icon,
   leading,
+  trailing,
   hiddenPrefix,
   autoFocus,
 }: Props) {
@@ -105,6 +107,7 @@ export function AddressInput({
     <form
       ref={form}
       data-editing={isEditing || undefined}
+      data-draft={draft !== null || undefined}
       onSubmit={(event) => {
         event.preventDefault()
         const text = draft ?? address
@@ -172,6 +175,7 @@ export function AddressInput({
           }
         }}
       />
+      {trailing != null && <div className="address-trailing">{trailing}</div>}
     </form>
   )
 }
