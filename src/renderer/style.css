@@ -52,8 +52,11 @@ input:focus-visible {
   display: flex;
   align-items: center;
   flex: 0 1 220px;
+  gap: 4px;
   min-width: 0;
   height: 32px;
+  /* The same room around the button that closes it, on its three sides. */
+  padding-right: 4px;
   border-radius: 8px;
   color: var(--muted);
   transition: background 0.15s;
@@ -81,6 +84,9 @@ input:focus-visible {
 }
 .tab:has(> .tab-title:focus-visible) {
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 45%, transparent);
+}
+.tab > .icon {
+  border-radius: 5px;
 }
 .tab .glyph {
   width: 15px;
@@ -227,7 +233,13 @@ input:focus-visible {
   /* Leaves the group's line in sight below. */
   height: 26px;
   margin-bottom: 2px;
+  padding-right: 3px;
   border-radius: 7px;
+}
+.tab-group .tab > .icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
 }
 .tab-group .tab:is(:hover, .active) {
   background: color-mix(in srgb, var(--agent) 14%, var(--surface));
@@ -763,6 +775,7 @@ input:focus-visible {
 }
 .ask-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 18px;
   border-radius: 20px;
