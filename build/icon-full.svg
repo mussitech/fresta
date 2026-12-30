@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- icon.svg for Windows and Linux: they add no margin of their own around an icon, as macOS expects. -->
+  <rect width="1024" height="1024" rx="216" fill="#1c1d1f" />
+  <rect x="4" y="4" width="1016" height="1016" rx="212" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="8" />
+  <g transform="translate(112 112) scale(25)" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19.1 27.6A12 12 0 1 1 27.6 19.1" stroke="#74b062" />
+    <path d="M11.5 11.5L23.2 16L18.4 18.4L16 23.2Z" stroke="#eceeed" />
+  </g>
+</svg>

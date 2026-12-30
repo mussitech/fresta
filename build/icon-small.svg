@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- icon-full.svg for 32 pixels and less: thicker lines and a solid pointer, or it turns into a blur. -->
+  <rect width="1024" height="1024" rx="200" fill="#1c1d1f" />
+  <g transform="translate(48 48) scale(29)" fill="none" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19.1 27.6A12 12 0 1 1 27.6 19.1" stroke="#84c470" />
+    <path d="M12 12L23.2 16L18.4 18.4L16 23.2Z" stroke="#f4f6f5" stroke-width="2" fill="#f4f6f5" />
+  </g>
+</svg>
