@@ -2,7 +2,9 @@ name: Release
 
 # Push a tag `v<version>` that matches package.json. Every system builds its own installers, and
 # they land in a draft release: nothing is public until a maintainer reads it and publishes it.
+# Started by hand, it only builds: the installers to try are in the run, and there is no release.
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
@@ -26,6 +28,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc }
       - name: The tag must match package.json
+        if: github.ref_type == 'tag'
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
@@ -44,6 +47,7 @@ jobs:
             dist/*.deb
   release:
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
