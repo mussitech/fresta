@@ -62,12 +62,23 @@ Then start a new agent session and ask: _"Open example.com in Fresta and tell me
 
 Fresta is young, and these limits are known:
 
-- No passkeys. Use another way to sign in where a site offers one.
+- No passkeys, on any system. Use another way to sign in where a site offers one.
 - Sign-in forms inside an iframe or a pop-up are not filled in for agents.
 - Tabs come back after a restart, but without their back and forward history. There is no automatic
   update yet.
 - It has not had an independent security review. [SECURITY.md](SECURITY.md) says what is protected and
   what is not.
+
+## Notice for Mac users
+
+These three come from Apple's rules, not from a fault in your copy:
+
+- **The first start is blocked.** The installers have no Apple signature, so macOS asks you to confirm.
+- **The Keychain asks for your password.** It guards the key of your vault, and to macOS each unsigned
+  build is a new program. Fresta never sees that password. If you build Fresta,
+  [sign it as yourself](docs/install.md#sign-your-own-build-on-macos) and it stops asking.
+- **Passkeys need Apple's permission.** Apple grants it to the developer of a browser, on request. Fresta
+  does not have it, and signing your own build does not bring it.
 
 ## Use it responsibly
 

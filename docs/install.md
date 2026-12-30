@@ -48,6 +48,12 @@ There is no shared certificate, and the repository will never have one: each per
 build. Without a certificate the app still works, but every build looks like another program to macOS, so
 the Keychain asks for your password again after each one.
 
+| What you want                              | Signature | Notarization |
+| ------------------------------------------ | --------- | ------------ |
+| Use the copy you built, on your Mac        | Optional  | No           |
+| The Keychain to stop asking after a build  | Yes       | No           |
+| Others to open your copy without a warning | Yes       | Yes          |
+
 With an [Apple Developer](https://developer.apple.com/programs/) account:
 
 1. Create a **Developer ID Application** certificate in Xcode: Settings, Accounts, Manage Certificates.
@@ -58,9 +64,37 @@ With an [Apple Developer](https://developer.apple.com/programs/) account:
 npm run package -- -c.mac.identity="Your Name (TEAMID)" -c.mac.notarize=false
 ```
 
-Give the name only in the command. Do not commit it, a certificate or a password. The first start of the
-signed app asks for the Keychain once more: choose **Always Allow**. A copy for other people also has to
-be [notarized](https://www.electron.build/docs/mac) by Apple with your account.
+The first start of the signed app asks for the Keychain once more: choose **Always Allow**. Later builds
+with the same certificate do not ask.
+
+### Notarize it, to share your copy
+
+Apple checks the app and gives it a ticket, so it opens on other Macs without the warning.
+
+1. Create an app-specific password at [account.apple.com](https://account.apple.com). It is not the
+   password of your Apple account.
+2. Save it once. The command asks for it and keeps it in your Keychain, under the name `fresta`:
+
+   ```sh
+   xcrun notarytool store-credentials fresta --apple-id you@example.com --team-id TEAMID
+   ```
+
+3. Build with that name. It uploads the app to Apple and waits for the answer:
+
+   ```sh
+   APPLE_KEYCHAIN_PROFILE=fresta npm run package -- -c.mac.identity="Your Name (TEAMID)"
+   ```
+
+Give your name and team only in the command. Do not commit them, a certificate or a password.
+
+### Passkeys
+
+A signature does not turn passkeys on. On macOS, a browser needs
+[an entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential)
+that Apple grants to a developer account, on request. Fresta does not have it and has no support for
+passkeys yet, so it refuses them at once instead of leaving the site waiting.
+
+### Windows and Linux
 
 Windows and Linux need no signature for the vault. On Windows, SmartScreen warns about an unsigned
 installer.
