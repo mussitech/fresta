@@ -175,13 +175,6 @@ input:focus-visible {
   background: var(--surface);
 }
 
-.prompt {
-  flex: 1;
-  margin: 0 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .primary,
 .secondary {
   height: 32px;
@@ -867,6 +860,8 @@ input:focus-visible {
   color: var(--text);
 }
 .ask {
+  /* A site has no colour of its own. */
+  --agent: var(--accent);
   /* Room for the shadow. */
   padding: 6px 24px 30px;
 }
@@ -975,6 +970,16 @@ input:focus-visible {
   background: #0e0e11;
   box-shadow: inset 0 0 0 1px #ffffff1f;
 }
+.ask-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ask-fields label input {
+  color: var(--text);
+  font-size: 14px;
+}
 .ask-fields input:focus {
   box-shadow: inset 0 0 0 1.5px var(--agent);
 }
@@ -1004,6 +1009,7 @@ input:focus-visible {
   gap: 8px;
 }
 .ask-card footer button {
+  white-space: nowrap;
   height: 36px;
   border-radius: 11px;
 }
@@ -1365,13 +1371,6 @@ input:focus-visible {
     transition: none !important;
   }
 }
-.login-bar input {
-  flex: none;
-  width: 180px;
-}
-.login-bar .prompt strong {
-  color: var(--accent);
-}
 .signed-as {
   display: flex;
   align-items: center;
@@ -1726,6 +1725,9 @@ button.chip {
   background: var(--bg);
   box-shadow: inset 0 0 0 1px #ffffff14;
   list-style: none;
+}
+.settings .site-rules {
+  margin: 0 16px 16px;
 }
 .grants li {
   display: flex;

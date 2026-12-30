@@ -23,6 +23,9 @@ mouse, keyboard or focus. They can watch you work and take over at any time.
 
 - `list_logins`, then `login` on the sign-in page. The browser types the password and the 2FA code.
 - No account there: `request_login`. Never ask for a password in the chat.
+- The person asks for a new account or a new password: you do not need to know, choose or type any. Fill
+  in the other fields, then `set_password` (with `change` for a saved account): the browser makes the
+  password up, saves it and fills it in. Send the form, read the page, and call `confirm_password`.
 - Several accounts at once: one tab each, with `open_tab` and `as`. With no saved account, or to test as
   a new visitor, give `session` a name instead: its cookies are apart from every other tab.
 - The site emailed a code or a link: get it yourself if the address is a test inbox you can read.

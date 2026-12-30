@@ -1,6 +1,8 @@
 appId: tech.mussi.fresta
 productName: Fresta
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# Without the version, so that a link to the latest release never changes:
+# releases/latest/download/Fresta-win-x64.exe
+artifactName: ${productName}-${os}-${arch}.${ext}
 directories: { buildResources: build }
 files: [out, package.json]
 # `runAsNode` stays on: it is how agents run the connector without installing Node.
@@ -14,6 +16,12 @@ mac:
   target: [dmg, zip]
   # shortcut: ad hoc signature, until there is an Apple Developer ID for releases and auto-update.
   identity: '-'
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: Only the sites you allow can use the camera.
+    NSMicrophoneUsageDescription: Only the sites you allow can use the microphone.
+    NSLocationUsageDescription: Only the sites you allow can know your location.
 win: { target: nsis, icon: build/icon.ico }
 linux:
   target: [AppImage, deb]

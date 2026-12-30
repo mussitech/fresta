@@ -8,6 +8,7 @@ import { Accounts } from './Accounts.tsx'
 import { AgentsSection } from './AgentsSection.tsx'
 import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
+import type { SiteRule } from '../shared/permissions.ts'
 import { useText } from './text.ts'
 import type { UpdateState } from '../shared/types.ts'
 
@@ -19,6 +20,7 @@ interface Props {
   accountsOpen: boolean
   logins: LoginInfo[]
   sites: SiteInfo[]
+  siteRules: SiteRule[]
   /** An account an agent asked for: shown first, whatever was open. */
   draft: LoginForm | null
   agents: AgentState[]
@@ -42,6 +44,7 @@ interface Area {
 export function SettingsScreen({
   hidden,
   section,
+  siteRules,
   settings,
   accountsOpen,
   logins,
@@ -86,7 +89,12 @@ export function SettingsScreen({
       icon: GLOBE,
       show: () => <Browsing settings={settings} />,
     },
-    privacy: { group: 'browser', title: words.privacy, icon: SHIELD, show: () => <Privacy /> },
+    privacy: {
+      group: 'browser',
+      title: words.privacy,
+      icon: SHIELD,
+      show: () => <Privacy rules={siteRules} />,
+    },
     about: {
       group: 'browser',
       title: words.about,

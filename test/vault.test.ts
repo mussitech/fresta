@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { codeAt, parseCodeKey } from '../src/main/vault/one-time-code.ts'
+import { generatePassword } from '../src/main/vault/generate-password.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import { siteOf, type LoginPrompt } from '../src/shared/logins.ts'
@@ -162,7 +163,7 @@ void test('signing in by hand offers to save once, then only a changed password'
   const { prompt } = desk
   assert.ok(prompt?.kind === 'save' && prompt.hasPassword)
   assert.ok(!JSON.stringify(prompt).includes('first one'))
-  await desk.answer(prompt.id, { type: 'save', name: 'admin' })
+  await desk.answer(prompt.id, { type: 'save', username: typed.username, name: 'admin' })
   assert.equal(desk.prompt, null)
   desk.offer({ ...typed, password: 'first one' })
   assert.equal(desk.prompt, null)
@@ -170,6 +171,28 @@ void test('signing in by hand offers to save once, then only a changed password'
   const changed = promptOf(desk)
   assert.equal(changed?.kind, 'update')
   await desk.answer(changed.id, { type: 'now' })
+  assert.equal(vault.reveal(vault.list()[0]?.id ?? '').password, 'second one')
+})
+
+void test('asks who signed in when the page does not say', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const desk = deskOf(vault)
+  const answer = async (password: string, username: string): Promise<void> => {
+    desk.offer({ origin: site, username: '', password })
+    const { prompt } = desk
+    assert.ok(prompt?.kind === 'save' && prompt.username === '')
+    await desk.answer(prompt.id, { type: 'save', username, name: '' })
+  }
+  await answer('first one', ' ana@shop.test ')
+  assert.deepEqual(
+    vault.list().map(({ name, username }) => [name, username]),
+    [['ana', 'ana@shop.test']],
+  )
+  // Its own password again is no news; a new one for the same username is a change.
+  desk.offer({ origin: site, username: '', password: 'first one' })
+  assert.equal(desk.prompt, null)
+  await answer('second one', 'ana@shop.test')
+  assert.equal(vault.list().length, 1)
   assert.equal(vault.reveal(vault.list()[0]?.id ?? '').password, 'second one')
 })
 
@@ -204,6 +227,37 @@ void test('a site shares its group, environment and domains with all its account
   )
   for (const login of again.list(site)) await again.remove(login.id)
   assert.equal(again.homeOf(auth), auth)
+})
+
+void test('a site saved with the wrong address moves with its accounts', async () => {
+  const path = newPath()
+  const vault = new Vault(path, cipher)
+  const right = 'https://right.test'
+  const { id } = await vault.save({ ...form, code: 'gezd gnbv gy3t qojq' })
+  await vault.allow(id, agent)
+  const about = { origin: site, group: 'Shop', env: 'Dev', domains: [right] }
+  await vault.saveSite(about)
+  await vault.save({ ...form, origin: 'https://other.test' })
+  await assert.rejects(vault.saveSite(about, 'other.test'), /already an account called/)
+  await assert.rejects(vault.saveSite(about, 'not a site'), /not the address/)
+  assert.equal(vault.list(site)[0]?.id, id)
+  await vault.saveSite(about, 'right.test/login')
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.deepEqual(again.list(site), [])
+  assert.equal(again.list(right)[0]?.id, id)
+  assert.equal(again.reveal(id).password, form.password)
+  assert.ok(again.reveal(id).code)
+  assert.ok(again.isAllowed(id, agent))
+  assert.deepEqual(again.siteFor(right), { origin: right, group: 'Shop', env: 'Dev', domains: [] })
+  assert.equal(again.sites().length, 1)
+  // Another site with the wrong address joins the accounts that are there.
+  const wrong = 'https://wrong.test'
+  await again.save({ ...form, origin: wrong, name: 'second' })
+  await again.saveSite({ origin: wrong, group: '', env: '', domains: [] }, right)
+  assert.deepEqual(again.list(wrong), [])
+  assert.equal(again.list(right).length, 2)
+  assert.equal(again.siteFor(right).group, 'Shop')
 })
 
 void test('signing in on an associated domain is the same account', async () => {
@@ -242,4 +296,65 @@ void test('is not open while the system has not let it read the file', async () 
   await vault.ready
   assert.equal(vault.isOpen, true)
   assert.equal(vault.list().length, 1)
+})
+
+void test('a changed password keeps the old one until the site takes the new one', async () => {
+  const path = newPath()
+  const vault = new Vault(path, cipher)
+  const { id } = await vault.save(form)
+  await vault.setNext(id, 'battery staple')
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.equal(again.reveal(id).password, 'correct horse')
+  assert.equal(again.reveal(id).next, 'battery staple')
+  assert.deepEqual(again.passwordsOf(site).passwords, ['correct horse', 'battery staple'])
+  await again.settleNext(id, false)
+  assert.equal(again.reveal(id).password, 'correct horse')
+  await again.setNext(id, 'battery staple')
+  await again.settleNext(id, true)
+  assert.equal(again.reveal(id).password, 'battery staple')
+  assert.equal(again.reveal(id).next, null)
+})
+
+void test('changing the password of an account of the person is asked every time', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const desk = deskOf(vault, () => true)
+  const login = await vault.save(form)
+  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
+  const asked = promptOf(desk)
+  assert.equal(asked?.kind, 'change')
+  await desk.answer(asked.id, { type: 'now' })
+  assert.equal(await desk.allowChange(agent, login, 1), 'yes')
+  await desk.settlePassword(agent, login, true)
+  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
+})
+
+void test('an agent may go on creating accounts only on the site and in the folder allowed', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const desk = deskOf(vault)
+  const wanted = { origin: site, name: 'buyer', username: 'b@shop.test' }
+  assert.equal(await desk.allowNew(agent, wanted, 1), 'waiting')
+  await desk.answer(promptOf(desk)?.id ?? 0, { type: 'always' })
+  await desk.create(agent, { ...form, ...wanted })
+  desk.forget(agent.id)
+  assert.equal(await desk.allowNew(agent, wanted, 1), 'yes')
+  assert.equal(await desk.allowNew({ ...agent, folder: '~/other' }, wanted, 1), 'waiting')
+  assert.equal(await desk.allowNew(agent, { ...wanted, origin: 'https://b.test' }, 1), 'waiting')
+})
+
+void test('an account the site refused is forgotten', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const desk = deskOf(vault)
+  await desk.settlePassword(agent, await desk.create(agent, form), false)
+  assert.equal(vault.list().length, 0)
+})
+
+void test('passwords made up have every kind of character and the length asked for', () => {
+  for (let round = 0; round < 200; round++) {
+    assert.match(
+      generatePassword({}),
+      /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[-_!@#*])[-\w!@#*]{20}$/,
+    )
+    assert.match(generatePassword({ length: 8, symbols: false }), /^[a-zA-Z\d]{8}$/)
+  }
 })

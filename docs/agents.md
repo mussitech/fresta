@@ -47,7 +47,7 @@ On Windows, connect any supported program and copy its settings.
 | Tabs                | `open_tab` `list_tabs` `close_tab` `keep_tab` `release_tab` `navigate`                        |
 | Reading             | `read_page` `screenshot` `scroll` `wait_for_text` `page_problems`                             |
 | Acting              | `click` `click_at` `type_text` `press_key` `select_option` `upload_files` `wait_for_download` |
-| Signing in          | `list_logins` `login` `request_login`                                                         |
+| Signing in          | `list_logins` `login` `request_login` `set_password` `confirm_password`                       |
 | Talking to a person | `say` `ask_human` `wait_for_human`                                                            |
 
 Each tool describes itself to the agent. The definitions are in
@@ -67,5 +67,8 @@ Each tool describes itself to the agent. The definitions are in
   for that program in that project folder, and take it back in Settings, **Accounts**.
 - To let every agent use every saved account without asking, choose **Always allow** in Settings,
   **Agents**. An agent that works with nobody around needs this, or an account you already allowed always.
+- An agent can create an account, or change a password, without seeing one: the browser makes it up, fills
+  it in and saves it. The person allows it once per site, or always; changing the password of an account
+  they saved themselves is asked every time. The old password stays until the site takes the new one.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file.
 - For an SMS code or a captcha, the agent calls the person and waits.

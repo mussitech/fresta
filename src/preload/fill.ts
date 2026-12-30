@@ -1,9 +1,8 @@
 import { ipcRenderer } from 'electron'
 import type { FieldKind, Fill } from '../shared/logins.ts'
-import { inputs, isInput, isPassword, isText, LOGIN_PAGE } from './fields.ts'
+import { asksUsername, inputs, isFor, isInput, isPassword, isText, noteUsername } from './fields.ts'
 
 const CODE = /one-?time|otp|2fa|mfa|verification/i
-const USERNAME = /user|e-?mail|login/i
 
 /** The field the person is in, once the browser was told about it. */
 let current: { input: HTMLInputElement; kind: FieldKind } | null = null
@@ -14,24 +13,23 @@ const siblingsOf = (input: HTMLInputElement): HTMLInputElement[] =>
   inputs().filter((other) => other.form === input.form)
 const usernameBefore = (password: HTMLInputElement): HTMLInputElement | undefined => {
   const all = siblingsOf(password)
-  return all.slice(0, all.indexOf(password)).findLast(isText)
+  const before = all.slice(0, all.indexOf(password)).filter(isText)
+  return before.find((input) => isFor(input, 'username')) ?? before.at(-1)
 }
 
 /** What a saved account can put in this field, or null when it is not for signing in. */
 function kindOf(input: HTMLInputElement): FieldKind | null {
   if (input.disabled || input.readOnly) return null
-  const { autocomplete, name, id } = input
   const passwords = siblingsOf(input).filter(isPassword)
   if (isPassword(input)) {
     // A new password, or its repetition, is not a saved one.
-    return autocomplete === 'new-password' || passwords[0] !== input ? null : 'password'
+    return isFor(input, 'new-password') || passwords[0] !== input ? null : 'password'
   }
   if (!isText(input)) return null
-  if (CODE.test(`${autocomplete} ${name} ${id}`)) return 'code'
+  if (isFor(input, 'one-time-code') || CODE.test(`${input.name} ${input.id}`)) return 'code'
   const [password] = passwords
   if (password) return usernameBefore(password) === input ? 'username' : null
-  const isNamed = input.type === 'email' || USERNAME.test(`${autocomplete} ${name} ${id}`)
-  return isNamed && LOGIN_PAGE.test(location.pathname + document.title) ? 'username' : null
+  return asksUsername(input) ? 'username' : null
 }
 
 function offer(input: HTMLInputElement): void {
@@ -104,6 +102,7 @@ export function offerLogins(): void {
       return
     }
     const password = kind === 'password' ? input : siblingsOf(input).find(isPassword)
+    noteUsername(fill.username)
     put(kind === 'username' ? input : usernameBefore(input), fill.username)
     put(password, fill.password)
   })

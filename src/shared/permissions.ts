@@ -1,6 +1,29 @@
 import { en, type Texts } from './i18n/en.ts'
 
-export type PermissionPolicy = 'allow' | 'ask' | 'block'
+/** What a site has to ask the person for. */
+export type Permission = keyof Texts['permission']['names']
+
+export interface PermissionPrompt {
+  id: number
+  origin: string
+  /** Several when a site asks for them together, as the camera and the microphone of a call. */
+  permissions: Permission[]
+  /** The kind of address that opens it, such as "zoommtg:"; empty unless it is another app. */
+  app: string
+  /** Whether the answer can be kept: nothing of a private tab is. */
+  canKeep: boolean
+}
+
+/** `always` is kept; the others last until the browser closes. */
+export type PermissionAnswer = 'no' | 'now' | 'always'
+
+/** What the person answered, to look at and take back. */
+export interface SiteRule {
+  origin: string
+  permission: Permission
+  app: string
+  answer: PermissionAnswer
+}
 
 const ALLOW = new Set([
   'fullscreen',
@@ -16,14 +39,29 @@ const ALLOW = new Set([
 ])
 
 /** Whether the person is asked, in words that every language has. */
-const isAsked = (permission: string): permission is keyof Texts['permission']['kinds'] =>
-  Object.hasOwn(en.permission.kinds, permission)
+export const isPermission = (name: string): name is Permission =>
+  Object.hasOwn(en.permission.names, name)
 
-/** Routine permissions never interrupt; sensitive ones ask; the rest is blocked quietly. */
-export function policyFor(permission: string): PermissionPolicy {
-  if (ALLOW.has(permission)) return 'allow'
-  return isAsked(permission) ? 'ask' : 'block'
+const MEDIA: Permission[] = ['camera', 'microphone']
+const MEDIA_TYPES = { video: 'camera', audio: 'microphone' } as const
+
+/** What to ask for. Routine permissions never interrupt; what is not known is refused quietly. */
+export function askedBy(
+  name: string,
+  media: readonly (string | undefined)[] = [],
+): Permission[] | 'allow' | 'block' {
+  if (name === 'media') {
+    const asked = MEDIA.filter((one) =>
+      media.some((type) => (type === 'video' || type === 'audio') && MEDIA_TYPES[type] === one),
+    )
+    return asked.length > 0 ? asked : MEDIA
+  }
+  if (ALLOW.has(name)) return 'allow'
+  return isPermission(name) ? [name] : 'block'
 }
 
-export const describePermission = (permission: string, { permission: words }: Texts): string =>
-  isAsked(permission) ? words.kinds[permission] : permission
+export function questionOf(permissions: Permission[], { permission: words }: Texts): string {
+  const [first] = permissions
+  if (!first) return ''
+  return words.question(permissions.length > 1 ? words.call : words.uses[first])
+}

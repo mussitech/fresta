@@ -8,8 +8,6 @@ import { TYPING_PAUSE, typedSteps } from './typing.ts'
 /** How long a site may take to react to a step of its sign-in. */
 const STEP_TIMEOUT = 12_000
 const MOST_STEPS = 8
-/** A frame that scrolls moves the page around it a moment later. */
-const SCROLL_PAUSE = 80
 
 export interface Credentials {
   /** Every site that may get them. */
@@ -188,7 +186,7 @@ class Flow {
   async #enter({ frame, view }: Form, field: LoginField, value: string): Promise<boolean> {
     const { frames } = this.#hands
     const place = this.#hands.isWatched()
-      ? await this.#inPage(frame, await frames.call(frame, 'loginField', field))
+      ? await frames.inPage(frame, await frames.call(frame, 'loginField', field))
       : null
     if (place) {
       await this.#hands.pointAt(place)
@@ -206,7 +204,7 @@ class Flow {
     const deadline = Date.now() + 2000
     while (Date.now() < deadline) {
       await sleep(100)
-      const button = await this.#inPage(frame, await frames.call(frame, 'loginButton', step))
+      const button = await frames.inPage(frame, await frames.call(frame, 'loginButton', step))
       if (button) {
         await this.#hands.clickAt(button.x, button.y)
         return
@@ -214,14 +212,6 @@ class Flow {
     }
     // Some send themselves once the last digit is in.
     if (step !== 'use-password') await this.#hands.press('Enter')
-  }
-
-  /** Where a point of that frame is in the whole page. */
-  async #inPage(frame: Frame, point: Point | null): Promise<Point | null> {
-    if (!point || !frame.parent) return point
-    await sleep(SCROLL_PAUSE)
-    const start = await this.#hands.frames.placeOf(frame)
-    return start && { x: start.x + point.x, y: start.y + point.y }
   }
 
   /** Waits for the page to answer a step: other fields, another page, or a complaint. */

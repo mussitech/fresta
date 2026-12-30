@@ -5,7 +5,9 @@ import type { CursorLook, Point } from './cursor-script.ts'
 import { parseKey } from './keys.ts'
 import { PageFrames, type Frame } from './page-frames.ts'
 import type { PageTools, Target } from './page-script.ts'
-import { signIn, signInSites, type Credentials, type SignIn } from './sign-in.ts'
+import { fillNewPassword, newPasswordForm, type NewPassword } from './new-password.ts'
+import type { NewPasswordView } from './page-script.ts'
+import { signIn, signInSites, type Credentials, type Hands, type SignIn } from './sign-in.ts'
 import { TYPING_PAUSE, typedSteps } from './typing.ts'
 
 const LOAD_TIMEOUT = 20_000
@@ -321,24 +323,34 @@ export class AgentPage {
 
   /** One step for the agent, which sees nothing until it ends. */
   signIn(credentials: Credentials): Promise<SignIn> {
+    return signIn(this.#hands(), credentials)
+  }
+
+  /** What the form for a new password here is like; null without one. */
+  async viewNewPassword(isChange: boolean): Promise<NewPasswordView | null> {
+    return (await newPasswordForm(this.#frames, isChange))?.view ?? null
+  }
+
+  fillNewPassword(password: NewPassword): Promise<boolean> {
+    return fillNewPassword(this.#hands(), password)
+  }
+
+  #hands(): Hands {
     const page = this.#page
-    return signIn(
-      {
-        frames: this.#frames,
-        isWatched: this.#isWatched,
-        isPaused: () => this.#driver.paused,
-        isClosed: () => page.isDestroyed(),
-        isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
-        pointAt: async (place) => {
-          await this.#glide(place)
-          await this.#call('tapCursor')
-          await sleep(TAP)
-        },
-        clickAt: (x, y) => this.clickAt(x, y),
-        press: (key) => this.press(key),
+    return {
+      frames: this.#frames,
+      isWatched: this.#isWatched,
+      isPaused: () => this.#driver.paused,
+      isClosed: () => page.isDestroyed(),
+      isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
+      pointAt: async (place) => {
+        await this.#glide(place)
+        await this.#call('tapCursor')
+        await sleep(TAP)
       },
-      credentials,
-    )
+      clickAt: (x, y) => this.clickAt(x, y),
+      press: (key) => this.press(key),
+    }
   }
 
   /** Page errors and failed requests since the last call. */

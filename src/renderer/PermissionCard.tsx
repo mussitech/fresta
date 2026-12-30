@@ -1,0 +1,68 @@
+import { useState } from 'react'
+import {
+  questionOf,
+  type Permission,
+  type PermissionAnswer,
+  type PermissionPrompt,
+} from '../shared/permissions.ts'
+import { BELL, CAMERA, COPY, MICROPHONE, PIN, WINDOW } from './icons.tsx'
+import { messageOf } from './message-of.ts'
+import { Monogram } from './Monogram.tsx'
+import { useText } from './text.ts'
+import { useReady } from './use-ready.ts'
+
+const ICONS: Record<Permission, typeof CAMERA> = {
+  camera: CAMERA,
+  microphone: MICROPHONE,
+  geolocation: PIN,
+  notifications: BELL,
+  'clipboard-read': COPY,
+  openExternal: WINDOW,
+}
+
+/** What a site asks for, in the same card as what agents ask. */
+export function PermissionCard({ prompt }: { prompt: PermissionPrompt }) {
+  const texts = useText()
+  const { ask, permission: words } = texts
+  const isReady = useReady()
+  const [error, setError] = useState('')
+  const { host } = new URL(prompt.origin)
+  const [first] = prompt.permissions
+  const button = (label: string, answer: PermissionAnswer, look = 'secondary') => (
+    <button
+      className={look}
+      onClick={() => {
+        if (!isReady) return
+        window.browser
+          .run({ type: 'answer-permission', id: prompt.id, answer })
+          .catch((failure: unknown) => {
+            setError(messageOf(failure))
+          })
+      }}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <section className="ask-card" role="alertdialog" aria-labelledby="ask" aria-describedby="why">
+      <header>
+        <span className="ask-key">{first && ICONS[first]}</span>
+        <h1 id="ask">{questionOf(prompt.permissions, texts)}</h1>
+      </header>
+      <div className="ask-account">
+        <Monogram host={host} />
+        <div>
+          <strong className="label">{host}</strong>
+          {prompt.app && <span className="label">{prompt.app}</span>}
+        </div>
+      </div>
+      {prompt.canKeep && <p id="why">{words.why}</p>}
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        {button(ask.deny, 'no')}
+        {prompt.canKeep && button(ask.alwaysHere, 'always')}
+        {button(words.once, 'now', 'primary')}
+      </footer>
+    </section>
+  )
+}

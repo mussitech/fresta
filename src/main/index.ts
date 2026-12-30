@@ -13,6 +13,7 @@ import {
 } from 'electron'
 import { resolveAddress } from '../shared/address.ts'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
+import { isAgentPrompt } from '../shared/logins.ts'
 import {
   parseSettings,
   SEARCH_ENGINES,
@@ -35,7 +36,7 @@ import { socketPathFor } from './agents/address.ts'
 import { listenForAgents } from './agents/server.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { History } from './history.ts'
-import { ASK_PLACE, Cards, findPlace, HUD_PLACE, UPDATE_PLACE } from './cards.ts'
+import { askPlace, Cards, findPlace, HUD_PLACE, UPDATE_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { language, setLanguage, texts } from './language.ts'
@@ -119,13 +120,16 @@ function createWindow(): void {
   const ui = window.webContents
   const news = new Cards(window, preload, UPDATE_PLACE)
   const hud = new Cards(window, preload, HUD_PLACE)
-  const ask = new Cards(window, preload, ASK_PLACE)
   let panelOpen = false
-  const find = new Cards(
+  const panelWidth = (): number => (panelOpen ? PANEL_WIDTH : 0)
+  /** The card on screen only offers to save an account. */
+  let isOffering = false
+  const ask = new Cards(
     window,
     preload,
-    findPlace(() => (panelOpen ? PANEL_WIDTH : 0)),
+    askPlace(() => isOffering, panelWidth),
   )
+  const find = new Cards(window, preload, findPlace(panelWidth))
   const suggestions = new DropList(window, preload)
   const accounts = new DropList(window, preload)
   /** Drawn over the page, each by the part of the interface with that name. */
@@ -156,6 +160,7 @@ function createWindow(): void {
     language: language(),
     settingsTab,
     prompt: permissions.prompt,
+    siteRules: permissions.rules,
     logins: vault.list(),
     sites: vault.sites(),
     accountsOpen: vault.isOpen,
@@ -173,6 +178,10 @@ function createWindow(): void {
     update: updates.state,
   })
   const publish = (): void => {
+    // Closing takes the pages away one by one, and each may still have something to tell.
+    if (window.isDestroyed()) return
+    const { prompt } = desk
+    isOffering = prompt !== null && !isAgentPrompt(prompt) && permissions.prompt === null
     agents.prune((id) => tabs.ownedBy(id).length > 0)
     app.dock?.setBadge(desk.askedBy === null ? '' : '1')
     filler.check()
@@ -205,7 +214,11 @@ function createWindow(): void {
     }
   })
   tabs.overlays = [news.view, hud.view, find.view, ask.view]
-  const permissions = new Permissions(publish)
+  const permissions = new Permissions(
+    join(app.getPath('userData'), 'permissions.json'),
+    (page) => tabs.contentsOf(page.id) !== undefined && !tabs.isOnScreen(page.id),
+    publish,
+  )
   const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
   const filler = new LoginFiller(
     vault,
@@ -420,12 +433,15 @@ function createWindow(): void {
             session.fromPartition(partition).clearData(),
           ),
         )
-        permissions.forgetAnswers()
+        permissions.forgetAll()
         tabs.forgetPast()
         history.clear()
         return
       case 'answer-permission':
-        permissions.answer(command.id, command.allowed)
+        await permissions.answer(command.id, command.answer)
+        return
+      case 'forget-permission':
+        permissions.forget(command.rule)
         return
       case 'toggle-panel':
         showPanel(!panelOpen)
@@ -484,7 +500,7 @@ function createWindow(): void {
         }
         return
       case 'save-site':
-        await vault.saveSite(command.site)
+        await vault.saveSite(command.site, command.address)
         publish()
         return
       case 'remove-login':
@@ -604,6 +620,14 @@ function createWindow(): void {
   if (startUrl === undefined && settings.startWith === 'tabs' && saved.tabs.length > 0) {
     tabs.restore(saved)
   } else tabs.open(startUrl ?? resolve(settings.homePage))
+}
+
+if (QUIET) {
+  // Electron would show the error in a window, over the work of the person at this computer.
+  process.on('uncaughtException', (error) => {
+    console.error('Uncaught', error)
+    app.exit(1)
+  })
 }
 
 if (app.requestSingleInstanceLock()) {

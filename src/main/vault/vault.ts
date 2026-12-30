@@ -30,11 +30,16 @@ interface Grant {
   client: string
   folder: string
   label: string
+  /** It may also create other accounts on this site. */
+  canAdd?: boolean
 }
 
 interface Login extends LoginForm {
   id: string
   grants: Grant[]
+  byAgent?: boolean
+  /** A password given to the site that it has not taken yet. */
+  next?: string
 }
 
 interface Contents {
@@ -42,6 +47,14 @@ interface Contents {
   logins: Login[]
   /** Missing in files from before sites could be configured. */
   sites?: SiteInfo[]
+}
+
+interface Secrets {
+  username: string
+  password: string
+  /** A newer password, which the site may have or not. */
+  next: string | null
+  code: (() => string) | null
 }
 
 /** The spelling already in use, so that "dev" and "Dev" are one. */
@@ -99,8 +112,37 @@ export class Vault {
     return this.#sites
   }
 
-  saveSite(site: SiteInfo): Promise<void> {
-    return this.#change((logins) => ({ logins, sites: this.#sitesWith(site, logins) }))
+  /** Moves the accounts too when the address is another one, with all they hold. */
+  saveSite(site: SiteInfo, address = site.origin): Promise<void> {
+    const origin = siteOf(address)
+    if (origin === null) return Promise.reject(new Error(texts().vault.notASite))
+    return this.#change((logins) => {
+      if (origin === site.origin) return { logins, sites: this.#sitesWith(site, logins) }
+      const { host } = new URL(origin)
+      const there = new Set(
+        logins.filter((login) => login.origin === origin).map(({ name }) => name.toLowerCase()),
+      )
+      const twin = logins.find(
+        (login) => login.origin === site.origin && there.has(login.name.toLowerCase()),
+      )
+      if (twin) throw new Error(texts().vault.taken(twin.name))
+      const others = this.#sites.filter((other) => other.origin !== site.origin)
+      const owner = others.find(({ domains }) => domains.includes(origin))
+      if (owner) throw new Error(texts().vault.belongsTo(host, new URL(owner.origin).host))
+      const moved = logins.map((login) =>
+        login.origin === site.origin ? { ...login, origin } : login,
+      )
+      // It may join accounts that are there already: what their site had stays.
+      const known = this.#sites.find((other) => other.origin === origin)
+      const joined = {
+        origin,
+        group: site.group || (known?.group ?? ''),
+        env: site.env || (known?.env ?? ''),
+        domains: [...site.domains, ...(known?.domains ?? [])],
+      }
+      const sites = this.#sitesWith(joined, moved)
+      return { logins: moved, sites: sites.filter((other) => other.origin !== site.origin) }
+    })
   }
 
   /** Without any secret. Empty until `ready`, and when the file cannot be read. */
@@ -108,19 +150,21 @@ export class Vault {
     const home = origin === undefined ? undefined : this.homeOf(origin)
     return this.#logins
       .filter((login) => home === undefined || login.origin === home)
-      .map(({ id, origin: site, name, username, kind, code, grants }) => ({
+      .map(({ id, origin: site, name, username, kind, code, grants, byAgent, next }) => ({
         id,
         origin: site,
         name,
         username,
         kind,
         hasCode: code !== '',
+        byAgent: byAgent === true,
+        isChanging: next !== undefined,
         allowed: [...new Set(grants.map((grant) => grant.label))],
       }))
   }
 
   /** Adds an account, or changes the one whose id is in the form. */
-  async save(form: LoginForm): Promise<LoginInfo> {
+  async save(form: LoginForm, byAgent = false): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
     const username = form.username.trim()
@@ -148,7 +192,8 @@ export class Vault {
       if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
       // Whoever could use another account must ask again for this one.
       const grants = known?.username === username ? known.grants : []
-      const login = {
+      const isSame = form.password === '' && form.kind === 'password'
+      const login: Login = {
         id,
         origin,
         name,
@@ -157,6 +202,8 @@ export class Vault {
         password,
         code: code || (known?.code ?? ''),
         grants,
+        ...((byAgent || (isSame && known?.byAgent)) && { byAgent: true }),
+        ...(isSame && known?.next !== undefined && { next: known.next }),
       }
       const changed = known
         ? logins.map((other) => (other === known ? login : other))
@@ -170,16 +217,36 @@ export class Vault {
   }
 
   setPassword(id: string, password: string): Promise<void> {
-    return this.#edit(id, (login) => ({ ...login, password, kind: 'password' }))
+    return this.#edit(id, (login) => {
+      const changed: Login = { ...login, password, kind: 'password' }
+      delete changed.next
+      return changed
+    })
+  }
+
+  /** Keeps a new password next to the one in use, until it is known which of them the site has. */
+  setNext(id: string, next: string): Promise<void> {
+    return this.#edit(id, (login) => ({ ...login, next }))
+  }
+
+  settleNext(id: string, accepted: boolean): Promise<void> {
+    return this.#edit(id, ({ next, ...login }) =>
+      accepted && next !== undefined ? { ...login, password: next, kind: 'password' } : login,
+    )
   }
 
   remove(id: string): Promise<void> {
     return this.#change((logins) => ({ logins: logins.filter((login) => login.id !== id) }))
   }
 
-  allow(id: string, { client, folder, name }: Asker): Promise<void> {
-    const grant = { client, folder, label: `${name.replace(/ \d+$/, '')} in ${folder}` }
-    return this.#edit(id, (login) => ({ ...login, grants: [...login.grants, grant] }))
+  allow(id: string, { client, folder, name }: Asker, canAdd = false): Promise<void> {
+    const label = `${name.replace(/ \d+$/, '')} in ${folder}`
+    const grant: Grant = { client, folder, label, ...(canAdd && { canAdd }) }
+    return this.#edit(id, (login) => {
+      const others = login.grants.filter((one) => one.client !== client || one.folder !== folder)
+      const before = login.grants.find((one) => !others.includes(one))
+      return { ...login, grants: [...others, { ...before, ...grant }] }
+    })
   }
 
   /** By the name in `allowed`, which is what the person saw. */
@@ -197,24 +264,37 @@ export class Vault {
     )
   }
 
+  /** Whether the person lets it create accounts there. It ends with the accounts that say so. */
+  mayAdd(origin: string, { client, folder }: Asker): boolean {
+    const home = this.homeOf(origin)
+    return this.#logins.some(
+      (login) =>
+        login.origin === home &&
+        login.grants.some((one) => one.canAdd && one.client === client && one.folder === folder),
+    )
+  }
+
   /** What must never come back from the pages of a site. */
   passwordsOf(origin: string): { passwords: string[]; origins: string[] } {
     const site = this.siteFor(origin)
     const own = this.#logins.filter((login) => login.origin === site.origin)
     return {
-      passwords: own.map(({ password }) => password).filter((password) => password !== ''),
+      passwords: own
+        .flatMap(({ password, next = '' }) => [password, next])
+        .filter((password) => password !== ''),
       origins: [site.origin, ...site.domains],
     }
   }
 
   /** The account with its secrets: only for filling a page in. */
-  reveal(id: string): { username: string; password: string; code: (() => string) | null } {
+  reveal(id: string): Secrets {
     const login = this.#logins.find((candidate) => candidate.id === id)
     if (!login) throw new Error(texts().vault.gone)
     const key = parseCodeKey(login.code)
     return {
       username: login.username,
       password: login.password,
+      next: login.next ?? null,
       code: key && (() => codeAt(key, Date.now())),
     }
   }

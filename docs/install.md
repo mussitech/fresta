@@ -21,7 +21,7 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
 
 ## Linux
 
-- **Debian and Ubuntu:** `sudo apt install ./Fresta-<version>-linux-amd64.deb`
+- **Debian and Ubuntu:** `sudo apt install ./Fresta-linux-amd64.deb`
 - **Others:** make the `.AppImage` executable and run it. Agents cannot connect to it, because its path
   changes on every start: use the `.deb`, or build it from source.
 

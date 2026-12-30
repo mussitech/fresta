@@ -24,6 +24,8 @@ browser, and your agents work beside you in their own tabs, without an extension
 - **Sign-ins without sharing passwords.** Accounts live in an encrypted vault. The browser types the
   password and the 2FA code, only for accounts you allowed. They work for you too: click a sign-in field
   and choose one.
+- **Accounts made for you.** Ask an agent to create an account or change a password: the browser makes up a
+  strong one, fills it in and saves it, and the agent never sees it.
 - **Many accounts at once.** Open a tab as an account and it has a session of its own, so an admin and a
   customer can be signed in side by side.
 - **Private tabs.** Hold or right-click the button for a new tab. Each one has its own sign-ins, stays out

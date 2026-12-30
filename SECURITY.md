@@ -11,10 +11,16 @@ reproduce it. Only the latest release gets fixes.
 - **The vault** is one encrypted file. Its key is kept by the system: Keychain on macOS, Data Protection
   on Windows, the keyring on Linux. On Windows and Linux, other programs of your user can ask for it too.
 - **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
-  each account signs in; the username only of one you allowed. The browser fills in the form and clears the password from it afterwards. If a
+  each account signs in; the username only of one you allowed. The browser fills in the form
+  and clears the password from it after a sign-in. If a
   site shows the password back, it is hidden from what the agent reads and from its screenshots.
+- **Passwords an agent creates are made up by the browser**, at random. The agent sends that form itself, so
+  the password stays in the page, hidden from the agent, until then.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
+- **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
+  apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
+  Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
 - **Permission is per account, program and project folder.** Another folder with the same name asks again.
   You can turn the question off for all accounts in Settings, **Agents**. Then any program that connects
   can sign in with any of them.

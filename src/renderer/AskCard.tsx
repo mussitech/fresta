@@ -5,6 +5,8 @@ import { colorOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
+import { PermissionCard } from './PermissionCard.tsx'
+import { SaveCard } from './SaveCard.tsx'
 import { useReady } from './use-ready.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
@@ -22,6 +24,10 @@ function wordsOf(prompt: AgentPrompt, { ask }: Texts): { title: string; why: str
       return { title: ask.files(agent, prompt.paths.length), why: ask.filesWhy }
     case 'add':
       return { title: ask.add(agent), why: ask.addWhy(agent) }
+    case 'new':
+      return { title: ask.new(agent), why: ask.newWhy(agent) }
+    case 'change':
+      return { title: ask.change(agent), why: ask.changeWhy(agent) }
   }
 }
 
@@ -58,18 +64,20 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
         <span className="ask-key">{prompt.kind === 'files' ? FILE : KEY}</span>
         <div>
           <h1 id="ask">{title}</h1>
-          <p className="label">
-            {prompt.kind === 'use' ? ask.worksIn(prompt.folder) : ask.waiting}
-          </p>
+          <p className="label">{'folder' in prompt ? ask.worksIn(prompt.folder) : ask.waiting}</p>
         </div>
       </header>
       <div className="ask-account">
         <Monogram host={host} />
         <div>
           <strong className="label">{prompt.kind === 'files' ? host : prompt.name}</strong>
-          {prompt.kind !== 'files' && <span className="label">{host}</span>}
+          {prompt.kind !== 'files' && (
+            <span className="label">
+              {prompt.kind === 'new' ? `${prompt.username} · ${host}` : host}
+            </span>
+          )}
         </div>
-        {prompt.kind === 'use' && prompt.env && <span className="ask-env">{prompt.env}</span>}
+        {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
       </div>
       {prompt.kind === 'files' && (
         <ul className="ask-files">
@@ -89,6 +97,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
         <footer>
           {button(ask.deny, 'no')}
           {prompt.kind === 'use' && button(ask.always, 'always')}
+          {prompt.kind === 'new' && button(ask.alwaysHere, 'always')}
           {button(ask.yes[prompt.kind], 'now', 'primary')}
         </footer>
       )}
@@ -96,7 +105,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
   )
 }
 
-/** What an agent asks about accounts, in a view of its own above the page. */
+/** What an agent asks about accounts, or a site about this computer, or an offer to save, in a view of its own above the page. */
 export function AskCard({ state }: { state: BrowserState }) {
   // Only as tall as the card, so it never covers more of the page.
   useLayoutEffect(() => {
@@ -104,7 +113,18 @@ export function AskCard({ state }: { state: BrowserState }) {
     void window.browser.run({ type: 'ask-size', height })
   })
   const prompt = state.loginPrompt
-  if (!prompt || !isAgentPrompt(prompt)) return null
+  if (!prompt || !isAgentPrompt(prompt)) {
+    if (!state.prompt && !prompt) return null
+    return (
+      <div className="ask">
+        {state.prompt ? (
+          <PermissionCard key={state.prompt.id} prompt={state.prompt} />
+        ) : (
+          prompt && <SaveCard key={prompt.id} prompt={prompt} />
+        )}
+      </div>
+    )
+  }
   const agent = state.agents.find((one) => one.name === prompt.agent)
   return (
     <div className="ask" style={agent && colorOf(agent)}>

@@ -5,6 +5,8 @@ import { createPageTools, type PageTools } from './page-script.ts'
 const PAGE_TOOLS = `(globalThis[Symbol.for('fresta')] ??= (${createPageTools.toString()})((${createCursor.toString()})()))`
 /** One frame that hangs, such as an ad, must not hold the others. */
 const FRAME_TIMEOUT = 1500
+/** A frame that scrolls moves the page around it a moment later. */
+const SCROLL_PAUSE = 80
 
 /** Sends a command to the page, or to a frame that Chromium runs apart from it. */
 export type Send = <Result = unknown>(
@@ -147,6 +149,14 @@ export class PageFrames {
       place.y += box.y
     }
     return place
+  }
+
+  /** Where a point of that frame is in the whole page. */
+  async inPage(frame: Frame, point: Point | null): Promise<Point | null> {
+    if (!point || !frame.parent) return point
+    await sleep(SCROLL_PAUSE)
+    const start = await this.placeOf(frame)
+    return start && { x: start.x + point.x, y: start.y + point.y }
   }
 
   async #boxIn(parent: Frame, id: string): Promise<Point | null> {

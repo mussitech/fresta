@@ -1,3 +1,4 @@
+import type { PermissionAnswer, PermissionPrompt, SiteRule } from './permissions.ts'
 import type { AgentState } from './agents.ts'
 import type { Bookmark } from './bookmarks.ts'
 import type { Language } from './i18n/languages.ts'
@@ -36,14 +37,6 @@ export interface TabsState {
   activeId: number | null
 }
 
-export interface PermissionPrompt {
-  id: number
-  origin: string
-  permission: string
-  /** The kind of address that opens it, such as "zoommtg:"; empty unless it is another app. */
-  app: string
-}
-
 /** What was found in the page; empty until something was looked for. */
 export interface FindState {
   matches?: number
@@ -70,6 +63,7 @@ export interface BrowserState extends TabsState {
   /** The browser's own tab, if it is open; `active` when it is the one on screen. */
   settingsTab: SettingsTab | null
   prompt: PermissionPrompt | null
+  siteRules: SiteRule[]
   logins: LoginInfo[]
   sites: SiteInfo[]
   /** False while the system has not let the browser read the accounts. */
@@ -141,7 +135,8 @@ export type BrowserCommand =
   | { type: 'remove-bookmark'; url: string }
   | { type: 'save-settings'; settings: Settings }
   | { type: 'clear-data' }
-  | { type: 'answer-permission'; id: number; allowed: boolean }
+  | { type: 'answer-permission'; id: number; answer: PermissionAnswer }
+  | { type: 'forget-permission'; rule: SiteRule }
   | { type: 'toggle-panel' }
   /** The menus, where the system has no bar for them. */
   | { type: 'open-menu'; x: number; y: number }
@@ -155,7 +150,8 @@ export type BrowserCommand =
   | { type: 'answer-login'; id: number; answer: LoginAnswer }
   | { type: 'save-login'; form: LoginForm; allowAgent: boolean }
   | { type: 'drop-login-draft' }
-  | { type: 'save-site'; site: SiteInfo }
+  /** `address` moves the site, with its accounts, when it is another one. */
+  | { type: 'save-site'; site: SiteInfo; address: string }
   | { type: 'remove-login'; id: string }
   | { type: 'revoke-login'; id: string; agent: string }
   | { type: 'open-login'; id: string }

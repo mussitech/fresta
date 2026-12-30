@@ -1,9 +1,11 @@
-import type {
-  LoginAnswer,
-  LoginForm,
-  LoginInfo,
-  LoginKind,
-  LoginPrompt,
+import {
+  isAgentPrompt,
+  nicknameOf,
+  type LoginAnswer,
+  type LoginForm,
+  type LoginInfo,
+  type LoginKind,
+  type LoginPrompt,
 } from '../../shared/logins.ts'
 import { texts } from '../language.ts'
 import type { Asker, Vault } from './vault.ts'
@@ -17,7 +19,7 @@ export interface TypedLogin {
   password: string
 }
 
-type Outcome = 'yes' | 'no' | 'waiting'
+export type Outcome = 'yes' | 'no' | 'waiting'
 type Agent = Asker & { readonly id: string }
 
 interface Pending {
@@ -37,6 +39,10 @@ export class LoginDesk {
   readonly #allowsAll: () => boolean
   readonly #now = new Set<string>()
   readonly #refused = new Map<string, number>()
+  /** Where an agent may go on creating accounts, for the ones it creates to say so. */
+  readonly #addsAlways = new Set<string>()
+  /** The accounts an agent created and that the site may still refuse, with that agent. */
+  readonly #unproven = new Map<string, string>()
   #pending: Pending[] = []
   #draft: { form: LoginForm; agent: Agent; key: string } | null = null
   #nextId = 1
@@ -55,12 +61,17 @@ export class LoginDesk {
   }
 
   get prompt(): LoginPrompt | null {
-    return this.#pending[0]?.prompt ?? null
+    return this.#current?.prompt ?? null
+  }
+
+  /** An agent waits for its answer, so it goes before an offer to save. */
+  get #current(): Pending | undefined {
+    return this.#pending.find(({ prompt }) => isAgentPrompt(prompt)) ?? this.#pending[0]
   }
 
   /** The agent that waits for the answer to the question on screen. */
   get askedBy(): string | null {
-    const asked = this.#pending[0]
+    const asked = this.#current
     return asked && 'agent' in asked.prompt ? (asked.key.split(' ')[1] ?? null) : null
   }
 
@@ -104,10 +115,77 @@ export class LoginDesk {
     })
   }
 
+  /** Whether the agent may create accounts on that site, with passwords the browser makes up. */
+  async allowNew(
+    agent: Agent,
+    { origin: page, name, username }: { origin: string; name: string; username: string },
+    waitMs: number,
+  ): Promise<Outcome> {
+    const origin = this.#vault.homeOf(page)
+    const key = `new ${agent.id} ${origin}`
+    const allowed = (): boolean =>
+      this.#allowsAll() || this.#now.has(key) || this.#vault.mayAdd(origin, agent)
+    if (allowed()) return 'yes'
+    return this.#ask(key, allowed, waitMs, {
+      prompt: { kind: 'new', agent: agent.name, folder: agent.folder, name, username, origin },
+      answer: ({ type }) => {
+        this.#now.add(key)
+        if (type === 'always') this.#addsAlways.add(key)
+        return Promise.resolve()
+      },
+      notify: () => {
+        this.#notify(agent, texts().ask.notifyNew(new URL(origin).host))
+      },
+    })
+  }
+
+  /** Whether the agent may change its password: asked every time for an account of the person. */
+  async allowChange(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
+    if (login.byAgent) return this.allow(agent, login, waitMs)
+    const key = `change ${agent.id} ${login.id}`
+    if (this.#now.has(key)) return 'yes'
+    const { env } = this.#vault.siteFor(login.origin)
+    const { name, origin } = login
+    return this.#ask(key, () => this.#now.has(key), waitMs, {
+      prompt: { kind: 'change', agent: agent.name, folder: agent.folder, name, origin, env },
+      answer: () => {
+        this.#now.add(key)
+        return Promise.resolve()
+      },
+      notify: () => {
+        this.#notify(agent, texts().ask.notifyChange(name))
+      },
+    })
+  }
+
+  /** Keeps an account the agent is creating, before the site gets its password. */
+  async create(agent: Agent, form: LoginForm): Promise<LoginInfo> {
+    const login = await this.#vault.save(form, true)
+    this.#unproven.set(login.id, agent.id)
+    const always = this.#addsAlways.has(`new ${agent.id} ${login.origin}`)
+    await this.#vault.allow(login.id, agent, always)
+    return login
+  }
+
+  /** Whether the agent created it just now, and the site may not have it. */
+  isUnproven(agent: Agent, id: string): boolean {
+    return this.#unproven.get(id) === agent.id
+  }
+
+  /** The site took the password that was waiting, or did not. */
+  async settlePassword(agent: Agent, login: LoginInfo, accepted: boolean): Promise<void> {
+    if (!accepted && this.isUnproven(agent, login.id)) await this.#vault.remove(login.id)
+    else if (login.isChanging) await this.#vault.settleNext(login.id, accepted)
+    this.#unproven.delete(login.id)
+    this.#now.delete(`change ${agent.id} ${login.id}`)
+    this.#onChange()
+  }
+
   /** Takes away the questions that the person's settings now answer. */
   settle(): void {
     if (!this.#allowsAll()) return
-    for (const pending of this.#pending.filter(({ prompt }) => prompt.kind === 'use')) {
+    const settled = this.#pending.filter(({ prompt: { kind } }) => kind === 'use' || kind === 'new')
+    for (const pending of settled) {
       this.#close(pending)
     }
   }
@@ -188,11 +266,11 @@ export class LoginDesk {
   /** The person signed in by hand: offers to keep the account. */
   offer({ origin: page, username, password }: TypedLogin): void {
     const origin = this.#vault.homeOf(page)
-    // Without a name nobody can tell which of the accounts of the site it is.
-    if (username === '' && this.#vault.list(origin).some((login) => login.username !== '')) return
     const kind: LoginKind = password === '' ? 'email' : 'password'
-    const known = this.#vault.list(origin).filter((login) => login.username === username)
-    const same = known.some(
+    const accounts = this.#vault.list(origin)
+    const known = accounts.filter((login) => login.username === username)
+    // Without a username, the password tells whether it is one of the accounts of the site.
+    const same = (username === '' ? accounts : known).some(
       (login) => kind === 'email' || this.#vault.reveal(login.id).password === password,
     )
     const key = `save ${origin} ${username}`
@@ -207,17 +285,18 @@ export class LoginDesk {
       )
       return
     }
-    const suggestion = this.#freeName(
-      origin,
-      username.replace(/@.*/, '') || new URL(origin).hostname,
-    )
     this.#add(
       key,
-      { kind: 'save', origin, username, hasPassword: password !== '', suggestion },
+      { kind: 'save', origin, username, hasPassword: password !== '' },
       async (answer) => {
         if (answer.type !== 'save') return
-        const name = answer.name.trim() || suggestion
-        await this.#vault.save({ origin, name, username, kind, password, code: '' })
+        // The page may not have said who signed in, or said it wrong: the person's word counts.
+        const typed = answer.username.trim()
+        const owner = this.#vault.list(origin).find((account) => account.username === typed)
+        if (owner && kind === 'password') await this.#vault.setPassword(owner.id, password)
+        if (owner) return
+        const name = answer.name.trim() || this.#freeName(origin, nicknameOf(typed, origin))
+        await this.#vault.save({ origin, name, username: typed, kind, password, code: '' })
       },
     )
   }
@@ -234,7 +313,10 @@ export class LoginDesk {
 
   /** "For now" ends when the agent leaves, and so do its questions. */
   forget(agentId: string): void {
-    for (const key of this.#now) if (key.split(' ')[1] === agentId) this.#now.delete(key)
+    for (const keys of [this.#now, this.#addsAlways]) {
+      for (const key of keys) if (key.split(' ')[1] === agentId) keys.delete(key)
+    }
+    for (const [id, agent] of this.#unproven) if (agent === agentId) this.#unproven.delete(id)
     for (const pending of this.#pending.filter(({ key }) => key.split(' ')[1] === agentId)) {
       this.#close(pending)
     }

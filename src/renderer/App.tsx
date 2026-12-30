@@ -1,11 +1,8 @@
 import { colorOf } from './agent-status.ts'
-import { isAgentPrompt } from '../shared/logins.ts'
 import { AgentPanel } from './AgentPanel.tsx'
 import { AddressBar } from './AddressBar.tsx'
-import { LoginBar } from './LoginBar.tsx'
 import { NewTab } from './NewTab.tsx'
 import { PrivateTab } from './PrivateTab.tsx'
-import { PermissionBar } from './PermissionBar.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
@@ -28,21 +25,15 @@ export function App({ state }: { state: BrowserState }) {
           activeId={activeId}
           settings={settingsTab}
         />
-        {state.prompt ? (
-          <PermissionBar key={state.prompt.id} prompt={state.prompt} />
-        ) : state.loginPrompt && !isAgentPrompt(state.loginPrompt) ? (
-          <LoginBar key={state.loginPrompt.id} prompt={state.loginPrompt} />
-        ) : (
-          <AddressBar
-            key={active?.id ?? 'settings'}
-            tab={active}
-            tabs={state.tabs}
-            agents={state.agents}
-            panelOpen={state.panelOpen}
-            settings={settingsTab?.active ? settingsTab.section : null}
-            bookmarksVersion={state.bookmarksVersion}
-          />
-        )}
+        <AddressBar
+          key={active?.id ?? 'settings'}
+          tab={active}
+          tabs={state.tabs}
+          agents={state.agents}
+          panelOpen={state.panelOpen}
+          settings={settingsTab?.active ? settingsTab.section : null}
+          bookmarksVersion={state.bookmarksVersion}
+        />
       </header>
       {watched && (
         <div
@@ -54,6 +45,7 @@ export function App({ state }: { state: BrowserState }) {
         <SettingsScreen
           hidden={!settingsTab.active}
           sites={state.sites}
+          siteRules={state.siteRules}
           section={settingsTab.section}
           settings={state.settings}
           accountsOpen={state.accountsOpen}

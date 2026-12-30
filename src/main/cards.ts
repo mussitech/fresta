@@ -13,13 +13,17 @@ export const HUD_PLACE: Place = (window, height) => ({
 })
 
 const ASK_WIDTH = 480
-/** What an agent asks: over the lower part of the toolbar, where no page can draw. */
-export const ASK_PLACE: Place = (window, height) => ({
-  x: Math.round((window.width - ASK_WIDTH) / 2),
-  y: 72,
-  width: ASK_WIDTH,
-  height,
-})
+/** A question: over the lower part of the toolbar, where no page can draw. An offer stays aside. */
+export const askPlace =
+  (isOffer: () => boolean, panelWidth: () => number): Place =>
+  (window, height) => ({
+    x: isOffer()
+      ? Math.max(0, window.width - panelWidth() - ASK_WIDTH)
+      : Math.round((window.width - ASK_WIDTH) / 2),
+    y: 72,
+    width: ASK_WIDTH,
+    height,
+  })
 
 const UPDATE_WIDTH = 396
 /** A new version: in the corner that agents leave free. */

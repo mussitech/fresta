@@ -1,84 +1,218 @@
 import { randomUUID } from 'node:crypto'
-import type { Session } from 'electron'
-import { policyFor } from '../shared/permissions.ts'
-import type { PermissionPrompt } from '../shared/types.ts'
+import { ipcMain, systemPreferences, webContents, type Session, type WebContents } from 'electron'
+import {
+  askedBy,
+  isPermission,
+  type Permission,
+  type PermissionAnswer,
+  type PermissionPrompt,
+  type SiteRule,
+} from '../shared/permissions.ts'
+import { HIDDEN } from './hidden.ts'
+import { readJson, writeJson } from './json-file.ts'
+import { texts } from './language.ts'
 
-interface Pending extends PermissionPrompt {
-  key: string
-  callbacks: ((allowed: boolean) => void)[]
+interface Asked {
+  origin: string
+  permissions: Permission[]
+  app: string
+  /** Empty for the tabs that share what is kept; of its own for one that leaves nothing behind. */
+  scope: string
+}
+interface Pending extends Asked {
+  id: number
+  page: WebContents
+  settle: (allowed: boolean) => void
 }
 
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null')
+const keyOf = (rule: Omit<SiteRule, 'answer'>, scope = ''): string =>
+  [scope, rule.origin, rule.permission, rule.app].join(' ')
 
-/** Decides what sites may use. Questions wait in the toolbar and never block the window. */
+function parse(value: unknown): SiteRule[] {
+  if (!Array.isArray(value)) return []
+  return (value as unknown[]).flatMap((entry) => {
+    const raw: { origin?: unknown; permission?: unknown; app?: unknown } =
+      typeof entry === 'object' && entry !== null ? entry : {}
+    const { origin, permission, app } = raw
+    if (typeof origin !== 'string' || originOf(origin) !== origin) return []
+    if (typeof permission !== 'string' || !isPermission(permission)) return []
+    return [{ origin, permission, app: typeof app === 'string' ? app : '', answer: 'always' }]
+  })
+}
+
+/** The system has its own question, and its own no, for the whole browser. */
+async function systemAllows(permission: Permission): Promise<boolean> {
+  if (process.platform !== 'darwin' || HIDDEN) return true
+  if (permission !== 'camera' && permission !== 'microphone') return true
+  return systemPreferences.askForMediaAccess(permission)
+}
+
+/** Decides what sites may use. Questions wait in a card and never block the window. */
 export class Permissions {
+  readonly #path: string
   readonly #onChange: () => void
-  readonly #answers = new Map<string, boolean>()
+  readonly #isBehind: (page: WebContents) => boolean
+  readonly #rules = new Map<string, SiteRule>()
+  /** The answers of the tabs that leave nothing behind. */
+  readonly #passing = new Map<string, SiteRule>()
+  /** The scope of each session that asks here. */
+  readonly #scopes = new Map<Session, string>()
   #pending: Pending[] = []
   #nextId = 1
 
-  constructor(onChange: () => void) {
+  /** `isBehind` tells the tabs that the person is not looking at: their questions wait. */
+  constructor(path: string, isBehind: (page: WebContents) => boolean, onChange: () => void) {
+    this.#path = path
+    this.#isBehind = isBehind
     this.#onChange = onChange
+    for (const rule of parse(readJson(path))) this.#rules.set(keyOf(rule), rule)
+    ipcMain.on('page-permission', (event, name: unknown) => {
+      event.returnValue = this.#stateFor(event.sender, event.senderFrame?.origin ?? '', name)
+    })
+  }
+
+  /** What a page is told about a permission; null for what the person is never asked. */
+  #stateFor(page: WebContents, origin: string, name: unknown): PermissionState | null {
+    const scope = this.#scopes.get(page.session)
+    if (scope === undefined || typeof name !== 'string' || !isPermission(name)) return null
+    const known = this.#known({ origin, permissions: [name], app: '', scope })
+    if (known === undefined) return 'prompt'
+    return known ? 'granted' : 'denied'
+  }
+
+  /** Pages may be showing what they were told before. */
+  #changed(): void {
+    for (const page of webContents.getAllWebContents()) {
+      if (this.#scopes.has(page.session)) page.send('permissions-changed')
+    }
+    this.#onChange()
   }
 
   /** Decides for the sites of this session too. */
   watch(session: Session): void {
     // What was allowed in a tab that leaves nothing behind is only for that tab, and the reverse.
-    const scope = session.isPersistent() ? '' : `${randomUUID()} `
-    session.setPermissionCheckHandler((_page, permission, origin) => {
-      const policy = policyFor(permission)
-      if (policy !== 'ask') return policy === 'allow'
-      return this.#answers.get(`${scope}${originOf(origin)} ${permission}`) === true
+    const scope = session.isPersistent() ? '' : randomUUID()
+    this.#scopes.set(session, scope)
+    session.setPermissionCheckHandler((_page, name, url, details) => {
+      const permissions = askedBy(name, [details.mediaType])
+      if (typeof permissions === 'string') return permissions === 'allow'
+      return this.#known({ origin: originOf(url), permissions, app: '', scope }) === true
     })
-    session.setPermissionRequestHandler((_page, permission, callback, details) => {
+    session.setPermissionRequestHandler((page, name, settle, details) => {
+      const permissions = askedBy(name, 'mediaTypes' in details ? details.mediaTypes : [])
       const origin = originOf(details.requestingUrl)
-      const policy = policyFor(permission)
+      if (typeof permissions === 'string' || origin === 'null') {
+        settle(permissions === 'allow')
+        return
+      }
       // One answer per app: letting a site open one does not let it open the others.
       const app = 'externalURL' in details ? schemeOf(details.externalURL) : ''
-      if (policy === 'ask' && origin !== 'null')
-        this.#ask({ origin, permission, app }, scope, callback)
-      else callback(policy === 'allow')
+      this.#ask({ origin, permissions, app, scope }, page, settle)
     })
   }
 
+  /** The question of the page in front of the person. */
   get prompt(): PermissionPrompt | null {
-    const first = this.#pending[0]
-    return first
-      ? { id: first.id, origin: first.origin, permission: first.permission, app: first.app }
-      : null
+    const asked = this.#pending.find(({ page }) => !this.#isBehind(page))
+    if (!asked) return null
+    const { id, origin, permissions, app, scope } = asked
+    return { id, origin, permissions, app, canKeep: scope === '' }
   }
 
-  answer(id: number, allowed: boolean): void {
+  get rules(): SiteRule[] {
+    return [...this.#rules.values()].sort((one, other) => one.origin.localeCompare(other.origin))
+  }
+
+  async answer(id: number, answer: PermissionAnswer): Promise<void> {
     const asked = this.#pending.find((pending) => pending.id === id)
     if (!asked) return
-    this.#pending = this.#pending.filter((pending) => pending !== asked)
-    this.#answers.set(asked.key, allowed)
-    for (const callback of asked.callbacks) callback(allowed)
+    const { origin, permissions, app, scope } = asked
+    if (answer !== 'no') {
+      for (const permission of permissions) {
+        if (!(await systemAllows(permission))) {
+          throw new Error(texts().permission.systemBlocks(texts().permission.names[permission]))
+        }
+      }
+    }
+    const rules = scope === '' ? this.#rules : this.#passing
+    for (const permission of permissions) {
+      const rule = { origin, permission, app, answer }
+      rules.set(keyOf(rule, scope), rule)
+    }
+    this.#save()
+    // The same site may be asking in other tabs too.
+    this.#settle((pending) => this.#known(pending))
+    this.#changed()
+  }
+
+  /** The site has to ask again. */
+  forget(rule: SiteRule): void {
+    this.#rules.delete(keyOf(rule))
+    this.#save()
+    this.#changed()
+  }
+
+  forgetAll(): void {
+    this.#rules.clear()
+    this.#passing.clear()
+    this.#save()
+    this.#changed()
+  }
+
+  #save(): void {
+    writeJson(
+      this.#path,
+      this.rules.filter(({ answer }) => answer === 'always'),
+    )
+  }
+
+  /** What was answered already; undefined while something is still to be asked. */
+  #known({ origin, permissions, app, scope }: Asked): boolean | undefined {
+    const rules = scope === '' ? this.#rules : this.#passing
+    const answers = permissions.map(
+      (permission) => rules.get(keyOf({ origin, permission, app }, scope))?.answer,
+    )
+    if (answers.includes('no')) return false
+    return answers.includes(undefined) ? undefined : true
+  }
+
+  /** Ends the questions that have an answer. */
+  #settle(answerOf: (pending: Pending) => boolean | undefined): void {
+    const waiting: Pending[] = []
+    for (const pending of this.#pending) {
+      const allowed = answerOf(pending)
+      if (allowed === undefined) waiting.push(pending)
+      else pending.settle(allowed)
+    }
+    this.#pending = waiting
     this.#onChange()
   }
 
-  forgetAnswers(): void {
-    this.#answers.clear()
-  }
-
-  #ask(
-    asked: Omit<PermissionPrompt, 'id'>,
-    scope: string,
-    callback: (allowed: boolean) => void,
-  ): void {
-    const key = scope + [asked.origin, asked.permission, asked.app].join(' ').trim()
-    const known = this.#answers.get(key)
+  #ask(asked: Asked, page: WebContents, settle: (allowed: boolean) => void): void {
+    const known = this.#known(asked)
     if (known !== undefined) {
-      callback(known)
+      settle(known)
       return
     }
-    const waiting = this.#pending.find((pending) => pending.key === key)
-    if (waiting) {
-      waiting.callbacks.push(callback)
-      return
+    const id = this.#nextId++
+    // Nobody is waiting for the answer once the page is gone.
+    const drop = (): void => {
+      this.#settle((pending) => (pending.id === id ? false : undefined))
     }
-    this.#pending.push({ id: this.#nextId++, key, ...asked, callbacks: [callback] })
+    page.once('did-navigate', drop)
+    page.once('destroyed', drop)
+    const finish = (allowed: boolean): void => {
+      page.off('did-navigate', drop)
+      page.off('destroyed', drop)
+      settle(allowed)
+    }
+    // Asked only for what is not known yet.
+    const permissions = asked.permissions.filter(
+      (permission) => this.#known({ ...asked, permissions: [permission] }) === undefined,
+    )
+    this.#pending.push({ ...asked, permissions, id, page, settle: finish })
     this.#onChange()
   }
 }

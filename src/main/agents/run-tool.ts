@@ -11,16 +11,17 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage } from './agent-page.ts'
+import { HUMAN_WAIT, mustBeYes } from './consent.ts'
+import { NewPasswords } from './new-passwords.ts'
 import type { SignIn } from './sign-in.ts'
 import { sleep } from '../sleep.ts'
 import { GivenPasswords } from './given.ts'
 
-/** Below the shortest limit agents put on one call. */
-const HUMAN_WAIT = 45_000
 /** How long the tabs nobody needs wait for an agent that left. */
 const BACK_WITHIN = 45_000
 /** Of a problem of the page: some carry a whole program. */
 const LONGEST = 400
+const SHORTEST_PASSWORD = 8
 
 type Input<Name extends ToolName> = z.output<(typeof TOOLS)[Name]['input']>
 type Handlers = {
@@ -112,6 +113,7 @@ export class ToolRunner {
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #given = new GivenPasswords()
+  readonly #newPasswords: NewPasswords
 
   constructor(
     tabs: Tabs,
@@ -121,6 +123,7 @@ export class ToolRunner {
     this.#tabs = tabs
     this.#vault = vault
     this.#desk = desk
+    this.#newPasswords = new NewPasswords(vault, desk, this.#given)
     this.#notify = notify
   }
 
@@ -294,17 +297,30 @@ export class ToolRunner {
 
   /** Goes on only if the person lets this agent use the account. */
   async #mayUse(agent: Agent, login: LoginInfo): Promise<void> {
-    const outcome = await this.#desk.allow(agent, login, HUMAN_WAIT)
-    if (outcome === 'no') {
-      throw new AgentError(`The person did not allow you to use "${login.name}".`)
+    mustBeYes(
+      await this.#desk.allow(agent, login, HUMAN_WAIT),
+      `use "${login.name}"`,
+      `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open, or all accounts in Settings, Agents.`,
+    )
+  }
+
+  /** Signs in, and learns which password the site has when a change was never confirmed. */
+  async #signInAs(agent: Agent, page: AgentPage, login: LoginInfo): Promise<SignIn> {
+    const { username, password, next, code } = this.#vault.reveal(login.id)
+    const { domains } = this.#vault.siteFor(login.origin)
+    const origins = [login.origin, ...domains]
+    const enter = (secret: string): Promise<SignIn> => {
+      this.#given.add(secret, origins)
+      return page.signIn({ origins, username, password: secret, code })
     }
-    if (outcome === 'waiting') {
-      throw new AgentError(
-        HIDDEN
-          ? `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open, or all accounts in Settings, Agents.`
-          : `The person has not answered yet whether you may use "${login.name}". Call this again to keep waiting.`,
-      )
+    if (next !== null) {
+      const result = await enter(next)
+      if (result.end === 'done') await this.#newPasswords.settle(agent, login, true)
+      if (result.end !== 'refused') return result
     }
+    const result = await enter(password)
+    if (result.end === 'done') await this.#newPasswords.settle(agent, login, next === null)
+    return result
   }
 
   /** What the agent downloaded can go back out; for any other file the person decides. */
@@ -354,6 +370,7 @@ export class ToolRunner {
     wanted: number | undefined,
     step: (page: AgentPage, id: number) => Promise<Done>,
   ): Promise<string> {
+    const isReminded = this.#newPasswords.isWaiting(agent)
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
@@ -363,6 +380,7 @@ export class ToolRunner {
     return [
       told,
       ...page.takeNotes(),
+      ...(isReminded ? this.#newPasswords.remindOf(agent) : []),
       ...opened.map((tab) => `The page opened a new tab: ${this.#describe(tab)}`),
       this.#describe(id),
     ].join('\n')
@@ -436,11 +454,7 @@ export class ToolRunner {
       }
       await this.#mayUse(agent, login)
       return this.#act(agent, id, async (page) => {
-        const secrets = this.#vault.reveal(login.id)
-        const { domains } = this.#vault.siteFor(login.origin)
-        const origins = [login.origin, ...domains]
-        this.#given.add(secrets.password, origins)
-        const result = await page.signIn({ origins, ...secrets })
+        const result = await this.#signInAs(agent, page, login)
         const text = describeSignIn(result, login)
         if (['refused', 'no-form', 'needs-username'].includes(result.end))
           throw new AgentError(`${text}.`)
@@ -461,6 +475,62 @@ export class ToolRunner {
           ? 'The person does not want to add that account now.'
           : 'The person has not finished yet. Call this again to keep waiting.',
       )
+    },
+    set_password: async (agent, input) => {
+      const { change, tab } = input
+      const id = this.#tabOf(agent, tab)
+      await this.#unlock()
+      const page = this.#pageOf(agent, id)
+      const view = await page.do(() => page.viewNewPassword(change))
+      if (!view) {
+        throw new AgentError(
+          `There is no form here to ${change ? 'change a password' : 'create an account'} with a field for a new password. Open it, or go on to the step that asks for the password.`,
+        )
+      }
+      const { origin, longest } = view
+      if (!isWebUrl(origin)) {
+        throw new AgentError(
+          'That form is in a frame that does not say which site it is, so no password goes there.',
+        )
+      }
+      const length = input.length ?? (longest !== null && longest < 20 ? longest : undefined)
+      if (length !== undefined && length < SHORTEST_PASSWORD) {
+        throw new AgentError(
+          'That field takes too few characters for a safe password. Tell the person.',
+        )
+      }
+      const known = change ? this.#findLogin([origin], input.account) : null
+      const wanted = { ...input, origin, length }
+      const login = await this.#newPasswords.allow(agent, wanted, known)
+      return this.#act(agent, id, async () => {
+        const name = await this.#newPasswords.fill(agent, page, wanted, login)
+        const saved = change
+          ? 'The old one stays saved until you confirm.'
+          : 'It is saved in the vault.'
+        return {
+          told: `Filled in a new password for "${name}", which you cannot see. ${saved} Now send the form, read the page, and call confirm_password with whether the site took it`,
+          shown: change ? texts().log.changingPassword(name) : texts().log.creatingAccount(name),
+        }
+      })
+    },
+    confirm_password: async (agent, { account, accepted }) => {
+      const login =
+        this.#newPasswords.find(agent, account) ??
+        this.#findLogin(await this.#sitesFor(agent), account)
+      const isNew = this.#desk.isUnproven(agent, login.id)
+      if (!login.isChanging && !isNew) {
+        return `"${login.name}" has no new password waiting: nothing changed.`
+      }
+      await this.#newPasswords.settle(agent, login, accepted)
+      const { log } = texts()
+      agent.log(
+        'action',
+        accepted ? log.passwordSaved(login.name) : log.passwordDropped(login.name),
+      )
+      if (accepted) return `"${login.name}" is saved: call login to sign in with it.`
+      return isNew
+        ? `Forgot "${login.name}", because the site did not create it.`
+        : `"${login.name}" keeps its old password.`
     },
     list_tabs: (agent) => {
       const tabs = this.#tabs.ownedBy(agent.id).map((id) => this.#describe(id))

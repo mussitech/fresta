@@ -10,6 +10,10 @@ export interface LoginInfo {
   username: string
   kind: LoginKind
   hasCode: boolean
+  /** An agent created it, with a password that nobody has seen. */
+  byAgent: boolean
+  /** A new password waits until the site takes it; the old one is still in use. */
+  isChanging: boolean
   /** The agents that use it without asking, as "Claude in ~/my-project". */
   allowed: string[]
 }
@@ -68,26 +72,33 @@ export type AgentPrompt = AskedLogin &
   (
     | { kind: 'use'; agent: string; folder: string; name: string; env: string }
     | { kind: 'files'; agent: string; paths: string[] }
+    | { kind: 'new'; agent: string; folder: string; name: string; username: string }
+    | { kind: 'change'; agent: string; folder: string; name: string; env: string }
     | { kind: 'add'; agent: string; name: string; username: string }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
-    | { kind: 'save'; username: string; hasPassword: boolean; suggestion: string }
+    | { kind: 'save'; username: string; hasPassword: boolean }
     | { kind: 'update'; username: string; name: string }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
 export const isAgentPrompt = (prompt: LoginPrompt): prompt is AgentPrompt =>
-  prompt.kind === 'use' || prompt.kind === 'add' || prompt.kind === 'files'
+  prompt.kind !== 'save' && prompt.kind !== 'update'
 
 export type LoginAnswer =
   | { type: 'no' }
   | { type: 'now' }
   | { type: 'always' }
-  | { type: 'save'; name: string }
+  /** The account just used; without a nickname it gets one from its username. */
+  | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
   | { type: 'fill'; username: string; password: string }
+
+/** The nickname of an account that was not given one. */
+export const nicknameOf = (username: string, origin: string): string =>
+  username.trim().replace(/@.*/, '') || new URL(origin).hostname
 
 /** The site an address belongs to; https unless it says otherwise. */
 export function siteOf(input: string): string | null {

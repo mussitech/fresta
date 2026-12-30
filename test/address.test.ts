@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolveAddress as resolve } from '../src/shared/address.ts'
-import { policyFor } from '../src/shared/permissions.ts'
+import { askedBy } from '../src/shared/permissions.ts'
 import {
   DEFAULT_SETTINGS,
   parseSettings,
@@ -30,9 +30,16 @@ test('searches for anything that is not an address', () => {
 })
 
 test('sites cannot interrupt with routine permissions, nor get unknown ones', () => {
-  assert.equal(policyFor('storage-access'), 'allow')
-  assert.equal(policyFor('media'), 'ask')
-  assert.equal(policyFor('usb'), 'block')
+  assert.equal(askedBy('storage-access'), 'allow')
+  assert.equal(askedBy('usb'), 'block')
+  assert.equal(askedBy('toString'), 'block')
+  assert.deepEqual(askedBy('geolocation'), ['geolocation'])
+})
+
+test('the microphone alone never brings the camera', () => {
+  assert.deepEqual(askedBy('media', ['audio']), ['microphone'])
+  assert.deepEqual(askedBy('media', ['audio', 'video']), ['camera', 'microphone'])
+  assert.deepEqual(askedBy('media', ['unknown']), ['camera', 'microphone'])
 })
 
 test('damaged settings fall back to the defaults', () => {

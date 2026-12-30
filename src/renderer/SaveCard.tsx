@@ -1,0 +1,98 @@
+import { useState } from 'react'
+import { nicknameOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
+import { KEY } from './icons.tsx'
+import { messageOf } from './message-of.ts'
+import { Monogram } from './Monogram.tsx'
+import { useText } from './text.ts'
+import { useReady } from './use-ready.ts'
+
+/** Offers to keep the account the person just signed in with, out of reach of any page. */
+export function SaveCard({ prompt }: { prompt: SavePrompt }) {
+  const { accountForm, common, save } = useText()
+  const isReady = useReady()
+  const [username, setUsername] = useState(prompt.username)
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const { host } = new URL(prompt.origin)
+  const isNew = prompt.kind === 'save'
+  const byEmail = isNew && !prompt.hasPassword
+  const answer = (given: LoginAnswer): void => {
+    if (!isReady) return
+    window.browser
+      .run({ type: 'answer-login', id: prompt.id, answer: given })
+      .catch((failure: unknown) => {
+        setError(messageOf(failure))
+      })
+  }
+  return (
+    <section className="ask-card" role="dialog" aria-labelledby="ask" aria-describedby="why">
+      <header>
+        <span className="ask-key">{KEY}</span>
+        <h1 id="ask">{isNew ? save.account : save.update}</h1>
+      </header>
+      <div className="ask-account">
+        <Monogram host={host} />
+        <div>
+          <strong className="label">{isNew ? host : prompt.name}</strong>
+          <span className="label">
+            {isNew
+              ? byEmail
+                ? save.byEmail
+                : `${common.password} ••••••••`
+              : [prompt.username, host].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+      </div>
+      <form
+        className="ask-fields"
+        onSubmit={(event) => {
+          event.preventDefault()
+          answer(isNew ? { type: 'save', username, name } : { type: 'now' })
+        }}
+      >
+        {isNew && (
+          <>
+            <label>
+              {accountForm.username}
+              <input
+                value={username}
+                required={byEmail}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => {
+                  setUsername(event.target.value)
+                }}
+              />
+            </label>
+            <label>
+              {common.nickname}
+              <input
+                value={name}
+                placeholder={nicknameOf(username, prompt.origin)}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => {
+                  setName(event.target.value)
+                }}
+              />
+            </label>
+          </>
+        )}
+        <p id="why">{isNew && prompt.username === '' ? save.noUsername : save.why}</p>
+        {error && <p role="alert">{error}</p>}
+        <footer>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              answer({ type: 'no' })
+            }}
+          >
+            {common.notNow}
+          </button>
+          <button className="primary">{isNew ? save.saveButton : save.updateButton}</button>
+        </footer>
+      </form>
+    </section>
+  )
+}

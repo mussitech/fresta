@@ -84,3 +84,28 @@ export const MASK = icon(
   </>,
 )
 export const PLUS = icon(<path d="M12 5.5v13M5.5 12h13" />)
+export const CAMERA = icon(
+  <>
+    <rect x="3.5" y="6.5" width="11.5" height="11" rx="2.5" />
+    <path d="m15 10.5 5.5-3v9l-5.5-3" />
+  </>,
+)
+export const MICROPHONE = icon(
+  <>
+    <rect x="9" y="3.5" width="6" height="10.5" rx="3" />
+    <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" />
+  </>,
+)
+export const PIN = icon(
+  <>
+    <path d="M12 20.5c4-4 6.5-7.2 6.5-10.3a6.5 6.5 0 0 0-13 0c0 3.1 2.5 6.3 6.5 10.3z" />
+    <circle cx="12" cy="10.2" r="2.3" />
+  </>,
+)
+export const BELL = icon(<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10.3 20.5h3.4" />)
+export const COPY = icon(
+  <>
+    <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
+    <path d="M15.5 5.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2" />
+  </>,
+)

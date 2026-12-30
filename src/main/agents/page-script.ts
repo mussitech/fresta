@@ -18,6 +18,14 @@ export interface LoginView {
   usePassword: boolean
   alert: string
 }
+/** A form that asks for a password the site does not have yet. */
+export interface NewPasswordView {
+  origin: string
+  /** Also asks for the one in use. */
+  current: boolean
+  /** The longest it takes; null when it does not say. */
+  longest: number | null
+}
 export type LoginField = 'username' | 'password' | 'code'
 export type LoginStep = LoginField | 'use-password'
 
@@ -35,6 +43,11 @@ export interface PageTools extends CursorTools {
   fillLogin: (origin: string, field: LoginField, value: string) => boolean
   /** The button of that step; null while there is none that works. */
   loginButton: (step: LoginStep) => Point | null
+  /** The form to create an account or, for a change, to replace its password. */
+  viewNewPassword: (isChange: boolean) => NewPasswordView | null
+  newPasswordField: (isChange: boolean) => Point | null
+  /** Fills in the new password, its confirmation and the current one, if the page is still of that site. */
+  fillNewPassword: (origin: string, isChange: boolean, current: string, fresh: string) => boolean
   /** Empties every field a secret went into, wherever the page has put it since. */
   clearLogin: () => void
   /** Turns those fields, and any text of this frame with one of the secrets, into dots; or back. */
@@ -414,6 +427,98 @@ export function createPageTools(cursor: CursorTools): PageTools {
     return button && !button.matches(':disabled,[aria-disabled="true"]') ? pointOf(button) : null
   }
 
+  const CURRENT = /\b(current|old|existing|present|atual|antiga|anterior|actual)\b/i
+  const AGAIN =
+    /\b(confirm\w*|repeat|again|re ?type|re ?enter|verify|repita|repetir|repite|novamente)\b/i
+  const SIGN_IN = /\b(log ?in|sign ?in|entrar|acessar|iniciar)\b/i
+  const SIGN_UP =
+    /\b(sign ?up|register|create|join|get started|continue|next|cadastr\w*|criar|continuar|registr\w*|crear)\b/i
+
+  /** How much a set of password fields looks like one for a new password; below 0 it is not. */
+  function newness(form: HTMLFormElement | null, fields: HTMLInputElement[]): number {
+    const names = all('button,input[type="submit"],[role="button"]')
+      .filter((button) => isVisible(button) && button.closest('form') === form)
+      .map(nameOf)
+    const isSignIn =
+      fields.length === 1 &&
+      (fields.some((field) => CURRENT.test(hintOf(field))) ||
+        (names.some((name) => SIGN_IN.test(name)) && !names.some((name) => SIGN_UP.test(name))))
+    return (
+      (fields.some((field) => field.autocomplete === 'new-password') ? 4 : 0) +
+      (fields.length > 1 ? 2 : 0) -
+      (isSignIn ? 3 : 0)
+    )
+  }
+
+  function newPasswordFields(
+    isChange: boolean,
+  ): { current: HTMLInputElement[]; fresh: HTMLInputElement[] } | null {
+    const inputs = all('input').filter(
+      (input): input is HTMLInputElement =>
+        isTag(input, 'input') &&
+        // Some show what is typed in it from the start.
+        (input.type === 'password' ||
+          (input.type === 'text' && input.autocomplete === 'new-password')) &&
+        input.autocomplete !== 'one-time-code' &&
+        input.maxLength !== 1 &&
+        !input.matches(':disabled') &&
+        !input.readOnly &&
+        isVisible(input),
+    )
+    const forms = [...new Set(inputs.map((input) => input.form))]
+      .map((form) => {
+        const fields = inputs.filter((input) => input.form === form)
+        return { fields, newness: newness(form, fields) }
+      })
+      .filter((form) => form.newness >= 0)
+      .sort((one, other) => other.newness - one.newness)
+    const fields = forms[0]?.fields
+    if (!fields) return null
+    if (!isChange) return { current: [], fresh: fields }
+    const [first, second] = fields
+    const named = fields.find((field) => CURRENT.test(hintOf(field)))
+    const isFirst = fields.length > 2 || (second && !AGAIN.test(hintOf(second)))
+    const current = named ?? (isFirst ? first : undefined)
+    const fresh = fields.filter((field) => field !== current)
+    return fresh.length > 0 ? { current: current ? [current] : [], fresh } : null
+  }
+
+  function viewNewPassword(isChange: boolean): NewPasswordView | null {
+    const fields = newPasswordFields(isChange)
+    if (!fields) return null
+    const limits = fields.fresh.map(({ maxLength }) => maxLength).filter((limit) => limit > 0)
+    return {
+      origin: window.origin,
+      current: fields.current.length > 0,
+      longest: limits.length > 0 ? Math.min(...limits) : null,
+    }
+  }
+
+  function newPasswordField(isChange: boolean): Point | null {
+    const [field] = newPasswordFields(isChange)?.fresh ?? []
+    return field ? pointOf(field) : null
+  }
+
+  function fillNewPassword(
+    origin: string,
+    isChange: boolean,
+    current: string,
+    fresh: string,
+  ): boolean {
+    if (window.origin !== origin) return false
+    const fields = newPasswordFields(isChange)
+    if (!fields) return false
+    const fill = (field: HTMLInputElement, value: string): boolean => {
+      filled.add(field)
+      setValue(field, value)
+      return field.value === value
+    }
+    return [
+      ...fields.current.map((field) => fill(field, current)),
+      ...fields.fresh.map((field) => fill(field, fresh)),
+    ].every(Boolean)
+  }
+
   function clearLogin(): void {
     for (const input of filled) {
       if (input.value === '') continue
@@ -460,6 +565,9 @@ export function createPageTools(cursor: CursorTools): PageTools {
     loginField,
     fillLogin,
     loginButton,
+    viewNewPassword,
+    newPasswordField,
+    fillNewPassword,
     clearLogin,
     veil,
     unveil,

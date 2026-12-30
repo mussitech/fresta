@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { Texts } from '../shared/i18n/en.ts'
 import { LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
+import type { SiteRule } from '../shared/permissions.ts'
+import { SitePermissions } from './SitePermissions.tsx'
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
 import { UpdateButton } from './UpdateCard.tsx'
@@ -97,7 +99,7 @@ export function Browsing({ settings }: { settings: Settings }) {
 
 type ClearStatus = keyof Texts['privacy']['clear']
 
-export function Privacy() {
+export function Privacy({ rules }: { rules: SiteRule[] }) {
   const { privacy: words, settings } = useText()
   const [clear, setClear] = useState<ClearStatus>('idle')
   const clearData = (): void => {
@@ -121,6 +123,7 @@ export function Privacy() {
         <h1>{settings.privacy}</h1>
         <p>{words.intro}</p>
       </header>
+      <SitePermissions rules={rules} />
       <section className="card">
         <div className="setting">
           <span>
