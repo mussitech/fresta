@@ -37,6 +37,10 @@ export function listenForAgents(
         return
       }
       if (!agent) return
+      if (message.type === 'session') {
+        agent.setSession(message.name)
+        return
+      }
       const { id } = message
       void call(agent, message.tool, message.input).then((result) => {
         const answer: FromBrowser = { id, result }

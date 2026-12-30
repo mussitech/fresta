@@ -1,6 +1,6 @@
 import type { AgentState } from '../shared/agents.ts'
 import type { AgentAccounts, Settings } from '../shared/settings.ts'
-import { colorOf, statusOf } from './agent-status.ts'
+import { AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { KEY } from './icons.tsx'
 import { Segments } from './Segments.tsx'
@@ -51,18 +51,11 @@ export function AgentsSection({ agents, settings }: { agents: AgentState[]; sett
         <p>They use this browser in the background, and open it when it is closed.</p>
       </header>
       {connected.length > 0 && (
-        <section className="card" aria-label="Here now">
+        <ul className="card" aria-label="Here now">
           {connected.map((agent) => (
-            <div key={agent.id} className="setting" style={colorOf(agent)}>
-              <span className="face">{agent.name.charAt(0)}</span>
-              <span>
-                {agent.name}
-                <small>{agent.project}</small>
-              </span>
-              <span className="presence">{statusOf(agent, 0)}</span>
-            </div>
+            <AgentRow key={agent.id} agent={agent} />
           ))}
-        </section>
+        </ul>
       )}
       <Access settings={settings} />
       <ConnectAgents />

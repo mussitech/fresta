@@ -24,7 +24,11 @@ interface Props {
   bookmarksVersion: number
 }
 
+/** What each part of the menu answers for, in its order. */
+const GROUPS = ['Access', 'Library', 'Browser'] as const
+
 interface Area {
+  group: (typeof GROUPS)[number]
   title: string
   icon: ReactNode
   count?: number
@@ -46,49 +50,63 @@ export function SettingsScreen({
 }: Props) {
   const areas: Record<SettingsSection, Area> = {
     accounts: {
+      group: 'Access',
       title: 'Accounts',
       icon: KEY,
       count: logins.length,
       show: () => <Accounts isOpen={accountsOpen} logins={logins} sites={sites} draft={draft} />,
     },
     agents: {
+      group: 'Access',
       title: 'Agents',
       icon: ORBIT,
       count: agents.filter((agent) => agent.connected).length,
       show: () => <AgentsSection agents={agents} settings={settings} />,
     },
     bookmarks: {
+      group: 'Library',
       title: 'Bookmarks',
       icon: STAR,
       show: () => <BookmarksSection version={bookmarksVersion} />,
     },
     history: {
+      group: 'Library',
       title: 'History',
       icon: CLOCK,
       show: () => <HistorySection version={historyVersion} />,
     },
-    browsing: { title: 'Browsing', icon: GLOBE, show: () => <Browsing settings={settings} /> },
-    privacy: { title: 'Privacy', icon: SHIELD, show: () => <Privacy /> },
-    about: { title: 'About', icon: INFO, show: () => <About /> },
+    browsing: {
+      group: 'Browser',
+      title: 'Browsing',
+      icon: GLOBE,
+      show: () => <Browsing settings={settings} />,
+    },
+    privacy: { group: 'Browser', title: 'Privacy', icon: SHIELD, show: () => <Privacy /> },
+    about: { group: 'Browser', title: 'About', icon: INFO, show: () => <About /> },
   }
   return (
     <div className="settings" hidden={hidden}>
       <nav aria-label="Settings">
-        {SETTINGS_SECTIONS.map((id) => {
-          const { title, icon, count = 0 } = areas[id]
-          return (
-            <button
-              key={id}
-              title={title}
-              aria-current={id === section ? 'page' : undefined}
-              onClick={() => void window.browser.run({ type: 'open-settings', section: id })}
-            >
-              {icon}
-              <span>{title}</span>
-              {count > 0 && <span className="count">{count}</span>}
-            </button>
-          )
-        })}
+        {GROUPS.map((group) => (
+          <section key={group} aria-label={group}>
+            <h2 className="group-label">{group}</h2>
+            {SETTINGS_SECTIONS.filter((id) => areas[id].group === group).map((id) => {
+              const { title, icon, count = 0 } = areas[id]
+              return (
+                <button
+                  key={id}
+                  title={title}
+                  aria-current={id === section ? 'page' : undefined}
+                  onClick={() => void window.browser.run({ type: 'open-settings', section: id })}
+                >
+                  <span className="app-icon">{icon}</span>
+                  <span className="label">{title}</span>
+                  {count > 0 && <span className="count">{count}</span>}
+                </button>
+              )
+            })}
+          </section>
+        ))}
       </nav>
       {section !== 'accounts' && <main key={section}>{areas[section].show()}</main>}
       {/* Always there: a form half filled in must survive a look at another section. */}

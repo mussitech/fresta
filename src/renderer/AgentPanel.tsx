@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
 import { colorOf, statusOf } from './agent-status.ts'
+import { AgentIdentity, AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
+import { SLIDERS } from './icons.tsx'
+import { TIME } from './time.ts'
 
 const PREVIEW_INTERVAL = 1000
-const SHOWN_IN_PILL = 4
 
 function Preview({ tab }: { tab: TabState }) {
   const [picture, setPicture] = useState('')
@@ -47,11 +49,15 @@ function Feed({ agent }: { agent: AgentState }) {
     const element = list.current
     element?.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
   }, [last])
+  // What it needs is already at the top of the card.
+  const entries = agent.entries.filter(({ id, text }) => id !== last || text !== agent.needs)
+  const times = entries.map((entry) => TIME.format(entry.at))
   return (
     <ol className="feed" ref={list}>
-      {agent.entries.map((entry) => (
+      {entries.map((entry, index) => (
         <li key={entry.id} className={entry.kind}>
-          {entry.text}
+          {times[index] !== times[index - 1] && <time>{times[index]}</time>}
+          <span>{entry.text}</span>
         </li>
       ))}
     </ol>
@@ -70,9 +76,7 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
   return (
     <section className="agent" style={colorOf(agent)} aria-label={agent.name}>
       <header>
-        <span className="dot agent-dot" />
-        <strong>{agent.name}</strong>
-        <span className="project">{agent.project}</span>
+        <AgentIdentity agent={agent} />
         {tabs.length > 0 && (
           <button
             className="secondary compact"
@@ -91,9 +95,7 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
           </button>
         )}
       </header>
-      <p className="status">{statusOf(agent, tabs.length)}</p>
-      {/* With the page itself on screen, taking pictures of it would only slow it down. */}
-      {latest && latest.id !== activeId && <Preview tab={latest} />}
+      <p className="presence">{statusOf(agent, tabs.length)}</p>
       {agent.needs !== null && (
         <div className="needs" role="alert">
           <p>{agent.needs}</p>
@@ -113,6 +115,8 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
           </button>
         </div>
       )}
+      {/* With the page itself on screen, taking pictures of it would only slow it down. */}
+      {latest && latest.id !== activeId && <Preview tab={latest} />}
       <Feed agent={agent} />
     </section>
   )
@@ -124,75 +128,60 @@ interface PanelProps {
   activeId: number | null
 }
 
+/** Who is in the browser, what each one is doing, and who needs the person. */
 export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
+  const { run } = window.browser
   const tabsOf = (agent: AgentState) => tabs.filter((tab) => tab.agentId === agent.id)
   const isBusy = (agent: AgentState): boolean =>
-    tabsOf(agent).length > 0 || agent.entries.some((entry) => entry.kind === 'message')
-  const idle = agents.filter((agent) => !isBusy(agent))
+    agent.needs !== null ||
+    tabsOf(agent).length > 0 ||
+    agent.entries.some((entry) => entry.kind === 'message')
+  const busy = agents
+    .filter(isBusy)
+    .sort((a, b) => Number(b.needs !== null) - Number(a.needs !== null))
+  const ready = agents.filter((agent) => !isBusy(agent))
+  const running = busy.filter((agent) => agent.connected && !agent.paused && agent.needs === null)
   return (
     <aside className="panel" aria-label="Agents">
-      {agents.filter(isBusy).map((agent) => (
+      <header className="panel-header">
+        <h2>Agents</h2>
+        {running.length > 1 && (
+          <button
+            className="secondary compact"
+            onClick={() => {
+              for (const { id } of running) void run({ type: 'pause-agent', id, paused: true })
+            }}
+          >
+            Pause all
+          </button>
+        )}
+        <button
+          className="icon"
+          title="Manage agents"
+          onClick={() => void run({ type: 'open-settings', section: 'agents' })}
+        >
+          {SLIDERS}
+        </button>
+      </header>
+      {busy.map((agent) => (
         <AgentCard key={agent.id} agent={agent} tabs={tabsOf(agent)} activeId={activeId} />
       ))}
-      {idle.map((agent) => (
-        <p key={agent.id} className="idle" style={colorOf(agent)}>
-          <span className="dot agent-dot" />
-          {agent.name}
-          <span className="project">{agent.project}</span>
-        </p>
-      ))}
-      <details open={agents.length === 0}>
-        <summary>Connect agents</summary>
-        <ConnectAgents />
-      </details>
+      {ready.length > 0 && (
+        <section aria-labelledby="ready-agents">
+          <h3 className="group-label" id="ready-agents">
+            Ready
+          </h3>
+          <ul className="card">
+            {ready.map((agent) => (
+              <AgentRow key={agent.id} agent={agent} />
+            ))}
+          </ul>
+          {busy.length === 0 && (
+            <p className="hint">Ask one of them to open a page, and follow it here, live.</p>
+          )}
+        </section>
+      )}
+      {agents.length === 0 && <ConnectAgents />}
     </aside>
-  )
-}
-
-interface PillProps {
-  agents: AgentState[]
-  tabs: TabState[]
-  open: boolean
-}
-
-/**
- * Always in the toolbar: who is using the browser. Sessions that are only connected
- * are in the panel, and the words are in the corner cards.
- */
-export function AgentPill({ agents, tabs, open }: PillProps) {
-  const connected = agents.filter(
-    (agent) =>
-      agent.connected &&
-      (agent.doing !== null ||
-        agent.needs !== null ||
-        tabs.some((tab) => tab.agentId === agent.id)),
-  )
-  const needy = connected.find((agent) => agent.needs !== null)
-  const shown = connected.slice(0, SHOWN_IN_PILL)
-  const hidden = connected.length - shown.length
-  const summary = connected
-    .map((agent) => `${agent.name} (${agent.project}): ${statusOf(agent, 0)}`)
-    .join('\n')
-  return (
-    <button
-      className={needy ? 'pill needy' : 'pill'}
-      aria-label="Agents"
-      aria-expanded={open}
-      title={summary || 'Connect an agent'}
-      style={needy && colorOf(needy)}
-      onClick={() => void window.browser.run({ type: 'toggle-panel' })}
-    >
-      {shown.map((agent) => (
-        <span
-          key={agent.id}
-          className={agent.doing !== null && !agent.paused ? 'face live' : 'face'}
-          style={colorOf(agent)}
-        >
-          {agent.name.charAt(0)}
-        </span>
-      ))}
-      {hidden > 0 && <span>+{hidden}</span>}
-      {needy ? <strong>{needy.name} needs you</strong> : connected.length === 0 && 'Agents'}
-    </button>
   )
 }

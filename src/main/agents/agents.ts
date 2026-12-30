@@ -24,6 +24,7 @@ export class Agent {
   #waiters: (() => void)[] = []
   #nextEntry = 1
   #paused = false
+  #session: string | null = null
   #needs: string | null = null
   #doing: string | null = null
   #quiet: NodeJS.Timeout | undefined
@@ -51,6 +52,7 @@ export class Agent {
       id: this.id,
       name: this.name,
       project: basename(this.folder).slice(0, 60),
+      session: this.#session,
       color: this.color,
       connected: this.connected,
       paused: this.#paused,
@@ -84,6 +86,8 @@ export class Agent {
 
   /** Welcomes the agent, for the first time or back after it left. */
   greet(): void {
+    // Another session may be the one that comes back.
+    this.#session = null
     this.#connected = true
     this.#show('Connected', GREETING)
     this.log('action', 'Connected')
@@ -97,6 +101,11 @@ export class Agent {
     } finally {
       if (this.connected) this.#show('Thinking', QUIET_AFTER)
     }
+  }
+
+  setSession(name: string | null): void {
+    this.#session = name === null ? null : name.slice(0, 60)
+    this.#changed()
   }
 
   setPaused(paused: boolean): void {

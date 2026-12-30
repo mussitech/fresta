@@ -41,7 +41,7 @@ import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
 import { hearTypedLogins } from './vault/typed-logins.ts'
 import { Vault } from './vault/vault.ts'
-import { HIDDEN, STARTED_BY_AGENT } from './hidden.ts'
+import { HIDDEN, QUIET, STARTED_BY_AGENT } from './hidden.ts'
 
 /** The browser's own screens never go anywhere else. */
 function lockToOwnPage(contents: WebContents): void {
@@ -215,6 +215,7 @@ function createWindow(): void {
     publish()
   }
   const notify = (agent: { name: string }, request: string, onClick: () => void): void => {
+    if (QUIET) return
     const notification = new Notification({ title: `${agent.name} needs you`, body: request })
     notification.on('click', () => {
       window.show()
@@ -224,7 +225,7 @@ function createWindow(): void {
   }
   // The question itself is a card above whatever page is open.
   const callPerson = (agent: { name: string }, request: string): void => {
-    if (window.isFocused()) return
+    if (window.isFocused() || QUIET) return
     notify(agent, request, () => undefined)
     // Asks for attention without coming to the front.
     if (process.platform === 'darwin') app.dock?.bounce('informational')

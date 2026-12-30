@@ -4,7 +4,7 @@ import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
 import { BACK, CLOSE, CODE, FORWARD, RELOAD, SLIDERS, STAR } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
-import { AgentPill } from './AgentPanel.tsx'
+import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
@@ -78,24 +78,27 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
           <span className="label">{tab.account}</span>
         </span>
       )}
-      <AgentPill tabs={tabs} agents={agents} open={panelOpen} />
-      <button
-        className="icon"
-        aria-label="Developer tools"
-        title="Developer tools"
-        onClick={() => void run({ type: 'devtools' })}
-      >
-        {CODE}
-      </button>
-      <button
-        className="icon"
-        aria-label="Settings"
-        aria-pressed={settings !== null}
-        title="Settings"
-        onClick={() => void run({ type: 'open-settings' })}
-      >
-        {SLIDERS}
-      </button>
+      <div className="dock">
+        <AgentPill tabs={tabs} agents={agents} open={panelOpen} />
+        <span className="divider" />
+        <button
+          className="icon"
+          aria-label="Developer tools"
+          title="Developer tools"
+          onClick={() => void run({ type: 'devtools' })}
+        >
+          {CODE}
+        </button>
+        <button
+          className="icon"
+          aria-label="Settings"
+          aria-pressed={settings !== null}
+          title="Settings"
+          onClick={() => void run({ type: 'open-settings' })}
+        >
+          {SLIDERS}
+        </button>
+      </div>
     </div>
   )
 }

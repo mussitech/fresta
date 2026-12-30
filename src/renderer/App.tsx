@@ -1,5 +1,3 @@
-import { useEffect, useState } from 'react'
-import type { BrowserState } from '../shared/types.ts'
 import { colorOf } from './agent-status.ts'
 import { isAgentPrompt } from '../shared/logins.ts'
 import { AgentPanel } from './AgentPanel.tsx'
@@ -10,15 +8,10 @@ import { PermissionBar } from './PermissionBar.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
+import { useBrowserState } from './useBrowserState.ts'
 
 export function App() {
-  const [state, setState] = useState<BrowserState | null>(null)
-
-  useEffect(() => {
-    const unsubscribe = window.browser.onState(setState)
-    void window.browser.getState().then(setState)
-    return unsubscribe
-  }, [])
+  const state = useBrowserState()
 
   useFollowAgents(state)
 

@@ -1,17 +1,10 @@
-import { useEffect, useState } from 'react'
-import { plainAddress, type SuggestionList } from '../shared/visits.ts'
+import { plainAddress } from '../shared/visits.ts'
 import { Monogram } from './Monogram.tsx'
+import { useBrowserState } from './useBrowserState.ts'
 
 /** The whole content of the view under the address being typed. */
 export function Suggestions() {
-  const [list, setList] = useState<SuggestionList | null>(null)
-  useEffect(
-    () =>
-      window.browser.onState((state) => {
-        setList(state.suggestions)
-      }),
-    [],
-  )
+  const list = useBrowserState()?.suggestions
   return (
     <ul className="suggestions" role="listbox" aria-label="Suggestions">
       {list?.items.map(({ url, title }, index) => (

@@ -1,0 +1,80 @@
+import type { AgentState } from '../shared/agents.ts'
+import type { TabState } from '../shared/types.ts'
+import { colorOf, placeOf, statusOf } from './agent-status.ts'
+
+const SHOWN = 4
+/** Degrees between two agents on the orbit; the first is up and to the right. */
+const APART = 72
+
+/** The brand's orbit, with a point for each agent that is connected. */
+function OrbitMark({ agents, live }: { agents: AgentState[]; live: boolean }) {
+  return (
+    <svg className={live ? 'orbit-mark live' : 'orbit-mark'} viewBox="0 0 32 32" aria-hidden="true">
+      <path className="orbit-ring" d="M19.1 27.6A12 12 0 1 1 27.6 19.1" />
+      <path className="orbit-pointer" d="M11.5 11.5L23.2 16L18.4 18.4L16 23.2Z" />
+      <g className="points">
+        {agents.slice(0, SHOWN).map((agent, index) => (
+          <circle
+            key={agent.id}
+            cx="28"
+            cy="16"
+            r="3.6"
+            style={colorOf(agent)}
+            transform={`rotate(${-45 - index * APART} 16 16)`}
+          />
+        ))}
+      </g>
+    </svg>
+  )
+}
+
+interface Props {
+  agents: AgentState[]
+  tabs: TabState[]
+  open: boolean
+}
+
+/**
+ * Always in the toolbar. The orbit has everyone who is connected, and the faces are those
+ * using the browser. What they are doing is in the corner cards.
+ */
+export function AgentPill({ agents, tabs, open }: Props) {
+  const connected = agents.filter((agent) => agent.connected)
+  const present = connected.filter(
+    (agent) =>
+      agent.doing !== null || agent.needs !== null || tabs.some((tab) => tab.agentId === agent.id),
+  )
+  const isWorking = (agent: AgentState): boolean => agent.doing !== null && !agent.paused
+  const needy = present.find((agent) => agent.needs !== null)
+  const hidden = present.length - SHOWN
+  const summary = connected
+    .map((agent) => `${agent.name} (${placeOf(agent)}): ${statusOf(agent, 0)}`)
+    .join('\n')
+  return (
+    <button
+      className={needy ? 'pill needy' : 'pill'}
+      aria-label="Agents"
+      aria-expanded={open}
+      title={summary || 'Agents'}
+      style={needy && colorOf(needy)}
+      onClick={() => void window.browser.run({ type: 'toggle-panel' })}
+    >
+      <OrbitMark agents={connected} live={present.some(isWorking)} />
+      {present.length > 0 && (
+        <span className="faces">
+          {present.slice(0, SHOWN).map((agent) => (
+            <span
+              key={agent.id}
+              className={isWorking(agent) ? 'face live' : 'face'}
+              style={colorOf(agent)}
+            >
+              {agent.name.charAt(0)}
+            </span>
+          ))}
+        </span>
+      )}
+      {hidden > 0 && <span>+{hidden}</span>}
+      {needy && <strong>{needy.name} needs you</strong>}
+    </button>
+  )
+}

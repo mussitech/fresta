@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
-import { colorOf } from './agent-status.ts'
+import { colorOf, placeOf } from './agent-status.ts'
 import { ConnectAll } from './ConnectAgents.tsx'
 import { SEARCH } from './icons.tsx'
 import { MadeBy } from './MadeBy.tsx'
@@ -88,7 +88,7 @@ function Orbit({ agents }: { agents: AgentState[] }) {
           }
         >
           <strong>{agent.name}</strong>
-          <span className="label">{agent.project}</span>
+          <span className="label">{placeOf(agent)}</span>
         </div>
       ))}
     </div>

@@ -42,6 +42,7 @@ test('an agent opens a page, fills it in and reads the answer', { timeout: 90_00
     [
       '--hidden',
       '--use-mock-keychain',
+      '--quiet',
       `--user-data-dir=${profile}`,
       // Hosted Linux machines do not let programs make their own sandbox.
       ...(process.platform === 'linux' && process.env['CI'] ? ['--no-sandbox'] : []),
@@ -62,6 +63,7 @@ test('an agent opens a page, fills it in and reads the answer', { timeout: 90_00
         join(resources, 'app.asar/out/main/connector.js'),
         socketPathFor(profile),
         '--hidden',
+        '--quiet',
         `--user-data-dir=${profile}`,
       ],
       env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },

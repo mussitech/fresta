@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FindState } from '../shared/types.ts'
+import { useBrowserState } from './useBrowserState.ts'
 import { CLOSE, DOWN, SEARCH, UP } from './icons.tsx'
 
 const { run } = window.browser
@@ -80,14 +81,7 @@ function Bar({ found }: { found: FindState }) {
 
 /** Finding text in the page, in a view of its own above it. */
 export function FindBar() {
-  const [found, setFound] = useState<FindState | null>(null)
-  useEffect(
-    () =>
-      window.browser.onState(({ find }) => {
-        setFound(find)
-      }),
-    [],
-  )
+  const found = useBrowserState()?.find ?? null
   const isOpen = found !== null
   useLayoutEffect(() => {
     const height = isOpen ? (document.getElementById('root')?.offsetHeight ?? 0) : 0

@@ -7,5 +7,5 @@ An open source desktop browser that AI agents drive over MCP. Electron, React an
 - To **change** it, read [CONTRIBUTING.md](CONTRIBUTING.md) first: commands, folders and rules.
 
 Before you say a change is ready, run `npm run check`; if it touches the main process or the connector,
-also `npm run package:dir && npm run test:e2e`. Always test with `--hidden` and your own
+also `npm run package:dir && npm run test:e2e`. Always test with `--hidden`, `--quiet` and your own
 `--user-data-dir`: never open windows over the person's work or use their profile.

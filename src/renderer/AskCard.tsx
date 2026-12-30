@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
-import type { BrowserState } from '../shared/types.ts'
 import { colorOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { useReady } from './use-ready.ts'
+import { useBrowserState } from './useBrowserState.ts'
 
 const YES = { use: 'Allow this session', files: 'Send', add: 'Add account' }
 const isOwnComputer = (host: string): boolean =>
@@ -103,12 +103,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
 
 /** What an agent asks about accounts, in a view of its own above the page. */
 export function AskCard() {
-  const [state, setState] = useState<BrowserState | null>(null)
-  useEffect(() => {
-    const unsubscribe = window.browser.onState(setState)
-    void window.browser.getState().then(setState)
-    return unsubscribe
-  }, [])
+  const state = useBrowserState()
   // Only as tall as the card, so it never covers more of the page.
   useLayoutEffect(() => {
     const height = document.getElementById('root')?.offsetHeight ?? 0

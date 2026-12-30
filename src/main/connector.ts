@@ -16,6 +16,7 @@ import {
   type ToolResult,
 } from '../shared/tools.ts'
 import { addressIn } from './agents/address.ts'
+import { sessionName } from './agents/session-name.ts'
 import { sleep } from './sleep.ts'
 
 const START_TIMEOUT = 20_000
@@ -31,10 +32,19 @@ const server = new McpServer(
 const waiting = new Map<number, (result: ToolResult) => void>()
 let nextId = 1
 let connection: Promise<Socket> | null = null
+let toldName: string | null = null
 
 const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
 const send = (socket: Socket, message: ToBrowser): void => {
   socket.write(`${JSON.stringify(message)}\n`)
+}
+
+/** The person can name a session, or change its name, at any time. */
+function tellName(socket: Socket): void {
+  const name = sessionName()
+  if (name === toldName) return
+  toldName = name
+  send(socket, { type: 'session', name })
 }
 
 function join(path: string): Promise<Socket> {
@@ -47,6 +57,8 @@ function join(path: string): Promise<Socket> {
         client: server.server.getClientVersion()?.name ?? 'Agent',
         folder: process.cwd(),
       })
+      toldName = null
+      tellName(socket)
       resolve(socket)
     })
     socket.on('close', () => {
@@ -123,7 +135,7 @@ for (const [name, { title, description, input, ...tool }] of Object.entries(TOOL
 // Shows this agent as connected whenever the browser is open, without ever opening it.
 server.server.oninitialized = () => {
   const appear = (): void => {
-    join(socketPath).catch(() => {
+    join(socketPath).then(tellName, () => {
       // The browser is closed.
     })
   }

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { AgentEntry, AgentState } from '../shared/agents.ts'
-import type { BrowserState, TabState } from '../shared/types.ts'
+import type { TabState } from '../shared/types.ts'
 import { colorOf, statusOf } from './agent-status.ts'
+import { useBrowserState } from './useBrowserState.ts'
 
 const MAX_CARDS = 3
 
@@ -87,12 +88,7 @@ function Card({ agent, tab, watching }: CardProps) {
 }
 
 export function Hud() {
-  const [state, setState] = useState<BrowserState | null>(null)
-  useEffect(() => {
-    const unsubscribe = window.browser.onState(setState)
-    void window.browser.getState().then(setState)
-    return unsubscribe
-  }, [])
+  const state = useBrowserState()
   useLayoutEffect(fitView, [state])
 
   const latest = (agent: AgentState): number => agent.entries.at(-1)?.at ?? 0

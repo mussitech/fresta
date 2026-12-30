@@ -249,15 +249,60 @@ input:focus-visible {
 .count {
   opacity: 0.65;
 }
+/* What is always at hand, together: the agents and the browser's own tools. */
+.dock {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 32px;
+  margin-left: 4px;
+  padding: 0 3px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.address-row input,
+.dock {
+  box-shadow:
+    inset 0 0 0 1px #ffffff0d,
+    inset 0 1px #ffffff0d;
+}
+.dock .icon {
+  width: 32px;
+  height: 26px;
+  border-radius: 13px;
+  color: var(--muted);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.dock .icon .glyph {
+  width: 17px;
+  height: 17px;
+}
+.dock .icon:hover {
+  color: var(--text);
+}
+.dock .icon[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: #ffffff1a;
+}
 .pill {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex: none;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 16px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 13px;
   color: var(--muted);
+  font-size: 12px;
   transition: background 0.2s;
 }
 .pill:hover,
@@ -267,10 +312,58 @@ input:focus-visible {
 .pill strong {
   padding-right: 4px;
   color: var(--agent);
-  font-size: 12px;
 }
 .pill.needy {
-  box-shadow: inset 0 0 0 1px var(--agent);
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+}
+.orbit-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.orbit-ring {
+  stroke: currentColor;
+  transition: stroke 0.2s;
+}
+.pill:hover .orbit-ring {
+  stroke: var(--text);
+}
+.orbit-pointer {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.orbit-mark circle {
+  fill: var(--agent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.orbit-mark .points {
+  transform-origin: 16px 16px;
+}
+.orbit-mark.live .points {
+  animation: circle 3s linear infinite;
+}
+@keyframes circle {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.faces {
+  display: flex;
+  gap: 9px;
+  padding: 0 2px;
+}
+.faces .face {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+  animation: arrive 0.25s ease-out;
 }
 .face {
   position: relative;
@@ -322,27 +415,48 @@ input:focus-visible {
   border-radius: 14px;
   background: var(--surface);
 }
-.agent header,
-.idle {
+.panel-header,
+.agent header {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 26px;
 }
-.project {
+.panel-header {
+  min-height: 36px;
+  padding-left: 12px;
+}
+.panel-header h2 {
   flex: 1;
-  overflow: hidden;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.panel ul {
+  margin: 0;
+  padding: 0;
+}
+.agent > .presence {
+  margin: 12px 0 0;
+}
+.hint {
+  margin: 12px;
   color: var(--muted);
+}
+.who {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.who > * {
+  overflow: hidden;
+  font-weight: 400;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.status,
-.idle {
-  margin: 0;
+.who small {
   color: var(--muted);
-}
-.idle {
-  padding: 0 14px;
+  font-size: 12px;
 }
 .preview {
   display: block;
@@ -407,9 +521,9 @@ input:focus-visible {
   background: #ffffff14;
 }
 .feed {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
   max-height: 260px;
   margin: 12px 0 0;
   padding: 0;
@@ -417,16 +531,25 @@ input:focus-visible {
   list-style: none;
 }
 .feed li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
   overflow-wrap: anywhere;
   animation: arrive 0.25s ease-out;
 }
-.feed .action {
+.feed :is(time, .action) {
   color: var(--muted);
   font-size: 12px;
 }
-.feed .message {
-  align-self: flex-start;
-  max-width: 100%;
+.feed time {
+  font-variant-numeric: tabular-nums;
+}
+.feed li > span {
+  grid-column: 2;
+  justify-self: start;
+}
+.feed .message > span {
   padding: 8px 12px;
   border-radius: 4px 12px 12px;
   background: color-mix(in srgb, var(--agent) 16%, transparent);
@@ -496,7 +619,8 @@ input:focus-visible {
     background 0.3s,
     color 0.3s;
 }
-.app.ready .app-icon {
+.app.ready .app-icon,
+[aria-current] > .app-icon {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
@@ -520,35 +644,6 @@ input:focus-visible {
   height: 6px;
   border-radius: 50%;
   background: var(--agent);
-}
-details {
-  padding: 0 2px;
-}
-summary {
-  padding: 8px 12px;
-  color: var(--muted);
-  cursor: pointer;
-  list-style: none;
-  transition: color 0.15s;
-}
-summary::before {
-  content: '+';
-  display: inline-block;
-  width: 16px;
-  transition: transform 0.2s;
-}
-[open] > summary::before {
-  transform: rotate(45deg) translate(-1px, 3px);
-}
-summary:hover {
-  color: var(--text);
-}
-details .connect {
-  padding: 4px 0 0 12px;
-}
-/* The line that opens it already says what it is. */
-details .connect h2 {
-  display: none;
 }
 .agent-frame {
   position: fixed;
@@ -1115,38 +1210,56 @@ details .connect h2 {
   right: 320px;
 }
 .settings nav {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 2px;
-  width: 232px;
+  gap: 24px;
+  width: 248px;
   padding: 32px 16px;
+  border-right: 1px solid #ffffff0d;
+  overflow: auto;
+}
+/* One highlight, which slides to the section that is open. */
+.settings nav::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px #ffffff0d;
+  position-anchor: --open-section;
+  transition: inset 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.settings nav section {
+  display: grid;
+  gap: 2px;
 }
 .settings nav button {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
+  height: 44px;
+  padding: 0 12px 0 6px;
+  border-radius: 12px;
   color: var(--muted);
   font-size: 14px;
-  transition:
-    background 0.15s,
-    color 0.15s;
+  text-align: left;
+  transition: color 0.15s;
 }
 .settings nav button:hover {
   color: var(--text);
 }
 .settings nav [aria-current] {
-  background: var(--surface);
   color: var(--text);
+  anchor-name: --open-section;
 }
-.settings nav [aria-current] .glyph {
-  color: var(--accent);
+.settings nav .label {
+  flex: 1;
 }
 .settings nav .count {
-  margin-left: auto;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -1202,6 +1315,14 @@ details .connect h2 {
   font-size: 14px;
   font-weight: 600;
 }
+h2.group-label,
+h3.group-label {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
 .settings :is(p, small, em) {
   color: var(--muted);
 }
@@ -1243,18 +1364,20 @@ details .connect h2 {
   margin-left: -6px;
 }
 .setting {
+  list-style: none;
   min-height: 60px;
 }
 .setting + .setting,
 .account {
   border-top: 1px solid #ffffff0d;
 }
-.setting > span:not(.face, .value, .app-icon, .presence) {
+.setting > span:not(.face, .who, .value, .app-icon, .presence) {
   display: grid;
   flex: 1;
   gap: 2px;
 }
-.setting > .face {
+.setting > .face,
+.agent header > .face {
   flex: none;
   width: 32px;
   height: 32px;
@@ -1654,6 +1777,7 @@ button.chip {
 }
 @container (width < 760px) {
   .settings nav {
+    gap: 12px;
     width: 64px;
     padding: 32px 10px;
   }
@@ -1661,11 +1785,15 @@ button.chip {
     justify-content: center;
     padding: 0;
   }
-  .settings nav span {
+  .settings nav :is(.group-label, .label, .count) {
     display: none;
   }
+  .settings nav section + section {
+    padding-top: 12px;
+    border-top: 1px solid #ffffff0d;
+  }
   .settings main {
-    padding: 32px 20px 112px 8px;
+    padding: 32px 20px 112px;
   }
 }
 @container (width < 560px) {

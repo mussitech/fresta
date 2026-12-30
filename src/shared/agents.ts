@@ -10,6 +10,8 @@ export interface AgentState {
   name: string
   /** The folder the agent works in, to tell two of the same kind apart. */
   project: string
+  /** The name the person gave to the session, if any. */
+  session: string | null
   color: string
   connected: boolean
   paused: boolean

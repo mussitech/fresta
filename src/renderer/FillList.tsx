@@ -1,19 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FillOffer } from '../shared/logins.ts'
+import { useEffect, useRef } from 'react'
 import { KEY } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
+import { useBrowserState } from './useBrowserState.ts'
 
 /** The saved accounts of a site, next to its sign-in field. */
 export function FillList() {
-  const [offer, setOffer] = useState<FillOffer | null>(null)
+  const offer = useBrowserState()?.fill
   const list = useRef<HTMLUListElement>(null)
-  useEffect(
-    () =>
-      window.browser.onState(({ fill }) => {
-        setOffer(fill)
-      }),
-    [],
-  )
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [offer?.chosen])

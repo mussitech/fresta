@@ -204,6 +204,7 @@ export interface ToolResult {
 /** What the connector and the browser say to each other, one JSON per line. */
 export type ToBrowser =
   | { type: 'hello'; client: string; folder: string }
+  | { type: 'session'; name: string | null }
   | { type: 'call'; id: number; tool: string; input: unknown }
 export interface FromBrowser {
   id: number

@@ -55,6 +55,9 @@ Each tool describes itself to the agent. The definitions are in
 
 ## How it behaves
 
+- The list of agents shows the name you gave to the session, if any. Today only Claude Code tells it.
+- The agents' button in the toolbar opens a panel with who needs you, what each one is doing and the page
+  it is on. You can pause one of them, or all.
 - A tab belongs to the agent that opened it until the person releases it. It is still there when the
   agent comes back.
 - If the person uses a page where an agent is working, the agent stops until they give it back.

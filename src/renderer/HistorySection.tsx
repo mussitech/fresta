@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { plainAddress, type Visit, type VisitedBy } from '../shared/visits.ts'
 import { CLOSE, CLOCK } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
+import { TIME } from './time.ts'
 
 const BY: Record<VisitedBy, string> = { all: 'Everyone', person: 'You', agents: 'Agents' }
 const DAY = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' })
-const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 
 function dayOf(at: number): string {
   const day = new Date(at).toDateString()
