@@ -6,6 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { KEY, PENCIL, PLUS, TRASH } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
+import { Segments } from './Segments.tsx'
 import { SiteForm } from './SiteForm.tsx'
 
 const EMPTY: LoginForm = {
@@ -252,21 +253,13 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
         logins.length === 0 && <NoAccounts />
       )}
       {envs.length > 0 && (
-        <div className="segments" role="radiogroup" aria-label="Environment">
-          {['', ...envs].map((name) => (
-            <label key={name}>
-              <input
-                type="radio"
-                name="env"
-                checked={name === env}
-                onChange={() => {
-                  setFilter(name)
-                }}
-              />
-              {name || 'All'}
-            </label>
-          ))}
-        </div>
+        <Segments
+          label="Environment"
+          name="env"
+          options={['', ...envs].map((name) => ({ value: name, text: name || 'All' }))}
+          value={env}
+          onPick={setFilter}
+        />
       )}
       {[...groups, ''].map((group) => {
         const members = shown.filter((site) => site.group === group)

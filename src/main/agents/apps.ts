@@ -13,6 +13,7 @@ const NAME = 'fresta'
 interface App {
   id: string
   name: string
+  kind: AgentApp['kind']
   /** The file that lists its MCP servers. */
   configFile: string
   /** Where it looks for skills, if it does. */
@@ -72,6 +73,7 @@ function claudeApp(home: string, folder: string): CommandApp {
   return {
     id: `claude:${folder}`,
     name: isDefault ? 'Claude Code' : `Claude Code (${folder.slice('.claude-'.length)})`,
+    kind: 'terminal',
     command: 'claude',
     env: isDefault ? {} : { CLAUDE_CONFIG_DIR: join(home, folder) },
     configFile: isDefault ? join(home, '.claude.json') : join(home, folder, '.claude.json'),
@@ -95,6 +97,7 @@ function commandApps(home: string): CommandApp[] {
     {
       id: 'codex',
       name: 'Codex',
+      kind: 'terminal',
       command: 'codex',
       env: {},
       configFile: codex,
@@ -107,6 +110,7 @@ function commandApps(home: string): CommandApp[] {
     {
       id: 'antigravity',
       name: 'Antigravity',
+      kind: 'terminal',
       command: 'agy',
       env: {},
       configFile: join(home, '.gemini/config/mcp_config.json'),
@@ -140,6 +144,7 @@ function fileApps(home: string): FileApp[] {
     {
       id: 'claude-desktop',
       name: 'Claude Desktop',
+      kind: 'desktop',
       folder: claude,
       configFile: join(claude, 'claude_desktop_config.json'),
       skills: null,
@@ -149,6 +154,7 @@ function fileApps(home: string): FileApp[] {
     {
       id: 'cursor',
       name: 'Cursor',
+      kind: 'editor',
       folder: cursor,
       configFile: join(cursor, 'mcp.json'),
       skills: join(cursor, 'skills'),
@@ -158,6 +164,7 @@ function fileApps(home: string): FileApp[] {
     {
       id: 'vscode',
       name: 'VS Code',
+      kind: 'editor',
       folder: code,
       configFile: join(code, 'mcp.json'),
       skills: join(home, '.copilot/skills'),
@@ -167,6 +174,7 @@ function fileApps(home: string): FileApp[] {
     {
       id: 'gemini',
       name: 'Gemini CLI',
+      kind: 'terminal',
       // Antigravity shares the folder above, but not this file.
       folder: join(gemini, 'settings.json'),
       configFile: join(gemini, 'settings.json'),
@@ -177,6 +185,7 @@ function fileApps(home: string): FileApp[] {
     {
       id: 'opencode',
       name: 'OpenCode',
+      kind: 'terminal',
       folder: opencode,
       configFile: join(opencode, 'opencode.json'),
       skills: join(opencode, 'skills'),
@@ -213,7 +222,7 @@ export class AgentApps {
       ...fileApps(this.#home)
         .filter((app) => existsSync(app.folder))
         .map((app) => ({ app, connected: this.#isConnected(app) })),
-    ].map(({ app: { id, name }, connected }) => ({ id, name, connected }))
+    ].map(({ app: { id, name, kind }, connected }) => ({ id, name, kind, connected }))
   }
 
   /** After an update, connected programs get the skill of the new version. */

@@ -81,6 +81,7 @@ export interface BrowserState extends TabsState {
 export interface AgentApp {
   id: string
   name: string
+  kind: 'terminal' | 'desktop' | 'editor'
   connected: boolean
 }
 

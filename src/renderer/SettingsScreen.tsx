@@ -5,38 +5,9 @@ import { SETTINGS_SECTIONS, type Settings, type SettingsSection } from '../share
 import { BookmarksSection } from './BookmarksSection.tsx'
 import { HistorySection } from './HistorySection.tsx'
 import { Accounts } from './Accounts.tsx'
-import { colorOf, statusOf } from './agent-status.ts'
-import { ConnectAgents } from './ConnectAgents.tsx'
+import { AgentsSection } from './AgentsSection.tsx'
 import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
-import { About, AgentAccess, Browsing, Privacy } from './Preferences.tsx'
-
-function AgentsSection({ agents, settings }: { agents: AgentState[]; settings: Settings }) {
-  const connected = agents.filter((agent) => agent.connected)
-  return (
-    <>
-      <header>
-        <h1>Agents</h1>
-        <p>The programs that can use this browser.</p>
-      </header>
-      {connected.length > 0 && (
-        <section className="card">
-          {connected.map((agent) => (
-            <div key={agent.id} className="setting" style={colorOf(agent)}>
-              <span className="face">{agent.name.charAt(0)}</span>
-              <span>
-                {agent.name}
-                <small>{agent.project}</small>
-              </span>
-              <span className="value">{statusOf(agent, 0)}</span>
-            </div>
-          ))}
-        </section>
-      )}
-      <AgentAccess settings={settings} />
-      <ConnectAgents />
-    </>
-  )
-}
+import { About, Browsing, Privacy } from './Preferences.tsx'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */

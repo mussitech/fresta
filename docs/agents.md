@@ -60,7 +60,7 @@ Each tool describes itself to the agent. The definitions are in
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - An agent asks before it uses an account for the first time. The person can allow it once or always,
   for that program in that project folder, and take it back in Settings, **Accounts**.
-- To let every agent use every saved account without asking, choose **Allow without asking** in Settings,
+- To let every agent use every saved account without asking, choose **Always allow** in Settings,
   **Agents**. An agent that works with nobody around needs this, or an account you already allowed always.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file.
 - For an SMS code or a captcha, the agent calls the person and waits.

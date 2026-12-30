@@ -3,45 +3,13 @@ import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
 
-const saveOver =
-  (settings: Settings) =>
-  (change: object): void => {
+export function Browsing({ settings }: { settings: Settings }) {
+  const save = (change: object): void => {
     void window.browser.run({
       type: 'save-settings',
       settings: parseSettings({ ...settings, ...change }),
     })
   }
-
-/** Whether agents stop to ask; the only way for one that works with nobody around. */
-export function AgentAccess({ settings }: { settings: Settings }) {
-  const save = saveOver(settings)
-  return (
-    <section className="card">
-      <label className="setting">
-        <span>
-          Saved accounts
-          <small>
-            {settings.agentAccounts === 'allow'
-              ? 'Any connected agent can sign in with any of them, also with nobody around'
-              : 'An agent stops and waits for your OK the first time it uses each one'}
-          </small>
-        </span>
-        <select
-          value={settings.agentAccounts}
-          onChange={(event) => {
-            save({ agentAccounts: event.target.value })
-          }}
-        >
-          <option value="ask">Ask me first</option>
-          <option value="allow">Allow without asking</option>
-        </select>
-      </label>
-    </section>
-  )
-}
-
-export function Browsing({ settings }: { settings: Settings }) {
-  const save = saveOver(settings)
   return (
     <>
       <header>

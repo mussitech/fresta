@@ -13,6 +13,14 @@ export const SEARCH = icon(
   </>,
 )
 export const CODE = icon(<path d="m8 7-5 5 5 5M16 7l5 5-5 5" />)
+export const TERMINAL = icon(<path d="m5 7 5 5-5 5M12.5 17H19" />)
+export const WINDOW = icon(
+  <>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <path d="M3.5 9.5h17" />
+  </>,
+)
+export const CHECK = icon(<path d="m5.5 12.5 4 4 9-9" />)
 export const SLIDERS = icon(
   <>
     <path d="M3.5 8h8M17 8h3.5M3.5 16H7M12.5 16h8" />

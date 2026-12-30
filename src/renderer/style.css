@@ -443,24 +443,83 @@ input:focus-visible {
   gap: 10px;
   width: 100%;
 }
-.row {
+.connect > header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px;
+}
+.connect > header .primary {
+  flex: none;
+}
+.connect h2 {
+  margin: 0 0 2px;
+}
+.apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 42px;
-  padding: 0 8px 0 14px;
-  border-radius: 10px;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 0 12px;
+  border-radius: 14px;
   background: var(--surface);
 }
-.row .secondary {
+.app > .label {
+  flex: 1;
+}
+.app .secondary {
+  flex: none;
   background: #ffffff14;
 }
-.settings .connect > .primary {
-  justify-self: start;
+.app .secondary:hover {
+  background: #ffffff24;
 }
-.connected {
-  padding-right: 8px;
+.app-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ffffff0f;
   color: var(--muted);
+  transition:
+    background 0.3s,
+    color 0.3s;
+}
+.app.ready .app-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.app-ready,
+.presence {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-ready .glyph {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.presence::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent);
 }
 details {
   padding: 0 2px;
@@ -486,6 +545,10 @@ summary:hover {
 }
 details .connect {
   padding: 4px 0 0 12px;
+}
+/* The line that opens it already says what it is. */
+details .connect h2 {
+  display: none;
 }
 .agent-frame {
   position: fixed;
@@ -1186,10 +1249,19 @@ details .connect {
 .account {
   border-top: 1px solid #ffffff0d;
 }
-.setting > span:not(.face, .value) {
+.setting > span:not(.face, .value, .app-icon, .presence) {
   display: grid;
   flex: 1;
   gap: 2px;
+}
+.setting > .face {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.setting > .segments {
+  flex: 0 0 240px;
 }
 .setting button {
   flex: none;
