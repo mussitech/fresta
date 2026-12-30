@@ -1,7 +1,17 @@
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
 
-/** What may be known about an account. The password and the 2FA key never leave the vault. */
+/** How long a password stays on screen or on the clipboard, in milliseconds. */
+export const SECRET_SHOWN_FOR = 30_000
+
+/** What its owner sees after the system has checked who is asking. */
+export interface SeenPassword {
+  password: string
+  /** A newer one, which the site may have or not. */
+  next: string | null
+}
+
+/** What may be known about an account without asking its owner. */
 export interface LoginInfo {
   id: string
   origin: string

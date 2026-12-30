@@ -3,12 +3,13 @@ import { ENVIRONMENTS, type LoginForm, type LoginInfo, type SiteInfo } from '../
 import { AccountForm } from './AccountForm.tsx'
 import { Breadcrumb } from './Breadcrumb.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { KEY, PENCIL, PLUS, TRASH } from './icons.tsx'
+import { CHECK, COPY, EYE, EYE_OFF, KEY, PENCIL, PLUS, TRASH } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
 import { Segments } from './Segments.tsx'
 import { SiteForm } from './SiteForm.tsx'
 import { useText } from './text.ts'
+import { usePassword } from './usePassword.ts'
 
 const EMPTY: LoginForm = {
   origin: '',
@@ -24,24 +25,65 @@ interface AccountProps {
   onEdit: () => void
 }
 
+/** Where the password is, seen or not: the row keeps its shape when it shows. */
+function Password({ login }: { login: LoginInfo }) {
+  const { accounts: words } = useText()
+  const { seen, isCopied, error, toggle, copy } = usePassword(login.id)
+  return (
+    <div className="password">
+      <div className="password-box">
+        <span className={seen ? 'seen-password' : 'dots'} aria-hidden={!seen}>
+          {seen ? seen.password : '••••••••••'}
+        </span>
+        <button
+          className="icon small"
+          aria-label={words.passwordOf(login.name)}
+          aria-pressed={seen !== null}
+          title={seen ? words.hidePassword : words.showPassword}
+          onClick={toggle}
+        >
+          {seen ? EYE_OFF : EYE}
+        </button>
+        <button
+          className="icon small"
+          aria-label={words.copyPasswordOf(login.name)}
+          title={isCopied ? words.copied : words.copyPassword}
+          onClick={copy}
+        >
+          {isCopied ? CHECK : COPY}
+        </button>
+      </div>
+      {seen?.next && (
+        <p>
+          <span className="seen-password">{seen.next}</span>
+          <small>{words.notConfirmed}</small>
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
 function Account({ login, onEdit }: AccountProps) {
   const { accounts: words, common } = useText()
-  const { run } = window.browser
-  const [isAsking, setAsking] = useState(false)
   return (
     <li className="account">
-      <div>
+      <div className="who">
         <p className="account-name">
-          <strong>{login.name}</strong>
-          <span className="chip">{login.kind === 'email' ? words.emailCode : common.password}</span>
+          <strong className="label">{login.name}</strong>
           {login.hasCode && <span className="chip">2FA</span>}
         </p>
         <p className="label">{login.username || words.noUsername}</p>
       </div>
+      {login.kind === 'password' ? (
+        <Password login={login} />
+      ) : (
+        <p className="password">{words.emailCode}</p>
+      )}
       <button
         className="secondary compact"
         title={words.openHint}
-        onClick={() => void run({ type: 'open-login', id: login.id })}
+        onClick={() => void window.browser.run({ type: 'open-login', id: login.id })}
       >
         {common.open}
       </button>
@@ -53,21 +95,33 @@ function Account({ login, onEdit }: AccountProps) {
       >
         {PENCIL}
       </button>
+    </li>
+  )
+}
+
+/** Kept out of the list, where it would be one slip away from the other buttons. */
+function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemoved: () => void }) {
+  const { accounts: words, common } = useText()
+  const [isAsking, setAsking] = useState(false)
+  return (
+    <>
       <button
-        className="icon remove"
+        className="remove-account"
         aria-label={common.removeNamed(login.name)}
-        title={common.remove}
         onClick={() => {
           setAsking(true)
         }}
       >
         {TRASH}
+        {words.remove}
       </button>
       {isAsking && (
         <ConfirmDialog
           title={words.removeSure(login.name)}
           action={words.remove}
-          onConfirm={() => void run({ type: 'remove-login', id: login.id })}
+          onConfirm={() => {
+            void window.browser.run({ type: 'remove-login', id: login.id }).then(onRemoved)
+          }}
           onClose={() => {
             setAsking(false)
           }}
@@ -75,7 +129,7 @@ function Account({ login, onEdit }: AccountProps) {
           {words.removeText(new URL(login.origin).host)}
         </ConfirmDialog>
       )}
-    </li>
+    </>
   )
 }
 
@@ -180,6 +234,7 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
   const form = draft ?? chosen
   if (form) {
     const isNew = form.id === undefined
+    const saved = logins.find(({ id }) => id === form.id)
     const close = (): void => {
       setChosen(null)
       if (draft) void window.browser.run({ type: 'drop-login-draft' })
@@ -199,10 +254,11 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
           key={`${form.origin} ${form.name}`}
           start={form}
           sites={sites}
-          allowed={logins.find(({ id }) => id === form.id)?.allowed ?? []}
+          allowed={saved?.allowed ?? []}
           isAsked={draft !== null}
           onClose={close}
         />
+        {saved && <RemoveAccount login={saved} onRemoved={close} />}
       </>
     )
   }

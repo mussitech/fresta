@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Mussi Tech</vendor>
+  <vendor_url>https://mussi.tech</vendor_url>
+  <action id="tech.mussi.fresta.see-password">
+    <description>See a saved password</description>
+    <description xml:lang="pt">Ver uma senha salva</description>
+    <description xml:lang="es">Ver una contraseña guardada</description>
+    <message>Fresta wants to show a saved password. Confirm that it is you.</message>
+    <message xml:lang="pt">O Fresta quer mostrar uma senha salva. Confirme que é você.</message>
+    <message xml:lang="es">Fresta quiere mostrar una contraseña guardada. Confirma que eres tú.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

@@ -103,6 +103,18 @@ export const PIN = icon(
   </>,
 )
 export const BELL = icon(<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10.3 20.5h3.4" />)
+export const EYE = icon(
+  <>
+    <path d="M2.8 12C5 8 8.2 6 12 6s7 2 9.2 6c-2.2 4-5.4 6-9.2 6s-7-2-9.2-6z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </>,
+)
+export const EYE_OFF = icon(
+  <>
+    <path d="M2.8 12C5 8 8.2 6 12 6s7 2 9.2 6c-2.2 4-5.4 6-9.2 6s-7-2-9.2-6z" />
+    <path d="m4.5 19.5 15-15" />
+  </>,
+)
 export const COPY = icon(
   <>
     <rect x="8.5" y="8.5" width="11" height="12" rx="2" />

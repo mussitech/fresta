@@ -4,6 +4,7 @@ import SKILL from '../../skills/fresta/SKILL.md?raw'
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   Notification,
   session,
@@ -45,10 +46,13 @@ import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
 import { SavedTabs, type PastPage } from './saved-tabs.ts'
 import { readSettings, writeSettings } from './settings-file.ts'
+import { watchForErrors, writeToSupport } from './support.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
 import { Updates } from './updates.ts'
 import { LoginDesk } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
+import { PasswordViewer } from './vault/password-viewer.ts'
+import { isOwner } from './vault/person-check.ts'
 import { systemCipher } from './vault/system-cipher.ts'
 import { hearTypedLogins } from './vault/typed-logins.ts'
 import { Vault } from './vault/vault.ts'
@@ -175,6 +179,7 @@ function createWindow(): void {
     historyVersion: history.version,
     bookmarksVersion: bookmarks.version,
     panelOpen,
+    isFullScreen: window.isFullScreen(),
     update: updates.state,
   })
   const publish = (): void => {
@@ -236,6 +241,8 @@ function createWindow(): void {
     filler.close()
   }
   ui.on('focus', closeFiller)
+  window.on('enter-full-screen', publish)
+  window.on('leave-full-screen', publish)
   window.on('blur', closeFiller)
   window.on('resize', closeFiller)
   void vault.ready.then(() => {
@@ -471,6 +478,9 @@ function createWindow(): void {
         leaveSettings()
         tabs.open(`${RELEASES}/tag/v${updates.state.version}`)
         return
+      case 'write-to-support':
+        await writeToSupport()
+        return
       case 'pause-agent':
         if (!command.paused) tools.giveBack(command.id)
         agents.get(command.id)?.setPaused(command.paused)
@@ -602,6 +612,22 @@ function createWindow(): void {
     fromUi(event)
     await agentApps.connect(id)
   })
+  const passwords = new PasswordViewer(vault, clipboard, (account) => isOwner(window, account))
+  app.on('will-quit', (event) => {
+    if (!passwords.hasCopied) return
+    event.preventDefault()
+    void passwords.clear().finally(() => {
+      app.quit()
+    })
+  })
+  ipcMain.handle('see-password', (event, id: string) => {
+    fromUi(event)
+    return passwords.see(id)
+  })
+  ipcMain.handle('copy-password', (event, id: string) => {
+    fromUi(event)
+    return passwords.copy(id)
+  })
   ipcMain.handle('run', async (event, command: BrowserCommand) => {
     fromUi(event)
     await run(command)
@@ -622,13 +648,7 @@ function createWindow(): void {
   } else tabs.open(startUrl ?? resolve(settings.homePage))
 }
 
-if (QUIET) {
-  // Electron would show the error in a window, over the work of the person at this computer.
-  process.on('uncaughtException', (error) => {
-    console.error('Uncaught', error)
-    app.exit(1)
-  })
-}
+watchForErrors()
 
 if (app.requestSingleInstanceLock()) {
   if (HIDDEN) app.dock?.hide()

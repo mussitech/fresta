@@ -49,7 +49,8 @@ input:focus-visible {
   /* Leaves room for the buttons of the window, which Windows and Linux draw at the end. */
   padding: 6px calc(100vw - env(titlebar-area-width, 100vw) + 12px) 0 12px;
 }
-.mac .tabs {
+/* macOS draws them at the start, and takes them away in full screen. */
+.mac .toolbar:not(.full-screen) .tabs {
   padding: 6px 12px 0 84px;
 }
 .tab {
@@ -1696,11 +1697,65 @@ button.chip {
   padding-left: 58px;
   list-style: none;
 }
-.account > div {
+.account > .who {
   display: grid;
   flex: 1;
   gap: 2px;
   min-width: 0;
+}
+.account > .password {
+  display: grid;
+  flex: 0 0 272px;
+  gap: 6px;
+  margin-right: 10px;
+  font-size: 12px;
+}
+.password-box {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 0 5px 0 12px;
+  border-radius: 9px;
+  background: var(--bg);
+}
+.password-box > span {
+  flex: 1;
+  min-width: 0;
+}
+.password-box .icon:not(:hover, [aria-pressed='true']) {
+  color: var(--muted);
+}
+.password .dots {
+  color: var(--muted);
+  letter-spacing: 0.14em;
+}
+.password > p {
+  display: grid;
+  padding: 0 12px;
+}
+.settings .seen-password {
+  padding: 6px 0;
+  color: var(--text);
+  font:
+    13px/1.6 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.password > p .seen-password {
+  padding: 0;
+}
+.remove-account {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  color: #ff9d93;
 }
 .settings .account-name {
   display: flex;
@@ -1993,8 +2048,11 @@ button.chip {
     flex-wrap: wrap;
     padding-left: 16px;
   }
-  .account > div {
+  .account > .who {
     flex-basis: 100%;
+  }
+  .account > .password {
+    flex: 1;
   }
 }
 .made-by {

@@ -18,7 +18,7 @@ export function App({ state }: { state: BrowserState }) {
   const watched = state.agents.find((agent) => agent.id === active?.agentId)
   return (
     <div className={state.panelOpen ? 'with-panel' : ''}>
-      <header className="toolbar">
+      <header className={state.isFullScreen ? 'toolbar full-screen' : 'toolbar'}>
         <TabStrip
           tabs={state.tabs}
           agents={state.agents}

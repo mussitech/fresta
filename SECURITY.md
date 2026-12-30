@@ -16,6 +16,10 @@ reproduce it. Only the latest release gets fixes.
   site shows the password back, it is hidden from what the agent reads and from its screenshots.
 - **Passwords an agent creates are made up by the browser**, at random. The agent sends that form itself, so
   the password stays in the page, hidden from the agent, until then.
+- **A saved password is shown or copied only for its owner.** The system asks who is there: Touch ID or the
+  password on a Mac, Windows Hello on Windows 11, and polkit on Linux with the `.deb`. Where the system
+  cannot ask, Fresta says so and only asks on screen. It hides again after 30 seconds, and a copied one
+  leaves the clipboard then, though a clipboard manager may keep a copy.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
@@ -32,6 +36,8 @@ reproduce it. Only the latest release gets fixes.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
   SHA-512 published with them. The installers have no certificate, so whoever controls the repository
   controls the updates. No identifier of yours is sent.
+- **Fresta reports nothing by itself**: no usage, no errors. After an error it offers to open an email with
+  the details, without page addresses or your folder, for you to read and send with your own program.
 
 ## What is not
 

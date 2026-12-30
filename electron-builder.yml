@@ -5,6 +5,7 @@ productName: Fresta
 artifactName: ${productName}-${os}-${arch}.${ext}
 directories: { buildResources: build }
 files: [out, package.json]
+beforePack: build/before-pack.mjs
 # `runAsNode` stays on: it is how agents run the connector without installing Node.
 electronFuses:
   enableNodeOptionsEnvironmentVariable: false
@@ -22,9 +23,16 @@ mac:
     NSCameraUsageDescription: Only the sites you allow can use the camera.
     NSMicrophoneUsageDescription: Only the sites you allow can use the microphone.
     NSLocationUsageDescription: Only the sites you allow can know your location.
-win: { target: nsis, icon: build/icon.ico }
+win:
+  target: nsis
+  icon: build/icon.ico
+  extraResources: [{ from: dist/windows, to: ., filter: [PersonCheck.exe] }]
 linux:
   target: [AppImage, deb]
   category: Network
   icon: build/icon-full.png
   maintainer: Mussi Tech <noreply@mussi.tech>
+# What lets Fresta ask the system who is there before it shows a password.
+deb:
+  fpm:
+    - build/linux/tech.mussi.fresta.policy=/usr/share/polkit-1/actions/tech.mussi.fresta.policy

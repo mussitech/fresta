@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentApp, BrowserApi, BrowserState } from '../shared/types.ts'
+import type { SeenPassword } from '../shared/logins.ts'
 import type { Bookmark } from '../shared/bookmarks.ts'
 import type { Suggestion, Visit } from '../shared/visits.ts'
 
@@ -13,6 +14,8 @@ const api: BrowserApi = {
   suggest: (text) => ipcRenderer.invoke('suggest', text) as Promise<Suggestion[]>,
   agentApps: () => ipcRenderer.invoke('agent-apps') as Promise<AgentApp[]>,
   connectAgentApp: (id) => ipcRenderer.invoke('connect-agent-app', id) as Promise<void>,
+  seePassword: (id) => ipcRenderer.invoke('see-password', id) as Promise<SeenPassword | null>,
+  copyPassword: (id) => ipcRenderer.invoke('copy-password', id) as Promise<boolean>,
   onState: (listener) => {
     const handler = (_event: unknown, state: BrowserState): void => {
       listener(state)

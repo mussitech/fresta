@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SUPPORT_EMAIL } from '../shared/support.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 import { LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
@@ -199,6 +200,15 @@ export function About({ settings, update }: { settings: Settings; update: Update
         <div className="setting">
           <span>Chromium</span>
           <span className="value">{chromium}</span>
+        </div>
+        <div className="setting">
+          <span>{words.support}</span>
+          <button
+            className="secondary compact"
+            onClick={() => void window.browser.run({ type: 'write-to-support' })}
+          >
+            {SUPPORT_EMAIL}
+          </button>
         </div>
         <div className="setting">
           <span>{words.license}</span>

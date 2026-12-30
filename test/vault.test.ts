@@ -6,8 +6,9 @@ import { test } from 'node:test'
 import { codeAt, parseCodeKey } from '../src/main/vault/one-time-code.ts'
 import { generatePassword } from '../src/main/vault/generate-password.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
-import { siteOf, type LoginPrompt } from '../src/shared/logins.ts'
+import { SECRET_SHOWN_FOR, siteOf, type LoginPrompt } from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
 const cipher: Cipher = {
@@ -357,4 +358,41 @@ void test('passwords made up have every kind of character and the length asked f
     )
     assert.match(generatePassword({ length: 8, symbols: false }), /^[a-zA-Z\d]{8}$/)
   }
+})
+
+void test('a password is seen by its owner only, and leaves the clipboard', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const vault = new Vault(newPath(), cipher)
+  await vault.ready
+  const { id } = await vault.save(form)
+  let copied = ''
+  let isOwner = false
+  let asked = 0
+  const clipboard = {
+    readText: () => Promise.resolve(copied),
+    writeText: (text: string) => {
+      copied = text
+      return Promise.resolve()
+    },
+  }
+  const viewer = new PasswordViewer(vault, clipboard, () => {
+    asked++
+    return Promise.resolve(isOwner)
+  })
+  assert.equal(await viewer.see(id), null)
+  assert.equal(await viewer.copy(id), false)
+  assert.equal(copied, '')
+  isOwner = true
+  assert.deepEqual(await viewer.see(id), { password: form.password, next: null })
+  assert.equal(await viewer.copy(id), true)
+  assert.equal(asked, 3, 'seeing and then copying asks once')
+  assert.equal(copied, form.password)
+  t.mock.timers.tick(SECRET_SHOWN_FOR)
+  await new Promise(setImmediate)
+  assert.equal(copied, '')
+  await viewer.copy(id)
+  assert.equal(asked, 4, 'asks again later')
+  copied = 'something of the person'
+  await viewer.clear()
+  assert.equal(copied, 'something of the person')
 })

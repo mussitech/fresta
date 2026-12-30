@@ -9,6 +9,7 @@ import type {
   LoginInfo,
   LoginPrompt,
   SiteInfo,
+  SeenPassword,
 } from './logins.ts'
 import type { Settings, SettingsSection } from './settings.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
@@ -81,6 +82,7 @@ export interface BrowserState extends TabsState {
   historyVersion: number
   bookmarksVersion: number
   panelOpen: boolean
+  isFullScreen: boolean
   update: UpdateState
 }
 
@@ -143,6 +145,7 @@ export type BrowserCommand =
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }
   | { type: 'hud-size' | 'ask-size' | 'find-size' | 'update-size'; height: number }
+  | { type: 'write-to-support' }
   | { type: 'check-updates' | 'install-update' | 'open-release' | 'put-away-update' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
@@ -168,6 +171,9 @@ export interface BrowserApi {
   suggest: (text: string) => Promise<Suggestion[]>
   agentApps: () => Promise<AgentApp[]>
   connectAgentApp: (id: string) => Promise<void>
+  /** Asks who is at the computer first; null when it is not the owner, or they gave up. */
+  seePassword: (loginId: string) => Promise<SeenPassword | null>
+  copyPassword: (loginId: string) => Promise<boolean>
   onState: (listener: (state: BrowserState) => void) => () => void
   onFocusAddress: (listener: () => void) => () => void
 }

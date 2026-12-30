@@ -247,6 +247,7 @@ export const en = {
       failed: 'Could not check. Try again later',
     },
     downloading: (version: string) => `Downloading ${version}…`,
+    support: 'Help and feedback',
     license: 'License',
     madeBy: 'Made by',
   },
@@ -270,6 +271,13 @@ export const en = {
     emailCode: 'Email code',
     noUsername: 'No username',
     openHint: 'Open the site in a tab with this account’s own sign-in',
+    passwordOf: (name: string) => `Password of ${name}`,
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
+    copyPasswordOf: (name: string) => `Copy the password of ${name}`,
+    copyPassword: 'Copy password, for 30 seconds',
+    copied: 'Copied',
+    notConfirmed: 'New, not confirmed yet',
     editNamed: (name: string) => `Edit ${name}`,
     removeSure: (name: string) => `Remove ${name}?`,
     remove: 'Remove account',
@@ -280,6 +288,24 @@ export const en = {
     editSiteHint: 'Edit site: group, environment and associated domains',
     addAnother: 'Add another account',
     addAnotherFor: (host: string) => `Add another account for ${host}`,
+  },
+  /** When the browser itself fails. */
+  crash: {
+    title: 'Something went wrong in Fresta',
+    text: (email: string) =>
+      `You can go on using it. If you send this to ${email}, it helps us to fix it. Nothing is sent by itself, and you can change the message first.`,
+    email: 'Write an Email',
+    copy: 'Copy Details',
+    close: 'Close',
+    whatHappened: 'What were you doing when it happened?',
+  },
+  /** The system asks who is at the computer before a password is shown. */
+  personCheck: {
+    /** macOS completes it: "Fresta" is trying to … */
+    reason: (account: string) => `show the password of ${account}`,
+    question: (account: string) => `Show the password of ${account}?`,
+    unprotected: 'This computer cannot check that it is you. Make sure nobody else is looking.',
+    go: 'Show',
   },
   accountForm: {
     nicknameHint: 'The only name agents see',

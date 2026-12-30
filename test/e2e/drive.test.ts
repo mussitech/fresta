@@ -3,7 +3,7 @@
  * Needs `npm run package:dir` first. FRESTA_APP points it at another executable.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
@@ -94,5 +94,20 @@ test(
     await call('type_text', { ref: refOf(page, 'Name'), text: 'Ada' })
     await call('click', { ref: refOf(page, 'Greet') })
     assert.match(await call('read_page'), /Hello Ada/)
+  },
+)
+
+// Hosted machines have no Windows Hello, so the answer must be that it cannot ask.
+test(
+  'the program that asks Windows Hello runs',
+  { skip: process.platform !== 'win32' && 'only on Windows' },
+  (context) => {
+    const check = join(resources, 'PersonCheck.exe')
+    const { status, stderr } = spawnSync(check, ['0', 'Test'], {
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    context.diagnostic(stderr)
+    assert.equal(status, 2, stderr)
   },
 )
