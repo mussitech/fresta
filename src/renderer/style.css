@@ -907,15 +907,66 @@ details .connect {
     0 18px 50px #0009,
     0 0 0 4px #74b06226;
 }
-.shortcuts {
+.below {
   position: absolute;
   top: calc(var(--middle) + 72px);
   left: 50%;
+  display: grid;
+  gap: 18px;
+  width: min(560px, 62cqw);
+  translate: -50%;
+}
+.shortcuts,
+.marks {
   display: flex;
   justify-content: center;
   gap: 8px;
-  width: min(560px, 62cqw);
-  translate: -50%;
+}
+.marks button {
+  display: grid;
+  flex: 0 1 86px;
+  justify-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px 6px 8px;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  transition: all 0.15s;
+}
+.marks button:hover {
+  background: #ffffff0f;
+  color: var(--text);
+}
+.marks .label {
+  max-width: 100%;
+}
+/* A low window has no room for both, and the toolbar leads to the agents too. */
+@container (height < 580px) {
+  .marks + .shortcuts {
+    display: none;
+  }
+}
+/* Here the orbit's top is out of sight, and names would be cut. */
+@container (height < 490px) {
+  .satellite {
+    display: none;
+  }
+}
+.picture-of-site {
+  background: #ffffff12;
+}
+.picture-of-site img {
+  width: 60%;
+  height: 60%;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.star[aria-pressed='true'] {
+  color: #e3c27b;
+}
+.star[aria-pressed='true'] .glyph {
+  fill: currentcolor;
 }
 .shortcut {
   display: flex;
@@ -1631,6 +1682,10 @@ button.chip {
   align-items: center;
   padding-right: 12px;
   list-style: none;
+}
+.naming {
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
 }
 .visit + .visit {
   border-top: 1px solid #ffffff0d;

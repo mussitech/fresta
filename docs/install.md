@@ -25,7 +25,8 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
 - **Others:** make the `.AppImage` executable and run it. Agents cannot connect to it, because its path
   changes on every start: use the `.deb`, or build it from source.
 
-Saving accounts needs a keyring, such as GNOME Keyring or KWallet.
+Saving accounts needs an unlocked keyring, such as GNOME Keyring or KWallet. Without one, as on many
+servers, Fresta browses normally but refuses to save accounts.
 
 ## From source
 
@@ -40,6 +41,29 @@ npm run package
 
 The installers for your system are in `dist/`. Keep the app in a fixed place before you connect agents:
 they remember where it is.
+
+### Sign your own build on macOS
+
+There is no shared certificate, and the repository will never have one: each person signs the copy they
+build. Without a certificate the app still works, but every build looks like another program to macOS, so
+the Keychain asks for your password again after each one.
+
+With an [Apple Developer](https://developer.apple.com/programs/) account:
+
+1. Create a **Developer ID Application** certificate in Xcode: Settings, Accounts, Manage Certificates.
+2. See its name with `security find-identity -v -p codesigning`.
+3. Build with it. Leave out the words `Developer ID Application:`.
+
+```sh
+npm run package -- -c.mac.identity="Your Name (TEAMID)" -c.mac.notarize=false
+```
+
+Give the name only in the command. Do not commit it, a certificate or a password. The first start of the
+signed app asks for the Keychain once more: choose **Always Allow**. A copy for other people also has to
+be [notarized](https://www.electron.build/docs/mac) by Apple with your account.
+
+Windows and Linux need no signature for the vault. On Windows, SmartScreen warns about an unsigned
+installer.
 
 ## Update
 

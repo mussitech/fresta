@@ -1,4 +1,3 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   completionOf,
   plainAddress,
@@ -6,6 +5,8 @@ import {
   type Visit,
   type VisitedBy,
 } from '../shared/visits.ts'
+import { keptAddress } from '../shared/bookmarks.ts'
+import { readJson, writeJson } from './json-file.ts'
 
 const DAY = 24 * 60 * 60_000
 const KEEP = 90 * DAY
@@ -16,9 +17,11 @@ const SUGGESTED = 6
 const SAVE_AFTER = 1000
 /** Where agents go says little about where the person wants to go. */
 const AGENT_WEIGHT = 0.2
+/** A bookmark counts as this many visits of today. */
+const BOOKMARK_WEIGHT = 5
 
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean)
-const isMatch = ({ url, title }: Visit, words: string[]): boolean => {
+const isMatch = ({ url, title }: Suggestion, words: string[]): boolean => {
   const text = `${url} ${title}`.toLowerCase()
   return words.every((word) => text.includes(word))
 }
@@ -35,21 +38,14 @@ export class History {
   constructor(path: string, onChange: () => void) {
     this.#path = path
     this.#onChange = onChange
-    try {
-      const oldest = Date.now() - KEEP
-      const visits = JSON.parse(readFileSync(path, 'utf8')) as Visit[]
-      this.#visits = visits.filter(({ at }) => at > oldest)
-    } catch {
-      // First run, or a damaged file: starts empty.
-    }
+    const visits = readJson(path)
+    const oldest = Date.now() - KEEP
+    if (Array.isArray(visits)) this.#visits = (visits as Visit[]).filter(({ at }) => at > oldest)
   }
 
   add(address: string, title: string, agent: string | null): void {
-    if (!/^https?:/i.test(address) || !URL.canParse(address)) return
-    const parsed = new URL(address)
-    parsed.username = ''
-    parsed.password = ''
-    const url = parsed.href
+    const url = keptAddress(address)
+    if (url === null) return
     const last = this.#visits.findLast((visit) => visit.agent === agent)
     // Reloading, or moving inside a page, is not another visit.
     if (last && last.url.split('#')[0] === url.split('#')[0]) {
@@ -81,20 +77,23 @@ export class History {
   }
 
   /** Where the person most likely wants to go: often, lately, and starting with what they typed. */
-  suggest(text: string): Suggestion[] {
+  suggest(text: string, bookmarks: readonly Suggestion[] = []): Suggestion[] {
     const words = wordsOf(text)
     if (words.length === 0) return []
     const now = Date.now()
     const found = new Map<string, Suggestion & { score: number }>()
-    for (const visit of this.#visits) {
-      if (!isMatch(visit, words)) continue
-      const key = plainAddress(visit.url)
-      const age = (now - visit.at) / DAY
-      const weight = (visit.agent === null ? 1 : AGENT_WEIGHT) / (1 + age / 7)
-      const start = completionOf(text.trim(), visit) ? 100 : 0
+    const count = (page: Suggestion, weight: number): void => {
+      if (!isMatch(page, words)) return
+      const key = plainAddress(page.url)
+      const start = completionOf(text.trim(), page) ? 100 : 0
       const score = Math.max(found.get(key)?.score ?? 0, start) + weight
-      found.set(key, { url: visit.url, title: visit.title, score })
+      found.set(key, { url: page.url, title: page.title, score })
     }
+    for (const visit of this.#visits) {
+      const age = (now - visit.at) / DAY
+      count(visit, (visit.agent === null ? 1 : AGENT_WEIGHT) / (1 + age / 7))
+    }
+    for (const bookmark of bookmarks) count(bookmark, BOOKMARK_WEIGHT)
     return [...found.values()]
       .sort((one, other) => other.score - one.score || one.url.length - other.url.length)
       .slice(0, SUGGESTED)
@@ -116,8 +115,7 @@ export class History {
     if (this.#timer === undefined) return
     clearTimeout(this.#timer)
     this.#timer = undefined
-    writeFileSync(`${this.#path}.tmp`, JSON.stringify(this.#visits), { mode: 0o600 })
-    renameSync(`${this.#path}.tmp`, this.#path)
+    writeJson(this.#path, this.#visits)
   }
 
   #changed(): void {

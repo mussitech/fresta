@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Bookmarks } from '../src/main/bookmarks.ts'
 import { History } from '../src/main/history.ts'
+import { SavedTabs } from '../src/main/saved-tabs.ts'
 import { completionOf } from '../src/shared/visits.ts'
 
 const newHistory = (path = join(mkdtempSync(join(tmpdir(), 'history-')), 'history')): History =>
@@ -46,4 +48,24 @@ void test('completes the site first, and the whole address after a slash', () =>
   assert.deepEqual(completionOf('Sho', page), { title: 'Shop.test', url: 'http://www.shop.test' })
   assert.equal(completionOf('shop.test/c', page)?.title, 'shop.test/cart/2')
   assert.equal(completionOf('cart', page), null)
+})
+
+void test('tabs and bookmarks survive a restart, hold no password, and a damaged file is no trouble', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'kept-'))
+  const page = { url: 'https://ana:secret@shop.test/', title: 'Shop', icon: '' }
+  const [tabs, marks] = [join(folder, 'tabs'), join(folder, 'marks')]
+  const opened = (): SavedTabs =>
+    new SavedTabs(tabs, () => ({ tabs: [{ ...page, accountId: 'x' }], active: 0 }))
+  const marked = (): Bookmarks => new Bookmarks(marks, () => undefined)
+  marked().toggle(page)
+  opened().finish()
+  for (const path of [tabs, marks]) assert.doesNotMatch(readFileSync(path, 'utf8'), /secret/)
+  const kept = { ...page, url: 'https://shop.test/' }
+  assert.deepEqual(opened().read(), { tabs: [{ ...kept, accountId: 'x' }], active: 0 })
+  assert.deepEqual(marked().list, [kept])
+  marked().toggle(page)
+  assert.deepEqual(marked().list, [])
+  for (const path of [tabs, marks]) writeFileSync(path, '{"tabs":[1,null,{"url":"file:///x"}')
+  assert.deepEqual(opened().read().tabs, [])
+  assert.deepEqual(marked().list, [])
 })

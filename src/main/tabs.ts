@@ -9,7 +9,9 @@ import {
 } from 'electron'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
+import type { SavedSession } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
+import { keptAddress } from '../shared/bookmarks.ts'
 import { groupTabs } from '../shared/tab-order.ts'
 import {
   AGENT_FRAME,
@@ -68,6 +70,8 @@ export class Tabs {
   readonly #lastSeen = new Map<string, number>()
   /** Where each tab is, for when its page is gone. */
   readonly #addresses = new Map<number, string>()
+  /** Tabs from last time whose page did not open yet, with the title it had. */
+  readonly #asleep = new Map<number, { url: string; title: string }>()
   #closed: { url: string; account: TabAccount | undefined }[] = []
   #activeId: number | null = null
   #covered = false
@@ -108,6 +112,10 @@ export class Tabs {
   get state(): TabsState {
     const tabs = [...this.#views].map(([id, view]) => this.#describe(id, view.webContents))
     return { tabs, activeId: this.#activeId }
+  }
+
+  get activeId(): number | null {
+    return this.#activeId
   }
 
   stateOf(id: number): TabState | undefined {
@@ -177,6 +185,49 @@ export class Tabs {
     return this.#accounts.get(id)
   }
 
+  /** The person's tabs, to bring back at the next start. Those of agents end with their work. */
+  get session(): SavedSession {
+    const kept = this.state.tabs.filter(
+      ({ url, agentId }) => agentId === null && keptAddress(url) !== null,
+    )
+    return {
+      tabs: kept.map(({ id, url, title }) => ({
+        url,
+        title,
+        icon: this.icons.keptOf(id),
+        accountId: this.#accounts.get(id)?.id ?? null,
+      })),
+      active: Math.max(
+        0,
+        kept.findIndex(({ id }) => id === this.#activeId),
+      ),
+    }
+  }
+
+  /** Brings the tabs back. Each page opens when the person goes to it, so many cost nothing. */
+  restore({ tabs, active }: SavedSession): void {
+    const ids = tabs.map(({ url, title, icon, accountId }) => {
+      // Names are in the encrypted file, which opens later.
+      const account = accountId === null ? undefined : { id: accountId, name: 'Account' }
+      const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
+      this.#asleep.set(id, { url, title })
+      this.#addresses.set(id, url)
+      this.icons.restore(id, url, icon)
+      return id
+    })
+    const first = ids[active] ?? ids[0]
+    if (first !== undefined) this.#select(first)
+  }
+
+  /** Says the names of the accounts of the tabs that were brought back. */
+  nameAccounts(accounts: readonly TabAccount[]): void {
+    for (const [id, { id: accountId }] of this.#accounts) {
+      const account = accounts.find((one) => one.id === accountId)
+      if (account) this.#accounts.set(id, { id: accountId, name: account.name })
+    }
+    this.#onChange()
+  }
+
   /** Closes what is open as that account, which no longer exists. */
   closeAccount(accountId: string): void {
     this.#closed = this.#closed.filter(({ account }) => account?.id !== accountId)
@@ -206,10 +257,11 @@ export class Tabs {
   }
 
   #describe(id: number, page: WebContents): TabState {
+    const asleep = this.#asleep.get(id)
     return {
       id,
-      title: page.getTitle().replace(/^about:blank$/, '') || 'New tab',
-      url: page.getURL() === 'about:blank' ? '' : page.getURL(),
+      title: asleep?.title ?? (page.getTitle().replace(/^about:blank$/, '') || 'New tab'),
+      url: asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL()),
       loading: page.isLoading(),
       canGoBack: page.navigationHistory.canGoBack(),
       canGoForward: page.navigationHistory.canGoForward(),
@@ -268,6 +320,7 @@ export class Tabs {
     })
     page.on('did-stop-loading', changed)
     page.on('did-navigate', (_event, url, status) => {
+      this.#asleep.delete(id)
       this.#addresses.set(id, url)
       // An address that does not exist is not worth suggesting later.
       if (status < 400) this.onVisit(id, url, '')
@@ -347,7 +400,7 @@ export class Tabs {
   focusActive(): void {
     this.#awaited = null
     const page = this.#activePage()
-    const isEmpty = !this.#covered && (!page || isBlank(page))
+    const isEmpty = !this.#covered && (!page || (isBlank(page) && !this.#asleep.has(page.id)))
     // An empty tab is there to be typed in.
     if (isEmpty) this.#window.webContents.send('focus-address')
     // Focusing a page also brings its window to the front: never over what the person is doing.
@@ -447,6 +500,16 @@ export class Tabs {
       this.#refresh()
     }
     this.focusActive()
+    this.#wake(id)
+  }
+
+  /** Opens the page of a tab from last time. */
+  #wake(id: number): void {
+    const page = this.contentsOf(id)
+    const asleep = this.#asleep.get(id)
+    if (!page || !asleep || page.isLoading()) return
+    this.#load(page, asleep.url)
+    this.#awaited = id
   }
 
   #refresh(): void {
@@ -466,6 +529,7 @@ export class Tabs {
       this.#closed = [...this.#closed, { url, account: this.#accounts.get(id) }].slice(-KEPT_CLOSED)
     }
     this.#addresses.delete(id)
+    this.#asleep.delete(id)
     this.#views.delete(id)
     this.#errors.delete(id)
     this.#owners.delete(id)

@@ -33,13 +33,21 @@ export class LoginDesk {
   readonly #vault: Vault
   readonly #onChange: () => void
   readonly #notify: (agent: Agent, request: string) => void
+  readonly #allowsAll: () => boolean
   readonly #now = new Set<string>()
   readonly #refused = new Map<string, number>()
   #pending: Pending[] = []
   #draft: { form: LoginForm; agent: Agent; key: string } | null = null
   #nextId = 1
 
-  constructor(vault: Vault, onChange: () => void, notify: (agent: Agent, request: string) => void) {
+  constructor(
+    vault: Vault,
+    onChange: () => void,
+    notify: (agent: Agent, request: string) => void,
+    /** The person chose that agents need not ask to use any account. */
+    allowsAll: () => boolean,
+  ) {
+    this.#allowsAll = allowsAll
     this.#notify = notify
     this.#vault = vault
     this.#onChange = onChange
@@ -72,7 +80,8 @@ export class LoginDesk {
   /** Whether the agent may use the account; asks the person when they have not said. */
   async allow(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
     const key = `use ${agent.id} ${login.id}`
-    const allowed = (): boolean => this.#now.has(key) || this.#vault.isAllowed(login.id, agent)
+    const allowed = (): boolean =>
+      this.#allowsAll() || this.#now.has(key) || this.#vault.isAllowed(login.id, agent)
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     return this.#ask(key, allowed, waitMs, {
@@ -92,6 +101,14 @@ export class LoginDesk {
         this.#notify(agent, `Can it use the account "${login.name}"?`)
       },
     })
+  }
+
+  /** Takes away the questions that the person's settings now answer. */
+  settle(): void {
+    if (!this.#allowsAll()) return
+    for (const pending of this.#pending.filter(({ prompt }) => prompt.kind === 'use')) {
+      this.#close(pending)
+    }
   }
 
   /** Whether the agent may give these files to the site. Each answer is for one time. */

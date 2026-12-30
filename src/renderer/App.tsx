@@ -48,6 +48,7 @@ export function App() {
             agents={state.agents}
             panelOpen={state.panelOpen}
             settings={settingsTab?.active ? settingsTab.section : null}
+            bookmarksVersion={state.bookmarksVersion}
           />
         )}
       </header>
@@ -67,6 +68,7 @@ export function App() {
           logins={state.logins}
           draft={state.loginDraft}
           historyVersion={state.historyVersion}
+          bookmarksVersion={state.bookmarksVersion}
           agents={state.agents}
         />
       )}
@@ -85,6 +87,7 @@ export function App() {
             agents={state.agents}
             tabs={state.tabs}
             panelOpen={state.panelOpen}
+            bookmarksVersion={state.bookmarksVersion}
           />
         )
       )}

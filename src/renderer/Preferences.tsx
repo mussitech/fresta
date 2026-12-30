@@ -3,18 +3,50 @@ import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
 
-export function Browsing({ settings }: { settings: Settings }) {
-  const save = (change: object): void => {
+const saveOver =
+  (settings: Settings) =>
+  (change: object): void => {
     void window.browser.run({
       type: 'save-settings',
       settings: parseSettings({ ...settings, ...change }),
     })
   }
+
+/** Whether agents stop to ask; the only way for one that works with nobody around. */
+export function AgentAccess({ settings }: { settings: Settings }) {
+  const save = saveOver(settings)
+  return (
+    <section className="card">
+      <label className="setting">
+        <span>
+          Saved accounts
+          <small>
+            {settings.agentAccounts === 'allow'
+              ? 'Any connected agent can sign in with any of them, also with nobody around'
+              : 'An agent stops and waits for your OK the first time it uses each one'}
+          </small>
+        </span>
+        <select
+          value={settings.agentAccounts}
+          onChange={(event) => {
+            save({ agentAccounts: event.target.value })
+          }}
+        >
+          <option value="ask">Ask me first</option>
+          <option value="allow">Allow without asking</option>
+        </select>
+      </label>
+    </section>
+  )
+}
+
+export function Browsing({ settings }: { settings: Settings }) {
+  const save = saveOver(settings)
   return (
     <>
       <header>
         <h1>Browsing</h1>
-        <p>Where searches and new windows take you.</p>
+        <p>What the browser opens with, and where searches go.</p>
       </header>
       <section className="card">
         <label className="setting">
@@ -37,8 +69,23 @@ export function Browsing({ settings }: { settings: Settings }) {
         </label>
         <label className="setting">
           <span>
+            Start with
+            <small>Agents’ tabs are never brought back</small>
+          </span>
+          <select
+            value={settings.startWith}
+            onChange={(event) => {
+              save({ startWith: event.target.value })
+            }}
+          >
+            <option value="tabs">Tabs from last time</option>
+            <option value="home">Home page</option>
+          </select>
+        </label>
+        <label className="setting">
+          <span>
             Home page
-            <small>Empty opens a new tab</small>
+            <small>Opens when there are no tabs to bring back. Empty is a new tab</small>
           </span>
           <input
             defaultValue={settings.homePage}

@@ -25,6 +25,7 @@ import { saveAgentDownloads } from './agents/downloads.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { socketPathFor } from './agents/address.ts'
 import { listenForAgents } from './agents/server.ts'
+import { Bookmarks } from './bookmarks.ts'
 import { History } from './history.ts'
 import { ASK_PLACE, Cards, findPlace, HUD_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
@@ -32,6 +33,7 @@ import { Finder } from './finder.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
+import { SavedTabs } from './saved-tabs.ts'
 import { readSettings, writeSettings } from './settings-file.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
 import { LoginDesk } from './vault/login-desk.ts'
@@ -136,6 +138,7 @@ function createWindow(): void {
     fill: filler.offer,
     find: finder.state,
     historyVersion: history.version,
+    bookmarksVersion: bookmarks.version,
     panelOpen,
   })
   const publish = (): void => {
@@ -143,12 +146,27 @@ function createWindow(): void {
     app.dock?.setBadge(desk.askedBy === null ? '' : '1')
     filler.check()
     finder.check(tabs.onScreen)
+    savedTabs.touch()
     for (const screen of screens) {
       if (!screen.isDestroyed()) screen.send('state', state())
     }
   }
   const agents = new Agents(publish)
   const tabs = new Tabs(window, resolve, publish)
+  const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
+    const { tabs: open, active } = tabs.session
+    // Turned off, nothing is kept. Some sites repeat the password in the address.
+    const kept = open.filter(
+      ({ url, title }) => settings.startWith === 'tabs' && !tools.holdsGiven(`${url} ${title}`),
+    )
+    return {
+      tabs: kept,
+      active: Math.max(
+        0,
+        kept.findIndex((tab) => tab === open[active]),
+      ),
+    }
+  })
   tabs.overlays = [hud.view, find.view, ask.view]
   const permissions = new Permissions(publish)
   const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
@@ -170,11 +188,15 @@ function createWindow(): void {
   ui.on('focus', closeFiller)
   window.on('blur', closeFiller)
   window.on('resize', closeFiller)
-  void vault.ready.then(publish)
+  void vault.ready.then(() => {
+    tabs.nameAccounts(vault.list())
+  })
 
   const history = new History(join(app.getPath('userData'), 'history.json'), publish)
+  const bookmarks = new Bookmarks(join(app.getPath('userData'), 'bookmarks.json'), publish)
   window.on('close', () => {
     history.save()
+    savedTabs.finish()
   })
   tabs.onVisit = (tab, url, title) => {
     // Some sites repeat the password in the address.
@@ -201,13 +223,14 @@ function createWindow(): void {
     notification.show()
   }
   // The question itself is a card above whatever page is open.
-  const desk = new LoginDesk(vault, publish, (agent, request) => {
+  const callPerson = (agent: { name: string }, request: string): void => {
     if (window.isFocused()) return
     notify(agent, request, () => undefined)
     // Asks for attention without coming to the front.
     if (process.platform === 'darwin') app.dock?.bounce('informational')
     else window.flashFrame(true)
-  })
+  }
+  const desk = new LoginDesk(vault, publish, callPerson, () => settings.agentAccounts === 'allow')
   const tools = new ToolRunner(tabs, { vault, desk }, (agent, request, tab) => {
     notify(agent, request, () => {
       showPanel(true)
@@ -306,12 +329,25 @@ function createWindow(): void {
       case 'clear-history':
         history.clear()
         return
+      case 'toggle-bookmark': {
+        const tab = tabs.activeId === null ? undefined : tabs.stateOf(tabs.activeId)
+        if (!tab || settingsTab?.active) return
+        bookmarks.toggle({ url: tab.url, title: tab.title, icon: tabs.icons.keptOf(tab.id) })
+        return
+      }
+      case 'rename-bookmark':
+        bookmarks.rename(command.url, command.title)
+        return
+      case 'remove-bookmark':
+        bookmarks.remove(command.url)
+        return
       case 'close-settings':
         showSettings(null)
         return
       case 'save-settings':
         settings = parseSettings(command.settings, settings)
         writeSettings(settingsPath, settings)
+        desk.settle()
         publish()
         return
       case 'clear-data':
@@ -433,7 +469,11 @@ function createWindow(): void {
   })
   ipcMain.handle('suggest', (event, text: string) => {
     fromUi(event)
-    return history.suggest(text)
+    return history.suggest(text, bookmarks.list)
+  })
+  ipcMain.handle('bookmarks', (event) => {
+    fromUi(event)
+    return bookmarks.list
   })
   ipcMain.handle('agent-apps', (event) => {
     fromUi(event)
@@ -470,7 +510,11 @@ function createWindow(): void {
   for (const [hash, contents] of Object.entries(overPage)) {
     void (devUrl ? contents.loadURL(`${devUrl}#${hash}`) : contents.loadFile(page, { hash }))
   }
-  tabs.open(process.env['FRESTA_START_URL'] ?? resolve(settings.homePage))
+  const startUrl = process.env['FRESTA_START_URL']
+  const saved = savedTabs.read()
+  if (startUrl === undefined && settings.startWith === 'tabs' && saved.tabs.length > 0) {
+    tabs.restore(saved)
+  } else tabs.open(startUrl ?? resolve(settings.homePage))
 }
 
 if (app.requestSingleInstanceLock()) {

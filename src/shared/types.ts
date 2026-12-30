@@ -1,4 +1,5 @@
 import type { AgentState } from './agents.ts'
+import type { Bookmark } from './bookmarks.ts'
 import type {
   FillOffer,
   LoginAnswer,
@@ -72,6 +73,7 @@ export interface BrowserState extends TabsState {
   /** Finding text in the page, while it is open. */
   find: FindState | null
   historyVersion: number
+  bookmarksVersion: number
   panelOpen: boolean
 }
 
@@ -119,6 +121,10 @@ export type BrowserCommand =
   | { type: 'find-step'; forward: boolean }
   | { type: 'remove-visit'; id: number }
   | { type: 'clear-history' }
+  /** The page on screen. */
+  | { type: 'toggle-bookmark' }
+  | { type: 'rename-bookmark'; url: string; title: string }
+  | { type: 'remove-bookmark'; url: string }
   | { type: 'save-settings'; settings: Settings }
   | { type: 'clear-data' }
   | { type: 'answer-permission'; id: number; allowed: boolean }
@@ -143,6 +149,7 @@ export interface BrowserApi {
   /** The picture of the site in a tab, as a data URL. */
   icon: (tabId: number) => Promise<string>
   history: (text: string, by: VisitedBy) => Promise<Visit[]>
+  bookmarks: () => Promise<Bookmark[]>
   suggest: (text: string) => Promise<Suggestion[]>
   agentApps: () => Promise<AgentApp[]>
   connectAgentApp: (id: string) => Promise<void>

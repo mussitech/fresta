@@ -6,13 +6,18 @@ import { ConnectAll } from './ConnectAgents.tsx'
 import { SEARCH } from './icons.tsx'
 import { MadeBy } from './MadeBy.tsx'
 import { AddressInput } from './AddressInput.tsx'
+import { BookmarkIcon } from './BookmarkIcon.tsx'
+import { useBookmarks } from './useBookmarks.ts'
+import { plainAddress } from '../shared/visits.ts'
 
 const SHORTCUTS = 3
+const BOOKMARKS = 6
 
 interface Props {
   agents: AgentState[]
   tabs: TabState[]
   panelOpen: boolean
+  bookmarksVersion: number
 }
 
 /** Turns keep adding up, always by the shorter way, so nothing spins back at 180 degrees. */
@@ -90,10 +95,11 @@ function Orbit({ agents }: { agents: AgentState[] }) {
   )
 }
 
-export function NewTab({ agents, tabs, panelOpen }: Props) {
+export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
   const connected = agents.filter((agent) => agent.connected).slice(0, 8)
+  const bookmarks = useBookmarks(bookmarksVersion) ?? []
   const working = agents
     .flatMap((agent) => {
       const tab = tabs.filter((candidate) => candidate.agentId === agent.id).at(-1)
@@ -111,25 +117,41 @@ export function NewTab({ agents, tabs, panelOpen }: Props) {
         placeholder="Where to?"
         icon={SEARCH}
       />
-      <div className="shortcuts">
-        {working.map(({ agent, tab }) => (
-          <button
-            key={agent.id}
-            className="shortcut"
-            title={`See what ${agent.name} is doing`}
-            style={colorOf(agent)}
-            onClick={() => void run({ type: 'select-tab', id: tab.id })}
-          >
-            <span className={agent.doing === null ? 'face' : 'face live'}>
-              {agent.name.charAt(0)}
-            </span>
-            <span>
-              <strong className="label">{agent.name}</strong>
-              <span className="label">{tab.title}</span>
-            </span>
-          </button>
-        ))}
-        {working.length + connected.length === 0 && !panelOpen && <ConnectAll />}
+      <div className="below">
+        {bookmarks.length > 0 && (
+          <nav className="marks" aria-label="Bookmarks">
+            {bookmarks.slice(0, BOOKMARKS).map((bookmark) => (
+              <button
+                key={bookmark.url}
+                title={bookmark.url}
+                onClick={() => void run({ type: 'navigate', input: bookmark.url })}
+              >
+                <BookmarkIcon bookmark={bookmark} />
+                <span className="label">{bookmark.title || plainAddress(bookmark.url)}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="shortcuts">
+          {working.map(({ agent, tab }) => (
+            <button
+              key={agent.id}
+              className="shortcut"
+              title={`See what ${agent.name} is doing`}
+              style={colorOf(agent)}
+              onClick={() => void run({ type: 'select-tab', id: tab.id })}
+            >
+              <span className={agent.doing === null ? 'face' : 'face live'}>
+                {agent.name.charAt(0)}
+              </span>
+              <span>
+                <strong className="label">{agent.name}</strong>
+                <span className="label">{tab.title}</span>
+              </span>
+            </button>
+          ))}
+          {working.length + connected.length === 0 && !panelOpen && <ConnectAll />}
+        </div>
       </div>
       <footer>
         <p>

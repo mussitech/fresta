@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentApp, BrowserApi, BrowserState } from '../shared/types.ts'
+import type { Bookmark } from '../shared/bookmarks.ts'
 import type { Suggestion, Visit } from '../shared/visits.ts'
 
 const api: BrowserApi = {
@@ -8,6 +9,7 @@ const api: BrowserApi = {
   preview: (tabId) => ipcRenderer.invoke('preview', tabId) as Promise<string>,
   icon: (tabId) => ipcRenderer.invoke('icon', tabId) as Promise<string>,
   history: (text, by) => ipcRenderer.invoke('history', text, by) as Promise<Visit[]>,
+  bookmarks: () => ipcRenderer.invoke('bookmarks') as Promise<Bookmark[]>,
   suggest: (text) => ipcRenderer.invoke('suggest', text) as Promise<Suggestion[]>,
   agentApps: () => ipcRenderer.invoke('agent-apps') as Promise<AgentApp[]>,
   connectAgentApp: (id) => ipcRenderer.invoke('connect-agent-app', id) as Promise<void>,

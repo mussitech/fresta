@@ -46,6 +46,9 @@ export const CLOCK = icon(
     <path d="M12 7v5l3.5 2" />
   </>,
 )
+export const STAR = icon(
+  <path d="m12 4 2.5 5 5.5.8-4 3.9.95 5.5L12 16.6l-4.95 2.6.95-5.5-4-3.9 5.5-.8z" />,
+)
 export const INFO = icon(
   <>
     <circle cx="12" cy="12" r="8.5" />

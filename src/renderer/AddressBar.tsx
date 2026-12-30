@@ -2,10 +2,12 @@ import { useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
-import { BACK, CLOSE, CODE, FORWARD, RELOAD, SLIDERS } from './icons.tsx'
+import { BACK, CLOSE, CODE, FORWARD, RELOAD, SLIDERS, STAR } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPanel.tsx'
 import { Initials } from './Monogram.tsx'
+import { useBookmarks } from './useBookmarks.ts'
+import { keptAddress } from '../shared/bookmarks.ts'
 
 interface Props {
   tab: TabState | undefined
@@ -14,11 +16,14 @@ interface Props {
   panelOpen: boolean
   /** The area of the settings on screen, if they are. */
   settings: SettingsSection | null
+  bookmarksVersion: number
 }
 
-export function AddressBar({ tab, tabs, agents, panelOpen, settings }: Props) {
+export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVersion }: Props) {
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
+  const page = keptAddress(tab?.url ?? '')
+  const isMarked = useBookmarks(bookmarksVersion)?.some(({ url }) => url === page) ?? false
   const address = settings ? settingsAddress(settings) : (tab?.url ?? '')
 
   useEffect(() => window.browser.onFocusAddress(() => input.current?.focus()), [])
@@ -56,6 +61,17 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings }: Props) {
         placeholder="Search or enter address"
         autoFocus={tab?.url === ''}
       />
+      {page !== null && (
+        <button
+          className="icon star"
+          aria-label="Bookmark this page"
+          aria-pressed={isMarked}
+          title={isMarked ? 'Remove bookmark' : 'Bookmark this page'}
+          onClick={() => void run({ type: 'toggle-bookmark' })}
+        >
+          {STAR}
+        </button>
+      )}
       {tab?.account != null && (
         <span className="signed-as" title={`This tab is only for the account ${tab.account}`}>
           <Initials account={tab.account} />

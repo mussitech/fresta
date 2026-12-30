@@ -62,7 +62,8 @@ Fresta is young, and these limits are known:
 
 - No passkeys. Use another way to sign in where a site offers one.
 - Sign-in forms inside an iframe or a pop-up are not filled in for agents.
-- Tabs are not restored after a restart, and there is no automatic update yet.
+- Tabs come back after a restart, but without their back and forward history. There is no automatic
+  update yet.
 - It has not had an independent security review. [SECURITY.md](SECURITY.md) says what is protected and
   what is not.
 

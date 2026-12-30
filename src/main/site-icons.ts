@@ -2,6 +2,8 @@ import type { WebContents } from 'electron'
 
 const MAX_BYTES = 256 * 1024
 const TIMEOUT = 10_000
+/** Of a picture kept in a file, as text. */
+const MAX_KEPT = 32 * 1024
 
 /** Reads up to a limit: a page chooses the address, so the answer can be anything. */
 async function readImage(page: WebContents, url: string): Promise<string | null> {
@@ -36,6 +38,18 @@ export class SiteIcons {
 
   imageOf(tab: number): string {
     return this.#icons.get(tab)?.image ?? ''
+  }
+
+  /** The picture for keeping in a file; empty when it is too big for that. */
+  keptOf(tab: number): string {
+    const image = this.imageOf(tab)
+    return image.length > MAX_KEPT ? '' : image
+  }
+
+  /** The picture from last time, until the page is there. */
+  restore(tab: number, url: string, image: string): void {
+    if (image === '') return
+    this.#icons.set(tab, { version: ++this.#version, origin: new URL(url).origin, image })
   }
 
   watch(tab: number, page: WebContents): void {

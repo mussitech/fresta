@@ -7,24 +7,48 @@ export const SEARCH_ENGINES = {
 
 export type SearchEngine = keyof typeof SEARCH_ENGINES
 
+/** The tabs of last time, or the home page. */
+export type StartWith = 'tabs' | 'home'
+
+/** Whether an agent has to ask before it uses a saved account for the first time. */
+export type AgentAccounts = 'ask' | 'allow'
+
 export interface Settings {
   searchEngine: SearchEngine
-  /** Opened at start; empty for a blank tab. */
+  /** What the browser opens with. */
+  startWith: StartWith
+  /** Opened at start when there are no tabs to bring back; empty for a blank tab. */
   homePage: string
+  agentAccounts: AgentAccounts
 }
 
-export const DEFAULT_SETTINGS: Settings = { searchEngine: 'duckduckgo', homePage: '' }
+export const DEFAULT_SETTINGS: Settings = {
+  searchEngine: 'duckduckgo',
+  startWith: 'tabs',
+  homePage: '',
+  agentAccounts: 'ask',
+}
 
 const isEngine = (value: unknown): value is SearchEngine =>
   typeof value === 'string' && Object.hasOwn(SEARCH_ENGINES, value)
 
 /** Reads settings from an untrusted value, falling back field by field. */
 export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
-  const raw: { searchEngine?: unknown; homePage?: unknown } =
-    typeof value === 'object' && value !== null ? value : {}
+  const raw: {
+    searchEngine?: unknown
+    startWith?: unknown
+    homePage?: unknown
+    agentAccounts?: unknown
+  } = typeof value === 'object' && value !== null ? value : {}
   return {
     searchEngine: isEngine(raw.searchEngine) ? raw.searchEngine : fallback.searchEngine,
+    startWith:
+      raw.startWith === 'tabs' || raw.startWith === 'home' ? raw.startWith : fallback.startWith,
     homePage: typeof raw.homePage === 'string' ? raw.homePage.trim() : fallback.homePage,
+    agentAccounts:
+      raw.agentAccounts === 'ask' || raw.agentAccounts === 'allow'
+        ? raw.agentAccounts
+        : fallback.agentAccounts,
   }
 }
 
@@ -32,6 +56,7 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
 export const SETTINGS_SECTIONS = [
   'accounts',
   'agents',
+  'bookmarks',
   'history',
   'browsing',
   'privacy',
@@ -48,6 +73,7 @@ export const settingsAddress = (section: SettingsSection): string =>
 export function settingsSectionOf(address: string): SettingsSection | null {
   const text = address.trim().toLowerCase()
   if (text === 'fresta://history') return 'history'
+  if (text === 'fresta://bookmarks') return 'bookmarks'
   if (text !== SETTINGS_ADDRESS && !text.startsWith(`${SETTINGS_ADDRESS}/`)) return null
   return SETTINGS_SECTIONS.find((section) => text === settingsAddress(section)) ?? 'accounts'
 }

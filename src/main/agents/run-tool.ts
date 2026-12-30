@@ -277,7 +277,7 @@ export class ToolRunner {
     if (outcome === 'waiting') {
       throw new AgentError(
         HIDDEN
-          ? `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open.`
+          ? `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open, or all accounts in Settings, Agents.`
           : `The person has not answered yet whether you may use "${login.name}". Call this again to keep waiting.`,
       )
     }

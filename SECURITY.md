@@ -9,13 +9,15 @@ reproduce it. Only the latest release gets fixes.
 ## What is protected
 
 - **The vault** is one encrypted file. Its key is kept by the system: Keychain on macOS, Data Protection
-  on Windows, the keyring on Linux.
+  on Windows, the keyring on Linux. On Windows and Linux, other programs of your user can ask for it too.
 - **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
   each account signs in; the username only of one you allowed. The browser fills in the form and clears the password from it afterwards. If a
   site shows the password back, it is hidden from what the agent reads and from its screenshots.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Permission is per account, program and project folder.** Another folder with the same name asks again.
+  You can turn the question off for all accounts in Settings, **Agents**. Then any program that connects
+  can sign in with any of them.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
   file, you are asked each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
@@ -37,6 +39,6 @@ reproduce it. Only the latest release gets fixes.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
-- **History** is a plain file in your data folder.
+- **History, bookmarks and open tabs** are plain files in your data folder.
 
 Fresta has not had an independent security review.

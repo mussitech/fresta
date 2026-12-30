@@ -25,6 +25,10 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
     type: 'open-settings',
     section: 'history',
   })
+  const bookmarks = command('Bookmarks', mac ? 'Alt+Cmd+B' : 'Ctrl+Shift+O', {
+    type: 'open-settings',
+    section: 'bookmarks',
+  })
   const appMenu: MenuItemConstructorOptions = {
     role: 'appMenu',
     submenu: [
@@ -49,6 +53,7 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
           item('Open Location', 'CmdOrCtrl+L', focusAddress),
           { type: 'separator' },
           command('Print…', 'CmdOrCtrl+P', { type: 'print' }),
+          bookmarks,
           history,
           ...(mac ? [] : [settings]),
         ],
@@ -77,6 +82,8 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
           command('Reload Without Cache', 'CmdOrCtrl+Shift+R', { type: 'reload', fresh: true }),
           command('Back', 'CmdOrCtrl+[', { type: 'back' }),
           command('Forward', 'CmdOrCtrl+]', { type: 'forward' }),
+          { type: 'separator' },
+          command('Bookmark This Page', 'CmdOrCtrl+D', { type: 'toggle-bookmark' }),
           { type: 'separator' },
           command('Zoom In', 'CmdOrCtrl+=', { type: 'zoom', step: 1 }),
           command('Zoom Out', 'CmdOrCtrl+-', { type: 'zoom', step: -1 }),

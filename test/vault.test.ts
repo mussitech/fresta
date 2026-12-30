@@ -24,11 +24,12 @@ const form = {
   code: '',
 }
 const agent = { id: 'agent-1', client: 'claude-code', folder: '~/shop', name: 'Claude' }
-const deskOf = (vault: Vault): LoginDesk =>
+const deskOf = (vault: Vault, allowsAll = () => false): LoginDesk =>
   new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
+    allowsAll,
   )
 const promptOf = (desk: LoginDesk): LoginPrompt | null => desk.prompt
 const newPath = (): string => join(mkdtempSync(join(tmpdir(), 'vault-')), 'vault')
@@ -105,6 +106,21 @@ void test('permission is for one agent program, in one project, on one account',
       agent,
     ),
   )
+})
+
+void test('agents ask for no account while the person allows them all, but still for files', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const login = await vault.save(form)
+  let all = false
+  const desk = deskOf(vault, () => all)
+  const asked = desk.allow(agent, login, 1000)
+  all = true
+  desk.settle()
+  assert.equal(await asked, 'yes')
+  assert.equal(await desk.allow({ ...agent, id: 'agent-2' }, login, 5), 'yes')
+  assert.equal(await desk.allowFiles(agent, { origin: site, paths: ['/a'] }, 5), 'waiting')
+  all = false
+  assert.equal(await desk.allow(agent, login, 5), 'waiting')
 })
 
 void test('access is taken from one agent at a time, along with what was "for now"', async () => {

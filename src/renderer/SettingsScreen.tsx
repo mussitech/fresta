@@ -2,14 +2,15 @@ import type { ReactNode } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
 import { SETTINGS_SECTIONS, type Settings, type SettingsSection } from '../shared/settings.ts'
+import { BookmarksSection } from './BookmarksSection.tsx'
 import { HistorySection } from './HistorySection.tsx'
 import { Accounts } from './Accounts.tsx'
 import { colorOf, statusOf } from './agent-status.ts'
 import { ConnectAgents } from './ConnectAgents.tsx'
-import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD } from './icons.tsx'
-import { About, Browsing, Privacy } from './Preferences.tsx'
+import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
+import { About, AgentAccess, Browsing, Privacy } from './Preferences.tsx'
 
-function AgentsSection({ agents }: { agents: AgentState[] }) {
+function AgentsSection({ agents, settings }: { agents: AgentState[]; settings: Settings }) {
   const connected = agents.filter((agent) => agent.connected)
   return (
     <>
@@ -31,6 +32,7 @@ function AgentsSection({ agents }: { agents: AgentState[] }) {
           ))}
         </section>
       )}
+      <AgentAccess settings={settings} />
       <ConnectAgents />
     </>
   )
@@ -48,6 +50,7 @@ interface Props {
   draft: LoginForm | null
   agents: AgentState[]
   historyVersion: number
+  bookmarksVersion: number
 }
 
 interface Area {
@@ -68,6 +71,7 @@ export function SettingsScreen({
   draft,
   agents,
   historyVersion,
+  bookmarksVersion,
 }: Props) {
   const areas: Record<SettingsSection, Area> = {
     accounts: {
@@ -80,7 +84,12 @@ export function SettingsScreen({
       title: 'Agents',
       icon: ORBIT,
       count: agents.filter((agent) => agent.connected).length,
-      show: () => <AgentsSection agents={agents} />,
+      show: () => <AgentsSection agents={agents} settings={settings} />,
+    },
+    bookmarks: {
+      title: 'Bookmarks',
+      icon: STAR,
+      show: () => <BookmarksSection version={bookmarksVersion} />,
     },
     history: {
       title: 'History',
