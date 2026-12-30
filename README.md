@@ -32,8 +32,6 @@ browser, and your agents work beside you in their own tabs, without an extension
 
 ## Install
 
-> The first release is not out yet. Until then, [build it yourself](CONTRIBUTING.md).
-
 Download the installer for macOS, Windows or Linux from the
 [releases](https://github.com/mussitech/fresta/releases), then follow the short
 [installation guide](docs/install.md): the installers are not signed by Apple or Microsoft, so the
