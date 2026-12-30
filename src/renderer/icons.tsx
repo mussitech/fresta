@@ -76,4 +76,5 @@ export const TRASH = icon(
 )
 export const FORWARD = icon(<path d="m9.5 6 6 6-6 6" />)
 export const RELOAD = icon(<path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6L18.5 9.3M18.5 5v4.3h-4.3" />)
+export const MORE = icon(<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" />)
 export const PLUS = icon(<path d="M12 5.5v13M5.5 12h13" />)

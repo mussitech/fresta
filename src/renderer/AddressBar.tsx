@@ -2,12 +2,13 @@ import { useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
-import { BACK, CLOSE, CODE, FORWARD, RELOAD, SLIDERS, STAR } from './icons.tsx'
+import { BACK, CLOSE, CODE, FORWARD, MORE, RELOAD, SLIDERS, STAR } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
+import { IS_MAC } from './system.ts'
 import { useText } from './text.ts'
 
 interface Props {
@@ -100,6 +101,20 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         >
           {SLIDERS}
         </button>
+        {!IS_MAC && (
+          <button
+            className="icon more"
+            aria-label={words.menu}
+            aria-haspopup="menu"
+            title={words.menu}
+            onClick={({ currentTarget }) => {
+              const { left, bottom } = currentTarget.getBoundingClientRect()
+              void run({ type: 'open-menu', x: left, y: bottom + 6 })
+            }}
+          >
+            {MORE}
+          </button>
+        )}
       </div>
     </div>
   )

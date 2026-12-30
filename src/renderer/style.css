@@ -45,7 +45,10 @@ input:focus-visible {
   align-items: center;
   gap: 4px;
   height: 42px;
-  /* Leaves room for the macOS window buttons. */
+  /* Leaves room for the buttons of the window, which Windows and Linux draw at the end. */
+  padding: 6px calc(100vw - env(titlebar-area-width, 100vw) + 12px) 0 12px;
+}
+.mac .tabs {
   padding: 6px 12px 0 84px;
 }
 .tab {
@@ -291,6 +294,9 @@ input:focus-visible {
 .dock .icon .glyph {
   width: 17px;
   height: 17px;
+}
+.dock .more .glyph {
+  stroke-width: 2.6;
 }
 .dock .icon:hover {
   color: var(--text);

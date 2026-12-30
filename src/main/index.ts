@@ -7,6 +7,7 @@ import {
   ipcMain,
   Notification,
   session,
+  type BrowserWindowConstructorOptions,
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
@@ -20,6 +21,7 @@ import {
 } from '../shared/settings.ts'
 import {
   PANEL_WIDTH,
+  TAB_ROW_HEIGHT,
   type BrowserCommand,
   type BrowserState,
   type SettingsTab,
@@ -37,7 +39,7 @@ import { ASK_PLACE, Cards, findPlace, HUD_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { language, setLanguage, texts } from './language.ts'
-import { installMenu } from './menu.ts'
+import { installMenu, openMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
 import { SavedTabs } from './saved-tabs.ts'
@@ -78,6 +80,16 @@ const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'navigate',
 ]
 
+const BACKGROUND = '#0e0e11'
+/** The tabs are the title bar. Outside macOS the system draws its buttons at their end. */
+const FRAME: BrowserWindowConstructorOptions =
+  process.platform === 'darwin'
+    ? { titleBarStyle: 'hiddenInset' }
+    : {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { color: BACKGROUND, symbolColor: '#ececf0', height: TAB_ROW_HEIGHT },
+      }
+
 function createWindow(): void {
   const preload = join(__dirname, '../preload/index.js')
   const window = new BrowserWindow({
@@ -86,8 +98,8 @@ function createWindow(): void {
     height: 880,
     minWidth: 640,
     minHeight: 480,
-    backgroundColor: '#0e0e11',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    backgroundColor: BACKGROUND,
+    ...FRAME,
     webPreferences: {
       preload,
       sandbox: true,
@@ -320,6 +332,9 @@ function createWindow(): void {
         if (command.list) suggestions.show(command.field, heightOf(command.list.items.length))
         else suggestions.hide()
         publish()
+        return
+      case 'open-menu':
+        openMenu(window, command.x, command.y)
         return
       case 'fill-login':
         filler.fill(command.id)

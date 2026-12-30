@@ -26,6 +26,7 @@ export const es: Texts = {
     site: 'Sitio',
   },
   toolbar: {
+    menu: 'Menú',
     address: 'Dirección',
     addressHint: 'Busca o escribe una dirección',
     back: 'Atrás',

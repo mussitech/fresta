@@ -26,6 +26,7 @@ export const pt: Texts = {
     site: 'Site',
   },
   toolbar: {
+    menu: 'Menu',
     address: 'Endereço',
     addressHint: 'Pesquise ou digite um endereço',
     back: 'Voltar',

@@ -133,6 +133,8 @@ export type BrowserCommand =
   | { type: 'clear-data' }
   | { type: 'answer-permission'; id: number; allowed: boolean }
   | { type: 'toggle-panel' }
+  /** The menus, where the system has no bar for them. */
+  | { type: 'open-menu'; x: number; y: number }
   | { type: 'hud-size' | 'ask-size' | 'find-size'; height: number }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
@@ -163,6 +165,8 @@ export interface BrowserApi {
 
 /** Height of the browser's own toolbar; the page is laid out below it. */
 export const TOOLBAR_HEIGHT = 88
+/** Its upper row, with the tabs and the buttons of the window. */
+export const TAB_ROW_HEIGHT = 42
 export const PANEL_WIDTH = 320
 /** Room around an agent's page for the frame in its colour. */
 export const AGENT_FRAME = 3

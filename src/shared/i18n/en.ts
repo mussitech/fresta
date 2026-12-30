@@ -61,6 +61,7 @@ export const en = {
     site: 'Site',
   },
   toolbar: {
+    menu: 'Menu',
     address: 'Address',
     addressHint: 'Search or enter address',
     back: 'Back',

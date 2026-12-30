@@ -10,6 +10,7 @@ import { Hud } from './Hud.tsx'
 import { Suggestions } from './Suggestions.tsx'
 import { TextContext } from './text.ts'
 import { useBrowserState } from './useBrowserState.ts'
+import { IS_MAC } from './system.ts'
 import './style.css'
 
 const root = document.getElementById('root')
@@ -24,6 +25,7 @@ const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> =
 }
 const Screen = OVER_PAGE[location.hash] ?? App
 document.documentElement.classList.toggle('over-page', Screen !== App)
+document.documentElement.classList.toggle('mac', IS_MAC)
 document.documentElement.classList.toggle('hud', Screen === Hud)
 
 function Root() {

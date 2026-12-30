@@ -1,4 +1,4 @@
-import { Menu, type MenuItemConstructorOptions } from 'electron'
+import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import type { BrowserCommand } from '../shared/types.ts'
 import { texts } from './language.ts'
 
@@ -6,6 +6,11 @@ interface MenuActions {
   run: (command: BrowserCommand) => void
   closeTab: () => void
   focusAddress: () => void
+}
+
+/** The same menus, as a list that opens at a point of the window. */
+export function openMenu(window: BrowserWindow, x: number, y: number): void {
+  Menu.getApplicationMenu()?.popup({ window, x: Math.round(x), y: Math.round(y) })
 }
 
 export function installMenu({ run, closeTab, focusAddress }: MenuActions): void {
