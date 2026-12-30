@@ -11,9 +11,12 @@ export interface Target {
 /** What a sign-in page asks for right now. */
 export interface LoginView {
   origin: string
+  path: string
   username: boolean
   password: boolean
   code: boolean
+  /** A visible code input exists, even if disabled or read-only during submit verification. */
+  codePending: boolean
   /** Offers to sign in with a password, on a page that starts with something else. */
   usePassword: boolean
   alert: string
@@ -59,7 +62,10 @@ export interface PageTools extends CursorTools {
  * Runs inside the page, in a world of its own that the page cannot see or change.
  * It is sent as source text, so it must not use anything from outside its own body.
  */
-export function createPageTools(cursor: CursorTools): PageTools {
+export function createPageTools(
+  cursor: CursorTools,
+  isMfaLocation: (location: string) => boolean,
+): PageTools {
   const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SVG'])
   const INTERACTIVE = [
     'a[href]',
@@ -287,15 +293,31 @@ export function createPageTools(cursor: CursorTools): PageTools {
   }
 
   const USERNAME = /\b(user ?name|user|e ?mail|login|account|usu[aá]rio|cpf)\b/i
+  const STRONG_CODE =
+    /\b(totp|otp|2fa|mfa|authenticator|one[- ]?time|verification\s+code|security\s+code|passcode|c[oó]digo\s+de\s+verifica[cç][aã]o|c[oó]digo\s+de\s+verificaci[oó]n)\b/i
   const CODE =
     /\b(otp|totp|2fa|mfa|one ?time|verification|authenticator|passcode|pin|code|c[oó]digo)\b/i
-  const NOT_A_CODE = /\b(promo|coupon|cupom|zip|postal|country|area|discount|referral|invite)\b/i
+  const NEVER_A_CODE =
+    /\b(card|credit|cvv|cvc|cc[- ]?csc|coupon\w*|cupom|voucher\w*|promo\w*|discount\w*|referral\w*|invite\w*|cpf|cnpj|ssn|postal|zip|product\w*|track\w*|source|qty|quantity|amount|price|search|filter)\b/i
+  const ORDER_HINT = /\border\w*\b/i
+  const SOFT_NOT_A_CODE =
+    /\b(phone|tel(?:ephone|efone)?|expir\w*|min(?:ute)?s?|date|year|month|day|hour|country|area)\b/i
+  const MFA_CONTEXT_TEXT =
+    /\b(2fa|mfa|otp|totp|passcode|authenticator|autenticador|(?:two|2|second|multi)[- ]?factor|dois fatores|segundo fator|one[- ]?time[- ]?(?:pass)?(?:code|password)|(?:verification|security|auth(?:entication|enticator)?|login|sign[- ]?in|confirm(?:ation)?|(?:\d+|six|four|eight)[- ]?digit) (?:code|pin)|c[oó]digo de (?:verifica[cç][aã]o|seguran[cç]a|autentica[cç][aã]o|acesso)|c[oó]digo (?:do autenticador|tempor[aá]rio|de uso [uú]nico))\b/i
+  const NOT_MFA_CONTEXT =
+    /\b(card|credit|cvv|cvc|promo\w*|coupon\w*|cupom|voucher\w*|discount\w*|postal|zip|order\w*|product\w*|track\w*|source)\b/i
+  const ERROR_WORDING =
+    /\b(invalid|incorrect|wrong|expired|failed|error|unable|denied|rejected|mismatch|not valid|not accepted|try again|inv[aá]lid\w*|incorret\w*|errad\w*|expirad\w*|falh\w*)\b/i
+  const ERROR_TOKEN = /(error|invalid|danger|alert)/i
   const GO =
     /\b(log ?in|sign ?in|continue|next|submit|verify|confirm|send|email me|entrar|acessar|continuar|pr[oó]ximo|avan[cç]ar|enviar|verificar|confirmar)\b/i
   const ELSEWHERE =
     /google|facebook|apple|microsoft|github|passkey|\b(show|hide|forgot|back|cancel|resend|register|sign ?up|create|different|change|mostrar|esquec\w*|voltar|cancelar|reenviar|cadastr\w*|criar)\b/i
   const USE_PASSWORD =
     /\b(use|using|with|enter|via)\b.*\bpassword\b|\bpassword instead\b|\b(usar|com|digitar)\b.*\bsenha\b|^(password|senha)$/i
+
+  const currentLocation = (): string =>
+    `${window.location.pathname}${window.location.search}${window.location.hash}`
 
   /** Every matching element, also inside open shadow roots. */
   function all(selector: string, root: Document | ShadowRoot = document): Element[] {
@@ -309,27 +331,215 @@ export function createPageTools(cursor: CursorTools): PageTools {
     const { width, height } = element.getBoundingClientRect()
     return width > 2 && height > 2 && getComputedStyle(element).visibility !== 'hidden'
   }
-  const hintOf = (input: HTMLInputElement): string =>
-    [input.name, input.id, input.autocomplete, input.placeholder, nameOf(input)]
+  const isTextLikeInput = (element: Element): element is HTMLInputElement =>
+    isTag(element, 'input') && ['text', 'email', 'tel', 'number', 'password'].includes(element.type)
+  const normalizeHint = (parts: string[]): string =>
+    parts
       .join(' ')
       .replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/[_-]+/g, ' ')
+  const identityHintOf = (input: HTMLInputElement): string =>
+    normalizeHint([input.name, input.id, input.autocomplete])
+  const hintOf = (input: HTMLInputElement): string =>
+    normalizeHint([input.name, input.id, input.autocomplete, input.placeholder, nameOf(input)])
 
-  function loginFields(): Record<LoginField, HTMLInputElement[]> {
-    const inputs = all('input').filter(
+  const hasAutocomplete = (input: HTMLInputElement, token: string): boolean =>
+    input.autocomplete.trim().toLowerCase().split(/\s+/).includes(token)
+
+  function visibleLoginInputs(includeLocked: boolean): HTMLInputElement[] {
+    return all('input').filter(
       (input): input is HTMLInputElement =>
-        isTag(input, 'input') &&
-        ['text', 'email', 'tel', 'number', 'password'].includes(input.type) &&
-        !input.matches(':disabled') &&
-        !input.readOnly &&
+        isTextLikeInput(input) &&
+        (includeLocked || (!input.matches(':disabled') && !input.readOnly)) &&
         isVisible(input),
     )
-    const digits = inputs.filter((input) => input.maxLength === 1)
+  }
+
+  const contextScopeOf = (input: HTMLInputElement): Element | null =>
+    input.form ?? input.closest('form,fieldset,dialog,[role="dialog"]')
+
+  const directTextOf = (element: Element): string =>
+    clean(
+      [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.nodeValue ?? '')
+        .join(' '),
+    )
+
+  function contextHasCode(scope: Element | null): boolean {
+    if (!scope) return false
+    const selector = 'label,legend,h1,h2,h3,p,div,span,[role="heading"]'
+    return [...scope.querySelectorAll(selector)].some((element) => {
+      if (!isVisible(element)) return false
+      const isGenericContainer =
+        (element.localName === 'div' || element.localName === 'span') &&
+        element.getAttribute('role') !== 'heading'
+      const text = isGenericContainer
+        ? directTextOf(element)
+        : element.querySelector('input,form,div,section') === null
+          ? clean(element.textContent)
+          : directTextOf(element)
+      return (
+        text.length > 0 &&
+        text.length <= 160 &&
+        MFA_CONTEXT_TEXT.test(text) &&
+        !NOT_MFA_CONTEXT.test(text)
+      )
+    })
+  }
+
+  const isSingleCharInput = (input: HTMLInputElement): boolean =>
+    input.maxLength === 1 || input.getAttribute('maxlength')?.trim() === '1'
+
+  const isRootContainer = (element: Element): boolean =>
+    element === document.body ||
+    element === document.documentElement ||
+    element.localName === 'main'
+
+  const wrapperOf = (input: HTMLInputElement, allowRoot: boolean): Node | null => {
+    if (input.form !== null) return input.form
+    const grouped = input.closest('fieldset,dialog,[role="dialog"],[role="group"]')
+    if (grouped) return grouped
+    const parent = input.parentElement
+    if (!parent) {
+      return allowRoot && input.parentNode instanceof ShadowRoot ? input.parentNode : null
+    }
+    if (parent === document.documentElement || (!allowRoot && isRootContainer(parent))) {
+      return null
+    }
+    const textLikeInParent = [...parent.querySelectorAll('input')].filter(
+      (el) => isTextLikeInput(el) && isVisible(el),
+    ).length
+    if (textLikeInParent === 1) {
+      const grand = parent.parentElement
+      if (grand && grand !== document.documentElement && (allowRoot || !isRootContainer(grand))) {
+        return grand
+      }
+      if (!grand && allowRoot && parent.parentNode instanceof ShadowRoot) {
+        return parent.parentNode
+      }
+    }
+    return parent
+  }
+
+  function groupBoxes(
+    candidates: HTMLInputElement[],
+    allowRoot: boolean,
+  ): HTMLInputElement[] | null {
+    if (candidates.length < 4) return null
+    const rows: { container: Node; top: number; boxes: HTMLInputElement[] }[] = []
+    for (const box of candidates) {
+      const container = wrapperOf(box, allowRoot)
+      if (!container) continue
+      const top = box.getBoundingClientRect().top
+      const row = rows.find(
+        (candidate) => candidate.container === container && Math.abs(candidate.top - top) <= 12,
+      )
+      if (row) row.boxes.push(box)
+      else rows.push({ container, top, boxes: [box] })
+    }
+    return rows.find((row) => row.boxes.length >= 4 && row.boxes.length <= 8)?.boxes ?? null
+  }
+
+  function findCodeInputs(inputs: HTMLInputElement[]): HTMLInputElement[] {
+    const onMfaRoute = isMfaLocation(currentLocation())
+    const contextCache = new Map<Element, boolean>()
+    const hasCodeContextFor = (input: HTMLInputElement): boolean => {
+      const scope = contextScopeOf(input)
+      if (!scope) return false
+      const cached = contextCache.get(scope)
+      if (cached !== undefined) return cached
+      const result = contextHasCode(scope)
+      contextCache.set(scope, result)
+      return result
+    }
+    const isOneTimeCode = (input: HTMLInputElement): boolean =>
+      hasAutocomplete(input, 'one-time-code')
+    const isStrongCode = (input: HTMLInputElement, hint = hintOf(input)): boolean =>
+      isOneTimeCode(input) || STRONG_CODE.test(hint)
+    const isExcluded = (input: HTMLInputElement, hint = hintOf(input)): boolean => {
+      const oneTime = isOneTimeCode(input)
+      return (
+        NEVER_A_CODE.test(hint) ||
+        (!oneTime && (ORDER_HINT.test(hint) || SOFT_NOT_A_CODE.test(identityHintOf(input)))) ||
+        (!isStrongCode(input, hint) && SOFT_NOT_A_CODE.test(hint))
+      )
+    }
+
+    const digits = inputs.filter(
+      (input) =>
+        ['text', 'tel', 'number', 'password'].includes(input.type) &&
+        isSingleCharInput(input) &&
+        !isExcluded(input),
+    )
+    const digitGroup = groupBoxes(digits, true)
+    if (digitGroup) return digitGroup
+
+    const shortBoxes = inputs.filter((input) => {
+      if (!['text', 'tel', 'number'].includes(input.type)) return false
+      if (isSingleCharInput(input) || isExcluded(input)) return false
+      if (input.getBoundingClientRect().width > 80) return false
+      if (input.maxLength > 0 && input.maxLength <= 2) {
+        return onMfaRoute || hasCodeContextFor(input)
+      }
+      if (input.maxLength === -1) {
+        return (
+          onMfaRoute && hasCodeContextFor(input) && (input.type === 'text' || input.type === 'tel')
+        )
+      }
+      return false
+    })
+    const shortGroup = groupBoxes(shortBoxes, false)
+    if (shortGroup) return shortGroup
+
     const single = inputs.filter((input) => {
       const hint = hintOf(input)
-      return input.autocomplete === 'one-time-code' || (CODE.test(hint) && !NOT_A_CODE.test(hint))
+      return !isExcluded(input, hint) && (isStrongCode(input, hint) || CODE.test(hint))
     })
-    const code = digits.length >= 4 ? digits : single.slice(0, 1)
+    if (single.length > 0) return single.slice(0, 1)
+
+    const hasPassword = inputs.some((input) => input.type === 'password')
+    const plain = inputs.filter((input) => {
+      if (!['text', 'tel', 'number'].includes(input.type)) return false
+      const hint = hintOf(input)
+      return !isExcluded(input, hint) && !USERNAME.test(hint)
+    })
+    for (const input of plain) {
+      const scope = contextScopeOf(input)
+      if (!scope) continue
+      let wrapper = input.parentElement
+      for (let depth = 0; wrapper && depth < 2; depth++) {
+        if (wrapper === scope || wrapper === document.body) break
+        const textInputs = [...wrapper.querySelectorAll('input')].filter(
+          (el) => isTextLikeInput(el) && isVisible(el),
+        )
+        if (textInputs.length === 1 && contextHasCode(wrapper)) {
+          return [input]
+        }
+        wrapper = wrapper.parentElement
+      }
+    }
+
+    const [sole] = plain
+    if (!hasPassword && onMfaRoute && plain.length === 1 && sole) {
+      const scope = contextScopeOf(sole)
+      const soleInScope = scope
+        ? [...scope.querySelectorAll('input')].filter((el) => isTextLikeInput(el) && isVisible(el))
+            .length === 1
+        : inputs.length === 1
+      if (soleInScope) {
+        const isNumeric =
+          sole.inputMode === 'numeric' ||
+          sole.getAttribute('inputmode')?.toLowerCase() === 'numeric'
+        if (hasCodeContextFor(sole) || isNumeric) return [sole]
+      }
+    }
+    return []
+  }
+
+  function loginFields(): Record<LoginField, HTMLInputElement[]> {
+    const inputs = visibleLoginInputs(false)
+    const code = findCodeInputs(inputs)
     const password = inputs.filter((input) => input.type === 'password' && !code.includes(input))
     const names = inputs.filter(
       (input) =>
@@ -358,18 +568,86 @@ export function createPageTools(cursor: CursorTools): PageTools {
         !ELSEWHERE.test(nameOf(control)),
     )
 
+  const looksLikeError = (element: Element, text: string): boolean => {
+    if (
+      element.matches(
+        '[role="alert"],[aria-live="assertive"],.error,[data-error]:not([data-error="false"]):not([data-error=""])',
+      )
+    ) {
+      return true
+    }
+    const className = element.getAttribute('class') ?? ''
+    return ERROR_TOKEN.test(element.id) || ERROR_TOKEN.test(className) || ERROR_WORDING.test(text)
+  }
+
   function viewLogin(): LoginView {
     const { username, password, code } = loginFields()
-    const alert = all('[role="alert"],[aria-live="assertive"]').find(
+    const allCode = code.length > 0 ? code : findCodeInputs(visibleLoginInputs(true))
+    const path = currentLocation()
+    const liveAlert = all('[role="alert"],[aria-live="assertive"]').find(
       (element) => isVisible(element) && clean(element.textContent) !== '',
     )
+    let alertText = clean(liveAlert?.textContent)
+    if (alertText === '' && (isMfaLocation(path) || allCode.length > 0)) {
+      const scope: Document | Element =
+        allCode[0]?.form ??
+        allCode[0]?.closest('section,main,article,dialog,[role="dialog"]') ??
+        document
+      const findIn = (selector: string): Element[] =>
+        scope === document ? all(selector) : [...scope.querySelectorAll(selector)]
+      const invalidInputs = findIn('[aria-invalid="true"]').filter(isVisible)
+      const readLinked = (
+        invalid: Element,
+        attribute: 'aria-errormessage' | 'aria-describedby',
+        requireErrorLook: boolean,
+      ): string => {
+        const root = invalid.getRootNode()
+        if (!(root instanceof Document || root instanceof ShadowRoot)) return ''
+        const ids = (invalid.getAttribute(attribute) ?? '').split(/\s+/).filter((id) => id !== '')
+        for (const id of ids) {
+          const described = root.getElementById(id)
+          if (!described || !isVisible(described)) continue
+          const text = clean(described.textContent)
+          if (
+            text !== '' &&
+            text.length <= 160 &&
+            (!requireErrorLook || looksLikeError(described, text))
+          ) {
+            return text
+          }
+        }
+        return ''
+      }
+      for (const invalid of invalidInputs) {
+        alertText = readLinked(invalid, 'aria-errormessage', false)
+        if (alertText !== '') break
+      }
+      if (alertText === '') {
+        for (const invalid of invalidInputs) {
+          alertText = readLinked(invalid, 'aria-describedby', true)
+          if (alertText !== '') break
+        }
+      }
+      if (alertText === '') {
+        const inlineError = findIn(
+          '.error,[data-error]:not([data-error="false"]):not([data-error=""]),[class*="error-message"],[class*="errorMessage"],[class*="form-error"]',
+        ).find((element) => {
+          if (!isVisible(element) || element.querySelector('input,form') !== null) return false
+          const text = clean(element.textContent)
+          return text !== '' && text.length <= 160
+        })
+        alertText = clean(inlineError?.textContent)
+      }
+    }
     return {
       origin: window.origin,
+      path,
       username: username.length > 0,
       password: password.length > 0,
       code: code.length > 0,
+      codePending: allCode.length > 0,
       usePassword: passwordChoice() !== undefined,
-      alert: short(clean(alert?.textContent)),
+      alert: short(alertText),
     }
   }
 
@@ -458,8 +736,8 @@ export function createPageTools(cursor: CursorTools): PageTools {
         isTag(input, 'input') &&
         // Some show what is typed in it from the start.
         (input.type === 'password' ||
-          (input.type === 'text' && input.autocomplete === 'new-password')) &&
-        input.autocomplete !== 'one-time-code' &&
+          (input.type === 'text' && hasAutocomplete(input, 'new-password'))) &&
+        !hasAutocomplete(input, 'one-time-code') &&
         input.maxLength !== 1 &&
         !input.matches(':disabled') &&
         !input.readOnly &&

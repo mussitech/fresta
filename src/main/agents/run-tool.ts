@@ -1,12 +1,16 @@
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import type { WebFrameMain } from 'electron'
 import type { z } from 'zod'
+import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { Tabs } from '../tabs.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
+import type { ClockWarning } from '../../shared/types.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
+import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
@@ -56,18 +60,20 @@ function describeSignIn(result: SignIn, { name, username }: LoginInfo): string {
   }
 }
 
+type SettledSignIn = Extract<SignIn, { end: 'done' | 'email-sent' | 'needs-code' | 'elsewhere' }>
+
 /** The other ends are failures, which the person reads as such. */
-function showSignIn(result: SignIn, { name }: LoginInfo): string {
+function showSignIn(result: SettledSignIn, { name }: LoginInfo): string {
   const { log } = texts()
   switch (result.end) {
+    case 'done':
+      return log.signedIn(name)
     case 'email-sent':
       return log.emailSent(name)
     case 'needs-code':
       return log.needsCode(name)
     case 'elsewhere':
       return log.signInElsewhere(result.origin)
-    default:
-      return log.signedIn(name)
   }
 }
 
@@ -89,15 +95,19 @@ async function savePicture(path: string, data: string): Promise<void> {
 
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url)
 
+function liveFramesOf(main: WebFrameMain | null | undefined): WebFrameMain[] {
+  if (!main || main.isDestroyed()) return []
+  return main.framesInSubtree
+}
+
 function toUrl(input: string): string {
-  const url =
-    /^[a-z][a-z\d+.-]*:/i.test(input) && !/^[\w.-]+:\d/.test(input)
-      ? input
-      : `${/^(localhost|127\.|\[::1\])/.test(input) ? 'http' : 'https'}://${input}`
-  if (!isWebUrl(url) || !URL.canParse(url)) {
+  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(input) && !/^[\w.-]+:\d/.test(input)
+  const candidate = hasScheme ? input : `https://${input}`
+  if (!isWebUrl(candidate) || !URL.canParse(candidate)) {
     throw new AgentError(`"${input}" is not a web address (http or https).`)
   }
-  return url
+  if (!hasScheme && isLocalHost(new URL(candidate).hostname)) return `http://${input}`
+  return candidate
 }
 
 export class ToolRunner {
@@ -112,17 +122,27 @@ export class ToolRunner {
   readonly #taken = new Set<number>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
+  readonly #onClockSkew: (warning: ClockWarning | null) => void
   readonly #given = new GivenPasswords()
   readonly #newPasswords: NewPasswords
 
   constructor(
     tabs: Tabs,
-    { vault, desk }: { vault: Vault; desk: LoginDesk },
+    {
+      vault,
+      desk,
+      onClockSkew = () => undefined,
+    }: {
+      vault: Vault
+      desk: LoginDesk
+      onClockSkew?: (warning: ClockWarning | null) => void
+    },
     notify: (agent: Agent, request: string, tab: number | null) => void,
   ) {
     this.#tabs = tabs
     this.#vault = vault
     this.#desk = desk
+    this.#onClockSkew = onClockSkew
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
     this.#notify = notify
   }
@@ -217,9 +237,28 @@ export class ToolRunner {
     return this.#given.hide(text)
   }
 
-  /** The ones its site already has. */
+  /** The ones its site and embedded frames already have. */
   #secretsIn(tab: number): string[] {
-    return this.#secretsAt(this.#originOf(tab))
+    const seen = new Set<string>()
+    const collect = (origin: string): string[] => {
+      if (origin === '' || seen.has(origin)) return []
+      seen.add(origin)
+      return this.#secretsAt(origin)
+    }
+    const secrets = [...collect(this.#originOf(tab))]
+    const page = this.#tabs.contentsOf(tab)
+    if (page && !page.isDestroyed()) {
+      try {
+        for (const frame of liveFramesOf(page.mainFrame)) {
+          if (!frame.isDestroyed() && !frame.detached && isWebOrigin(frame.origin)) {
+            secrets.push(...collect(frame.origin))
+          }
+        }
+      } catch {
+        // The renderer may have crashed (render-process-gone) while reading its frame tree.
+      }
+    }
+    return secrets
   }
 
   #secretsAt(origin: string): string[] {
@@ -305,18 +344,48 @@ export class ToolRunner {
   }
 
   /** Signs in, and learns which password the site has when a change was never confirmed. */
-  async #signInAs(agent: Agent, page: AgentPage, login: LoginInfo): Promise<SignIn> {
+  async #signInAs(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
     const { username, password, next, code } = this.#vault.reveal(login.id)
     const { domains } = this.#vault.siteFor(login.origin)
     const origins = [login.origin, ...domains]
+    const getCode = code
+      ? async (origin: string): Promise<string> => {
+          const fetchFn: FetchLike = (url, init) => {
+            const contents = this.#tabs.contentsOf(tabId)
+            return contents && !contents.isDestroyed()
+              ? contents.session.fetch(url, init)
+              : Promise.reject(new Error('Tab closed'))
+          }
+          const { code: value } = await freshCode(code, origin, {
+            fetchFn,
+            onSkew: (warning) => {
+              this.#onClockSkew(warning)
+              if (warning) {
+                const seconds = Math.round(Math.abs(warning.offsetMs) / 1000)
+                const { log } = texts()
+                agent.log(
+                  'action',
+                  warning.offsetMs > 0 ? log.clockBehind(seconds) : log.clockAhead(seconds),
+                )
+              }
+            },
+          })
+          return value
+        }
+      : undefined
     const enter = (secret: string): Promise<SignIn> => {
       this.#given.add(secret, origins)
-      return page.signIn({ origins, username, password: secret, code })
+      return page.signIn({
+        origins,
+        username,
+        password: secret,
+        ...(getCode ? { getCode } : {}),
+      })
     }
     if (next !== null) {
       const result = await enter(next)
       if (result.end === 'done') await this.#newPasswords.settle(agent, login, true)
-      if (result.end !== 'refused') return result
+      if (result.end !== 'refused' || result.codeTried || result.onMfa) return result
     }
     const result = await enter(password)
     if (result.end === 'done') await this.#newPasswords.settle(agent, login, next === null)
@@ -427,8 +496,10 @@ export class ToolRunner {
       const opened = await this.#act(agent, id, async (page) => {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
-        await page.navigate(target)
         const { host } = new URL(target)
+        if (!this.#tabs.blockAgentCertificate(id, target)) {
+          await page.navigate(target)
+        }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
       })
       if (others.length === 0) return opened
@@ -454,9 +525,9 @@ export class ToolRunner {
       }
       await this.#mayUse(agent, login)
       return this.#act(agent, id, async (page) => {
-        const result = await this.#signInAs(agent, page, login)
+        const result = await this.#signInAs(agent, id, page, login)
         const text = describeSignIn(result, login)
-        if (['refused', 'no-form', 'needs-username'].includes(result.end))
+        if (result.end === 'refused' || result.end === 'no-form' || result.end === 'needs-username')
           throw new AgentError(`${text}.`)
         return { told: text, shown: showSignIn(result, login) }
       })
@@ -488,7 +559,7 @@ export class ToolRunner {
         )
       }
       const { origin, longest } = view
-      if (!isWebUrl(origin)) {
+      if (!isWebOrigin(origin)) {
         throw new AgentError(
           'That form is in a frame that does not say which site it is, so no password goes there.',
         )
@@ -554,20 +625,29 @@ export class ToolRunner {
         if (to === 'back' || to === 'forward') {
           const possible = to === 'back' ? history?.canGoBack() : history?.canGoForward()
           if (!possible) throw new AgentError(`There is no page to go ${to} to.`)
-          if (to === 'back') history?.goBack()
-          else history?.goForward()
-          await page.settle()
+          const step = to === 'back' ? -1 : 1
+          const target = history?.getAllEntries()[history.getActiveIndex() + step]
+          if (!target || !this.#tabs.blockAgentCertificate(id, target.url)) {
+            if (to === 'back') history?.goBack()
+            else history?.goForward()
+            await page.settle()
+          }
           const { wentBack, wentForward } = texts().log
           return { told: `Went ${to}`, shown: to === 'back' ? wentBack : wentForward }
         }
         if (to === 'reload') {
-          this.#tabs.contentsOf(id)?.reload()
-          await page.settle()
+          const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
+          if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
+            this.#tabs.contentsOf(id)?.reload()
+            await page.settle()
+          }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
-        await page.navigate(url)
         const { host } = new URL(url)
+        if (!this.#tabs.blockAgentCertificate(id, url)) {
+          await page.navigate(url)
+        }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
       }),
     read_page: async (agent, { tab }) => {

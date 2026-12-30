@@ -2,11 +2,10 @@ import type { CSSProperties } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 
+export { titleOf } from '../shared/agents.ts'
+
 export const colorOf = (agent: AgentState): CSSProperties =>
   ({ '--agent': agent.color }) as CSSProperties
-
-/** The name that the person gave to its session says more than the name of the program. */
-export const titleOf = ({ session, name }: AgentState): string => session ?? name
 
 /** What goes under the title. */
 export const placeOf = ({ session, name, project }: AgentState): string =>

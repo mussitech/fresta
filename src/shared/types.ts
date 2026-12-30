@@ -1,3 +1,4 @@
+import type { PageSecurity } from './address.ts'
 import type {
   PermissionAnswer,
   PermissionPrompt,
@@ -7,6 +8,7 @@ import type {
 } from './permissions.ts'
 import type { AgentState } from './agents.ts'
 import type { Bookmark } from './bookmarks.ts'
+import type { DownloadItemInfo, DownloadsSummary } from './downloads.ts'
 import type { Language } from './i18n/languages.ts'
 import type {
   FillOffer,
@@ -20,6 +22,35 @@ import type {
 import type { Settings, SettingsSection } from './settings.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
+/** Details of an invalid certificate blocking a tab, without raw key material or fingerprints. */
+export interface CertificateProblem {
+  host: string
+  url: string
+  error: string
+  issuer: string
+}
+
+/** Display summary of a site's TLS certificate, never containing raw PEM data. */
+export interface SiteCertificate {
+  subject: string
+  issuer: string
+  /** Milliseconds since Unix epoch. */
+  validFrom: number
+  /** Milliseconds since Unix epoch. */
+  validTo: number
+  fingerprint: string
+  serialNumber: string
+}
+
+/** Connection security details shown in the popover anchored to the address bar. */
+export interface SiteInfoState {
+  tabId: number
+  host: string
+  security: Exclude<PageSecurity, 'neutral'>
+  certificate: SiteCertificate | null
+  error: string | null
+}
+
 export interface TabState {
   id: number
   title: string
@@ -29,6 +60,10 @@ export interface TabState {
   canGoForward: boolean
   /** Why the page could not be opened, if it could not. */
   error: string | null
+  /** Security level of the page: neutral, secure, insecure (HTTP) or bad-cert. */
+  security: PageSecurity
+  /** Invalid certificate blocking this tab, if any. */
+  certificateError: CertificateProblem | null
   /** The agent the tab belongs to; null for the person's own tabs. */
   agentId: string | null
   /** The account whose separate sign-in this tab uses, if any. */
@@ -54,6 +89,13 @@ export interface FindState {
 export interface SettingsTab {
   section: SettingsSection
   active: boolean
+}
+
+/** Notice shown when the computer clock differs noticeably from a site's clock during 2FA. */
+export interface ClockWarning {
+  /** Server time minus local time, in milliseconds (positive = local clock is behind). */
+  offsetMs: number
+  host: string
 }
 
 /** `off`: this copy cannot update itself. `by-hand`: the person installs it, from the site. */
@@ -85,11 +127,17 @@ export interface BrowserState extends TabsState {
   fill: FillOffer | null
   /** Finding text in the page, while it is open. */
   find: FindState | null
+  /** Connection security popover details, while it is open. */
+  siteInfo: SiteInfoState | null
   historyVersion: number
   bookmarksVersion: number
+  downloadsVersion: number
+  downloadsSummary: DownloadsSummary
   panelOpen: boolean
   isFullScreen: boolean
   update: UpdateState
+  /** Shown when a 2FA sign-in detects a large clock difference with the site. */
+  clockWarning: ClockWarning | null
 }
 
 /** An agent program installed on this computer. */
@@ -116,6 +164,8 @@ export type TabCommand =
   | { type: 'stop' }
   | { type: 'devtools' }
   | { type: 'zoom'; step: -1 | 0 | 1 }
+  | { type: 'allow-certificate'; tabId: number }
+  | { type: 'leave-insecure'; tabId: number }
 
 /** Where the address is typed, inside the window. */
 export interface Field {
@@ -141,6 +191,15 @@ export type BrowserCommand =
   | { type: 'toggle-bookmark' }
   | { type: 'rename-bookmark'; url: string; title: string }
   | { type: 'remove-bookmark'; url: string }
+  | { type: 'pause-download'; id: number }
+  | { type: 'resume-download'; id: number }
+  | { type: 'cancel-download'; id: number }
+  | { type: 'open-download'; id: number }
+  | { type: 'show-download'; id: number }
+  | { type: 'copy-download-link'; id: number }
+  | { type: 'retry-download'; id: number }
+  | { type: 'remove-download'; id: number }
+  | { type: 'clear-downloads' }
   | { type: 'save-settings'; settings: Settings }
   | { type: 'clear-data' }
   | { type: 'answer-permission'; id: number; answer: PermissionAnswer }
@@ -151,9 +210,16 @@ export type BrowserCommand =
   | { type: 'open-menu'; x: number; y: number }
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }
-  | { type: 'hud-size' | 'ask-size' | 'find-size' | 'update-size'; height: number }
+  | { type: 'toggle-site-info'; x: number; y: number; width: number; height: number }
+  | { type: 'close-site-info' }
+  | { type: 'revoke-certificate'; tabId: number }
+  | {
+      type: 'hud-size' | 'ask-size' | 'find-size' | 'update-size' | 'security-size'
+      height: number
+    }
   | { type: 'write-to-support' }
   | { type: 'check-updates' | 'install-update' | 'open-release' | 'put-away-update' }
+  | { type: 'dismiss-clock-warning' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
   | { type: 'release-tabs'; agentId: string }
@@ -166,6 +232,16 @@ export type BrowserCommand =
   | { type: 'revoke-login'; id: string; agent: string }
   | { type: 'open-login'; id: string }
 
+export type ImportPasswordsError = 'too-large' | 'unreadable' | 'no-columns' | 'vault-locked'
+
+/** Outcome of importing accounts from a CSV file; contains counts and error codes only, never secrets. */
+export interface ImportPasswordsResult {
+  added: number
+  skipped: number
+  failed: number
+  error?: ImportPasswordsError
+}
+
 export interface BrowserApi {
   getState: () => Promise<BrowserState>
   run: (command: BrowserCommand) => Promise<void>
@@ -175,6 +251,7 @@ export interface BrowserApi {
   icon: (tabId: number) => Promise<string>
   history: (text: string, by: VisitedBy) => Promise<Visit[]>
   bookmarks: () => Promise<Bookmark[]>
+  downloads: () => Promise<DownloadItemInfo[]>
   suggest: (text: string) => Promise<Suggestion[]>
   /** The screens and windows to share; null when the system has to be asked first. */
   shareSources: () => Promise<ShareSource[] | null>
@@ -183,6 +260,8 @@ export interface BrowserApi {
   /** Asks who is at the computer first; null when it is not the owner, or they gave up. */
   seePassword: (loginId: string) => Promise<SeenPassword | null>
   copyPassword: (loginId: string) => Promise<boolean>
+  /** Lets the person pick a CSV file and import its passwords; null when cancelled. */
+  importPasswords: () => Promise<ImportPasswordsResult | null>
   onState: (listener: (state: BrowserState) => void) => () => void
   onFocusAddress: (listener: () => void) => () => void
 }

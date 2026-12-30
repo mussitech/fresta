@@ -25,7 +25,13 @@ const form = {
   password: 'correct horse',
   code: '',
 }
-const agent = { id: 'agent-1', client: 'claude-code', folder: '~/shop', name: 'Claude' }
+const agent = {
+  id: 'agent-1',
+  client: 'claude-code',
+  folder: '~/shop',
+  name: 'Claude',
+  title: 'Claude',
+}
 const fileRulesOf = (sites = new Set<string>()): FileRules => ({
   takesFiles: (origin) => sites.has(origin),
   takeFiles: (origin) => sites.add(origin),
@@ -270,7 +276,10 @@ void test('a site saved with the wrong address moves with its accounts', async (
   assert.deepEqual(again.list(site), [])
   assert.equal(again.list(right)[0]?.id, id)
   assert.equal(again.reveal(id).password, form.password)
-  assert.ok(again.reveal(id).code)
+  const revealedCode = again.reveal(id).code
+  assert.ok(revealedCode)
+  assert.equal(revealedCode.period, 30)
+  assert.match(revealedCode.at(59_000), /^\d{6}$/)
   assert.ok(again.isAllowed(id, agent))
   assert.deepEqual(again.siteFor(right), { origin: right, group: 'Shop', env: 'Dev', domains: [] })
   assert.equal(again.sites().length, 1)

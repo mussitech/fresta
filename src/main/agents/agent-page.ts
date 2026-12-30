@@ -1,4 +1,3 @@
-import type { WebContents } from 'electron'
 import { sleep } from '../sleep.ts'
 import { AgentError } from './agent-error.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
@@ -18,8 +17,24 @@ const LONGEST_PROBLEM = 8000
 const TAP = 110
 const SCROLL_STEPS = 18
 
+export interface PageDebugger {
+  on(event: 'detach', listener: () => void): unknown
+  on(event: 'message', listener: (event: unknown, method: string, params: unknown) => void): unknown
+  attach(protocolVersion?: string): void
+  isAttached(): boolean
+  sendCommand(method: string, params?: object, sessionId?: string): Promise<unknown>
+}
+
+export interface AgentWebContents {
+  readonly debugger: PageDebugger
+  loadURL(url: string): Promise<void>
+  isDestroyed(): boolean
+  isLoading(): boolean
+  isLoadingMainFrame(): boolean
+}
+
 interface Driver {
-  readonly name: string
+  readonly title: string
   readonly color: string
   readonly doing: string | null
   readonly paused: boolean
@@ -50,7 +65,7 @@ function easedSteps(distance: number): number[] {
 
 /** Drives one tab from inside the browser: no system mouse, no keyboard, no focus. */
 export class AgentPage {
-  readonly #page: WebContents
+  readonly #page: AgentWebContents
   readonly #driver: Driver
   readonly #isWatched: () => boolean
   readonly #frames = new PageFrames((...command) => this.#send(...command))
@@ -65,7 +80,7 @@ export class AgentPage {
   #onFileChooser: ((backendNodeId: number) => void) | null = null
 
   /** `isWatched` tells whether the person sees the page: only then is movement worth its time. */
-  constructor(page: WebContents, driver: Driver, isWatched: () => boolean) {
+  constructor(page: AgentWebContents, driver: Driver, isWatched: () => boolean) {
     this.#page = page
     this.#letPersonAnswer()
     this.#driver = driver
@@ -383,7 +398,7 @@ export class AgentPage {
   }
 
   get #look(): CursorLook {
-    return { name: this.#driver.name, color: this.#driver.color, step: this.#driver.doing }
+    return { name: this.#driver.title, color: this.#driver.color, step: this.#driver.doing }
   }
 
   async #glide({ x, y }: Point): Promise<void> {

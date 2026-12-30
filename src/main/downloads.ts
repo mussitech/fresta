@@ -1,0 +1,579 @@
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { parse } from 'node:path'
+import {
+  sanitizeDownloadUrl,
+  type DownloadItemInfo,
+  type DownloadsSummary,
+  type DownloadState,
+} from '../shared/downloads.ts'
+import { freePath } from './agents/downloads.ts'
+import { readJson, writeJson } from './json-file.ts'
+import { texts } from './language.ts'
+
+const MOST = 200
+const SAVE_AFTER = 1000
+const PROGRESS_THROTTLE = 200
+
+interface StoredDownload extends Omit<DownloadItemInfo, 'exists' | 'canRetry' | 'canResume'> {
+  partition: string | null
+  private?: boolean
+}
+
+export interface DownloadPage {
+  readonly id: number
+  isDestroyed: () => boolean
+  getURL: () => string
+}
+
+export interface LiveDownload {
+  on: (
+    event: 'updated',
+    listener: (event: unknown, state: 'progressing' | 'interrupted') => void,
+  ) => unknown
+  once: (
+    event: 'done',
+    listener: (event: unknown, state: 'completed' | 'cancelled' | 'interrupted') => void,
+  ) => unknown
+  getFilename: () => string
+  getURL: () => string
+  getSavePath: () => string
+  setSavePath: (path: string) => void
+  getReceivedBytes: () => number
+  getTotalBytes: () => number
+  getMimeType: () => string
+  getInitiatorOrigin: () => string
+  isPaused: () => boolean
+  canResume: () => boolean
+  pause: () => void
+  resume: () => void
+  cancel: () => void
+}
+
+export interface DownloadSession {
+  on: (
+    event: 'will-download',
+    listener: (event: unknown, item: LiveDownload, page: DownloadPage | null | undefined) => void,
+  ) => unknown
+  isPersistent: () => boolean
+  downloadURL: (url: string) => void
+}
+
+export interface DownloadAgent {
+  readonly title: string
+  log: (kind: 'action', text: string) => void
+  addDownload: (path: string) => void
+}
+
+export interface DownloadDeps {
+  agentFolder: () => string
+  openPath: (path: string) => Promise<string>
+  showItemInFolder: (path: string) => void
+  writeClipboard: (text: string) => Promise<void>
+}
+
+const isActive = (state: DownloadState): boolean => state === 'progressing' || state === 'paused'
+
+const isPersistentPartition = (value: string): boolean => /^persist:[A-Za-z0-9._-]+$/.test(value)
+
+const isDownloadState = (value: unknown): value is DownloadState =>
+  value === 'progressing' ||
+  value === 'paused' ||
+  value === 'completed' ||
+  value === 'cancelled' ||
+  value === 'interrupted'
+
+const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.isArray(value)
+
+const nonNegativeNumber = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+
+const originOf = (raw: string): string => {
+  const clean = sanitizeDownloadUrl(raw)
+  return clean === '' ? '' : new URL(clean).origin
+}
+
+function parseDownloads(value: unknown): StoredDownload[] {
+  if (!isUnknownArray(value)) return []
+  const items: StoredDownload[] = []
+  const seen = new Set<number>()
+  for (const entry of value) {
+    if (items.length >= MOST) break
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const raw: {
+      id?: unknown
+      filename?: unknown
+      url?: unknown
+      savePath?: unknown
+      state?: unknown
+      receivedBytes?: unknown
+      totalBytes?: unknown
+      startedAt?: unknown
+      completedAt?: unknown
+      mimeType?: unknown
+      origin?: unknown
+      agent?: unknown
+      partition?: unknown
+      private?: unknown
+    } = entry
+    if (
+      typeof raw.id !== 'number' ||
+      !Number.isInteger(raw.id) ||
+      raw.id <= 0 ||
+      seen.has(raw.id)
+    ) {
+      continue
+    }
+    if (typeof raw.filename !== 'string' || raw.filename.trim() === '') continue
+    if (!isDownloadState(raw.state)) continue
+    seen.add(raw.id)
+    const state: DownloadState = isActive(raw.state) ? 'interrupted' : raw.state
+    const completedAt =
+      typeof raw.completedAt === 'number' &&
+      Number.isFinite(raw.completedAt) &&
+      raw.completedAt >= 0
+        ? raw.completedAt
+        : null
+    const isPrivate = raw.private === true
+    const partition =
+      !isPrivate && typeof raw.partition === 'string' && isPersistentPartition(raw.partition)
+        ? raw.partition
+        : null
+    items.push({
+      id: raw.id,
+      filename: raw.filename,
+      url: typeof raw.url === 'string' ? sanitizeDownloadUrl(raw.url) : '',
+      savePath: typeof raw.savePath === 'string' ? raw.savePath : '',
+      state,
+      receivedBytes: nonNegativeNumber(raw.receivedBytes),
+      totalBytes: nonNegativeNumber(raw.totalBytes),
+      startedAt: nonNegativeNumber(raw.startedAt),
+      completedAt,
+      mimeType: typeof raw.mimeType === 'string' ? raw.mimeType : '',
+      origin: typeof raw.origin === 'string' ? originOf(raw.origin) : '',
+      agent: typeof raw.agent === 'string' && raw.agent !== '' ? raw.agent : null,
+      partition,
+      ...(isPrivate ? { private: true } : {}),
+    })
+  }
+  return items
+}
+
+/** Tracks downloads of both the person and agents, newest first. */
+export class Downloads {
+  readonly #path: string
+  readonly #onChange: () => void
+  readonly #deps: DownloadDeps
+  #items: StoredDownload[]
+  #nextId: number
+  readonly #live = new Map<number, LiveDownload>()
+  readonly #sessions = new Map<number, WeakRef<DownloadSession>>()
+  readonly #endedSessions = new WeakSet<DownloadSession>()
+  readonly #reserved = new Set<string>()
+  readonly #watched = new WeakSet<DownloadSession>()
+  #saveTimer: NodeJS.Timeout | undefined
+  #progressTimer: NodeJS.Timeout | undefined
+  #dirty = false
+  #lastNotify = 0
+  /** Grows with each change, so that a screen knows when to ask again. */
+  version = 0
+
+  constructor(path: string, onChange: () => void, deps: DownloadDeps) {
+    this.#path = path
+    this.#onChange = onChange
+    this.#deps = deps
+    this.#items = parseDownloads(readJson(path))
+    this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
+  }
+
+  /** Watches a session once; agent downloads save without asking, the person's own still ask. */
+  watch(
+    session: DownloadSession,
+    agentOf: (pageId: number) => DownloadAgent | undefined,
+    partition?: string,
+  ): void {
+    if (this.#watched.has(session)) return
+    this.#watched.add(session)
+    const isPrivate = !session.isPersistent()
+    const persistedPartition =
+      !isPrivate && partition !== undefined && isPersistentPartition(partition) ? partition : null
+    session.on('will-download', (_event, item, page) => {
+      this.#handleDownload(item, page, agentOf, session, isPrivate, persistedPartition)
+    })
+  }
+
+  /** Drops references to an ended ephemeral session so its downloads cannot be retried. */
+  forgetSession(session: DownloadSession): void {
+    this.#endedSessions.add(session)
+    let changed = false
+    for (const [id, ref] of this.#sessions) {
+      const live = ref.deref()
+      if (live === undefined || live === session) {
+        this.#sessions.delete(id)
+        changed = true
+      }
+    }
+    if (changed) this.#notifyImmediate()
+  }
+
+  /** Newest first, with live file presence, retry, and resume capability. */
+  list(): DownloadItemInfo[] {
+    return this.#items.map((item) => {
+      const live = this.#live.get(item.id)
+      const info: DownloadItemInfo = {
+        id: item.id,
+        filename: item.filename,
+        url: item.url,
+        savePath: item.savePath,
+        state: item.state,
+        receivedBytes: item.receivedBytes,
+        totalBytes: item.totalBytes,
+        startedAt: item.startedAt,
+        completedAt: item.completedAt,
+        mimeType: item.mimeType,
+        origin: item.origin,
+        agent: item.agent,
+        canRetry: this.#canRetry(item),
+      }
+      if (item.state === 'completed') {
+        info.exists = item.savePath !== '' && existsSync(item.savePath)
+      }
+      if (item.state === 'paused' || item.state === 'interrupted') {
+        info.canResume = live?.canResume() ?? false
+      }
+      return info
+    })
+  }
+
+  /** Count and combined progress across active downloads. */
+  summary(): DownloadsSummary {
+    let active = 0
+    let received = 0
+    let total = 0
+    let allKnown = true
+    for (const item of this.#items) {
+      if (!isActive(item.state)) continue
+      active++
+      if (item.totalBytes > 0) {
+        received += Math.min(item.receivedBytes, item.totalBytes)
+        total += item.totalBytes
+      } else {
+        allKnown = false
+      }
+    }
+    const progress =
+      active > 0 && allKnown && total > 0 ? Math.min(1, Math.max(0, received / total)) : null
+    return { active, progress, count: this.#items.length }
+  }
+
+  pause(id: number): void {
+    const live = this.#live.get(id)
+    const entry = this.#items.find((item) => item.id === id)
+    if (!live || !entry || entry.state !== 'progressing') return
+    if (!live.isPaused()) live.pause()
+    entry.state = 'paused'
+    this.#scheduleSave()
+    this.#notifyImmediate()
+  }
+
+  resume(id: number): void {
+    const live = this.#live.get(id)
+    const entry = this.#items.find((item) => item.id === id)
+    if (!live || !entry || !live.canResume()) return
+    if (entry.state === 'progressing' && !live.isPaused()) return
+    live.resume()
+    entry.state = 'progressing'
+    this.#scheduleSave()
+    this.#notifyImmediate()
+  }
+
+  cancel(id: number): void {
+    const live = this.#live.get(id)
+    if (!live) return
+    live.cancel()
+  }
+
+  async open(id: number): Promise<void> {
+    const entry = this.#items.find((item) => item.id === id)
+    if (!entry || entry.state !== 'completed' || entry.savePath === '') return
+    if (!existsSync(entry.savePath)) {
+      this.#notifyImmediate()
+      return
+    }
+    const error = await this.#deps.openPath(entry.savePath)
+    if (error !== '') this.#notifyImmediate()
+  }
+
+  showInFolder(id: number): void {
+    const entry = this.#items.find((item) => item.id === id)
+    if (!entry || entry.savePath === '') return
+    if (!existsSync(entry.savePath)) {
+      this.#notifyImmediate()
+      return
+    }
+    this.#deps.showItemInFolder(entry.savePath)
+  }
+
+  async copyLink(id: number): Promise<void> {
+    const entry = this.#items.find((item) => item.id === id)
+    if (!entry || entry.url === '') return
+    await this.#deps.writeClipboard(entry.url)
+  }
+
+  retry(
+    id: number,
+    sessionFor: (partition: string | null) => DownloadSession | undefined,
+  ): boolean {
+    const entry = this.#items.find((item) => item.id === id)
+    if (!entry || this.#isInFlight(entry)) return false
+    const url = sanitizeDownloadUrl(entry.url)
+    if (url === '') return false
+    const original = this.#sessionOf(id)
+    if (entry.private) {
+      if (!original) return false
+      original.downloadURL(url)
+      return true
+    }
+    const target = original ?? sessionFor(entry.partition)
+    if (!target) return false
+    target.downloadURL(url)
+    return true
+  }
+
+  remove(id: number): void {
+    const index = this.#items.findIndex((item) => item.id === id)
+    if (index === -1) return
+    this.#items.splice(index, 1)
+    this.#sessions.delete(id)
+    const live = this.#live.get(id)
+    if (live) {
+      this.#live.delete(id)
+      live.cancel()
+    }
+    this.#scheduleSave()
+    this.#notifyImmediate()
+  }
+
+  clearFinished(): void {
+    const kept = this.#items.filter((item) => this.#isInFlight(item))
+    if (kept.length === this.#items.length) return
+    const keptIds = new Set(kept.map((item) => item.id))
+    for (const item of this.#items) {
+      if (!keptIds.has(item.id)) this.#sessions.delete(item.id)
+    }
+    this.#items = kept
+    this.#dirty = true
+    this.#save()
+    this.#notifyImmediate()
+  }
+
+  flush(): void {
+    if (this.#progressTimer !== undefined) {
+      clearTimeout(this.#progressTimer)
+      this.#progressTimer = undefined
+    }
+    this.#save()
+  }
+
+  #sessionOf(id: number): DownloadSession | undefined {
+    const ref = this.#sessions.get(id)
+    if (!ref) return undefined
+    const own = ref.deref()
+    if (!own || this.#endedSessions.has(own)) {
+      this.#sessions.delete(id)
+      return undefined
+    }
+    return own
+  }
+
+  #isInFlight(item: StoredDownload): boolean {
+    return this.#live.has(item.id) || isActive(item.state)
+  }
+
+  #canRetry(item: StoredDownload): boolean {
+    if (this.#isInFlight(item)) return false
+    if (sanitizeDownloadUrl(item.url) === '') return false
+    if (item.private) return this.#sessionOf(item.id) !== undefined
+    return true
+  }
+
+  #handleDownload(
+    item: LiveDownload,
+    page: DownloadPage | null | undefined,
+    agentOf: (pageId: number) => DownloadAgent | undefined,
+    session: DownloadSession,
+    isPrivate: boolean,
+    partition: string | null,
+  ): void {
+    const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : null
+    const agent = livePage ? agentOf(livePage.id) : undefined
+    const url = sanitizeDownloadUrl(item.getURL())
+    const origin =
+      originOf(item.getInitiatorOrigin()) ||
+      originOf(url) ||
+      (livePage ? originOf(livePage.getURL()) : '')
+    const mimeType = item.getMimeType()
+
+    let reservedPath: string | null = null
+    if (agent) {
+      const folder = this.#deps.agentFolder()
+      mkdirSync(folder, { recursive: true })
+      const path = freePath(folder, item.getFilename(), this.#reserved)
+      this.#reserved.add(path)
+      reservedPath = path
+      item.setSavePath(path)
+    }
+
+    const initialPath = reservedPath ?? item.getSavePath()
+    const filename =
+      (initialPath !== '' ? parse(initialPath).base : '') || item.getFilename() || 'download'
+    const id = this.#nextId++
+    const entry: StoredDownload = {
+      id,
+      filename,
+      url,
+      savePath: initialPath,
+      state: item.isPaused() ? 'paused' : 'progressing',
+      receivedBytes: item.getReceivedBytes(),
+      totalBytes: item.getTotalBytes(),
+      startedAt: Date.now(),
+      completedAt: null,
+      mimeType,
+      origin,
+      agent: agent?.title ?? null,
+      partition,
+      ...(isPrivate ? { private: true } : {}),
+    }
+
+    this.#items.unshift(entry)
+    this.#live.set(id, item)
+    if (!this.#endedSessions.has(session)) {
+      this.#sessions.set(id, new WeakRef(session))
+    }
+    this.#trim()
+    this.#scheduleSave()
+    this.#notifyImmediate()
+
+    item.on('updated', (_event, state) => {
+      if (!this.#items.includes(entry)) return
+      const nextReceived = item.getReceivedBytes()
+      const nextTotal = item.getTotalBytes()
+      const bytesChanged = nextReceived !== entry.receivedBytes || nextTotal !== entry.totalBytes
+      entry.receivedBytes = nextReceived
+      entry.totalBytes = nextTotal
+      const nextPath = item.getSavePath()
+      let pathChanged = false
+      if (nextPath !== '' && nextPath !== entry.savePath) {
+        entry.savePath = nextPath
+        const base = parse(nextPath).base
+        if (base !== '') entry.filename = base
+        pathChanged = true
+      }
+      const nextState: DownloadState =
+        state === 'interrupted' ? 'interrupted' : item.isPaused() ? 'paused' : 'progressing'
+      const stateChanged = entry.state !== nextState
+      entry.state = nextState
+      if (bytesChanged || pathChanged || stateChanged) this.#dirty = true
+      if (stateChanged || pathChanged) this.#scheduleSave()
+      if (stateChanged) this.#notifyImmediate()
+      else this.#notifyThrottled()
+    })
+
+    item.once('done', (_event, state) => {
+      if (reservedPath !== null) this.#reserved.delete(reservedPath)
+      this.#live.delete(id)
+      const finalPath = item.getSavePath() || reservedPath || entry.savePath
+      if (this.#items.includes(entry)) {
+        if (finalPath !== '') {
+          entry.savePath = finalPath
+          const base = parse(finalPath).base
+          if (base !== '') entry.filename = base
+        }
+        entry.receivedBytes = item.getReceivedBytes()
+        entry.totalBytes = item.getTotalBytes()
+        if (state === 'completed' && entry.totalBytes === 0 && entry.receivedBytes > 0) {
+          entry.totalBytes = entry.receivedBytes
+        }
+        entry.state = state
+        entry.completedAt = Date.now()
+        this.#scheduleSave()
+        this.#notifyImmediate()
+      }
+      if (agent) {
+        if (state === 'completed' && finalPath !== '' && existsSync(finalPath)) {
+          agent.log('action', texts().log.downloaded(parse(finalPath).base))
+          let resolved = finalPath
+          try {
+            resolved = realpathSync(finalPath)
+          } catch {
+            // The file may have moved or vanished after existsSync; fall back to finalPath.
+          }
+          agent.addDownload(resolved)
+        } else {
+          agent.log('action', texts().log.downloadFailed(item.getFilename()))
+        }
+      }
+    })
+  }
+
+  #trim(): void {
+    while (this.#items.length > MOST) {
+      let drop = -1
+      for (let index = this.#items.length - 1; index >= 0; index--) {
+        const candidate = this.#items[index]
+        if (candidate && !this.#isInFlight(candidate)) {
+          drop = index
+          break
+        }
+      }
+      if (drop === -1) drop = this.#items.length - 1
+      const [removed] = this.#items.splice(drop, 1)
+      if (!removed) continue
+      this.#sessions.delete(removed.id)
+      const live = this.#live.get(removed.id)
+      if (live) {
+        this.#live.delete(removed.id)
+        live.cancel()
+      }
+    }
+  }
+
+  #save(): void {
+    if (this.#saveTimer !== undefined) {
+      clearTimeout(this.#saveTimer)
+      this.#saveTimer = undefined
+    }
+    if (!this.#dirty) return
+    writeJson(this.#path, this.#items)
+    this.#dirty = false
+  }
+
+  #scheduleSave(): void {
+    this.#dirty = true
+    this.#saveTimer ??= setTimeout(() => {
+      this.#saveTimer = undefined
+      this.#save()
+    }, SAVE_AFTER)
+  }
+
+  #notifyImmediate(): void {
+    if (this.#progressTimer !== undefined) {
+      clearTimeout(this.#progressTimer)
+      this.#progressTimer = undefined
+    }
+    this.#lastNotify = Date.now()
+    this.version++
+    this.#onChange()
+  }
+
+  #notifyThrottled(): void {
+    const wait = PROGRESS_THROTTLE - (Date.now() - this.#lastNotify)
+    if (wait <= 0) {
+      this.#notifyImmediate()
+      return
+    }
+    this.#progressTimer ??= setTimeout(() => {
+      this.#progressTimer = undefined
+      this.#notifyImmediate()
+    }, wait)
+  }
+}

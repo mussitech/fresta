@@ -127,3 +127,26 @@ export const COPY = icon(
     <path d="M15.5 5.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2" />
   </>,
 )
+export const DOWNLOAD = icon(
+  <>
+    <path d="M12 4.5v10m0 0-4-4m4 4 4-4" />
+    <path d="M5 16.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" />
+  </>,
+)
+export const UPLOAD = icon(
+  <>
+    <path d="M12 14.5v-10m0 0-4 4m4-4 4 4" />
+    <path d="M5 16.5v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1" />
+  </>,
+)
+export const FOLDER = icon(
+  <path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+)
+export const PAUSE = icon(<path d="M9 6.5v11M15 6.5v11" />)
+export const PLAY = icon(<path d="M8.5 6.5 18 12l-9.5 5.5z" />)
+export const WARN = icon(
+  <>
+    <path d="M10.44 4.7 3.24 17.2a1.8 1.8 0 0 0 1.56 2.7h14.4a1.8 1.8 0 0 0 1.56-2.7L13.56 4.7a1.8 1.8 0 0 0-3.12 0z" />
+    <path d="M12 9.5v4.5M12 17v.2" />
+  </>,
+)

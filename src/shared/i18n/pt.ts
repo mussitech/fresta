@@ -1,3 +1,4 @@
+import type { ImportPasswordsError } from '../types.ts'
 import type { Texts } from './en.ts'
 
 export const pt: Texts = {
@@ -12,6 +13,7 @@ export const pt: Texts = {
     close: 'Fechar',
     continue: 'Continuar',
     done: 'Pronto',
+    downloads: 'Downloads',
     edit: 'Editar',
     history: 'Histórico',
     newTab: 'Nova aba',
@@ -37,6 +39,7 @@ export const pt: Texts = {
     reload: 'Recarregar',
     addBookmark: 'Adicionar aos favoritos',
     removeBookmark: 'Remover dos favoritos',
+    downloads: 'Downloads',
     onlyFor: (account) => `Esta aba é só da conta ${account}`,
     devtools: 'Ferramentas do desenvolvedor',
     tabs: 'Abas',
@@ -56,6 +59,35 @@ export const pt: Texts = {
     retry: 'Tentar de novo',
     errorCode: (code) => `Erro ${code}`,
     crashed: (reason) => `A página parou de funcionar (${reason})`,
+  },
+  security: {
+    notSecure: 'Não seguro',
+    httpHint:
+      'Esta conexão não é criptografada. Outras pessoas na rede podem ler o que você envia.',
+    blockedCertHint: 'O certificado deste site não é válido.',
+    badCertHint:
+      'Você escolheu abrir este site com um certificado inválido nesta sessão. Esta exceção termina quando a sessão for encerrada.',
+    secureHint: 'Conexão segura — ver certificado',
+    secureTitle: 'Conexão segura',
+    secureBody:
+      'Esta conexão é criptografada. As informações que você envia para este site permanecem privadas.',
+    insecureTitle: 'Conexão não segura',
+    badCertTitle: 'Certificado não confiável',
+    certificate: 'Certificado',
+    issuedTo: 'Emitido para',
+    issuedBy: 'Emitido por',
+    validFrom: 'Válido desde',
+    validTo: 'Válido até',
+    fingerprint: 'Impressão digital',
+    noCertYet: 'Os detalhes do certificado aparecem após uma nova conexão.',
+    revokeCert: 'Parar de confiar neste site',
+    certTitle: 'Esta conexão não é privada',
+    certLead: (host) =>
+      `Não foi possível confiar no certificado de ${host}. Alguém na rede pode estar tentando interceptar esta página.`,
+    certDetail: (error, issuer) => (issuer ? `${error} · Emitido por ${issuer}` : error),
+    goBack: 'Voltar',
+    continueAnyway: 'Continuar mesmo assim (não seguro)',
+    agentBlocked: 'Agentes não podem abrir sites com certificado inválido.',
   },
   newTab: {
     privateApart: 'Os logins são só dela: nenhuma outra aba os divide, nem outra anônima.',
@@ -108,6 +140,14 @@ export const pt: Texts = {
     download: 'Baixar',
     later: 'Depois',
     news: 'Novidades',
+  },
+  clock: {
+    title: 'O relógio deste computador está fora do horário',
+    behind: (seconds, host) =>
+      `Está cerca de ${seconds}s atrasado em relação a ${host}. O Fresta ajustou seu código 2FA, mas sincronizar o relógio do sistema evita problemas de login.`,
+    ahead: (seconds, host) =>
+      `Está cerca de ${seconds}s adiantado em relação a ${host}. O Fresta ajustou seu código 2FA, mas sincronizar o relógio do sistema evita problemas de login.`,
+    dismiss: 'Dispensar',
   },
   connect: {
     title: 'Neste computador',
@@ -167,6 +207,31 @@ export const pt: Texts = {
     notFoundHint: 'Tente uma parte do título ou do endereço.',
     remove: 'Remover do histórico',
   },
+  downloads: {
+    title: 'Downloads',
+    subtitle: 'Arquivos salvos por você e pelos seus agentes, só neste computador.',
+    empty: 'Nada por aqui ainda',
+    emptyHint: 'Os arquivos baixados por você e pelos seus agentes aparecem aqui.',
+    search: 'Buscar nos downloads',
+    clearFinished: 'Limpar concluídos',
+    activeCount: (count) =>
+      count === 1 ? '1 download em andamento' : `${count} downloads em andamento`,
+    paused: 'Em pausa',
+    cancelled: 'Cancelado',
+    interrupted: 'Interrompido',
+    missing: 'Arquivo removido ou movido',
+    open: 'Abrir',
+    showInFolder: 'Mostrar na pasta',
+    pause: 'Pausar',
+    resume: 'Retomar',
+    cancel: 'Cancelar',
+    retry: 'Tentar de novo',
+    copyLink: 'Copiar link',
+    copied: 'Copiado',
+    remove: 'Remover da lista',
+    byAgent: (agent) => `Por ${agent}`,
+    unknownSize: 'Tamanho desconhecido',
+  },
   browsing: {
     intro: 'Com o que o navegador abre e para onde vão as pesquisas.',
     language: 'Idioma',
@@ -222,7 +287,7 @@ export const pt: Texts = {
     locked: 'Suas contas estão bloqueadas',
     lockedHint: 'O sistema está perguntando se este navegador pode lê-las. Permita para continuar.',
     empty: 'Nenhuma conta ainda',
-    emptyHint: 'Há três formas de adicionar uma:',
+    emptyHint: 'Há várias formas de adicionar uma, ou você pode importar um CSV abaixo:',
     ways: [
       { title: 'Entre como sempre', text: 'O navegador oferece para salvar a conta.' },
       { title: 'Adicione aqui', text: 'Várias para o mesmo site, cada uma com um apelido.' },
@@ -250,6 +315,44 @@ export const pt: Texts = {
     editSiteHint: 'Editar site: grupo, ambiente e domínios associados',
     addAnother: 'Adicionar outra conta',
     addAnotherFor: (host) => `Adicionar outra conta para ${host}`,
+    importCsv: 'Importar CSV',
+    importing: 'Importando…',
+    importDone: (added, skipped, failed) => {
+      if (added === 0 && skipped === 0 && failed === 0) {
+        return 'Nenhuma conta foi encontrada neste arquivo.'
+      }
+      const parts: string[] = [
+        added === 0
+          ? 'Nenhuma conta nova importada'
+          : added === 1
+            ? '1 conta importada'
+            : `${added} contas importadas`,
+      ]
+      if (skipped > 0) {
+        parts.push(skipped === 1 ? '1 duplicada ignorada' : `${skipped} duplicadas ignoradas`)
+      }
+      if (failed > 0) {
+        parts.push(
+          failed === 1 ? '1 linha inválida ignorada' : `${failed} linhas inválidas ignoradas`,
+        )
+      }
+      return `${parts.join(', ')}.`
+    },
+    importEmpty: 'Nenhuma conta foi encontrada neste arquivo.',
+    importDeleteWarning:
+      'Este arquivo CSV contém suas senhas em texto puro. Apague-o do seu computador agora.',
+    importError: (code: ImportPasswordsError): string => {
+      switch (code) {
+        case 'too-large':
+          return 'Este arquivo é grande demais para importar (limite: 10 MB).'
+        case 'unreadable':
+          return 'Não foi possível ler este arquivo.'
+        case 'no-columns':
+          return 'Este CSV não tem as colunas esperadas de site e senha.'
+        case 'vault-locked':
+          return 'Suas contas estão bloqueadas. Permita o acesso para importar senhas.'
+      }
+    },
   },
   crash: {
     title: 'Algo deu errado no Fresta',
@@ -473,6 +576,8 @@ export const pt: Texts = {
     emailSent: (account) => `Pediu o e-mail de "${account}"`,
     needsCode: (account) => `O site pede o código de "${account}"`,
     signInElsewhere: (site) => `O login seguiu para ${site}`,
+    clockBehind: (seconds) => `Ajustou o código 2FA (relógio ~${seconds}s atrasado)`,
+    clockAhead: (seconds) => `Ajustou o código 2FA (relógio ~${seconds}s adiantado)`,
     creatingAccount: (account) => `Criando a conta "${account}"`,
     changingPassword: (account) => `Trocando a senha de "${account}"`,
     passwordSaved: (account) => `Salvou a senha de "${account}"`,

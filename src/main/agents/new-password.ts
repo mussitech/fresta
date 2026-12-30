@@ -1,6 +1,6 @@
-import type { Frame, PageFrames } from './page-frames.ts'
+import type { Frame } from './page-frames.ts'
 import type { NewPasswordView } from './page-script.ts'
-import type { Hands } from './sign-in.ts'
+import type { Hands, LoginFrames } from './sign-in.ts'
 
 export interface NewPassword {
   /** For an account the site already has, as opposed to one being created. */
@@ -18,7 +18,10 @@ interface Form {
 }
 
 /** The form that asks for a new password, in the page or in one of its frames. */
-export async function newPasswordForm(frames: PageFrames, isChange: boolean): Promise<Form | null> {
+export async function newPasswordForm(
+  frames: LoginFrames,
+  isChange: boolean,
+): Promise<Form | null> {
   const answers = await frames.callEach(await frames.all(), 'viewNewPassword', isChange)
   for (const { frame, result } of answers) {
     if (!result) continue

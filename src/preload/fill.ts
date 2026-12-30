@@ -53,8 +53,35 @@ function put(input: HTMLInputElement | undefined, value: string): void {
   for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }))
 }
 
+const isFrameElement = (node: unknown): node is Element =>
+  node instanceof Element && (node.localName === 'iframe' || node.localName === 'frame')
+
+/** The currently focused child iframe/frame in this document, crossing open shadow roots. */
+function activeFrame(): Element | null {
+  let active = document.activeElement
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+  return isFrameElement(active) ? active : null
+}
+
+/** Content-box origin of the active child frame in CSS pixels, matching page-frames `contentBox`. */
+function activeFrameBox(): { x: number; y: number } | null {
+  const frame = activeFrame()
+  if (!frame) return null
+  const rect = frame.getBoundingClientRect()
+  const style = getComputedStyle(frame)
+  if (rect.width <= 2 || rect.height <= 2 || style.visibility === 'hidden') return null
+  return {
+    x: rect.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0),
+    y: rect.top + (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.paddingTop) || 0),
+  }
+}
+
+const mayHostOtherFrame = (): boolean =>
+  window !== window.top || activeFrame() !== null || document.querySelector('iframe,frame') !== null
+
 /** Tells the browser when the person is in a field that a saved account can fill in. */
 export function offerLogins(): void {
+  let lastAncestorScroll = 0
   const on = <Type extends keyof WindowEventMap>(
     type: Type,
     listener: (event: WindowEventMap[Type], input: HTMLInputElement | null) => void,
@@ -68,16 +95,41 @@ export function offerLogins(): void {
       { capture: true, passive: true },
     )
   }
+  on('pointerdown', (event, input) => {
+    if (!event.isTrusted) return
+    tabbed = false
+    if (current && input === current.input) return
+    if (mayHostOtherFrame()) ipcRenderer.send('page-frame-dismiss')
+  })
   on('click', (event, input) => {
     if (event.isTrusted && input) offer(input)
   })
   on('keydown', (event, input) => {
     if (!event.isTrusted) return
     tabbed = event.key === 'Tab'
-    if (event.key === 'ArrowDown' && input && !current) offer(input)
+    if (event.key === 'ArrowDown' && input) offer(input)
   })
-  on('focusin', (_event, input) => {
+  // Non-capturing: reset only when the frame itself blurs, never on an inner element's blur
+  // during a same-frame Tab move.
+  window.addEventListener(
+    'blur',
+    () => {
+      tabbed = false
+    },
+    { passive: true },
+  )
+  on('focusin', (event, input) => {
+    if (!event.isTrusted) return
     if (input && tabbed) offer(input)
+    else if (
+      tabbed &&
+      !current &&
+      activeFrame() === null &&
+      !isFrameElement(event.composedPath()[0]) &&
+      mayHostOtherFrame()
+    ) {
+      ipcRenderer.send('page-frame-dismiss')
+    }
     tabbed = false
   })
   on('focusout', () => {
@@ -89,8 +141,20 @@ export function offerLogins(): void {
     if (input.value === '') offer(input)
     else withdraw()
   })
-  on('scroll', withdraw)
+  on('scroll', () => {
+    withdraw()
+    if (activeFrame() === null) return
+    const now = Date.now()
+    if (now - lastAncestorScroll < 50) return
+    lastAncestorScroll = now
+    ipcRenderer.send('page-ancestor-scroll')
+  })
   on('pagehide', withdraw)
+
+  ipcRenderer.on('page-frame-box', (_event, reqId: number) => {
+    lastAncestorScroll = 0
+    ipcRenderer.send('page-frame-box-result', { reqId, point: activeFrameBox() })
+  })
 
   ipcRenderer.on('fill-login', (_event, fill: Fill) => {
     // The page may have changed since the person chose.

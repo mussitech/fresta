@@ -1,6 +1,7 @@
 import { useLayoutEffect } from 'react'
-import type { BrowserState, UpdateState } from '../shared/types.ts'
+import type { BrowserState, ClockWarning, UpdateState } from '../shared/types.ts'
 import { OrbitMark } from './AgentPill.tsx'
+import { CLOCK } from './icons.tsx'
 import { useText } from './text.ts'
 import { useReady } from './use-ready.ts'
 
@@ -90,13 +91,66 @@ function Card({ state, version }: { state: BrowserState; version: string }) {
   )
 }
 
-/** Says that a new version can be used, in a view of its own above the page. */
+function ClockCard({ warning }: { warning: ClockWarning }) {
+  const { clock } = useText()
+  const isReady = useReady()
+  const seconds = Math.round(Math.abs(warning.offsetMs) / 1000)
+  const body =
+    warning.offsetMs > 0 ? clock.behind(seconds, warning.host) : clock.ahead(seconds, warning.host)
+  return (
+    <section
+      className="update-card clock-card"
+      role="status"
+      aria-labelledby="clock-warning"
+      // It comes by itself, so a click meant for the page must not land on a button.
+      inert={!isReady}
+    >
+      <header>
+        <span className="update-mark" aria-hidden="true">
+          {CLOCK}
+        </span>
+        <div>
+          <h1 id="clock-warning">{clock.title}</h1>
+          <p>{body}</p>
+        </div>
+      </header>
+      <footer>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => void window.browser.run({ type: 'dismiss-clock-warning' })}
+        >
+          {clock.dismiss}
+        </button>
+      </footer>
+    </section>
+  )
+}
+
+function fitView(): void {
+  const height = document.getElementById('root')?.offsetHeight ?? 0
+  void window.browser.run({ type: 'update-size', height })
+}
+
+/** Says that a new version can be used, or warns about clock skew, in a view above the page. */
 export function UpdateCard({ state }: { state: BrowserState }) {
+  useLayoutEffect(fitView)
   useLayoutEffect(() => {
-    const height = document.getElementById('root')?.offsetHeight ?? 0
-    void window.browser.run({ type: 'update-size', height })
-  })
-  const { update } = state
-  if (!('isAnnounced' in update) || !update.isAnnounced) return null
-  return <Card key={update.version} state={state} version={update.version} />
+    const root = document.getElementById('root')
+    if (!root) return
+    const sizes = new ResizeObserver(fitView)
+    sizes.observe(root)
+    return () => {
+      sizes.disconnect()
+    }
+  }, [])
+  const { update, clockWarning } = state
+  const hasUpdate = 'isAnnounced' in update && update.isAnnounced
+  if (!hasUpdate && !clockWarning) return null
+  return (
+    <>
+      {clockWarning && <ClockCard key={clockWarning.host} warning={clockWarning} />}
+      {hasUpdate && <Card key={update.version} state={state} version={update.version} />}
+    </>
+  )
 }

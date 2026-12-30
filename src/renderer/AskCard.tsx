@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react'
+import { isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
 import { AskedAccount } from './AskedAccount.tsx'
 import { colorOf, titleOf } from './agent-status.ts'
@@ -11,9 +12,6 @@ import { useReady } from './use-ready.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
-
-const isOwnComputer = (host: string): boolean =>
-  /^(localhost|127\.[\d.]+|\[::1\]|.*\.localhost)(:\d+)?$/.test(host)
 
 function wordsOf(
   prompt: AgentPrompt,
@@ -40,7 +38,10 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const isReady = useReady()
   const [error, setError] = useState('')
   const { origin } = prompt
-  const { host, protocol } = new URL(origin)
+  const parsed = URL.canParse(origin) ? new URL(origin) : null
+  const host = parsed?.host ?? origin
+  const hostname = parsed?.hostname ?? ''
+  const protocol = parsed?.protocol ?? ''
   const { title, why } = wordsOf(prompt, agent, texts)
   const button = (
     label: string,
@@ -90,7 +91,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </ul>
       )}
       <p id="why">{why}</p>
-      {protocol === 'http:' && !isOwnComputer(host) && (
+      {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -141,7 +142,7 @@ export function AskCard({ state }: { state: BrowserState }) {
       </div>
     )
   }
-  const agent = state.agents.find((one) => one.name === prompt.agent)
+  const agent = state.agents.find((one) => one.id === prompt.agentId)
   return (
     <div className="ask" style={agent && colorOf(agent)}>
       <Card key={prompt.id} prompt={prompt} agent={agent ? titleOf(agent) : prompt.agent} />

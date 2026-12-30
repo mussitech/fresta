@@ -1,3 +1,5 @@
+import { isLocalHost } from './address.ts'
+
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
 
@@ -78,13 +80,12 @@ interface AskedLogin {
   origin: string
 }
 /** What an agent asks for, and waits for. */
-export type AgentPrompt = AskedLogin &
-  (
-    | { kind: 'use'; agent: string; folder: string; name: string; env: string }
-    | { kind: 'files'; agent: string; paths: string[] }
-    | { kind: 'new'; agent: string; folder: string; name: string; username: string }
-    | { kind: 'change'; agent: string; folder: string; name: string; env: string }
-    | { kind: 'add'; agent: string; name: string; username: string }
+export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
+    | { kind: 'use'; folder: string; name: string; env: string }
+    | { kind: 'files'; paths: string[] }
+    | { kind: 'new'; folder: string; name: string; username: string }
+    | { kind: 'change'; folder: string; name: string; env: string }
+    | { kind: 'add'; name: string; username: string }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
@@ -113,9 +114,12 @@ export const nicknameOf = (username: string, origin: string): string =>
 /** The site an address belongs to; https unless it says otherwise. */
 export function siteOf(input: string): string | null {
   const text = input.trim()
-  const local = /^(localhost|127\.|\[::1\])/.test(text)
-  const url = /^https?:\/\//i.test(text) ? text : `${local ? 'http' : 'https'}://${text}`
-  if (text === '' || !URL.canParse(url)) return null
-  const { origin, protocol } = new URL(url)
-  return protocol === 'http:' || protocol === 'https:' ? origin : null
+  if (text === '') return null
+  const hasScheme = /^https?:\/\//i.test(text)
+  const candidate = hasScheme ? text : `https://${text}`
+  if (!URL.canParse(candidate)) return null
+  const parsed = new URL(candidate)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  if (!hasScheme && isLocalHost(parsed.hostname)) return new URL(`http://${text}`).origin
+  return parsed.origin
 }

@@ -1,8 +1,9 @@
+import { isMfaLocation } from '../../shared/mfa.ts'
 import { sleep } from '../sleep.ts'
 import { createCursor, type Point } from './cursor-script.ts'
 import { createPageTools, type PageTools } from './page-script.ts'
 
-const PAGE_TOOLS = `(globalThis[Symbol.for('fresta')] ??= (${createPageTools.toString()})((${createCursor.toString()})()))`
+const PAGE_TOOLS = `(globalThis[Symbol.for('fresta')] ??= (${createPageTools.toString()})((${createCursor.toString()})(), ${isMfaLocation.toString()}))`
 /** One frame that hangs, such as an ad, must not hold the others. */
 const FRAME_TIMEOUT = 1500
 /** A frame that scrolls moves the page around it a moment later. */

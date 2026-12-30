@@ -45,6 +45,35 @@ export const findPlace =
     height,
   })
 
+const SECURITY_WIDTH = 340
+const SECURITY_GAP = 6
+const SECURITY_EDGE = 8
+/** Site security popover anchored below the address bar button, clamped to the window area. */
+export const securityPlace =
+  (anchor: () => Rectangle | null): Place =>
+  (window, height) => {
+    const width = Math.min(SECURITY_WIDTH, Math.max(1, window.width - 2 * SECURITY_EDGE))
+    const box = anchor()
+    const rawX = box ? box.x : SECURITY_EDGE
+    const rawY = box ? box.y + box.height + SECURITY_GAP : TOOLBAR_HEIGHT + SECURITY_GAP
+    const x = Math.round(
+      Math.max(SECURITY_EDGE, Math.min(rawX, window.width - width - SECURITY_EDGE)),
+    )
+    const y = Math.round(
+      Math.max(
+        SECURITY_EDGE,
+        Math.min(rawY, Math.max(SECURITY_EDGE, window.height - SECURITY_EDGE - 1)),
+      ),
+    )
+    const maxHeight = Math.max(1, window.height - y - SECURITY_EDGE)
+    return {
+      x,
+      y,
+      width,
+      height: Math.min(height, maxHeight),
+    }
+  }
+
 /** Cards on top of any page. */
 export class Cards {
   readonly view: WebContentsView

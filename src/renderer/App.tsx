@@ -1,13 +1,59 @@
+import { useEffect } from 'react'
 import { colorOf } from './agent-status.ts'
 import { AgentPanel } from './AgentPanel.tsx'
 import { AddressBar } from './AddressBar.tsx'
+import { WARN } from './icons.tsx'
 import { NewTab } from './NewTab.tsx'
 import { PrivateTab } from './PrivateTab.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
-import type { BrowserState } from '../shared/types.ts'
+import type { BrowserState, CertificateProblem } from '../shared/types.ts'
 import { useText } from './text.ts'
+
+function CertificateInterstitial({
+  tabId,
+  cert,
+  isAgent,
+}: {
+  tabId: number
+  cert: CertificateProblem
+  isAgent: boolean
+}) {
+  const { security } = useText()
+  const { run } = window.browser
+  return (
+    <main className="cert-screen">
+      <section className="cert-card" role="alert" aria-labelledby="cert-title">
+        <div className="cert-mark">{WARN}</div>
+        <div className="cert-copy">
+          <h1 id="cert-title">{security.certTitle}</h1>
+          <p className="cert-lead">{security.certLead(cert.host)}</p>
+          <p className="cert-detail">{security.certDetail(cert.error, cert.issuer)}</p>
+        </div>
+        {isAgent && <p className="cert-agent-note">{security.agentBlocked}</p>}
+        <footer className="cert-actions">
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void run({ type: 'leave-insecure', tabId })}
+          >
+            {security.goBack}
+          </button>
+          {!isAgent && (
+            <button
+              type="button"
+              className="secondary cert-proceed"
+              onClick={() => void run({ type: 'allow-certificate', tabId })}
+            >
+              {security.continueAnyway}
+            </button>
+          )}
+        </footer>
+      </section>
+    </main>
+  )
+}
 
 export function App({ state }: { state: BrowserState }) {
   const { page } = useText()
@@ -16,6 +62,20 @@ export function App({ state }: { state: BrowserState }) {
   const activeId = settingsTab?.active ? null : state.activeId
   const active = state.tabs.find((tab) => tab.id === activeId)
   const watched = state.agents.find((agent) => agent.id === active?.agentId)
+  const hasSiteInfo = state.siteInfo !== null
+  useEffect(() => {
+    if (!hasSiteInfo) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Element && event.target.closest('[data-site-info-trigger]')) {
+        return
+      }
+      void window.browser.run({ type: 'close-site-info' })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasSiteInfo])
   return (
     <div className={state.panelOpen ? 'with-panel' : ''}>
       <header className={state.isFullScreen ? 'toolbar full-screen' : 'toolbar'}>
@@ -31,8 +91,10 @@ export function App({ state }: { state: BrowserState }) {
           tabs={state.tabs}
           agents={state.agents}
           panelOpen={state.panelOpen}
+          siteInfoOpen={state.siteInfo !== null && state.siteInfo.tabId === active?.id}
           settings={settingsTab?.active ? settingsTab.section : null}
           bookmarksVersion={state.bookmarksVersion}
+          downloadsSummary={state.downloadsSummary}
         />
       </header>
       {watched && (
@@ -53,11 +115,19 @@ export function App({ state }: { state: BrowserState }) {
           draft={state.loginDraft}
           historyVersion={state.historyVersion}
           bookmarksVersion={state.bookmarksVersion}
+          downloadsVersion={state.downloadsVersion}
+          downloadsSummary={state.downloadsSummary}
           agents={state.agents}
           update={state.update}
         />
       )}
-      {active?.error ? (
+      {active?.certificateError ? (
+        <CertificateInterstitial
+          tabId={active.id}
+          cert={active.certificateError}
+          isAgent={active.agentId !== null}
+        />
+      ) : active?.error ? (
         <main className="screen">
           <h1>{page.failed}</h1>
           <p>{active.error}</p>

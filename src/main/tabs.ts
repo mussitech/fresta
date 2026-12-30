@@ -1,22 +1,27 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
 import {
-  session,
-  WebContentsView,
-  type BrowserWindow,
-  type Rectangle,
-  type Session,
-  type WebContents,
-} from 'electron'
+  CertificateAllowlist,
+  certOriginOf,
+  isCertificateErrorCode,
+  SiteCertStore,
+  toSiteCertificate,
+  type RawCertificate,
+} from './certificates.ts'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
 import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
+import { securityOf, type PageSecurity } from '../shared/address.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { groupTabs } from '../shared/tab-order.ts'
 import {
   AGENT_FRAME,
   TOOLBAR_HEIGHT,
+  type CertificateProblem,
+  type SiteCertificate,
+  type SiteInfoState,
   type TabCommand,
   type TabsState,
   type TabState,
@@ -52,6 +57,7 @@ const PAGE_PREFERENCES = {
   sandbox: true,
   contextIsolation: true,
   nodeIntegration: false,
+  nodeIntegrationInSubFrames: true,
   // Not supported by Electron, though pages are told that they are. Without passkeys a site offers
   // the password instead of waiting forever, and without floating pages it does not try to open one.
   disableBlinkFeatures: 'WebAuth,DocumentPictureInPictureAPI',
@@ -70,12 +76,37 @@ const AGENT_PREFERENCES = {
 const isBlank = (page: WebContents): boolean => ['', 'about:blank'].includes(page.getURL())
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url) || url === 'about:blank'
 
+interface PendingCertificate extends CertificateProblem {
+  origin: string
+  fingerprint: string
+  certificate: SiteCertificate | null
+}
+
+function sameUrl(a: string, b: string): boolean {
+  if (a === b) return true
+  return URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href
+}
+
+function sameOrigin(a: string, b: string): boolean {
+  if (!URL.canParse(a) || !URL.canParse(b)) return false
+  const originA = new URL(a).origin
+  const originB = new URL(b).origin
+  return originA !== 'null' && originA === originB
+}
+
 export class Tabs {
-  readonly #window: BrowserWindow
+  readonly #window: Electron.BrowserWindow
   readonly #onChange: () => void
   readonly #resolve: (input: string) => string
   readonly #views = new Map<number, WebContentsView>()
+  readonly #popups = new Map<
+    number,
+    { window: Electron.BrowserWindow; page: WebContents; account: TabAccount | undefined }
+  >()
   readonly #errors = new Map<number, string>()
+  readonly #stagedCerts = new Map<number, PendingCertificate>()
+  readonly #certErrors = new Map<number, PendingCertificate>()
+  readonly #navGen = new Map<number, number>()
   readonly #owners = new Map<number, string>()
   readonly #accounts = new Map<number, TabAccount>()
   readonly #sessions = new Set<Session>()
@@ -99,6 +130,8 @@ export class Tabs {
   readonly icons = new SiteIcons(() => {
     this.#onChange()
   })
+  readonly certificates = new CertificateAllowlist()
+  readonly siteCerts = new SiteCertStore()
   /** Views that stay above every page, the last one on top. */
   overlays: WebContentsView[] = []
   /** Called when input reaches an agent's tab, from the person or from the agent. */
@@ -109,9 +142,17 @@ export class Tabs {
   /** Called when the person closes the last tab. */
   onLastClosed: () => void = () => undefined
   /** Called before the first page of each session. */
-  onSession: (session: Session) => void = () => undefined
+  onSession: (session: Session, partition: string) => void = () => undefined
+  /** Called when an ephemeral private session is erased after its last tab closes. */
+  onSessionEnd: (session: Session) => void = () => undefined
+  /** Called when a human tab (or another pop-up) opens a real pop-up window. */
+  onPopup: (popup: Electron.BrowserWindow) => void = () => undefined
 
-  constructor(window: BrowserWindow, resolve: (input: string) => string, onChange: () => void) {
+  constructor(
+    window: Electron.BrowserWindow,
+    resolve: (input: string) => string,
+    onChange: () => void,
+  ) {
     this.#resolve = resolve
     this.#window = window
     this.#onChange = onChange
@@ -150,8 +191,302 @@ export class Tabs {
     return this.#views.get(id)?.webContents
   }
 
+  hasPage(id: number): boolean {
+    return this.#views.has(id) || this.#popups.has(id)
+  }
+
+  windowOf(id: number): Electron.BrowserWindow | undefined {
+    const popup = this.#popups.get(id)
+    if (popup) return popup.window.isDestroyed() ? undefined : popup.window
+    if (!this.#views.has(id)) return undefined
+    return this.#window.isDestroyed() ? undefined : this.#window
+  }
+
+  idOf(page: WebContents): number | undefined {
+    return this.#views.get(page.id)?.webContents === page ? page.id : undefined
+  }
+
+  /**
+   * Decides whether a certificate error can be bypassed.
+   * Agent tabs and pop-ups are always rejected; human tabs only pass if explicitly allowed
+   * for this exact `(session, origin, fingerprint)`.
+   */
+  handleCertificateError(
+    page: WebContents,
+    url: string,
+    error: string,
+    certificate: RawCertificate,
+    isMainFrame: boolean,
+  ): boolean {
+    const id = this.idOf(page)
+    if (id === undefined || page.isDestroyed()) return false
+    const isAgent = this.#owners.has(id)
+    const parsed = URL.canParse(url) ? new URL(url) : null
+    const origin = certOriginOf(url)
+    const host = parsed?.host ?? url
+    if (this.certificates.isAllowed(page.session, origin, certificate.fingerprint, isAgent)) {
+      return true
+    }
+    if (isMainFrame) {
+      this.#stagedCerts.set(id, {
+        url,
+        host,
+        origin,
+        error,
+        fingerprint: certificate.fingerprint,
+        issuer: certificate.issuerName,
+        certificate: toSiteCertificate(certificate),
+      })
+    }
+    return false
+  }
+
+  /** Whether `tabId` is an agent tab targeting an origin with an active bad-cert bypass in its session. */
+  isAgentCertBlocked(tabId: number, url: string): boolean {
+    if (!this.#owners.has(tabId)) return false
+    const page = this.contentsOf(tabId)
+    if (!page || page.isDestroyed()) return false
+    const origin = certOriginOf(url)
+    return origin !== '' && this.certificates.hasOrigin(page.session, origin)
+  }
+
+  /**
+   * Blocks an agent tab from loading an origin whose invalid certificate was bypassed by a human
+   * tab in the same session, staging a tab certificate error instead of reusing a hot TLS socket.
+   */
+  blockAgentCertificate(tabId: number, url: string): boolean {
+    if (!this.#owners.has(tabId)) return false
+    const page = this.contentsOf(tabId)
+    if (!page || page.isDestroyed() || !URL.canParse(url)) return false
+    const parsed = new URL(url)
+    const origin = certOriginOf(url)
+    if (origin === '' || !this.certificates.hasOrigin(page.session, origin)) return false
+    const info = this.certificates.allowedInfo(page.session, origin)
+    const error = info?.error || 'net::ERR_CERT_AUTHORITY_INVALID'
+    const certificate = info?.certificate ?? null
+    this.#bumpNavGen(tabId)
+    this.#stagedCerts.delete(tabId)
+    this.#asleep.delete(tabId)
+    this.#errors.set(tabId, error)
+    this.#certErrors.set(tabId, {
+      url: parsed.href,
+      host: parsed.host,
+      origin,
+      error,
+      fingerprint: certificate?.fingerprint ?? '',
+      issuer: certificate?.issuer ?? '',
+      certificate,
+    })
+    this.#refresh()
+    return true
+  }
+
+  /** Allows the pending invalid certificate on the active human tab's session and loads its URL. */
+  allowCertificate(tabId: number): boolean {
+    if (tabId !== this.#activeId) return false
+    const page = this.contentsOf(tabId)
+    const pending = this.#certErrors.get(tabId)
+    if (!page || page.isDestroyed() || !pending || this.#owners.has(tabId)) return false
+    if (
+      !pending.certificate ||
+      !this.certificates.allow(page.session, pending.origin, pending.fingerprint, false, {
+        certificate: pending.certificate,
+        error: pending.error,
+      })
+    ) {
+      return false
+    }
+    this.#errors.delete(tabId)
+    this.#certErrors.delete(tabId)
+    this.#stagedCerts.delete(tabId)
+    this.#head(tabId, pending.url)
+    this.#load(page, pending.url)
+    this.#awaited = tabId
+    this.#refresh()
+    return true
+  }
+
+  /** Connection security details for the active tab, or null when neutral or covered by settings. */
+  siteInfoFor(tabId: number): SiteInfoState | null {
+    if (this.#covered || tabId !== this.#activeId) return null
+    const page = this.contentsOf(tabId)
+    if (!page || page.isDestroyed()) return null
+    const asleep = this.#asleep.get(tabId)
+    const certError = this.#certErrors.get(tabId) ?? null
+    const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
+    const url = rawUrl === 'about:blank' ? '' : rawUrl
+    const security = this.#securityOf(tabId, page, url)
+    if (security === 'neutral') return null
+    const parsed = URL.canParse(url) ? new URL(url) : null
+    const host = certError?.host ?? parsed?.host ?? url
+    if (security === 'bad-cert') {
+      if (certError !== null) {
+        return {
+          tabId,
+          host,
+          security,
+          certificate: certError.certificate ? { ...certError.certificate } : null,
+          error: certError.error,
+        }
+      }
+      const origin = certOriginOf(url)
+      const info = origin !== '' ? this.certificates.allowedInfo(page.session, origin) : null
+      return {
+        tabId,
+        host,
+        security,
+        certificate: info?.certificate ?? null,
+        error: info?.error ?? null,
+      }
+    }
+    if (security === 'secure') {
+      return {
+        tabId,
+        host,
+        security,
+        certificate: parsed ? this.siteCerts.get(page.session, parsed.hostname) : null,
+        error: null,
+      }
+    }
+    return { tabId, host, security, certificate: null, error: null }
+  }
+
+  /** Revokes the session's certificate exception for this tab's current origin and reloads affected tabs. */
+  async revokeCertificate(tabId: number): Promise<boolean> {
+    if (this.#covered || tabId !== this.#activeId) return false
+    const page = this.contentsOf(tabId)
+    if (!page || page.isDestroyed() || this.#owners.has(tabId)) return false
+    const asleep = this.#asleep.get(tabId)
+    const url = asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL())
+    const origin = certOriginOf(url)
+    if (origin === '') return false
+    const targetSession = page.session
+    if (!this.certificates.revoke(targetSession, origin)) return false
+    await this.#reloadAfterCertRevoke(targetSession, (item) => item === origin, tabId)
+    return true
+  }
+
+  /** Revokes all bypassed certificate exceptions for `own` and reloads any open human tabs on them. */
+  async revokeSessionCertificates(own: Session): Promise<void> {
+    const bypassedOrigins = new Set<string>()
+    for (const [id, view] of this.#views) {
+      if (this.#owners.has(id)) continue
+      const page = view.webContents
+      if (page.isDestroyed() || page.session !== own) continue
+      const asleep = this.#asleep.get(id)
+      if (asleep?.isRestored) continue
+      const url = asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL())
+      const origin = certOriginOf(url)
+      if (origin !== '' && this.certificates.hasOrigin(own, origin)) bypassedOrigins.add(origin)
+    }
+    this.certificates.forgetSession(own)
+    if (bypassedOrigins.size > 0) {
+      await this.#reloadAfterCertRevoke(own, (origin) => bypassedOrigins.has(origin))
+    }
+  }
+
+  async #reloadAfterCertRevoke(
+    targetSession: Session,
+    matchesOrigin: (origin: string) => boolean,
+    awaitedTabId?: number,
+  ): Promise<void> {
+    const affected: { id: number; page: WebContents; url: string; gen: number }[] = []
+    for (const [id, view] of this.#views) {
+      if (this.#owners.has(id)) continue
+      const other = view.webContents
+      if (other.isDestroyed() || other.session !== targetSession) continue
+      const asleep = this.#asleep.get(id)
+      if (asleep?.isRestored) continue
+      const url = asleep?.url ?? (other.getURL() === 'about:blank' ? '' : other.getURL())
+      const origin = certOriginOf(url)
+      if (origin === '' || !matchesOrigin(origin)) continue
+      affected.push({ id, page: other, url, gen: this.#navGen.get(id) ?? 0 })
+    }
+    // Drop keep-alive TLS sockets so Chromium re-verifies and blocks the untrusted cert on reload.
+    await targetSession.closeAllConnections().catch(() => undefined)
+    for (const target of affected) {
+      if (target.page.isDestroyed() || this.contentsOf(target.id) !== target.page) continue
+      if ((this.#navGen.get(target.id) ?? 0) !== target.gen) continue
+      this.#errors.delete(target.id)
+      this.#certErrors.delete(target.id)
+      this.#stagedCerts.delete(target.id)
+      this.#head(target.id, target.url)
+      if (sameUrl(target.page.getURL(), target.url)) target.page.reloadIgnoringCache()
+      else this.#load(target.page, target.url)
+      if (target.id === awaitedTabId) this.#awaited = awaitedTabId
+    }
+    this.#refresh()
+  }
+
+  /** Leaves a certificate error screen, returning to the previous safe page or a blank tab. */
+  leaveInsecure(tabId: number): void {
+    if (tabId !== this.#activeId) return
+    const page = this.contentsOf(tabId)
+    const pending = this.#certErrors.get(tabId)
+    if (!page || !pending) return
+    const current = page.getURL()
+    const hasPreviousPage =
+      current !== '' &&
+      current !== 'about:blank' &&
+      !current.startsWith('chrome-error://') &&
+      !sameOrigin(current, pending.url)
+    if (hasPreviousPage) {
+      this.#bumpNavGen(tabId)
+      this.#errors.delete(tabId)
+      this.#certErrors.delete(tabId)
+      this.#stagedCerts.delete(tabId)
+      this.#asleep.delete(tabId)
+      this.#refresh()
+      return
+    }
+    if (page.navigationHistory.canGoBack()) {
+      const backEntry =
+        page.navigationHistory.getAllEntries()[page.navigationHistory.getActiveIndex() - 1]
+      if (
+        backEntry?.url &&
+        !backEntry.url.startsWith('chrome-error://') &&
+        !sameOrigin(backEntry.url, pending.url)
+      ) {
+        if (backEntry.url === 'about:blank') {
+          this.#head(tabId, 'about:blank')
+          this.#awaited = tabId
+        } else {
+          this.#bumpNavGen(tabId)
+          this.#asleep.delete(tabId)
+          this.#errors.delete(tabId)
+          this.#certErrors.delete(tabId)
+          this.#stagedCerts.delete(tabId)
+        }
+        page.navigationHistory.goBack()
+        this.#refresh()
+        return
+      }
+    }
+    this.#bumpNavGen(tabId)
+    if (!isBlank(page)) {
+      this.#asleep.set(tabId, { url: 'about:blank', title: '', isRestored: false, trail: null })
+    } else {
+      this.#asleep.delete(tabId)
+    }
+    this.#errors.delete(tabId)
+    this.#certErrors.delete(tabId)
+    this.#stagedCerts.delete(tabId)
+    if (!isBlank(page)) {
+      this.#load(page, 'about:blank')
+      this.#awaited = tabId
+    }
+    this.#refresh()
+    this.focusActive()
+  }
+
   /** Where the page is inside the window, while the person has it in front of them. */
   placeOf(id: number): Rectangle | null {
+    const popup = this.#popups.get(id)
+    if (popup) {
+      if (popup.window.isDestroyed() || popup.page.isDestroyed()) return null
+      const [width = 0, height = 0] = popup.window.getContentSize()
+      return width > 0 && height > 0 ? { x: 0, y: 0, width, height } : null
+    }
     return this.isOnScreen(id) ? (this.#front?.getBounds() ?? null) : null
   }
 
@@ -210,7 +545,7 @@ export class Tabs {
   }
 
   isPrivate(id: number): boolean {
-    return this.#accounts.get(id)?.isPrivate === true
+    return (this.#accounts.get(id) ?? this.#popups.get(id)?.account)?.isPrivate === true
   }
 
   accountOf(id: number): TabAccount | undefined {
@@ -267,6 +602,9 @@ export class Tabs {
   closeAccount(accountId: string): void {
     this.#closed = this.#closed.filter(({ account }) => account?.id !== accountId)
     for (const [id, account] of this.#accounts) if (account.id === accountId) this.close(id)
+    for (const { page, account } of this.#popups.values()) {
+      if (account?.id === accountId && !page.isDestroyed()) page.close()
+    }
   }
 
   /** Forgets where the tabs have been, or only one page of it. Each stays where it is. */
@@ -308,7 +646,7 @@ export class Tabs {
     const own = session.fromPartition(partition)
     if (!this.#sessions.has(own)) {
       this.#sessions.add(own)
-      this.onSession(own)
+      this.onSession(own, partition)
     }
     return new WebContentsView({ webPreferences: { ...preferences, partition } })
   }
@@ -323,25 +661,62 @@ export class Tabs {
     this.#select(id)
   }
 
+  #bumpNavGen(id: number): void {
+    this.#navGen.set(id, (this.#navGen.get(id) ?? 0) + 1)
+  }
+
   /** From now on the tab says where it is going, not where it was. */
   #head(id: number, url: string): void {
+    this.#bumpNavGen(id)
+    if (url === 'about:blank') {
+      this.#asleep.set(id, { url: 'about:blank', title: '', isRestored: false, trail: null })
+      this.#errors.delete(id)
+      this.#certErrors.delete(id)
+      this.#stagedCerts.delete(id)
+      return
+    }
     const title = (URL.canParse(url) && new URL(url).host) || url
     this.#asleep.set(id, { url, title, isRestored: false, trail: null })
   }
 
+  #securityOf(id: number, page: WebContents, url: string): PageSecurity {
+    if (this.#certErrors.has(id)) return 'bad-cert'
+    if (this.#errors.has(id)) return 'neutral'
+    if (!page.isDestroyed()) {
+      const origin = certOriginOf(url)
+      if (origin !== '' && this.certificates.hasOrigin(page.session, origin)) return 'bad-cert'
+    }
+    return securityOf(url)
+  }
+
   #describe(id: number, page: WebContents): TabState {
     const asleep = this.#asleep.get(id)
+    const certError = this.#certErrors.get(id) ?? null
+    const fallbackTitle = this.isPrivate(id) ? texts().common.privateTab : texts().common.newTab
+    const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
+    const url = rawUrl === 'about:blank' ? '' : rawUrl
     return {
       id,
       title:
-        asleep?.title ??
-        (page.getTitle().replace(/^about:blank$/, '') ||
-          (this.isPrivate(id) ? texts().common.privateTab : texts().common.newTab)),
-      url: asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL()),
+        certError?.host ??
+        (asleep
+          ? asleep.title || fallbackTitle
+          : page.getTitle().replace(/^about:blank$/, '') || fallbackTitle),
+      url,
       loading: page.isLoading(),
-      canGoBack: page.navigationHistory.canGoBack(),
+      canGoBack: certError !== null || page.navigationHistory.canGoBack(),
       canGoForward: page.navigationHistory.canGoForward(),
       error: this.#errors.get(id) ?? null,
+      security: this.#securityOf(id, page, url),
+      certificateError:
+        certError === null
+          ? null
+          : {
+              host: certError.host,
+              url: certError.url,
+              error: certError.error,
+              issuer: certError.issuer,
+            },
       agentId: this.#owners.get(id) ?? null,
       account: this.isPrivate(id) ? null : (this.#accounts.get(id)?.name ?? null),
       isPrivate: this.isPrivate(id),
@@ -378,16 +753,64 @@ export class Tabs {
       changed()
     })
     page.on('did-start-loading', changed)
-    page.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
-      if (isMainFrame && !isSameDocument) this.#errors.delete(id)
+    page.on('will-navigate', (event) => {
+      if (!this.isAgentCertBlocked(id, event.url)) return
+      event.preventDefault()
+      if (event.isMainFrame) this.blockAgentCertificate(id, event.url)
     })
-    page.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
-      if (!isMainFrame || code === ERR_ABORTED) return
-      this.#errors.set(id, description || texts().page.errorCode(code))
+    page.on('will-redirect', (event) => {
+      if (!this.isAgentCertBlocked(id, event.url)) return
+      event.preventDefault()
+      if (event.isMainFrame) this.blockAgentCertificate(id, event.url)
+    })
+    page.on('did-start-navigation', ({ url, isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) {
+        if (url === 'about:blank') return
+        this.#bumpNavGen(id)
+        this.#errors.delete(id)
+        this.#certErrors.delete(id)
+        const staged = this.#stagedCerts.get(id)
+        if (staged !== undefined && !sameUrl(staged.url, url)) this.#stagedCerts.delete(id)
+      }
+    })
+    page.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return
+      const existingCert = this.#certErrors.get(id)
+      if (existingCert !== undefined && sameOrigin(existingCert.url, validatedURL)) return
+      const staged = this.#stagedCerts.get(id)
+      const matchedStaged =
+        staged !== undefined &&
+        sameOrigin(staged.url, validatedURL) &&
+        (isCertificateErrorCode(code) || sameUrl(staged.url, validatedURL))
+          ? staged
+          : null
+      const isCertFailure = matchedStaged !== null || isCertificateErrorCode(code)
+      if (code === ERR_ABORTED && !isCertFailure) return
+      this.#stagedCerts.delete(id)
+      const reason = matchedStaged?.error || description || texts().page.errorCode(code)
+      this.#errors.set(id, reason)
+      if (matchedStaged !== null) {
+        this.#certErrors.set(id, matchedStaged)
+      } else if (isCertificateErrorCode(code)) {
+        const parsed = URL.canParse(validatedURL) ? new URL(validatedURL) : null
+        this.#certErrors.set(id, {
+          host: parsed?.host ?? validatedURL,
+          url: validatedURL,
+          origin: certOriginOf(validatedURL),
+          error: reason,
+          issuer: '',
+          fingerprint: '',
+          certificate: null,
+        })
+      } else {
+        this.#certErrors.delete(id)
+      }
       changed()
     })
     page.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit') return
+      this.#certErrors.delete(id)
+      this.#stagedCerts.delete(id)
       this.#errors.set(id, texts().page.crashed(reason))
       changed()
     })
@@ -403,7 +826,16 @@ export class Tabs {
     })
     page.on('did-navigate', (_event, url, status) => {
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
-      if (url !== 'about:blank') this.#asleep.delete(id)
+      if (url !== 'about:blank') {
+        const staged = this.#stagedCerts.get(id)
+        const pendingOtherCert = staged !== undefined && !sameOrigin(staged.url, url)
+        this.#asleep.delete(id)
+        this.#errors.delete(id)
+        this.#certErrors.delete(id)
+        if (!pendingOtherCert) this.#stagedCerts.delete(id)
+      } else if (this.#asleep.get(id)?.url === 'about:blank') {
+        this.#asleep.delete(id)
+      }
       this.#addresses.set(id, url)
       // An address that does not exist is not worth suggesting later.
       if (status < 400) this.onVisit(id, url, '')
@@ -455,18 +887,55 @@ export class Tabs {
       case 'navigate': {
         if (!page) return
         const url = this.#resolve(command.input)
+        if (this.blockAgentCertificate(page.id, url)) return
         this.#head(page.id, url)
         this.#load(page, url)
         this.#awaited = page.id
         this.#refresh()
         return
       }
-      case 'back':
-        return page?.navigationHistory.goBack()
-      case 'forward':
-        return page?.navigationHistory.goForward()
-      case 'reload':
-        return command.fresh ? page?.reloadIgnoringCache() : page?.reload()
+      case 'back': {
+        if (!page) return
+        if (this.#certErrors.has(page.id)) {
+          this.leaveInsecure(page.id)
+          return
+        }
+        const entry =
+          page.navigationHistory.getAllEntries()[page.navigationHistory.getActiveIndex() - 1]
+        if (entry && this.blockAgentCertificate(page.id, entry.url)) return
+        if (entry?.url === 'about:blank') {
+          this.#head(page.id, 'about:blank')
+          this.#refresh()
+        }
+        page.navigationHistory.goBack()
+        return
+      }
+      case 'forward': {
+        if (!page) return
+        const entry =
+          page.navigationHistory.getAllEntries()[page.navigationHistory.getActiveIndex() + 1]
+        if (entry && this.blockAgentCertificate(page.id, entry.url)) return
+        if (entry?.url === 'about:blank') {
+          this.#head(page.id, 'about:blank')
+          this.#refresh()
+        }
+        page.navigationHistory.goForward()
+        return
+      }
+      case 'reload': {
+        if (!page) return
+        const retryUrl = this.#certErrors.get(page.id)?.url
+        if (retryUrl) {
+          if (this.blockAgentCertificate(page.id, retryUrl)) return
+          this.#head(page.id, retryUrl)
+          this.#load(page, retryUrl)
+          return
+        }
+        if (this.blockAgentCertificate(page.id, page.getURL())) return
+        if (command.fresh) page.reloadIgnoringCache()
+        else page.reload()
+        return
+      }
       case 'print':
         return page?.print()
       case 'stop':
@@ -475,6 +944,12 @@ export class Tabs {
         return page?.toggleDevTools()
       case 'zoom':
         return page?.setZoomLevel(command.step === 0 ? 0 : page.getZoomLevel() + command.step * 0.5)
+      case 'allow-certificate':
+        this.allowCertificate(command.tabId)
+        return
+      case 'leave-insecure':
+        this.leaveInsecure(command.tabId)
+        return
     }
   }
 
@@ -502,11 +977,19 @@ export class Tabs {
     if (this.#activeId !== null) this.#dismiss(this.#activeId)
   }
 
+  /** Closes all alive human pop-up windows cleanly. */
+  closePopups(): void {
+    for (const { window } of [...this.#popups.values()]) {
+      if (!window.isDestroyed()) window.close()
+    }
+  }
+
   #activePage(): WebContents | undefined {
     return this.#activeId === null ? undefined : this.#views.get(this.#activeId)?.webContents
   }
 
   #load(page: WebContents, url: string): void {
+    if (this.blockAgentCertificate(page.id, url)) return
     page.loadURL(url).catch(() => {
       // did-fail-load already recorded why.
     })
@@ -519,9 +1002,11 @@ export class Tabs {
       // Asked every time: an agent can give its tab to the person.
       const owner = tab === undefined ? undefined : this.#owners.get(tab)
       if (owner !== undefined) {
+        if (tab !== undefined && this.isAgentCertBlocked(tab, url)) return { action: 'deny' }
         // An agent's popups become its tabs: they keep their opener and never open a window.
         return {
           action: 'allow',
+          outlivesOpener: true,
           overrideBrowserWindowOptions: { webPreferences: { ...AGENT_PREFERENCES, partition } },
           createWindow: (options) => {
             // Electron passes the page it already made, though its types leave that out.
@@ -535,6 +1020,7 @@ export class Tabs {
       if (disposition === 'new-window') {
         return {
           action: 'allow',
+          outlivesOpener: true,
           overrideBrowserWindowOptions: {
             show: !HIDDEN,
             webPreferences: { ...PAGE_PREFERENCES, partition },
@@ -558,17 +1044,28 @@ export class Tabs {
     })
 
     page.on('did-create-window', (popup) => {
-      this.#guard(popup.webContents, account)
+      const popupPage = popup.webContents
+      const popupId = popupPage.id
+      if (this.#views.has(popupId)) return
+      this.#popups.set(popupId, { window: popup, page: popupPage, account })
+      popupPage.once('destroyed', () => {
+        const removed = this.#popups.get(popupId)
+        this.#popups.delete(popupId)
+        if (removed?.account?.isPrivate) this.#erase(removed.account)
+      })
+      this.#guard(popupPage, account)
       // A popup has no address bar: its title shows the real site, never the page's own words.
       const showSite = (): void => {
-        const url = popup.webContents.getURL()
+        if (popup.isDestroyed() || popupPage.isDestroyed()) return
+        const url = popupPage.getURL()
         popup.setTitle(URL.canParse(url) ? new URL(url).origin : url)
       }
       popup.on('page-title-updated', (event) => {
         event.preventDefault()
       })
-      popup.webContents.on('did-navigate', showSite)
+      popupPage.on('did-navigate', showSite)
       showSite()
+      this.onPopup(popup)
     })
   }
 
@@ -660,6 +1157,9 @@ export class Tabs {
     this.#asleep.delete(id)
     this.#views.delete(id)
     this.#errors.delete(id)
+    this.#certErrors.delete(id)
+    this.#stagedCerts.delete(id)
+    this.#navGen.delete(id)
     this.#owners.delete(id)
     this.#accounts.delete(id)
     if (account?.isPrivate) this.#erase(account)
@@ -680,21 +1180,31 @@ export class Tabs {
 
   /** What a private tab held goes with the last tab that shares it. */
   #erase(account: TabAccount): void {
-    if ([...this.#accounts.values()].some(({ id }) => id === account.id)) return
-    session
-      .fromPartition(partitionFor(account))
-      .clearData()
-      .catch((error: unknown) => {
-        console.error('A private tab was not erased:', error)
-      })
+    if (
+      [...this.#accounts.values()].some(({ id }) => id === account.id) ||
+      [...this.#popups.values()].some(({ account: open }) => open?.id === account.id)
+    ) {
+      return
+    }
+    const own = session.fromPartition(partitionFor(account))
+    this.#sessions.delete(own)
+    this.onSessionEnd(own)
+    own.clearData().catch((error: unknown) => {
+      console.error('A private tab was not erased:', error)
+    })
   }
 
   #layout(): void {
     const [width = 0, height = 0] = this.#window.getContentSize()
     let front: WebContentsView | null = null
     for (const [id, view] of this.#views) {
-      const blank = isBlank(view.webContents)
-      const shown = id === this.#activeId && !this.#covered && !blank && !this.#errors.has(id)
+      const blank = isBlank(view.webContents) || this.#asleep.get(id)?.url === 'about:blank'
+      const shown =
+        id === this.#activeId &&
+        !this.#covered &&
+        !blank &&
+        !this.#errors.has(id) &&
+        !this.#certErrors.has(id)
       if (shown) {
         front = view
         const owner = this.#owners.get(id)

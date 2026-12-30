@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { texts } from '../language.ts'
-import { nameAgent, type AgentEntry, type AgentState } from '../../shared/agents.ts'
+import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
 const KEPT_ENTRIES = 100
@@ -69,6 +69,14 @@ export class Agent {
 
   get paused(): boolean {
     return this.#paused
+  }
+
+  get session(): string | null {
+    return this.#session
+  }
+
+  get title(): string {
+    return titleOf({ session: this.#session, name: this.name })
   }
 
   get doing(): string | null {

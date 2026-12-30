@@ -71,7 +71,7 @@ function report(): void {
   }, 300)
 }
 
-tellPermissionStates()
+if (process.isMainFrame) tellPermissionStates()
 offerLogins()
 window.addEventListener(
   'submit',

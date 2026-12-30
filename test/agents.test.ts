@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.ts'
+import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
 
@@ -19,4 +21,96 @@ void test('keys are read with their modifiers', () => {
   assert.equal(parseKey('Control+K')?.text, undefined)
   assert.equal(parseKey('Hyper+K'), null)
   assert.equal(parseKey('Entr'), null)
+})
+
+void test('Agent.title prefers the session name and falls back to the program name', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const agent = new Agent(
+    {
+      id: 'agent-1',
+      name: 'Claude 2',
+      folder: '~/fresta',
+      color: '#5aa9ff',
+      client: 'claude-code',
+    },
+    () => undefined,
+  )
+  assert.equal(agent.session, null)
+  assert.equal(agent.title, 'Claude 2')
+
+  agent.setSession('fresta-pilot')
+  assert.equal(agent.session, 'fresta-pilot')
+  assert.equal(agent.title, 'fresta-pilot')
+
+  agent.setSession(null)
+  assert.equal(agent.session, null)
+  assert.equal(agent.title, 'Claude 2')
+
+  agent.setSession('fresta-pilot')
+  assert.equal(agent.title, 'fresta-pilot')
+  agent.greet()
+  assert.equal(agent.session, null)
+  assert.equal(agent.title, 'Claude 2')
+})
+
+void test('AgentPage renders the cursor label from driver.title rather than driver.name', async () => {
+  const agent = new Agent(
+    {
+      id: 'agent-2',
+      name: 'Claude 2',
+      folder: '~/fresta',
+      color: '#5aa9ff',
+      client: 'claude-code',
+    },
+    () => undefined,
+  )
+  agent.setSession('fresta-pilot')
+
+  const evaluations: string[] = []
+  let attached = false
+  const contents: AgentWebContents = {
+    debugger: {
+      on: () => undefined,
+      attach: () => {
+        attached = true
+      },
+      isAttached: () => attached,
+      sendCommand: (method, params) => {
+        if (method === 'Page.getFrameTree') {
+          return Promise.resolve({
+            frameTree: { frame: { id: 'main', securityOrigin: 'https://example.test' } },
+          })
+        }
+        if (method === 'Page.createIsolatedWorld') {
+          return Promise.resolve({ executionContextId: 1 })
+        }
+        if (
+          method === 'Runtime.evaluate' &&
+          params &&
+          'expression' in params &&
+          typeof params.expression === 'string'
+        ) {
+          evaluations.push(params.expression)
+          return Promise.resolve({ result: { value: undefined } })
+        }
+        return Promise.resolve({})
+      },
+    },
+    loadURL: () => Promise.resolve(),
+    isDestroyed: () => false,
+    isLoading: () => false,
+    isLoadingMainFrame: () => false,
+  }
+
+  const page = new AgentPage(contents, agent, () => true)
+  await page.do(() => Promise.resolve())
+
+  const cursorCall = evaluations.find((expression) => expression.includes('.placeCursor('))
+  assert.ok(cursorCall)
+  const expectedArgs = JSON.stringify([
+    null,
+    { name: 'fresta-pilot', color: '#5aa9ff', step: null },
+  ])
+  assert.ok(cursorCall.endsWith(`.placeCursor(...${expectedArgs})`))
+  assert.ok(!cursorCall.includes('Claude 2'))
 })

@@ -7,6 +7,7 @@ import { AskCard } from './AskCard.tsx'
 import { FillList } from './FillList.tsx'
 import { FindBar } from './FindBar.tsx'
 import { Hud } from './Hud.tsx'
+import { SecurityCard } from './SecurityCard.tsx'
 import { Suggestions } from './Suggestions.tsx'
 import { UpdateCard } from './UpdateCard.tsx'
 import { TextContext } from './text.ts'
@@ -22,6 +23,7 @@ const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> =
   '#fill': FillList,
   '#find': FindBar,
   '#hud': Hud,
+  '#security': SecurityCard,
   '#suggestions': Suggestions,
   '#update': UpdateCard,
 }

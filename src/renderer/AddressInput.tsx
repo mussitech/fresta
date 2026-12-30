@@ -9,13 +9,26 @@ interface Props {
   label: string
   placeholder: string
   icon?: ReactNode
+  leading?: ReactNode
+  /** Leading prefix (such as "https://") shown in the leading pill while not editing. */
+  hiddenPrefix?: string
   autoFocus?: boolean
 }
 
 /** Where addresses are typed: completes them and suggests pages from the history. */
-export function AddressInput({ input, address, label, placeholder, icon, autoFocus }: Props) {
+export function AddressInput({
+  input,
+  address,
+  label,
+  placeholder,
+  icon,
+  leading,
+  hiddenPrefix,
+  autoFocus,
+}: Props) {
   const { run } = window.browser
   const form = useRef<HTMLFormElement>(null)
+  const justFocusedRef = useRef(false)
   // null while it simply follows the page.
   const [draft, setDraft] = useState<string | null>(null)
   const [isFocused, setFocused] = useState(false)
@@ -81,9 +94,17 @@ export function AddressInput({ input, address, label, placeholder, icon, autoFoc
     setDraft(items[next]?.url ?? typed)
   }
 
+  const strippedAddress =
+    hiddenPrefix !== undefined && address.startsWith(hiddenPrefix)
+      ? address.slice(hiddenPrefix.length)
+      : null
+  const isEditing = isFocused || draft !== null
+  const displayedAddress = !isEditing && strippedAddress !== null ? strippedAddress : address
+
   return (
     <form
       ref={form}
+      data-editing={isEditing || undefined}
       onSubmit={(event) => {
         event.preventDefault()
         const text = draft ?? address
@@ -98,6 +119,7 @@ export function AddressInput({ input, address, label, placeholder, icon, autoFoc
         input.current?.blur()
       }}
     >
+      {leading != null && <div className="address-leading">{leading}</div>}
       {icon}
       <input
         ref={input}
@@ -106,12 +128,30 @@ export function AddressInput({ input, address, label, placeholder, icon, autoFoc
         autoComplete="off"
         spellCheck={false}
         autoFocus={autoFocus}
-        value={draft ?? address}
+        value={draft ?? displayedAddress}
+        onMouseDown={(event) => {
+          if (document.activeElement === event.currentTarget) {
+            justFocusedRef.current = false
+          }
+        }}
         onFocus={(event) => {
-          setFocused(true)
+          if (strippedAddress !== null && draft === null) {
+            flushSync(() => {
+              setFocused(true)
+            })
+          } else {
+            setFocused(true)
+          }
           event.target.select()
+          justFocusedRef.current = true
+        }}
+        onMouseUp={(event) => {
+          if (!justFocusedRef.current) return
+          event.preventDefault()
+          justFocusedRef.current = false
         }}
         onBlur={() => {
+          justFocusedRef.current = false
           setFocused(false)
           close()
         }}
@@ -122,6 +162,7 @@ export function AddressInput({ input, address, label, placeholder, icon, autoFoc
           void onType(event.target.value, isDeleting)
         }}
         onKeyDown={(event) => {
+          justFocusedRef.current = false
           if (event.key === 'Escape') {
             setDraft(null)
             close()

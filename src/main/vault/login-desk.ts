@@ -20,7 +20,7 @@ export interface TypedLogin {
 }
 
 export type Outcome = 'yes' | 'no' | 'waiting'
-type Agent = Asker & { readonly id: string }
+type Agent = Asker & { readonly id: string; readonly title: string }
 
 /** The sites that take files from agents without asking. */
 export interface FileRules {
@@ -108,7 +108,8 @@ export class LoginDesk {
     return this.#ask(key, allowed, waitMs, {
       prompt: {
         kind: 'use',
-        agent: agent.name,
+        agentId: agent.id,
+        agent: agent.title,
         folder: agent.folder,
         name: login.name,
         origin: login.origin,
@@ -136,7 +137,15 @@ export class LoginDesk {
       this.#allowsAll() || this.#now.has(key) || this.#vault.mayAdd(origin, agent)
     if (allowed()) return 'yes'
     return this.#ask(key, allowed, waitMs, {
-      prompt: { kind: 'new', agent: agent.name, folder: agent.folder, name, username, origin },
+      prompt: {
+        kind: 'new',
+        agentId: agent.id,
+        agent: agent.title,
+        folder: agent.folder,
+        name,
+        username,
+        origin,
+      },
       answer: ({ type }) => {
         this.#now.add(key)
         if (type === 'always') this.#addsAlways.add(key)
@@ -156,7 +165,15 @@ export class LoginDesk {
     const { env } = this.#vault.siteFor(login.origin)
     const { name, origin } = login
     return this.#ask(key, () => this.#now.has(key), waitMs, {
-      prompt: { kind: 'change', agent: agent.name, folder: agent.folder, name, origin, env },
+      prompt: {
+        kind: 'change',
+        agentId: agent.id,
+        agent: agent.title,
+        folder: agent.folder,
+        name,
+        origin,
+        env,
+      },
       answer: () => {
         this.#now.add(key)
         return Promise.resolve()
@@ -216,7 +233,7 @@ export class LoginDesk {
     const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
     const allowed = (): boolean => this.#now.has(key) || this.maySend(origin)
     const outcome = await this.#ask(key, allowed, waitMs, {
-      prompt: { kind: 'files', agent: agent.name, origin, paths },
+      prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
       answer: ({ type }) => {
         if (type === 'always') {
           this.#fileRules.takeFiles(origin)
@@ -245,7 +262,8 @@ export class LoginDesk {
     return this.#ask(key, added, waitMs, {
       prompt: {
         kind: 'add',
-        agent: agent.name,
+        agentId: agent.id,
+        agent: agent.title,
         name: form.name,
         username: form.username,
         origin: form.origin,

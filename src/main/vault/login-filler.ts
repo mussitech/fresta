@@ -1,6 +1,19 @@
-import { ipcMain, type Input, type Rectangle, type WebContents } from 'electron'
+import {
+  ipcMain,
+  webFrameMain,
+  type Event as ElectronEvent,
+  type Input,
+  type Rectangle,
+  type WebContents,
+  type WebFrameMain,
+} from 'electron'
+import { isWebOrigin } from '../../shared/address.ts'
 import type { FieldKind, Fill, FillOffer } from '../../shared/logins.ts'
+import type { ClockWarning } from '../../shared/types.ts'
 import { DropList, heightOf } from '../drop-list.ts'
+import { HIDDEN } from '../hidden.ts'
+import type { CodeGenerator } from './one-time-code.ts'
+import { freshCode } from './server-time.ts'
 import type { Vault } from './vault.ts'
 
 const MIN_WIDTH = 300
@@ -9,18 +22,127 @@ const MAX_ROWS = 5
 const FOOTER = 41
 /** Nobody can read the list faster: neither a double click nor keys a page asked for choose. */
 const READY_AFTER = 300
+const FRAME_BOX_TIMEOUT = 150
 
 const KINDS: readonly unknown[] = ['username', 'password', 'code'] satisfies FieldKind[]
 const isKind = (value: unknown): value is FieldKind => KINDS.includes(value)
 
+interface Point {
+  x: number
+  y: number
+}
+
 interface Offered extends FillOffer {
   page: WebContents
+  frame: WebFrameMain
   origin: string
+  list: DropList
   at: number
+}
+
+interface PendingFill {
+  page: WebContents
+  frame: WebFrameMain
+  origin: string
+}
+
+interface PendingOffer {
+  seq: number
+  page: WebContents
+  frame: WebFrameMain
+}
+
+interface PendingBoxRequest {
+  page: WebContents
+  frame: WebFrameMain
+  timer: NodeJS.Timeout
+  resolve: (point: Point | null) => void
 }
 
 /** Where a page is inside the window, or null when saved accounts have no place in it. */
 type PlaceOf = (page: WebContents) => Rectangle | null
+/** Which drop-list view belongs to `page`'s host window. */
+type ListFor = (page: WebContents) => DropList | null
+
+function isLiveFrame(frame: WebFrameMain | null | undefined): frame is WebFrameMain {
+  return frame !== null && frame !== undefined && !frame.isDestroyed() && !frame.detached
+}
+
+function ancestorsOf(frame: WebFrameMain): WebFrameMain[] | null {
+  const result: WebFrameMain[] = []
+  for (let current = frame.parent; current !== null; current = current.parent) {
+    if (!isLiveFrame(current)) return null
+    result.push(current)
+  }
+  return result
+}
+
+function isAncestorOf(candidate: WebFrameMain, frame: WebFrameMain): boolean {
+  if (!isLiveFrame(frame)) return false
+  for (let current = frame.parent; current !== null; current = current.parent) {
+    if (!isLiveFrame(current)) return false
+    if (current === candidate || current.frameTreeNodeId === candidate.frameTreeNodeId) return true
+  }
+  return false
+}
+
+function matchesFrameOrAncestor(
+  navigated: WebFrameMain | undefined,
+  isMainFrame: boolean,
+  target: WebFrameMain,
+): boolean {
+  if (isMainFrame || !isLiveFrame(target)) return true
+  if (!navigated) return false
+  for (let current: WebFrameMain | null = target; current !== null; current = current.parent) {
+    if (!isLiveFrame(current)) return true
+    if (current === navigated || current.frameTreeNodeId === navigated.frameTreeNodeId) return true
+  }
+  return false
+}
+
+function parsePoint(value: unknown): Point | null {
+  if (typeof value !== 'object' || value === null || !('x' in value) || !('y' in value)) {
+    return null
+  }
+  const { x, y } = value
+  return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)
+    ? { x, y }
+    : null
+}
+
+function parseBox(value: unknown): Rectangle | null {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('x' in value) ||
+    !('y' in value) ||
+    !('width' in value) ||
+    !('height' in value)
+  ) {
+    return null
+  }
+  const { x, y, width, height } = value
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    ![x, y, width, height].every(Number.isFinite)
+  ) {
+    return null
+  }
+  return { x, y, width, height }
+}
+
+function isInsidePlace(rect: Rectangle, place: Rectangle): boolean {
+  if (rect.width <= 0 || rect.height <= 0) return false
+  return (
+    rect.x >= place.x &&
+    rect.x < place.x + place.width &&
+    rect.y >= place.y &&
+    rect.y < place.y + place.height
+  )
+}
 
 /**
  * The accounts of the site, next to its sign-in field, for the person.
@@ -28,20 +150,111 @@ type PlaceOf = (page: WebContents) => Rectangle | null
  */
 export class LoginFiller {
   readonly #vault: Vault
-  readonly #list: DropList
+  readonly #listFor: ListFor
   readonly #placeOf: PlaceOf
   readonly #onChange: () => void
+  readonly #onClockSkew: (warning: ClockWarning | null) => void
+  readonly #boxRequests = new Map<number, PendingBoxRequest>()
   #offered: Offered | null = null
+  #pendingOffer: PendingOffer | null = null
+  #pendingFill: PendingFill | null = null
+  #navPage: WebContents | null = null
+  #offerSeq = 0
+  #fillSeq = 0
+  #boxReqSeq = 0
 
-  constructor(vault: Vault, list: DropList, placeOf: PlaceOf, onChange: () => void) {
+  constructor(
+    vault: Vault,
+    listFor: ListFor,
+    placeOf: PlaceOf,
+    onChange: () => void,
+    onClockSkew: (warning: ClockWarning | null) => void = () => undefined,
+  ) {
     this.#vault = vault
-    this.#list = list
+    this.#listFor = listFor
     this.#placeOf = placeOf
     this.#onChange = onChange
-    ipcMain.on('page-login-field', (event, field: { kind: unknown; box: Rectangle } | null) => {
-      if (event.senderFrame !== event.sender.mainFrame) return
-      if (field) this.#offer(event.sender, field.kind, field.box)
-      else if (event.sender === this.#offered?.page) this.close()
+    this.#onClockSkew = onClockSkew
+
+    ipcMain.on('page-login-field', (event, raw: unknown) => {
+      const frame = event.senderFrame
+      if (!isLiveFrame(frame)) return
+      if (raw !== null && typeof raw === 'object' && 'kind' in raw && 'box' in raw) {
+        const box = parseBox(raw.box)
+        if (!box) return
+        void this.#offer(event.sender, frame, raw.kind, box)
+        return
+      }
+      if (raw !== null) return
+      if (
+        this.#pendingOffer &&
+        event.sender === this.#pendingOffer.page &&
+        frame === this.#pendingOffer.frame
+      ) {
+        this.#cancelPendingOffer()
+      }
+      if (this.#offered && event.sender === this.#offered.page && frame === this.#offered.frame) {
+        this.close()
+      }
+      if (
+        this.#pendingFill &&
+        event.sender === this.#pendingFill.page &&
+        frame === this.#pendingFill.frame
+      ) {
+        this.#cancelPendingFill()
+      }
+    })
+
+    ipcMain.on('page-frame-box-result', (event, raw: unknown) => {
+      if (typeof raw !== 'object' || raw === null || !('reqId' in raw) || !('point' in raw)) return
+      if (typeof raw.reqId !== 'number') return
+      const pending = this.#boxRequests.get(raw.reqId)
+      if (!pending) return
+      if (event.sender !== pending.page || event.senderFrame !== pending.frame) return
+      this.#boxRequests.delete(raw.reqId)
+      clearTimeout(pending.timer)
+      pending.resolve(parsePoint(raw.point))
+    })
+
+    ipcMain.on('page-ancestor-scroll', (event) => {
+      const frame = event.senderFrame
+      if (!isLiveFrame(frame)) return
+      if (
+        this.#pendingOffer &&
+        event.sender === this.#pendingOffer.page &&
+        isAncestorOf(frame, this.#pendingOffer.frame)
+      ) {
+        this.#cancelPendingOffer()
+      }
+      if (
+        this.#offered &&
+        event.sender === this.#offered.page &&
+        isAncestorOf(frame, this.#offered.frame)
+      ) {
+        this.close()
+      }
+    })
+
+    ipcMain.on('page-frame-dismiss', (event) => {
+      const frame = event.senderFrame
+      if (!isLiveFrame(frame)) return
+      if (
+        this.#pendingOffer &&
+        event.sender === this.#pendingOffer.page &&
+        frame !== this.#pendingOffer.frame
+      ) {
+        this.#cancelPendingOffer()
+      }
+      if (this.#offered && event.sender === this.#offered.page && frame !== this.#offered.frame) {
+        this.close()
+      }
+      if (
+        this.#pendingFill &&
+        event.sender === this.#pendingFill.page &&
+        frame !== this.#pendingFill.frame
+      ) {
+        this.#cancelPendingFill()
+      }
     })
   }
 
@@ -54,15 +267,36 @@ export class LoginFiller {
   /** Leaves with the page it belongs to. */
   check(): void {
     if (this.#offered && !this.#isStill(this.#offered)) this.close()
+    else if (
+      this.#pendingFill &&
+      !this.#isTargetStill(
+        this.#pendingFill.page,
+        this.#pendingFill.frame,
+        this.#pendingFill.origin,
+      )
+    ) {
+      this.#cancelPendingFill()
+    }
   }
 
   close(): void {
-    if (!this.#offered) return
-    const { page } = this.#offered
-    this.#offered = null
-    if (!page.isDestroyed()) page.off('before-input-event', this.#onKey)
-    this.#list.hide()
-    this.#onChange()
+    this.#cancelPendingOffer()
+    this.#fillSeq++
+    this.#pendingFill = null
+    if (this.#offered) this.#closeOffered()
+    else this.#syncNavWatch()
+  }
+
+  /** Closes the active offer, pending offer, or pending fill only when `match(page)` holds. */
+  closeWhere(match: (page: WebContents) => boolean): void {
+    if (this.#pendingOffer && match(this.#pendingOffer.page)) this.#cancelPendingOffer()
+    if (this.#pendingFill && match(this.#pendingFill.page)) this.#cancelPendingFill()
+    if (this.#offered && match(this.#offered.page)) this.#closeOffered()
+  }
+
+  /** Closes the active offer or pending fill only when it belongs to `page`. */
+  closeFor(page: WebContents): void {
+    this.closeWhere((candidate) => candidate === page)
   }
 
   fill(id: string): void {
@@ -70,52 +304,258 @@ export class LoginFiller {
     if (!offered || Date.now() - offered.at < READY_AFTER) return
     this.close()
     if (!this.#isStill(offered) || !offered.logins.some((login) => login.id === id)) return
-    const { page, origin, kind } = offered
+    const { page, frame, origin, kind } = offered
     const { username, password, code } = this.#vault.reveal(id)
-    const fill: Fill =
-      kind === 'code'
-        ? { origin, username: '', password: '', code: code?.() ?? '' }
-        : { origin, username, password, code: '' }
-    page.focus()
-    page.mainFrame.send('fill-login', fill)
+    const seq = ++this.#fillSeq
+    this.#pendingFill = null
+    if (kind === 'code') {
+      if (!code) return
+      this.#pendingFill = { page, frame, origin }
+      this.#syncNavWatch()
+      void this.#fillCode(offered, code, seq).catch((error: unknown) => {
+        console.error('2FA fill failed:', error)
+      })
+      return
+    }
+    const fill: Fill = { origin, username, password, code: '' }
+    this.#sendFill(page, frame, fill)
   }
 
-  #isStill({ page, origin }: Offered): boolean {
-    return !page.isDestroyed() && page.mainFrame.origin === origin && this.#placeOf(page) !== null
+  async #fillCode(offered: Offered, code: CodeGenerator, seq: number): Promise<void> {
+    const { page, frame, origin } = offered
+    try {
+      const skews: (ClockWarning | null)[] = []
+      const { code: value } = await freshCode(code, origin, {
+        fetchFn: (url, init) =>
+          page.isDestroyed()
+            ? Promise.reject(new Error('Page closed'))
+            : page.session.fetch(url, init),
+        onSkew: (warning) => {
+          skews.push(warning)
+        },
+      })
+      if (seq !== this.#fillSeq || !this.#isStill(offered)) return
+      for (const warning of skews) {
+        this.#onClockSkew(warning)
+        if (seq !== this.#fillSeq || !this.#isStill(offered)) return
+      }
+      this.#sendFill(page, frame, { origin, username: '', password: '', code: value })
+    } finally {
+      if (seq === this.#fillSeq) {
+        this.#pendingFill = null
+        this.#syncNavWatch()
+      }
+    }
   }
 
-  #offer(page: WebContents, kind: unknown, box: Rectangle): void {
-    this.close()
+  #closeOffered(): void {
+    if (!this.#offered) return
+    const { page, list } = this.#offered
+    this.#offered = null
+    if (!page.isDestroyed()) page.off('before-input-event', this.#onKey)
+    list.hide()
+    this.#syncNavWatch()
+    this.#onChange()
+  }
+
+  #sendFill(page: WebContents, frame: WebFrameMain, fill: Fill): void {
+    if (page.isDestroyed() || !isLiveFrame(frame) || frame.origin !== fill.origin) return
+    if (!HIDDEN) page.focus()
+    if (page.isDestroyed() || !isLiveFrame(frame) || frame.origin !== fill.origin) return
+    try {
+      frame.send('fill-login', fill)
+    } catch {
+      // The frame may crash or detach while focusing the page.
+    }
+  }
+
+  #isTargetStill(page: WebContents, frame: WebFrameMain, origin: string): boolean {
+    return (
+      !page.isDestroyed() &&
+      isLiveFrame(frame) &&
+      frame.origin === origin &&
+      this.#placeOf(page) !== null
+    )
+  }
+
+  #isStill({ page, frame, origin }: Offered): boolean {
+    return this.#isTargetStill(page, frame, origin)
+  }
+
+  #finishPendingOffer(seq: number): void {
+    if (this.#pendingOffer?.seq === seq) this.#pendingOffer = null
+  }
+
+  #cancelPendingOffer(): void {
+    this.#offerSeq++
+    this.#pendingOffer = null
+    for (const [reqId, pending] of this.#boxRequests) {
+      clearTimeout(pending.timer)
+      this.#boxRequests.delete(reqId)
+      pending.resolve(null)
+    }
+  }
+
+  #cancelPendingFill(): void {
+    this.#fillSeq++
+    this.#pendingFill = null
+    this.#syncNavWatch()
+  }
+
+  #syncNavWatch(): void {
+    const wanted = this.#offered?.page ?? this.#pendingFill?.page ?? null
+    if (this.#navPage === wanted) return
+    if (this.#navPage && !this.#navPage.isDestroyed()) {
+      this.#navPage.off('did-frame-navigate', this.#onFrameNavigate)
+    }
+    this.#navPage = wanted
+    if (wanted && !wanted.isDestroyed()) {
+      wanted.on('did-frame-navigate', this.#onFrameNavigate)
+    }
+  }
+
+  #requestFrameBox(page: WebContents, ancestor: WebFrameMain): Promise<Point | null> {
+    if (page.isDestroyed() || !isLiveFrame(ancestor)) return Promise.resolve(null)
+    const reqId = ++this.#boxReqSeq
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#boxRequests.delete(reqId)
+        resolve(null)
+      }, FRAME_BOX_TIMEOUT)
+      this.#boxRequests.set(reqId, { page, frame: ancestor, timer, resolve })
+      try {
+        ancestor.send('page-frame-box', reqId)
+      } catch {
+        clearTimeout(timer)
+        this.#boxRequests.delete(reqId)
+        resolve(null)
+      }
+    })
+  }
+
+  async #offer(
+    page: WebContents,
+    frame: WebFrameMain,
+    kind: unknown,
+    box: Rectangle,
+  ): Promise<void> {
+    if (page.isDestroyed() || !isLiveFrame(frame)) return
     const place = this.#placeOf(page)
-    const { origin } = page.mainFrame
-    if (!place || !isKind(kind) || !/^https?:/.test(origin)) return
+    const { origin } = frame
+    if (!place || !isKind(kind) || !isWebOrigin(origin)) return
+    if (box.width <= 0 || box.height <= 0) return
     const logins = this.#vault
       .list(origin)
       .filter((login) =>
         kind === 'code' ? login.hasCode : kind === 'username' || login.kind === 'password',
       )
-    if (logins.length === 0) return
+    if (logins.length === 0) {
+      if (
+        this.#pendingOffer &&
+        this.#pendingOffer.page === page &&
+        this.#pendingOffer.frame === frame
+      ) {
+        this.#cancelPendingOffer()
+      }
+      if (this.#offered && this.#offered.page === page && this.#offered.frame === frame) {
+        this.close()
+      }
+      return
+    }
+
+    const ancestors = frame.parent !== null ? ancestorsOf(frame) : []
+    if (!ancestors || (frame.parent !== null && ancestors.length === 0)) return
+
+    this.close()
+    const seq = ++this.#offerSeq
+
+    let x = box.x
+    let y = box.y
+    if (ancestors.length > 0) {
+      this.#pendingOffer = { seq, page, frame }
+      const offsets = await Promise.all(
+        ancestors.map((ancestor) => this.#requestFrameBox(page, ancestor)),
+      )
+      this.#finishPendingOffer(seq)
+      if (seq !== this.#offerSeq) return
+      for (const offset of offsets) {
+        if (!offset) return
+        x += offset.x
+        y += offset.y
+      }
+    }
+
+    if (seq !== this.#offerSeq) return
+    const currentPlace = this.#placeOf(page)
+    if (!currentPlace || !this.#isTargetStill(page, frame, origin)) return
+
     const zoom = page.getZoomFactor()
-    const [x, y, width, height] = [box.x, box.y, box.width, box.height].map((side) => side * zoom)
-    if (![x, y, width, height].every(Number.isFinite)) return
-    this.#offered = { page, origin, kind, logins, chosen: -1, at: Date.now() }
+    const sx = x * zoom
+    const sy = y * zoom
+    const sw = box.width * zoom
+    const sh = box.height * zoom
+    if (![sx, sy, sw, sh].every(Number.isFinite)) return
+
+    const rect: Rectangle = {
+      x: currentPlace.x + sx,
+      y: currentPlace.y + sy,
+      width: sw,
+      height: sh,
+    }
+    if (!isInsidePlace(rect, currentPlace)) return
+
+    const list = this.#listFor(page)
+    if (!list) return
+
+    const offer: Offered = { page, frame, origin, list, kind, logins, chosen: -1, at: Date.now() }
+    this.#offered = offer
     page.on('before-input-event', this.#onKey)
+    this.#syncNavWatch()
     this.#onChange()
-    this.#list.show(
+    if (this.#offered !== offer) return
+    const shown = list.show(
       {
-        x: place.x + (x ?? 0),
-        y: place.y + (y ?? 0),
-        width: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width ?? 0)),
-        height: height ?? 0,
+        x: rect.x,
+        y: rect.y,
+        width: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, rect.width)),
+        height: rect.height,
       },
       heightOf(Math.min(MAX_ROWS, logins.length)) + FOOTER,
+      currentPlace,
     )
+    if (!shown && this.#offered === offer) this.close()
+  }
+
+  readonly #onFrameNavigate = (
+    _event: ElectronEvent,
+    _url: string,
+    _code: number,
+    _status: string,
+    isMainFrame: boolean,
+    frameProcessId: number,
+    frameRoutingId: number,
+  ): void => {
+    const navigated = webFrameMain.fromId(frameProcessId, frameRoutingId)
+    if (this.#offered && matchesFrameOrAncestor(navigated, isMainFrame, this.#offered.frame)) {
+      this.close()
+      return
+    }
+    if (
+      this.#pendingFill &&
+      matchesFrameOrAncestor(navigated, isMainFrame, this.#pendingFill.frame)
+    ) {
+      this.#cancelPendingFill()
+    }
   }
 
   /** The keyboard stays in the field, so its keys are read before the page gets them. */
   readonly #onKey = (event: { preventDefault: () => void }, { type, key }: Input): void => {
     const offered = this.#offered
     if (!offered || type !== 'keyDown') return
+    if (key === 'Tab') {
+      this.close()
+      return
+    }
     const count = offered.logins.length
     if (key === 'ArrowDown') offered.chosen = (offered.chosen + 1) % count
     else if (key === 'ArrowUp') offered.chosen = (Math.max(offered.chosen, 0) + count - 1) % count

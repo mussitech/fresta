@@ -1,9 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ENVIRONMENTS, type LoginForm, type LoginInfo, type SiteInfo } from '../shared/logins.ts'
+import type { ImportPasswordsResult } from '../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
 import { Breadcrumb } from './Breadcrumb.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { CHECK, COPY, EYE, EYE_OFF, KEY, PENCIL, PLUS, TRASH } from './icons.tsx'
+import {
+  CHECK,
+  CLOSE,
+  COPY,
+  EYE,
+  EYE_OFF,
+  INFO,
+  KEY,
+  PENCIL,
+  PLUS,
+  TRASH,
+  UPLOAD,
+  WARN,
+} from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
 import { Segments } from './Segments.tsx'
@@ -133,7 +147,57 @@ function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemoved: () =
   )
 }
 
-function NoAccounts() {
+interface ImportNoticeProps {
+  result: ImportPasswordsResult
+  onDismiss: () => void
+}
+
+/** Inline feedback after a CSV import, reminding the person to delete the plaintext file. */
+function ImportNotice({ result, onDismiss }: ImportNoticeProps) {
+  const { accounts: words, common } = useText()
+  const isError = result.error !== undefined
+  const isEmpty = !isError && result.added === 0 && result.skipped === 0 && result.failed === 0
+  const tone = isError ? 'error' : !isEmpty && result.added > 0 ? 'success' : 'neutral'
+  const icon = isError ? WARN : !isEmpty && result.added > 0 ? CHECK : INFO
+  const summary =
+    result.error !== undefined
+      ? words.importError(result.error)
+      : isEmpty
+        ? words.importEmpty
+        : words.importDone(result.added, result.skipped, result.failed)
+  return (
+    <section className="card import-notice" data-tone={tone} role={isError ? 'alert' : 'status'}>
+      <span className="import-notice-mark" aria-hidden="true">
+        {icon}
+      </span>
+      <div className="import-notice-body">
+        <p className="import-notice-summary">{summary}</p>
+        {!isError && !isEmpty && (
+          <p className="import-warning">
+            {WARN}
+            <span>{words.importDeleteWarning}</span>
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        className="icon small import-notice-close"
+        aria-label={common.close}
+        title={common.close}
+        onClick={onDismiss}
+      >
+        {CLOSE}
+      </button>
+    </section>
+  )
+}
+
+interface NoAccountsProps {
+  isImporting: boolean
+  onImport: () => void
+}
+
+function NoAccounts({ isImporting, onImport }: NoAccountsProps) {
   const { accounts: words } = useText()
   return (
     <div className="card empty">
@@ -148,6 +212,17 @@ function NoAccounts() {
           </li>
         ))}
       </ul>
+      <div className="empty-actions">
+        <button
+          type="button"
+          className="secondary import-button"
+          disabled={isImporting}
+          onClick={onImport}
+        >
+          {UPLOAD}
+          <span>{isImporting ? words.importing : words.importCsv}</span>
+        </button>
+      </div>
     </div>
   )
 }
@@ -226,6 +301,35 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
   const [filter, setFilter] = useState('')
+  const [isImporting, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState<ImportPasswordsResult | null>(null)
+  const isMounted = useRef(true)
+  const isImportingRef = useRef(false)
+  useEffect(() => {
+    isMounted.current = true
+    return () => {
+      isMounted.current = false
+    }
+  }, [])
+  const importCsv = (): void => {
+    if (isImportingRef.current) return
+    isImportingRef.current = true
+    setImporting(true)
+    void window.browser.importPasswords().then(
+      (result) => {
+        isImportingRef.current = false
+        if (!isMounted.current) return
+        setImporting(false)
+        if (result !== null) setImportResult(result)
+      },
+      () => {
+        isImportingRef.current = false
+        if (!isMounted.current) return
+        setImporting(false)
+        setImportResult({ added: 0, skipped: 0, failed: 0, error: 'unreadable' })
+      },
+    )
+  }
   const groups = namesOf(sites.map(({ group }) => group))
   const envs = namesOf(
     sites.map(({ env }) => env),
@@ -293,18 +397,38 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
     .sort((one, other) => envs.indexOf(one.env) - envs.indexOf(other.env))
   return (
     <>
-      <header>
+      <header className="accounts-header">
         <h1>{common.accounts}</h1>
         <p>{words.intro}</p>
-        <button
-          className="primary"
-          onClick={() => {
-            setChosen(EMPTY)
-          }}
-        >
-          {words.add}
-        </button>
+        <div className="header-actions">
+          <button
+            type="button"
+            className="secondary import-button"
+            disabled={isImporting}
+            onClick={importCsv}
+          >
+            {UPLOAD}
+            <span>{isImporting ? words.importing : words.importCsv}</span>
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setChosen(EMPTY)
+            }}
+          >
+            {words.add}
+          </button>
+        </div>
       </header>
+      {importResult !== null && (
+        <ImportNotice
+          result={importResult}
+          onDismiss={() => {
+            setImportResult(null)
+          }}
+        />
+      )}
       {!isOpen ? (
         <div className="card empty">
           {KEY}
@@ -312,7 +436,7 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
           <p>{words.lockedHint}</p>
         </div>
       ) : (
-        logins.length === 0 && <NoAccounts />
+        logins.length === 0 && <NoAccounts isImporting={isImporting} onImport={importCsv} />
       )}
       {envs.length > 0 && (
         <Segments

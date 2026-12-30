@@ -1,3 +1,4 @@
+import { isMfaLocation } from '../../shared/mfa.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError } from './agent-error.ts'
 import type { Point } from './cursor-script.ts'
@@ -9,6 +10,8 @@ import { TYPING_PAUSE, typedSteps } from './typing.ts'
 const STEP_TIMEOUT = 12_000
 const MOST_STEPS = 8
 
+export type LoginFrames = Pick<PageFrames, 'all' | 'call' | 'callEach' | 'placeOf' | 'inPage'>
+
 export interface Credentials {
   /** Every site that may get them. */
   origins: string[]
@@ -16,18 +19,22 @@ export interface Credentials {
   username: string
   /** Empty when the site sends a code or a link by email instead. */
   password: string
-  code: (() => string) | null
+  getCode?: (origin: string) => Promise<string>
 }
 
 /** Where a sign-in stopped. */
 export type SignIn =
-  | { end: 'done' | 'needs-code' | 'needs-username' | 'email-sent' | 'no-form' }
-  | { end: 'refused'; reason: string }
+  | { end: 'done' }
+  | { end: 'needs-code' }
+  | { end: 'needs-username' }
+  | { end: 'email-sent' }
+  | { end: 'no-form' }
+  | { end: 'refused'; reason: string; codeTried?: boolean; onMfa?: boolean }
   | { end: 'elsewhere'; origin: string }
 
 /** What a sign-in needs from the page it is on. */
 export interface Hands {
-  readonly frames: PageFrames
+  readonly frames: LoginFrames
   isWatched: () => boolean
   isPaused: () => boolean
   /** A pop-up closes itself once the person is signed in. */
@@ -37,6 +44,10 @@ export interface Hands {
   pointAt: (place: Point) => Promise<void>
   clickAt: (x: number, y: number) => Promise<void>
   press: (key: string) => Promise<void>
+  /** Test hook for deterministic timing without real sleeps. */
+  wait?: (ms: number) => Promise<void>
+  /** Test hook for controllable clock. */
+  now?: () => number
 }
 
 /** A sign-in form, in the page or in one of its frames. */
@@ -48,15 +59,20 @@ interface Form {
 const asksSecret = ({ view }: Form): boolean => view.password || view.code
 const asksAnything = (form: Form): boolean =>
   asksSecret(form) || form.view.username || form.view.usePassword
+const isMfaView = (view: LoginView): boolean =>
+  view.code || view.codePending || isMfaLocation(view.path)
 
 /** What the page and its frames ask for. The page is always there, and comes first. */
-async function formsIn(frames: PageFrames): Promise<Form[]> {
+async function formsIn(frames: LoginFrames): Promise<Form[]> {
   const answers = await frames.callEach(await frames.all(), 'viewLogin')
   const forms = answers.map(({ frame, result }) => ({ frame, view: result }))
   const shown = await Promise.all(
     forms.map(async (form) => {
       if (!form.frame.parent) return true
-      return asksAnything(form) && (await frames.placeOf(form.frame).catch(() => null)) !== null
+      return (
+        (asksAnything(form) || form.view.codePending) &&
+        (await frames.placeOf(form.frame).catch(() => null)) !== null
+      )
     }),
   )
   return forms.filter((_form, index) => shown[index])
@@ -64,7 +80,7 @@ async function formsIn(frames: PageFrames): Promise<Form[]> {
 
 /** The sites that ask for a password or a code here, or for the start of a sign-in. */
 export async function signInSites(
-  frames: PageFrames,
+  frames: LoginFrames,
 ): Promise<{ secret: string[]; other: string[] }> {
   const forms = (await formsIn(frames)).filter(({ view }) => /^https?:/.test(view.origin))
   const sites = (list: Form[]): string[] => list.map(({ view }) => view.origin)
@@ -91,6 +107,8 @@ export async function signIn(hands: Hands, credentials: Credentials): Promise<Si
 class Flow {
   readonly #hands: Hands
   readonly #credentials: Credentials
+  readonly #wait: (ms: number) => Promise<void>
+  readonly #now: () => number
   readonly #given = new Set<LoginStep>()
   /** The frames that got something. */
   readonly #touched = new Set<string>()
@@ -99,10 +117,12 @@ class Flow {
   constructor(hands: Hands, credentials: Credentials) {
     this.#hands = hands
     this.#credentials = credentials
+    this.#wait = hands.wait ?? sleep
+    this.#now = hands.now ?? Date.now
   }
 
   async run(): Promise<SignIn> {
-    const { origins, username, password, code } = this.#credentials
+    const { origins, username, password, getCode } = this.#credentials
     const given = this.#given
     let form = await this.#look()
     for (let step = 0; form && step < MOST_STEPS; step++) {
@@ -117,7 +137,7 @@ class Flow {
       }
       let next: LoginStep
       if (view.code && !view.password) {
-        if (!code) return { end: 'needs-code' }
+        if (!getCode) return { end: 'needs-code' }
         next = 'code'
       } else if (view.password && password !== '') next = 'password'
       else if (view.username && given.size === 0 && username === '') {
@@ -125,13 +145,54 @@ class Flow {
       } else if (view.username && !given.has('username') && username !== '') next = 'username'
       else if (view.usePassword && password !== '') next = 'use-password'
       else if (given.has('password') || given.has('code')) {
-        return view.username ? { end: 'refused', reason: view.alert } : { end: 'done' }
+        if (isMfaView(view)) {
+          if (given.has('code')) {
+            return {
+              end: 'refused',
+              reason:
+                view.alert || 'Verification code was not accepted; still on verification page.',
+              codeTried: true,
+              onMfa: true,
+            }
+          }
+          if (!getCode) return { end: 'needs-code' }
+          return {
+            end: 'refused',
+            reason: view.alert || 'Still on verification page.',
+            codeTried: false,
+            onMfa: true,
+          }
+        }
+        return view.username
+          ? { end: 'refused', reason: view.alert, codeTried: given.has('code'), onMfa: false }
+          : { end: 'done' }
       } else if (given.has('username')) {
-        if (password !== '' && view.username) return { end: 'refused', reason: view.alert }
+        if (isMfaView(view)) {
+          if (!getCode) return { end: 'needs-code' }
+          return {
+            end: 'refused',
+            reason: view.alert || 'Still on verification page.',
+            codeTried: given.has('code'),
+            onMfa: true,
+          }
+        }
+        if (password !== '' && view.username) {
+          return { end: 'refused', reason: view.alert, codeTried: given.has('code'), onMfa: false }
+        }
         return password === '' ? { end: 'email-sent' } : { end: 'no-form' }
       } else return { end: 'no-form' }
 
-      if (given.has(next)) return { end: 'refused', reason: view.alert }
+      if (given.has(next)) {
+        return {
+          end: 'refused',
+          reason:
+            next === 'code'
+              ? view.alert || 'Verification code was not accepted; still on verification page.'
+              : view.alert,
+          codeTried: given.has('code'),
+          onMfa: isMfaView(view),
+        }
+      }
       this.#form = form
       this.#touched.add(form.frame.id)
       if (next === 'password' && view.username && username !== '') {
@@ -140,7 +201,14 @@ class Flow {
       }
       given.add(next)
       if (next !== 'use-password') {
-        const value = { username, password, code: code?.() ?? '' }[next]
+        const value =
+          next === 'code'
+            ? await (getCode?.(origin) ?? Promise.resolve(''))
+            : next === 'username'
+              ? username
+              : password
+        if (this.#hands.isPaused())
+          throw new AgentError('The person took control during the sign-in.')
         if (!(await this.#enter(form, next, value))) return { end: 'no-form' }
       }
       await this.#send(form, next).catch((error: unknown) => {
@@ -173,12 +241,21 @@ class Flow {
     const best =
       own.find(asksSecret) ??
       (last ? undefined : forms.find(asksSecret)) ??
+      own.find((form) => form.view.codePending && isSame(form)) ??
+      own.find((form) => form.view.codePending) ??
       own.find((form) => asksAnything(form) && isSame(form))
     if (best) return best
     if (!last) return page
     if (!last.frame.parent) return page
-    // Its frame is done. What the page around it still asks for is not part of the sign-in.
-    const nothing = { username: false, password: false, code: false, usePassword: false }
+    // Its frame is done. Preserve the main page's MFA state so a disappearing MFA iframe never
+    // masks an ongoing verification as a completed sign-in.
+    const nothing = {
+      username: false,
+      password: false,
+      code: page.view.code,
+      codePending: page.view.codePending,
+      usePassword: false,
+    }
     return { frame: page.frame, view: { ...page.view, ...nothing, origin: last.view.origin } }
   }
 
@@ -192,7 +269,7 @@ class Flow {
       await this.#hands.pointAt(place)
       for (const typed of typedSteps(value).slice(0, -1)) {
         if (!(await frames.call(frame, 'fillLogin', view.origin, field, typed))) return false
-        await sleep(TYPING_PAUSE)
+        await this.#wait(TYPING_PAUSE)
       }
     }
     return frames.call(frame, 'fillLogin', view.origin, field, value)
@@ -201,9 +278,9 @@ class Flow {
   /** Presses the button of the form; many only work a moment after the field is filled. */
   async #send({ frame }: Form, step: LoginStep): Promise<void> {
     const { frames } = this.#hands
-    const deadline = Date.now() + 2000
-    while (Date.now() < deadline) {
-      await sleep(100)
+    const deadline = this.#now() + 2000
+    while (this.#now() < deadline) {
+      await this.#wait(100)
       const button = await frames.inPage(frame, await frames.call(frame, 'loginButton', step))
       if (button) {
         await this.#hands.clickAt(button.x, button.y)
@@ -217,11 +294,11 @@ class Flow {
   /** Waits for the page to answer a step: other fields, another page, or a complaint. */
   async #afterStep(before: Form): Promise<Form | null> {
     const keyOf = ({ frame, view }: Form): string => JSON.stringify([frame.id, view])
-    const deadline = Date.now() + STEP_TIMEOUT
+    const deadline = this.#now() + STEP_TIMEOUT
     let last = before
     let stable = 0
-    while (Date.now() < deadline) {
-      await sleep(200)
+    while (this.#now() < deadline) {
+      await this.#wait(200)
       if (this.#hands.isClosed()) return null
       // Between two pages there is a moment with no page to ask.
       const now = await this.#look().catch(() => null)
@@ -231,8 +308,19 @@ class Flow {
       }
       stable = keyOf(now) === keyOf(last) ? stable + 1 : 0
       last = now
+      // Keep waiting while an MFA step is submitting or still rendering on an MFA route.
+      const waitingOnMfa =
+        (now.view.codePending || isMfaLocation(now.view.path)) &&
+        !asksAnything(now) &&
+        now.view.alert === ''
       // A page that is still drawing itself shows nothing for a moment.
-      if (keyOf(now) !== keyOf(before) && stable >= (asksAnything(now) ? 2 : 6)) return now
+      if (
+        !waitingOnMfa &&
+        keyOf(now) !== keyOf(before) &&
+        stable >= (asksAnything(now) || now.view.alert !== '' ? 2 : 6)
+      ) {
+        return now
+      }
     }
     return last
   }

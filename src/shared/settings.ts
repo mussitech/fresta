@@ -73,6 +73,7 @@ export const SETTINGS_SECTIONS = [
   'agents',
   'bookmarks',
   'history',
+  'downloads',
   'browsing',
   'privacy',
   'about',
@@ -89,6 +90,7 @@ export function settingsSectionOf(address: string): SettingsSection | null {
   const text = address.trim().toLowerCase()
   if (text === 'fresta://history') return 'history'
   if (text === 'fresta://bookmarks') return 'bookmarks'
+  if (text === 'fresta://downloads') return 'downloads'
   if (text !== SETTINGS_ADDRESS && !text.startsWith(`${SETTINGS_ADDRESS}/`)) return null
   return SETTINGS_SECTIONS.find((section) => text === settingsAddress(section)) ?? 'accounts'
 }

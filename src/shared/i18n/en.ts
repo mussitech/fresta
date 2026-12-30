@@ -1,4 +1,5 @@
 import type { ToolName } from '../tools.ts'
+import type { ImportPasswordsError } from '../types.ts'
 
 const steps: Record<ToolName, string> = {
   open_tab: 'Opening a page',
@@ -49,6 +50,7 @@ export const en = {
     close: 'Close',
     continue: 'Continue',
     done: 'Done',
+    downloads: 'Downloads',
     edit: 'Edit',
     history: 'History',
     newTab: 'New tab',
@@ -74,6 +76,7 @@ export const en = {
     reload: 'Reload',
     addBookmark: 'Bookmark this page',
     removeBookmark: 'Remove bookmark',
+    downloads: 'Downloads',
     onlyFor: (account: string) => `This tab is only for the account ${account}`,
     devtools: 'Developer tools',
     tabs: 'Tabs',
@@ -93,6 +96,34 @@ export const en = {
     retry: 'Try again',
     errorCode: (code: number) => `Error ${code}`,
     crashed: (reason: string) => `The page stopped working (${reason})`,
+  },
+  security: {
+    notSecure: 'Not secure',
+    httpHint: 'This connection is not encrypted. Others on the network can read what you send.',
+    blockedCertHint: 'This site’s certificate is not valid.',
+    badCertHint:
+      'You chose to open this site with an invalid certificate in this session. This exception ends when the session closes.',
+    secureHint: 'Connection is secure — view certificate',
+    secureTitle: 'Connection is secure',
+    secureBody: 'This connection is encrypted. Information you send to this site stays private.',
+    insecureTitle: 'Connection is not secure',
+    badCertTitle: 'Certificate is not trusted',
+    certificate: 'Certificate',
+    issuedTo: 'Issued to',
+    issuedBy: 'Issued by',
+    validFrom: 'Valid from',
+    validTo: 'Valid until',
+    fingerprint: 'Fingerprint',
+    noCertYet: 'Certificate details appear after a fresh connection.',
+    revokeCert: 'Stop trusting this site',
+    certTitle: 'This connection is not private',
+    certLead: (host: string) =>
+      `The certificate of ${host} could not be trusted. Someone on the network may be trying to intercept this page.`,
+    certDetail: (error: string, issuer: string) =>
+      issuer ? `${error} · Issued by ${issuer}` : error,
+    goBack: 'Go back',
+    continueAnyway: 'Continue anyway (unsafe)',
+    agentBlocked: 'Agents cannot open sites with an invalid certificate.',
   },
   newTab: {
     privateApart:
@@ -145,6 +176,14 @@ export const en = {
     download: 'Download',
     later: 'Later',
     news: 'What’s new',
+  },
+  clock: {
+    title: 'Your computer clock is off',
+    behind: (seconds: number, host: string) =>
+      `It is about ${seconds}s behind ${host}. Fresta adjusted your 2FA code, but syncing your system clock will avoid sign-in issues.`,
+    ahead: (seconds: number, host: string) =>
+      `It is about ${seconds}s ahead of ${host}. Fresta adjusted your 2FA code, but syncing your system clock will avoid sign-in issues.`,
+    dismiss: 'Dismiss',
   },
   connect: {
     title: 'On this computer',
@@ -205,6 +244,31 @@ export const en = {
     notFoundHint: 'Try part of the title or of the address.',
     remove: 'Remove from history',
   },
+  downloads: {
+    title: 'Downloads',
+    subtitle: 'Files saved by you and your agents, only on this computer.',
+    empty: 'Nothing here yet',
+    emptyHint: 'Files you and your agents download show up here.',
+    search: 'Search downloads',
+    clearFinished: 'Clear finished',
+    activeCount: (count: number) =>
+      count === 1 ? '1 active download' : `${count} active downloads`,
+    paused: 'Paused',
+    cancelled: 'Cancelled',
+    interrupted: 'Interrupted',
+    missing: 'File removed or moved',
+    open: 'Open',
+    showInFolder: 'Show in folder',
+    pause: 'Pause',
+    resume: 'Resume',
+    cancel: 'Cancel',
+    retry: 'Retry',
+    copyLink: 'Copy link',
+    copied: 'Copied',
+    remove: 'Remove from list',
+    byAgent: (agent: string) => `By ${agent}`,
+    unknownSize: 'Unknown size',
+  },
   browsing: {
     intro: 'What the browser opens with, and where searches go.',
     language: 'Language',
@@ -260,7 +324,7 @@ export const en = {
     locked: 'Your accounts are locked',
     lockedHint: 'Your system is asking whether this browser can read them. Allow it to go on.',
     empty: 'No accounts yet',
-    emptyHint: 'There are three ways to add one:',
+    emptyHint: 'There are a few ways to add one, or you can import a CSV below:',
     ways: [
       { title: 'Sign in as usual', text: 'The browser offers to save the account.' },
       { title: 'Add it here', text: 'Several for the same site, each with a nickname.' },
@@ -288,6 +352,42 @@ export const en = {
     editSiteHint: 'Edit site: group, environment and associated domains',
     addAnother: 'Add another account',
     addAnotherFor: (host: string) => `Add another account for ${host}`,
+    importCsv: 'Import CSV',
+    importing: 'Importing…',
+    importDone: (added: number, skipped: number, failed: number): string => {
+      if (added === 0 && skipped === 0 && failed === 0) {
+        return 'No accounts were found in this file.'
+      }
+      const parts: string[] = [
+        added === 0
+          ? 'No new accounts imported'
+          : added === 1
+            ? '1 account imported'
+            : `${added} accounts imported`,
+      ]
+      if (skipped > 0) {
+        parts.push(skipped === 1 ? '1 duplicate skipped' : `${skipped} duplicates skipped`)
+      }
+      if (failed > 0) {
+        parts.push(failed === 1 ? '1 invalid row skipped' : `${failed} invalid rows skipped`)
+      }
+      return `${parts.join(', ')}.`
+    },
+    importEmpty: 'No accounts were found in this file.',
+    importDeleteWarning:
+      'This CSV file has your passwords in plain text. Delete it from your computer now.',
+    importError: (code: ImportPasswordsError): string => {
+      switch (code) {
+        case 'too-large':
+          return 'This file is too large to import (limit: 10 MB).'
+        case 'unreadable':
+          return 'This file could not be read.'
+        case 'no-columns':
+          return 'This CSV does not have the expected website and password columns.'
+        case 'vault-locked':
+          return 'Your accounts are locked. Allow access to import passwords.'
+      }
+    },
   },
   /** When the browser itself fails. */
   crash: {
@@ -489,6 +589,8 @@ export const en = {
     emailSent: (account: string) => `Asked for the email of "${account}"`,
     needsCode: (account: string) => `The site asks for the code of "${account}"`,
     signInElsewhere: (site: string) => `The sign-in went on to ${site}`,
+    clockBehind: (seconds: number) => `Adjusted 2FA code (clock ~${seconds}s behind)`,
+    clockAhead: (seconds: number) => `Adjusted 2FA code (clock ~${seconds}s ahead)`,
     creatingAccount: (account: string) => `Creating the account "${account}"`,
     changingPassword: (account: string) => `Changing the password of "${account}"`,
     passwordSaved: (account: string) => `Saved the password of "${account}"`,

@@ -1,8 +1,22 @@
 import { useEffect, useRef } from 'react'
 import type { AgentState } from '../shared/agents.ts'
+import type { DownloadsSummary } from '../shared/downloads.ts'
 import { settingsAddress, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
-import { BACK, CLOSE, CODE, FORWARD, MASK, MORE, RELOAD, SLIDERS, STAR } from './icons.tsx'
+import {
+  BACK,
+  CLOSE,
+  CODE,
+  DOWNLOAD,
+  FORWARD,
+  MASK,
+  MORE,
+  RELOAD,
+  SHIELD,
+  SLIDERS,
+  STAR,
+  WARN,
+} from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
@@ -11,23 +25,85 @@ import { keptAddress } from '../shared/bookmarks.ts'
 import { IS_MAC } from './system.ts'
 import { useText } from './text.ts'
 
+const RING_RADIUS = 10
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+
 interface Props {
   tab: TabState | undefined
   tabs: TabState[]
   agents: AgentState[]
   panelOpen: boolean
+  siteInfoOpen: boolean
   /** The area of the settings on screen, if they are. */
   settings: SettingsSection | null
   bookmarksVersion: number
+  downloadsSummary: DownloadsSummary
 }
 
-export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVersion }: Props) {
-  const { toolbar: words, common, newTab } = useText()
+export function AddressBar({
+  tab,
+  tabs,
+  agents,
+  panelOpen,
+  siteInfoOpen,
+  settings,
+  bookmarksVersion,
+  downloadsSummary,
+}: Props) {
+  const { toolbar: words, common, newTab, security } = useText()
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
   const page = keptAddress(tab?.url ?? '')
   const isMarked = useBookmarks(bookmarksVersion)?.some(({ url }) => url === page) ?? false
   const address = settings ? settingsAddress(settings) : (tab?.url ?? '')
+  const pageSecurity = settings === null ? tab?.security : undefined
+  const hasHttpsPrefix = pageSecurity === 'secure' && address.startsWith('https://')
+  const securityPill = (() => {
+    if (pageSecurity !== 'secure' && pageSecurity !== 'insecure' && pageSecurity !== 'bad-cert') {
+      return undefined
+    }
+    const isSecure = pageSecurity === 'secure'
+    const isBadCert = pageSecurity === 'bad-cert'
+    const isBypassedCert = isBadCert && tab !== undefined && tab.certificateError === null
+    const pillClass = isSecure
+      ? 'security-pill secure'
+      : isBadCert
+        ? 'security-pill danger'
+        : 'security-pill insecure'
+    const pillHint = isSecure
+      ? security.secureHint
+      : isBadCert
+        ? isBypassedCert
+          ? security.badCertHint
+          : security.blockedCertHint
+        : security.httpHint
+    return (
+      <button
+        type="button"
+        className={pillClass}
+        data-security={pageSecurity}
+        data-site-info-trigger=""
+        aria-expanded={siteInfoOpen}
+        aria-haspopup="dialog"
+        title={pillHint}
+        aria-label={pillHint}
+        onClick={({ currentTarget }) => {
+          const { x, y, width, height } = currentTarget.getBoundingClientRect()
+          void run({ type: 'toggle-site-info', x, y, width, height })
+        }}
+      >
+        {isSecure ? SHIELD : WARN}
+        {isSecure ? (
+          <span className="security-scheme">{hasHttpsPrefix ? 'https://' : 'HTTPS'}</span>
+        ) : (
+          <span>{security.notSecure}</span>
+        )}
+      </button>
+    )
+  })()
+  const hasActiveDownloads = downloadsSummary.active > 0
+  const downloadProgress = downloadsSummary.progress
+  const isIndeterminate = hasActiveDownloads && downloadProgress === null
 
   useEffect(() => window.browser.onFocusAddress(() => input.current?.focus()), [])
 
@@ -62,6 +138,8 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         address={address}
         label={words.address}
         placeholder={words.addressHint}
+        leading={securityPill}
+        hiddenPrefix={hasHttpsPrefix ? 'https://' : undefined}
         autoFocus={tab?.url === ''}
       />
       {page !== null && (
@@ -91,6 +169,42 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         <AgentPill tabs={tabs} agents={agents} open={panelOpen} />
         <span className="divider" />
         <button
+          className={
+            hasActiveDownloads
+              ? isIndeterminate
+                ? 'icon downloads-button active indeterminate'
+                : 'icon downloads-button active'
+              : 'icon downloads-button'
+          }
+          aria-label={words.downloads}
+          aria-pressed={settings === 'downloads'}
+          title={words.downloads}
+          onClick={() => void run({ type: 'open-settings', section: 'downloads' })}
+        >
+          {hasActiveDownloads && (
+            <svg className="downloads-ring" viewBox="0 0 24 24" aria-hidden="true">
+              <circle className="downloads-ring-track" cx="12" cy="12" r={RING_RADIUS} />
+              <circle
+                className="downloads-ring-fill"
+                cx="12"
+                cy="12"
+                r={RING_RADIUS}
+                transform="rotate(-90 12 12)"
+                strokeDasharray={isIndeterminate ? '18 45' : RING_CIRCUMFERENCE}
+                strokeDashoffset={
+                  downloadProgress === null ? 0 : RING_CIRCUMFERENCE * (1 - downloadProgress)
+                }
+              />
+            </svg>
+          )}
+          {DOWNLOAD}
+          {hasActiveDownloads && (
+            <span className="downloads-badge" aria-hidden="true">
+              {downloadsSummary.active}
+            </span>
+          )}
+        </button>
+        <button
           className="icon"
           aria-label={words.devtools}
           title={words.devtools}
@@ -101,7 +215,7 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         <button
           className="icon"
           aria-label={common.settings}
-          aria-pressed={settings !== null}
+          aria-pressed={settings !== null && settings !== 'downloads'}
           title={common.settings}
           onClick={() => void run({ type: 'open-settings' })}
         >

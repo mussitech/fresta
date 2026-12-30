@@ -22,6 +22,10 @@ export interface AgentState {
   entries: AgentEntry[]
 }
 
+/** The name that the person gave to its session says more than the name of the program. */
+export const titleOf = ({ session, name }: Pick<AgentState, 'session' | 'name'>): string =>
+  session ?? name
+
 const KNOWN: [RegExp, string][] = [
   [/claude/i, 'Claude'],
   [/codex/i, 'Codex'],

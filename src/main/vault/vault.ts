@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
+  nicknameOf,
   siteOf,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
 } from '../../shared/logins.ts'
-import { codeAt, parseCodeKey } from './one-time-code.ts'
+import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
+import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
 import { texts } from '../language.ts'
 
 /** Turns text into something only this computer's user can read back. */
@@ -54,7 +56,7 @@ interface Secrets {
   password: string
   /** A newer password, which the site may have or not. */
   next: string | null
-  code: (() => string) | null
+  code: CodeGenerator | null
 }
 
 /** The spelling already in use, so that "dev" and "Dev" are one. */
@@ -216,6 +218,83 @@ export class Vault {
     return saved
   }
 
+  /** Imports parsed CSV logins in one atomic encrypted write, skipping exact duplicates. */
+  async importLogins(
+    rows: readonly CsvLoginRow[],
+  ): Promise<{ added: number; skipped: number; failed: number }> {
+    let added = 0
+    let skipped = 0
+    let failed = 0
+    await this.#change((logins) => {
+      const seen = new Set(
+        logins.map((login) =>
+          JSON.stringify([this.homeOf(login.origin), login.username, login.password]),
+        ),
+      )
+      const takenByOrigin = new Map<string, Set<string>>()
+      for (const login of logins) {
+        const home = this.homeOf(login.origin)
+        let names = takenByOrigin.get(home)
+        if (!names) {
+          names = new Set()
+          takenByOrigin.set(home, names)
+        }
+        names.add(login.name.toLowerCase())
+      }
+      const pickName = (origin: string, rawBase: string): string => {
+        let names = takenByOrigin.get(origin)
+        if (!names) {
+          names = new Set()
+          takenByOrigin.set(origin, names)
+        }
+        const base = rawBase.slice(0, 60).trim() || new URL(origin).hostname.slice(0, 60)
+        let candidate = base
+        for (let count = 2; names.has(candidate.toLowerCase()); count++) {
+          const suffix = ` ${count}`
+          candidate = `${base.slice(0, Math.max(1, 60 - suffix.length)).trimEnd()}${suffix}`
+        }
+        names.add(candidate.toLowerCase())
+        return candidate
+      }
+
+      const imported: Login[] = []
+      for (const row of rows) {
+        const typed = originOfCsvUrl(row.url)
+        if (typed === null || row.password.trim() === '') {
+          failed++
+          continue
+        }
+        const origin = this.homeOf(typed)
+        const username = row.username.trim()
+        const dedupeKey = JSON.stringify([origin, username, row.password])
+        if (seen.has(dedupeKey)) {
+          skipped++
+          continue
+        }
+        seen.add(dedupeKey)
+        const baseName = row.name.trim() || nicknameOf(username, origin)
+        const name = pickName(origin, baseName)
+        const rawCode = row.code.trim()
+        const code = rawCode !== '' && parseCodeKey(rawCode) !== null ? rawCode : ''
+        imported.push({
+          id: randomUUID(),
+          origin,
+          name,
+          username,
+          kind: 'password',
+          password: row.password,
+          code,
+          grants: [],
+        })
+        added++
+      }
+
+      if (imported.length === 0) return { logins }
+      return { logins: [...logins, ...imported] }
+    })
+    return { added, skipped, failed }
+  }
+
   setPassword(id: string, password: string): Promise<void> {
     return this.#edit(id, (login) => {
       const changed: Login = { ...login, password, kind: 'password' }
@@ -295,7 +374,7 @@ export class Vault {
       username: login.username,
       password: login.password,
       next: login.next ?? null,
-      code: key && (() => codeAt(key, Date.now())),
+      code: key && { period: key.period, at: (time: number) => codeAt(key, time) },
     }
   }
 
@@ -355,6 +434,7 @@ export class Vault {
       const problem = await this.#cipher.problem()
       if (problem !== null) throw new Error(problem)
       const { logins, sites: all = this.#sites } = change(this.#logins)
+      if (logins === this.#logins && all === this.#sites) return
       // A site goes with its last account: nobody could see what it still claims.
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
       const contents: Contents = { version: 1, logins, sites }

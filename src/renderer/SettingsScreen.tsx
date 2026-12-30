@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
 import type { AgentState } from '../shared/agents.ts'
+import type { DownloadsSummary } from '../shared/downloads.ts'
 import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
 import { SETTINGS_SECTIONS, type Settings, type SettingsSection } from '../shared/settings.ts'
 import { BookmarksSection } from './BookmarksSection.tsx'
+import { DownloadsSection } from './DownloadsSection.tsx'
 import { HistorySection } from './HistorySection.tsx'
 import { Accounts } from './Accounts.tsx'
 import { AgentsSection } from './AgentsSection.tsx'
-import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
+import { CLOCK, DOWNLOAD, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
 import type { SiteRule } from '../shared/permissions.ts'
 import { useText } from './text.ts'
@@ -26,6 +28,8 @@ interface Props {
   agents: AgentState[]
   historyVersion: number
   bookmarksVersion: number
+  downloadsVersion: number
+  downloadsSummary: DownloadsSummary
   update: UpdateState
 }
 
@@ -53,6 +57,8 @@ export function SettingsScreen({
   agents,
   historyVersion,
   bookmarksVersion,
+  downloadsVersion,
+  downloadsSummary,
   update,
 }: Props) {
   const { common, settings: words } = useText()
@@ -82,6 +88,13 @@ export function SettingsScreen({
       title: common.history,
       icon: CLOCK,
       show: () => <HistorySection version={historyVersion} />,
+    },
+    downloads: {
+      group: 'library',
+      title: common.downloads,
+      icon: DOWNLOAD,
+      count: downloadsSummary.active,
+      show: () => <DownloadsSection version={downloadsVersion} summary={downloadsSummary} />,
     },
     browsing: {
       group: 'browser',

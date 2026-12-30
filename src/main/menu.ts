@@ -62,6 +62,10 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
     type: 'open-settings',
     section: 'bookmarks',
   })
+  const downloads = command(common.downloads, mac ? 'Alt+Cmd+L' : 'Ctrl+J', {
+    type: 'open-settings',
+    section: 'downloads',
+  })
   const updates = {
     label: menu.checkUpdates,
     click: () => {
@@ -97,6 +101,7 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
           command(menu.print, 'CmdOrCtrl+P', { type: 'print' }),
           bookmarks,
           history,
+          downloads,
           ...(mac ? [] : [settings, updates]),
         ],
       },

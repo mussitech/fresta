@@ -10,6 +10,12 @@ export interface CodeKey {
   hash: string
 }
 
+/** Generates TOTP codes at a given timestamp without exposing the underlying secret. */
+export interface CodeGenerator {
+  readonly period: number
+  at: (time: number) => string
+}
+
 function decode(secret: string): Buffer {
   let bits = ''
   for (const letter of secret) bits += ALPHABET.indexOf(letter).toString(2).padStart(5, '0')
@@ -42,4 +48,10 @@ export function codeAt({ secret, digits, period, hash }: CodeKey, time: number):
   const offset = (digest.at(-1) ?? 0) & 15
   const number = digest.readUInt32BE(offset) & 0x7fffffff
   return String(number % 10 ** digits).padStart(digits, '0')
+}
+
+/** Milliseconds remaining before the current TOTP window rolls over. */
+export function msUntilNextCode(period: number, time: number): number {
+  const periodMs = period * 1000
+  return periodMs - (((time % periodMs) + periodMs) % periodMs)
 }

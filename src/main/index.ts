@@ -1,15 +1,22 @@
-import { readdir } from 'node:fs/promises'
+import { constants, open, readdir, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import SKILL from '../../skills/fresta/SKILL.md?raw'
 import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Notification,
   session,
+  shell,
   type BrowserWindowConstructorOptions,
+  type Certificate,
+  type Event as ElectronEvent,
+  type Input,
   type IpcMainInvokeEvent,
+  type Rectangle,
   type WebContents,
 } from 'electron'
 import { resolveAddress } from '../shared/address.ts'
@@ -26,18 +33,21 @@ import {
   TAB_ROW_HEIGHT,
   type BrowserCommand,
   type BrowserState,
+  type ClockWarning,
+  type ImportPasswordsResult,
   type SettingsTab,
 } from '../shared/types.ts'
 import type { SuggestionList, VisitedBy } from '../shared/visits.ts'
 import { Agents, type Agent } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
-import { saveAgentDownloads } from './agents/downloads.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { socketPathFor } from './agents/address.ts'
 import { listenForAgents } from './agents/server.ts'
 import { Bookmarks } from './bookmarks.ts'
+import { toSiteCertificate } from './certificates.ts'
+import { Downloads } from './downloads.ts'
 import { History } from './history.ts'
-import { askPlace, Cards, findPlace, HUD_PLACE, UPDATE_PLACE } from './cards.ts'
+import { askPlace, Cards, findPlace, HUD_PLACE, securityPlace, UPDATE_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { language, setLanguage, texts } from './language.ts'
@@ -50,6 +60,7 @@ import { readSettings, writeSettings } from './settings-file.ts'
 import { watchForErrors, writeToSupport } from './support.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
 import { Updates } from './updates.ts'
+import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
 import { LoginDesk } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { PasswordViewer } from './vault/password-viewer.ts'
@@ -65,6 +76,48 @@ function lockToOwnPage(contents: WebContents): void {
     event.preventDefault()
   })
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+}
+
+const CSV_READ_CHUNK_BYTES = 64 * 1024
+
+/** Reads a regular CSV file via a single handle with a hard byte cap, avoiding TOCTOU races. */
+async function readCsvFile(
+  filePath: string,
+  maxBytes: number,
+): Promise<{ text: string } | { error: 'too-large' | 'unreadable' }> {
+  const flags = process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK
+  let handle: FileHandle
+  try {
+    handle = await open(filePath, flags)
+  } catch {
+    return { error: 'unreadable' }
+  }
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) return { error: 'unreadable' }
+    if (info.size > maxBytes) return { error: 'too-large' }
+
+    const limit = maxBytes + 1
+    const scratch = Buffer.allocUnsafe(Math.min(CSV_READ_CHUNK_BYTES, limit))
+    const decoder = new StringDecoder('utf8')
+    const parts: string[] = []
+    let total = 0
+    while (total < limit) {
+      const toRead = Math.min(scratch.byteLength, limit - total)
+      const { bytesRead } = await handle.read(scratch, 0, toRead, null)
+      if (bytesRead === 0) break
+      total += bytesRead
+      if (total > maxBytes) return { error: 'too-large' }
+      parts.push(decoder.write(scratch.subarray(0, bytesRead)))
+    }
+    const tail = decoder.end()
+    if (tail !== '') parts.push(tail)
+    return { text: parts.join('') }
+  } catch {
+    return { error: 'unreadable' }
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
 }
 
 /** Also those of accounts, even while the accounts themselves cannot be read. */
@@ -98,6 +151,12 @@ const FRAME: BrowserWindowConstructorOptions =
         titleBarStyle: 'hidden',
         titleBarOverlay: { color: BACKGROUND, symbolColor: '#ececf0', height: TAB_ROW_HEIGHT },
       }
+
+interface OpenSiteInfo {
+  tabId: number
+  page: WebContents
+  anchor: Rectangle
+}
 
 function createWindow(): void {
   const preload = join(__dirname, '../preload/index.js')
@@ -135,6 +194,13 @@ function createWindow(): void {
     askPlace(() => isOffering, panelWidth),
   )
   const find = new Cards(window, preload, findPlace(panelWidth))
+  let siteInfoOpen: OpenSiteInfo | null = null
+  const securityCard = new Cards(
+    window,
+    preload,
+    securityPlace(() => siteInfoOpen?.anchor ?? null),
+  )
+  securityCard.setAllowed(false)
   const suggestions = new DropList(window, preload)
   const accounts = new DropList(window, preload)
   /** Drawn over the page, each by the part of the interface with that name. */
@@ -143,11 +209,22 @@ function createWindow(): void {
     update: news.contents,
     ask: ask.contents,
     find: find.contents,
+    security: securityCard.contents,
     suggestions: suggestions.contents,
     fill: accounts.contents,
   }
-  const screens = [ui, ...Object.values(overPage)]
+  const devUrl = process.env['ELECTRON_RENDERER_URL']
+  const rendererPage = join(__dirname, '../renderer/index.html')
+  const loadOverlay = (contents: WebContents, hash: string): void => {
+    const load = devUrl
+      ? contents.loadURL(`${devUrl}#${hash}`)
+      : contents.loadFile(rendererPage, { hash })
+    void load.catch(() => undefined)
+  }
+  const screens = new Set<WebContents>([ui, ...Object.values(overPage)])
   screens.forEach(lockToOwnPage)
+  const popupLists = new Map<Electron.BrowserWindow, DropList>()
+  let closingMain = false
 
   const settingsPath = join(app.getPath('userData'), 'settings.json')
   let settings = readSettings(settingsPath)
@@ -156,6 +233,7 @@ function createWindow(): void {
   /** What to go back to once the form an agent asked for is dealt with. */
   let beforeDraft: SettingsTab | null = null
   let suggested: SuggestionList | null = null
+  let clockWarning: ClockWarning | null = null
 
   const resolve = (input: string): string =>
     resolveAddress(input, SEARCH_ENGINES[settings.searchEngine].url)
@@ -177,11 +255,15 @@ function createWindow(): void {
     suggestions: suggested,
     fill: filler.offer,
     find: finder.state,
+    siteInfo: siteInfoOpen ? tabs.siteInfoFor(siteInfoOpen.tabId) : null,
     historyVersion: history.version,
     bookmarksVersion: bookmarks.version,
+    downloadsVersion: downloads.version,
+    downloadsSummary: downloads.summary(),
     panelOpen,
     isFullScreen: window.isFullScreen(),
     update: updates.state,
+    clockWarning,
   })
   const publish = (): void => {
     // Closing takes the pages away one by one, and each may still have something to tell.
@@ -192,16 +274,55 @@ function createWindow(): void {
     app.dock?.setBadge(desk.askedBy === null ? '' : '1')
     filler.check()
     finder.check(tabs.onScreen)
+    if (
+      siteInfoOpen &&
+      (settingsTab?.active ||
+        tabs.activeId !== siteInfoOpen.tabId ||
+        siteInfoOpen.page.isDestroyed() ||
+        (tabs.onScreen !== undefined && tabs.onScreen !== siteInfoOpen.page) ||
+        tabs.siteInfoFor(siteInfoOpen.tabId) === null)
+    ) {
+      detachSiteInfo()
+    }
     savedTabs.touch()
     for (const screen of screens) {
       if (!screen.isDestroyed()) screen.send('state', state())
     }
+  }
+  const setClockWarning = (warning: ClockWarning | null): void => {
+    if (clockWarning?.offsetMs === warning?.offsetMs && clockWarning?.host === warning?.host) {
+      return
+    }
+    clockWarning = warning
+    publish()
   }
   const agents = new Agents(publish)
   const updates = new Updates(publish)
   // A test or an agent's own browser never changes what is installed by itself.
   if (!HIDDEN && !QUIET) updates.watch(() => settings.updates === 'auto')
   const tabs = new Tabs(window, resolve, publish)
+  const onCertificateError = (
+    event: ElectronEvent,
+    webContents: WebContents,
+    url: string,
+    error: string,
+    certificate: Certificate,
+    callback: (isTrusted: boolean) => void,
+    isMainFrame: boolean,
+  ): void => {
+    event.preventDefault()
+    let allowed = false
+    try {
+      allowed = tabs.handleCertificateError(webContents, url, error, certificate, isMainFrame)
+    } finally {
+      callback(allowed)
+    }
+  }
+  app.on('certificate-error', onCertificateError)
+  window.on('closed', () => {
+    detachSiteInfo()
+    app.off('certificate-error', onCertificateError)
+  })
   const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
     const { tabs: open, active } = tabs.session
     const holdsGiven = ({ url, title }: PastPage): boolean => tools.holdsGiven(`${url} ${title}`)
@@ -219,65 +340,163 @@ function createWindow(): void {
       ),
     }
   })
-  tabs.overlays = [news.view, hud.view, find.view, ask.view]
+  tabs.overlays = [news.view, hud.view, find.view, ask.view, securityCard.view]
   const permissions = new Permissions(
     join(app.getPath('userData'), 'permissions.json'),
     (page) => tabs.contentsOf(page.id) !== undefined && !tabs.isOnScreen(page.id),
     publish,
   )
   const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
+  const listFor = (page: WebContents): DropList | null => {
+    if (closingMain || window.isDestroyed() || page.isDestroyed()) return null
+    const host = tabs.windowOf(page.id)
+    if (!host || host.isDestroyed()) return null
+    if (host === window) return accounts
+    const existing = popupLists.get(host)
+    if (existing) return existing
+    const list = new DropList(host, preload)
+    lockToOwnPage(list.contents)
+    screens.add(list.contents)
+    list.contents.on('did-finish-load', () => {
+      if (!closingMain && !window.isDestroyed() && !list.contents.isDestroyed()) {
+        list.contents.send('state', state())
+      }
+    })
+    loadOverlay(list.contents, 'fill')
+    popupLists.set(host, list)
+    return list
+  }
   const filler = new LoginFiller(
     vault,
-    accounts,
+    listFor,
     (page) => {
       // Agents sign in on their own tabs with `login`, which asks the person first.
       const isPersonal = tabs.ownerOf(page.id) === undefined
-      const isHere = HIDDEN || window.isFocused()
+      const host = tabs.windowOf(page.id)
+      const isHere = HIDDEN || host?.isFocused() === true
       return isPersonal && isHere && vault.isOpen ? tabs.placeOf(page.id) : null
     },
     publish,
+    setClockWarning,
   )
   const finder = new Finder(window, find, publish)
-  const closeFiller = (): void => {
-    filler.close()
+  const onSiteInfoKey = (event: { preventDefault: () => void }, input: Input): void => {
+    if (
+      !siteInfoOpen ||
+      (input.type !== 'keyDown' && input.type !== 'rawKeyDown') ||
+      input.key !== 'Escape'
+    ) {
+      return
+    }
+    event.preventDefault()
+    closeSiteInfo()
   }
-  ui.on('focus', closeFiller)
+  const detachSiteInfo = (): boolean => {
+    const open = siteInfoOpen
+    if (!open) return false
+    siteInfoOpen = null
+    if (!open.page.isDestroyed()) {
+      open.page.off('did-navigate', closeSiteInfo)
+      open.page.off('focus', closeSiteInfo)
+      open.page.off('before-input-event', onSiteInfoKey)
+    }
+    securityCard.setAllowed(false)
+    return true
+  }
+  const closeSiteInfo = (): void => {
+    if (detachSiteInfo()) publish()
+  }
+  const openSiteInfo = (tabId: number, page: WebContents, anchor: Rectangle): void => {
+    if (window.isDestroyed()) return
+    detachSiteInfo()
+    siteInfoOpen = { tabId, page, anchor }
+    page.on('did-navigate', closeSiteInfo)
+    page.on('focus', closeSiteInfo)
+    page.on('before-input-event', onSiteInfoKey)
+    window.contentView.addChildView(securityCard.view)
+    securityCard.setAllowed(true)
+    publish()
+  }
+  ui.on('before-input-event', onSiteInfoKey)
+  securityCard.contents.on('before-input-event', onSiteInfoKey)
+  const closeMainFiller = (): void => {
+    filler.closeWhere((page) => page.isDestroyed() || tabs.windowOf(page.id) === window)
+  }
+  const closePopovers = (): void => {
+    closeMainFiller()
+    closeSiteInfo()
+  }
+  ui.on('focus', closeMainFiller)
   window.on('enter-full-screen', publish)
   window.on('leave-full-screen', publish)
-  window.on('blur', closeFiller)
-  window.on('resize', closeFiller)
+  window.on('blur', closePopovers)
+  window.on('resize', closePopovers)
+  tabs.onPopup = (popup) => {
+    const popupPage = popup.webContents
+    const closePopupFiller = (): void => {
+      filler.closeFor(popupPage)
+    }
+    popup.on('blur', closePopupFiller)
+    popup.on('resize', closePopupFiller)
+    popup.once('closed', () => {
+      closePopupFiller()
+      const list = popupLists.get(popup)
+      if (!list) return
+      popupLists.delete(popup)
+      screens.delete(list.contents)
+      list.dispose()
+    })
+  }
   void vault.ready.then(() => {
     tabs.nameAccounts(vault.list())
   })
 
   const history = new History(join(app.getPath('userData'), 'history.json'), publish)
   const bookmarks = new Bookmarks(join(app.getPath('userData'), 'bookmarks.json'), publish)
+  const downloads = new Downloads(join(app.getPath('userData'), 'downloads.json'), publish, {
+    agentFolder: () => join(app.getPath('downloads'), 'Fresta'),
+    openPath: (path) => shell.openPath(path),
+    showItemInFolder: (path) => {
+      shell.showItemInFolder(path)
+    },
+    writeClipboard: (text) => clipboard.writeText(text),
+  })
   window.on('close', () => {
+    closingMain = true
+    filler.close()
+    tabs.closePopups()
+    for (const [popup, list] of [...popupLists]) {
+      popupLists.delete(popup)
+      screens.delete(list.contents)
+      list.dispose()
+    }
     history.save()
+    downloads.flush()
     savedTabs.finish()
   })
   tabs.onVisit = (tab, url, title) => {
     if (tabs.isPrivate(tab)) return
     // Some sites repeat the password in the address.
-    if (!tools.holdsGiven(`${url} ${title}`)) history.add(url, title, agentOf(tab)?.name ?? null)
+    if (!tools.holdsGiven(`${url} ${title}`)) history.add(url, title, agentOf(tab)?.title ?? null)
   }
   tabs.onTitle = (tab, url, title) => {
     if (tabs.isPrivate(tab)) return
-    if (!tools.holdsGiven(title)) history.setTitle(url, title, agentOf(tab)?.name ?? null)
+    if (!tools.holdsGiven(title)) history.setTitle(url, title, agentOf(tab)?.title ?? null)
   }
 
   const agentOf = (tab: number): Agent | undefined => agents.get(tabs.ownerOf(tab) ?? null)
   const showPanel = (open: boolean): void => {
+    detachSiteInfo()
     panelOpen = open
     hud.setAllowed(!open)
     tabs.setPanelWidth(open ? PANEL_WIDTH : 0)
     find.layout()
     publish()
   }
-  const notify = (agent: { name: string }, request: string, onClick: () => void): void => {
+  const notify = (agent: { title: string }, request: string, onClick: () => void): void => {
     if (QUIET) return
     const notification = new Notification({
-      title: texts().status.agentNeedsYou(agent.name),
+      title: texts().status.agentNeedsYou(agent.title),
       body: request,
     })
     notification.on('click', () => {
@@ -287,7 +506,7 @@ function createWindow(): void {
     notification.show()
   }
   // The question itself is a card above whatever page is open.
-  const callPerson = (agent: { name: string }, request: string): void => {
+  const callPerson = (agent: { title: string }, request: string): void => {
     if (window.isFocused() || QUIET) return
     notify(agent, request, () => undefined)
     // Asks for attention without coming to the front.
@@ -301,14 +520,18 @@ function createWindow(): void {
     () => settings.agentAccounts === 'allow',
     permissions,
   )
-  const tools = new ToolRunner(tabs, { vault, desk }, (agent, request, tab) => {
-    notify(agent, request, () => {
-      showPanel(true)
-      if (tab !== null) void run({ type: 'select-tab', id: tab })
-    })
-  })
+  const tools = new ToolRunner(
+    tabs,
+    { vault, desk, onClockSkew: setClockWarning },
+    (agent, request, tab) => {
+      notify(agent, request, () => {
+        showPanel(true)
+        if (tab !== null) void run({ type: 'select-tab', id: tab })
+      })
+    },
+  )
   hearTypedLogins(
-    (page) => tabs.contentsOf(page) !== undefined && tools.isPersonTyping(page),
+    (page) => tabs.hasPage(page) && tools.isPersonTyping(page),
     (login, page) => {
       tools.learn(login)
       if (tabs.isPrivate(page)) return
@@ -316,6 +539,7 @@ function createWindow(): void {
         desk.offer(login)
       })
     },
+    ipcMain,
   )
   tabs.onAgentTabInput = (tab) => {
     const agent = agentOf(tab)
@@ -326,10 +550,38 @@ function createWindow(): void {
     agent.setPaused(true)
     agent.log('action', texts().log.tookControl)
   }
-  tabs.onSession = (own) => {
+  tabs.onSession = (own, partition) => {
     permissions.watch(own)
     refusePasskeys(own)
-    saveAgentDownloads(own, agentOf)
+    downloads.watch(own, agentOf, partition)
+    own.webRequest.onBeforeRequest({ urls: ['https://*/*', 'wss://*/*'] }, (details, callback) => {
+      let cancel = false
+      try {
+        const tabId = details.webContentsId
+        if (tabId !== undefined && tabs.isAgentCertBlocked(tabId, details.url)) {
+          cancel = true
+          if (details.resourceType === 'mainFrame') {
+            tabs.blockAgentCertificate(tabId, details.url)
+          }
+        }
+      } finally {
+        callback(cancel ? { cancel: true } : {})
+      }
+    })
+    own.setCertificateVerifyProc((request, callback) => {
+      try {
+        if (request.errorCode === 0) {
+          tabs.siteCerts.record(own, request.hostname, toSiteCertificate(request.certificate))
+        }
+      } finally {
+        callback(-3)
+      }
+    })
+  }
+  tabs.onSessionEnd = (own) => {
+    downloads.forgetSession(own)
+    tabs.certificates.forgetSession(own)
+    tabs.siteCerts.forgetSession(own)
   }
   const socketPath = socketPathFor(app.getPath('userData'))
   listenForAgents(
@@ -370,24 +622,70 @@ function createWindow(): void {
   const run = async (command: BrowserCommand): Promise<void> => {
     switch (command.type) {
       case 'open-settings':
+        filler.close()
         showSettings({
           section: command.section ?? settingsTab?.section ?? 'accounts',
           active: true,
         })
+        if (!HIDDEN && !window.isFocused()) {
+          window.show()
+          window.focus()
+        }
         return
       case 'suggest':
+        if (command.list) detachSiteInfo()
         suggested = command.list
         if (command.list) suggestions.show(command.field, heightOf(command.list.items.length))
         else suggestions.hide()
         publish()
         return
       case 'open-menu':
+        closeSiteInfo()
         openMenu(window, command.x, command.y)
         return
       case 'open-tab-menu':
+        closeSiteInfo()
         openTabMenu(window, command.x, command.y, (isPrivate) => {
           void run({ type: 'new-tab', isPrivate })
         })
+        return
+      case 'toggle-site-info': {
+        const activeId = tabs.activeId
+        if (
+          activeId === null ||
+          settingsTab?.active ||
+          (siteInfoOpen !== null && siteInfoOpen.tabId === activeId)
+        ) {
+          closeSiteInfo()
+          return
+        }
+        const page = tabs.contentsOf(activeId)
+        if (
+          !page ||
+          page.isDestroyed() ||
+          tabs.siteInfoFor(activeId) === null ||
+          ![command.x, command.y, command.width, command.height].every(Number.isFinite)
+        ) {
+          closeSiteInfo()
+          return
+        }
+        openSiteInfo(activeId, page, {
+          x: command.x,
+          y: command.y,
+          width: Math.max(0, command.width),
+          height: Math.max(0, command.height),
+        })
+        return
+      }
+      case 'close-site-info':
+        closeSiteInfo()
+        return
+      case 'revoke-certificate':
+        closeSiteInfo()
+        await tabs.revokeCertificate(command.tabId)
+        return
+      case 'security-size':
+        securityCard.setHeight(command.height)
         return
       case 'fill-login':
         filler.fill(command.id)
@@ -429,6 +727,38 @@ function createWindow(): void {
       case 'remove-bookmark':
         bookmarks.remove(command.url)
         return
+      case 'pause-download':
+        downloads.pause(command.id)
+        return
+      case 'resume-download':
+        downloads.resume(command.id)
+        return
+      case 'cancel-download':
+        downloads.cancel(command.id)
+        return
+      case 'open-download':
+        await downloads.open(command.id)
+        return
+      case 'show-download':
+        downloads.showInFolder(command.id)
+        return
+      case 'copy-download-link':
+        await downloads.copyLink(command.id)
+        return
+      case 'retry-download':
+        downloads.retry(command.id, (partition) => {
+          const target = partition ?? PROFILE
+          const own = session.fromPartition(target)
+          downloads.watch(own, agentOf, target)
+          return own
+        })
+        return
+      case 'remove-download':
+        downloads.remove(command.id)
+        return
+      case 'clear-downloads':
+        downloads.clearFinished()
+        return
       case 'close-settings':
         if (tabs.isEmpty) window.close()
         else showSettings(null)
@@ -443,9 +773,12 @@ function createWindow(): void {
         return
       case 'clear-data':
         await Promise.all(
-          (await savedPartitions()).map((partition) =>
-            session.fromPartition(partition).clearData(),
-          ),
+          (await savedPartitions()).map(async (partition) => {
+            const own = session.fromPartition(partition)
+            tabs.siteCerts.forgetSession(own)
+            await own.clearData()
+            await tabs.revokeSessionCertificates(own)
+          }),
         )
         permissions.forgetAll()
         tabs.forgetPast()
@@ -487,6 +820,9 @@ function createWindow(): void {
         return
       case 'put-away-update':
         updates.putAway()
+        return
+      case 'dismiss-clock-warning':
+        setClockWarning(null)
         return
       case 'open-release':
         if (!('version' in updates.state)) return
@@ -530,12 +866,16 @@ function createWindow(): void {
         await vault.saveSite(command.site, command.address)
         publish()
         return
-      case 'remove-login':
+      case 'remove-login': {
         await vault.remove(command.id)
         tabs.closeAccount(command.id)
-        await session.fromPartition(partitionOf(command.id)).clearData()
+        const own = session.fromPartition(partitionOf(command.id))
+        tabs.siteCerts.forgetSession(own)
+        tabs.certificates.forgetSession(own)
+        await own.clearData()
         publish()
         return
+      }
       case 'revoke-login':
         await desk.revoke(command.id, command.agent)
         publish()
@@ -585,6 +925,7 @@ function createWindow(): void {
         else tabs.closeActive()
       },
       focusAddress: () => {
+        closeSiteInfo()
         ui.focus()
         ui.send('focus-address')
       },
@@ -592,7 +933,7 @@ function createWindow(): void {
   }
 
   const fromUi = (event: IpcMainInvokeEvent): void => {
-    if (!screens.includes(event.sender)) throw new Error('Only the browser UI may call this')
+    if (!screens.has(event.sender)) throw new Error('Only the browser UI may call this')
   }
   ipcMain.handle('get-state', (event) => {
     fromUi(event)
@@ -620,6 +961,10 @@ function createWindow(): void {
   ipcMain.handle('bookmarks', (event) => {
     fromUi(event)
     return bookmarks.list
+  })
+  ipcMain.handle('downloads', (event) => {
+    fromUi(event)
+    return downloads.list()
   })
   ipcMain.handle('share-sources', (event) => {
     fromUi(event)
@@ -649,6 +994,51 @@ function createWindow(): void {
     fromUi(event)
     return passwords.copy(id)
   })
+  let importingPasswords = false
+  ipcMain.handle('import-passwords', async (event): Promise<ImportPasswordsResult | null> => {
+    fromUi(event)
+    if (window.isDestroyed() || importingPasswords) return null
+    importingPasswords = true
+    try {
+      const chosen = await dialog.showOpenDialog(window, {
+        properties: ['openFile'],
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      const [filePath] = chosen.filePaths
+      if (chosen.canceled || filePath === undefined) return null
+      const read = await readCsvFile(filePath, MAX_CSV_BYTES)
+      if ('error' in read) {
+        return { added: 0, skipped: 0, failed: 0, error: read.error }
+      }
+      const parsed = parsePasswordCsv(read.text)
+      if (!parsed.hasColumns) {
+        return { added: 0, skipped: 0, failed: 0, error: 'no-columns' }
+      }
+      await vault.ready
+      if ((await systemCipher.problem()) !== null) {
+        return { added: 0, skipped: 0, failed: 0, error: 'vault-locked' }
+      }
+      try {
+        const imported = await vault.importLogins(parsed.rows)
+        publish()
+        return {
+          added: imported.added,
+          skipped: imported.skipped,
+          failed: parsed.invalid + imported.failed,
+        }
+      } catch {
+        const locked = (await systemCipher.problem().catch(() => null)) !== null
+        return {
+          added: 0,
+          skipped: 0,
+          failed: 0,
+          error: locked ? 'vault-locked' : 'unreadable',
+        }
+      }
+    } finally {
+      importingPasswords = false
+    }
+  })
   ipcMain.handle('run', async (event, command: BrowserCommand) => {
     fromUi(event)
     await run(command)
@@ -656,11 +1046,9 @@ function createWindow(): void {
 
   showMenu()
 
-  const devUrl = process.env['ELECTRON_RENDERER_URL']
-  const page = join(__dirname, '../renderer/index.html')
-  void (devUrl ? window.loadURL(devUrl) : window.loadFile(page))
+  void (devUrl ? window.loadURL(devUrl) : window.loadFile(rendererPage))
   for (const [hash, contents] of Object.entries(overPage)) {
-    void (devUrl ? contents.loadURL(`${devUrl}#${hash}`) : contents.loadFile(page, { hash }))
+    loadOverlay(contents, hash)
   }
   const startUrl = process.env['FRESTA_START_URL']
   const saved = savedTabs.read()
