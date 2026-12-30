@@ -47,9 +47,12 @@ function tellName(socket: Socket): void {
   send(socket, { type: 'session', name })
 }
 
-function join(path: string): Promise<Socket> {
-  connection ??= new Promise<Socket>((resolve, reject) => {
-    const socket = connect(addressIn(path))
+async function join(path: string): Promise<Socket> {
+  if (connection) return connection
+  // Fails while the browser is closed, before there is a connection to keep: the next call tries again.
+  const address = addressIn(path)
+  connection = new Promise<Socket>((resolve, reject) => {
+    const socket = connect(address)
     socket.on('error', reject)
     socket.on('connect', () => {
       send(socket, {
