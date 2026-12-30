@@ -9,6 +9,7 @@ import { AddressInput } from './AddressInput.tsx'
 import { BookmarkIcon } from './BookmarkIcon.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { plainAddress } from '../shared/visits.ts'
+import { useText } from './text.ts'
 
 const SHORTCUTS = 3
 const BOOKMARKS = 6
@@ -96,6 +97,7 @@ function Orbit({ agents }: { agents: AgentState[] }) {
 }
 
 export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
+  const { common, newTab: words } = useText()
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
   const connected = agents.filter((agent) => agent.connected).slice(0, 8)
@@ -113,13 +115,13 @@ export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
       <AddressInput
         input={input}
         address=""
-        label="Search or go to a site"
-        placeholder="Where to?"
+        label={words.label}
+        placeholder={words.hint}
         icon={SEARCH}
       />
       <div className="below">
         {bookmarks.length > 0 && (
-          <nav className="marks" aria-label="Bookmarks">
+          <nav className="marks" aria-label={common.bookmarks}>
             {bookmarks.slice(0, BOOKMARKS).map((bookmark) => (
               <button
                 key={bookmark.url}
@@ -137,7 +139,7 @@ export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
             <button
               key={agent.id}
               className="shortcut"
-              title={`See what ${agent.name} is doing`}
+              title={words.watch(agent.name)}
               style={colorOf(agent)}
               onClick={() => void run({ type: 'select-tab', id: tab.id })}
             >
@@ -155,10 +157,10 @@ export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
       </div>
       <footer>
         <p>
-          Powered by <MadeBy />
-          <span className="also">Open source, Apache 2.0</span>
+          {words.poweredBy} <MadeBy />
+          <span className="also">{common.openSource}</span>
         </p>
-        <p>Agents act in your name. Use them responsibly.</p>
+        <p>{words.responsibility}</p>
       </footer>
     </main>
   )

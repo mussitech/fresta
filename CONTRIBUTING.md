@@ -31,10 +31,15 @@ keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
 - Nothing an agent does may take the focus, the mouse or the keyboard of the person.
 - Do not disguise the browser or get around captchas.
 - No `any`, casts to silence the compiler, disabled lint rules or skipped tests.
+- Text that a person reads lives in `src/shared/i18n`, in every language. Agents are answered in English.
 - Reuse before you add. A new dependency needs a reason in the pull request.
 - Say in the pull request what you checked, and on which systems.
 
 To support another agent program, add it to `src/main/agents/apps.ts` and to the table in the README.
+
+To add a language, translate `src/shared/i18n/en.ts` into a new file and list it in `languages.ts`. A
+missing text does not compile. `npm run dev -- -- --lang=es` starts the browser in another language, while
+its settings follow the system.
 
 ## Releases
 

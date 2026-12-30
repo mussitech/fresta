@@ -1,14 +1,10 @@
 import { useState } from 'react'
-import { siteOf, type LoginForm, type LoginKind, type SiteInfo } from '../shared/logins.ts'
+import { siteOf, type LoginForm, type SiteInfo } from '../shared/logins.ts'
 import { CLOSE } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
-
-const KINDS: Record<LoginKind, string> = {
-  password: 'Password',
-  email: 'Code or link by email',
-}
+import { useText } from './text.ts'
 
 interface Props {
   start: LoginForm
@@ -22,6 +18,7 @@ interface Props {
 
 /** Takes effect at once: it does not wait for the form to be saved. */
 function Grants({ id, allowed }: { id: string; allowed: string[] }) {
+  const { accountForm: words } = useText()
   if (allowed.length === 0) return null
   return (
     <ul className="wide grants">
@@ -37,8 +34,8 @@ function Grants({ id, allowed }: { id: string; allowed: string[] }) {
             <button
               type="button"
               className="icon remove"
-              aria-label={`Remove access of ${agent}`}
-              title="Remove access: it will ask you again"
+              aria-label={words.revoke(name)}
+              title={words.revokeHint}
               onClick={() => void window.browser.run({ type: 'revoke-login', id, agent })}
             >
               {CLOSE}
@@ -52,6 +49,7 @@ function Grants({ id, allowed }: { id: string; allowed: string[] }) {
 
 /** Adds an account, or edits the one whose id is in `start`. */
 export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) {
+  const { accountForm: words, common } = useText()
   const [form, setForm] = useState(start)
   const origin = siteOf(form.origin) ?? ''
   const known = sites.find((site) => site.origin === origin || site.domains.includes(origin))
@@ -62,7 +60,7 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
   const [isShown, setShown] = useState(false)
   const [error, setError] = useState('')
   const isEdit = start.id !== undefined
-  const kept = isEdit ? 'Leave empty to keep the saved one' : ''
+  const kept = isEdit ? words.keepSaved : ''
   const field = (key: 'origin' | 'name' | 'username' | 'password' | 'code') => ({
     value: form[key],
     spellCheck: false,
@@ -88,7 +86,7 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
       }}
     >
       <label>
-        Site
+        {common.site}
         <input
           {...field('origin')}
           placeholder="dev.example.com"
@@ -97,16 +95,16 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
         />
       </label>
       <label>
-        Nickname
+        {common.nickname}
         <input
           {...field('name')}
           placeholder="admin"
           autoFocus={start.origin !== '' && start.name === ''}
         />
-        <small>The only name agents see</small>
+        <small>{words.nicknameHint}</small>
       </label>
       <fieldset className="wide">
-        <legend>How it signs in</legend>
+        <legend>{words.howItSignsIn}</legend>
         <div className="segments">
           {(['password', 'email'] as const).map((kind) => (
             <label key={kind}>
@@ -118,14 +116,14 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
                   setForm({ ...form, kind })
                 }}
               />
-              {KINDS[kind]}
+              {kind === 'password' ? common.password : words.byEmail}
             </label>
           ))}
         </div>
       </fieldset>
       <label className={form.kind === 'email' ? 'wide' : ''}>
         <span>
-          Email or username {form.kind === 'password' && <em>if the site asks for one</em>}
+          {words.username} {form.kind === 'password' && <em>{words.usernameHint}</em>}
         </span>
         <input
           {...field('username')}
@@ -134,7 +132,7 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
       </label>
       {form.kind === 'password' && (
         <label>
-          Password
+          {common.password}
           <span className="secret">
             <input
               {...field('password')}
@@ -148,23 +146,21 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
                 setShown(!isShown)
               }}
             >
-              {isShown ? 'Hide' : 'Show'}
+              {isShown ? words.hide : words.show}
             </button>
           </span>
         </label>
       )}
       <label className="wide">
         <span>
-          2FA key <em>optional</em>
+          {words.codeKey} <em>{words.optional}</em>
         </span>
         <input {...field('code')} type="password" placeholder={kept} />
-        <small>
-          The key a site shows as text next to the QR code. The browser makes the codes from it.
-        </small>
+        <small>{words.codeKeyHint}</small>
       </label>
       <div className="wide form-part">
-        <h2>Site</h2>
-        <small>Shared by all its accounts. Everything here is optional.</small>
+        <h2>{common.site}</h2>
+        <small>{words.siteHint}</small>
       </div>
       <SiteFields
         value={siteText ?? textOf(known)}
@@ -176,12 +172,8 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
       {start.id !== undefined && (
         <>
           <div className="wide form-part">
-            <h2>Agent access</h2>
-            <small>
-              {allowed.length > 0
-                ? 'These agents sign in without asking you.'
-                : 'Every agent has to ask you first.'}
-            </small>
+            <h2>{words.agentAccess}</h2>
+            <small>{allowed.length > 0 ? words.someAllowed : words.noneAllowed}</small>
           </div>
           <Grants id={start.id} allowed={allowed} />
         </>
@@ -195,15 +187,15 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
               setAllowAgent(event.target.checked)
             }}
           />
-          The agent that asked can use it without asking again
+          {words.allowAsker}
         </label>
       )}
       <div className="actions wide">
         {error && <p role="alert">{error}</p>}
         <button type="button" className="secondary" onClick={onClose}>
-          Cancel
+          {common.cancel}
         </button>
-        <button className="primary">Save account</button>
+        <button className="primary">{words.save}</button>
       </div>
     </form>
   )

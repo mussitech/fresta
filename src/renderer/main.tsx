@@ -1,17 +1,21 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
+import { LANGUAGES } from '../shared/i18n/languages.ts'
+import type { BrowserState } from '../shared/types.ts'
 import { App } from './App.tsx'
 import { AskCard } from './AskCard.tsx'
 import { FillList } from './FillList.tsx'
 import { FindBar } from './FindBar.tsx'
 import { Hud } from './Hud.tsx'
 import { Suggestions } from './Suggestions.tsx'
+import { TextContext } from './text.ts'
+import { useBrowserState } from './useBrowserState.ts'
 import './style.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root')
 /** The views drawn over the page show the same app, each only its own part. */
-const OVER_PAGE: Record<string, () => ReactNode> = {
+const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> = {
   '#ask': AskCard,
   '#fill': FillList,
   '#find': FindBar,
@@ -21,4 +25,19 @@ const OVER_PAGE: Record<string, () => ReactNode> = {
 const Screen = OVER_PAGE[location.hash] ?? App
 document.documentElement.classList.toggle('over-page', Screen !== App)
 document.documentElement.classList.toggle('hud', Screen === Hud)
-createRoot(root).render(<Screen />)
+
+function Root() {
+  const state = useBrowserState()
+  const texts = state && LANGUAGES[state.language].texts
+  const locale = texts?.locale
+  useLayoutEffect(() => {
+    if (locale) document.documentElement.lang = locale
+  }, [locale])
+  if (!texts) return null
+  return (
+    <TextContext value={texts}>
+      <Screen state={state} />
+    </TextContext>
+  )
+}
+createRoot(root).render(<Root />)

@@ -4,31 +4,26 @@ import { AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { KEY } from './icons.tsx'
 import { Segments } from './Segments.tsx'
+import { useText } from './text.ts'
 
-const ACCESS: readonly { value: AgentAccounts; text: string }[] = [
-  { value: 'ask', text: 'Ask me first' },
-  { value: 'allow', text: 'Always allow' },
-]
-const MEANING: Record<AgentAccounts, string> = {
-  ask: 'An agent waits for your OK the first time it uses each one',
-  allow: 'Every connected agent can sign in with all of them',
-}
+const ACCESS: readonly AgentAccounts[] = ['ask', 'allow']
 
 /** Whether agents stop to ask; the only way for one that works with nobody around. */
 function Access({ settings }: { settings: Settings }) {
+  const { agents: words } = useText()
   const { agentAccounts } = settings
   return (
     <section className="card">
       <div className="setting">
         <span className="app-icon">{KEY}</span>
         <span>
-          Saved accounts
-          <small>{MEANING[agentAccounts]}</small>
+          {words.savedAccounts}
+          <small>{words.meaning[agentAccounts]}</small>
         </span>
         <Segments
-          label="Saved accounts"
+          label={words.savedAccounts}
           name="agent-accounts"
-          options={ACCESS}
+          options={ACCESS.map((value) => ({ value, text: words.access[value] }))}
           value={agentAccounts}
           onPick={(value) => {
             void window.browser.run({
@@ -43,15 +38,16 @@ function Access({ settings }: { settings: Settings }) {
 }
 
 export function AgentsSection({ agents, settings }: { agents: AgentState[]; settings: Settings }) {
+  const { agents: words, common } = useText()
   const connected = agents.filter((agent) => agent.connected)
   return (
     <>
       <header>
-        <h1>Agents</h1>
-        <p>They use this browser in the background, and open it when it is closed.</p>
+        <h1>{common.agents}</h1>
+        <p>{words.intro}</p>
       </header>
       {connected.length > 0 && (
-        <ul className="card" aria-label="Here now">
+        <ul className="card" aria-label={words.hereNow}>
           {connected.map((agent) => (
             <AgentRow key={agent.id} agent={agent} />
           ))}

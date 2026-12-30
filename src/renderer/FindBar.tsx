@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FindState } from '../shared/types.ts'
-import { useBrowserState } from './useBrowserState.ts'
+import type { BrowserState, FindState } from '../shared/types.ts'
 import { CLOSE, DOWN, SEARCH, UP } from './icons.tsx'
+import { useText } from './text.ts'
 
 const { run } = window.browser
 
 function Bar({ found }: { found: FindState }) {
+  const { common, find: words } = useText()
   const input = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
   useEffect(() => {
@@ -36,9 +37,9 @@ function Bar({ found }: { found: FindState }) {
       <input
         ref={input}
         value={text}
-        aria-label="Find in page"
+        aria-label={words.label}
         aria-invalid={none}
-        placeholder="Find in page"
+        placeholder={words.label}
         spellCheck={false}
         onChange={({ target }) => {
           setText(target.value)
@@ -46,12 +47,14 @@ function Bar({ found }: { found: FindState }) {
         }}
       />
       <span className="found" role="status">
-        {text !== '' && matches !== undefined && (none ? 'None' : `${current} of ${matches}`)}
+        {text !== '' &&
+          matches !== undefined &&
+          (none ? words.none : words.count(current, matches))}
       </span>
       {(
         [
-          ['Previous match', UP, false],
-          ['Next match', DOWN, true],
+          [words.previous, UP, false],
+          [words.next, DOWN, true],
         ] as const
       ).map(([label, glyph, forward]) => (
         <button
@@ -69,8 +72,8 @@ function Bar({ found }: { found: FindState }) {
       <button
         type="button"
         className="icon small"
-        aria-label="Close"
-        title="Close"
+        aria-label={common.close}
+        title={common.close}
         onClick={() => void run({ type: 'find-close' })}
       >
         {CLOSE}
@@ -80,8 +83,7 @@ function Bar({ found }: { found: FindState }) {
 }
 
 /** Finding text in the page, in a view of its own above it. */
-export function FindBar() {
-  const found = useBrowserState()?.find ?? null
+export function FindBar({ state: { find: found } }: { state: BrowserState }) {
   const isOpen = found !== null
   useLayoutEffect(() => {
     const height = isOpen ? (document.getElementById('root')?.offsetHeight ?? 0) : 0

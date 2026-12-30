@@ -1,5 +1,6 @@
 import { ENVIRONMENTS, type SiteDetails, type SiteInfo } from '../shared/logins.ts'
 import { namesOf } from './names-of.ts'
+import { useText } from './text.ts'
 
 /** The details of a site as they are typed, with one domain per line. */
 export type SiteText = Omit<SiteDetails, 'domains'> & { domains: string }
@@ -62,28 +63,29 @@ interface Props {
 }
 
 export function SiteFields({ value, sites, onChange }: Props) {
+  const { siteForm: words } = useText()
   return (
     <>
       <Suggested
-        label="Group"
+        label={words.group}
         value={value.group}
-        placeholder="A client or a product"
+        placeholder={words.groupHint}
         suggestions={namesOf(sites.map(({ group }) => group))}
         onChange={(group) => {
           onChange({ ...value, group })
         }}
       />
       <Suggested
-        label="Environment"
+        label={words.environment}
         value={value.env}
-        placeholder="Any name"
+        placeholder={words.environmentHint}
         suggestions={[...new Set([...ENVIRONMENTS, ...namesOf(sites.map(({ env }) => env))])]}
         onChange={(env) => {
           onChange({ ...value, env })
         }}
       />
       <label className="wide">
-        Associated domains
+        {words.domains}
         <textarea
           rows={2}
           value={value.domains}
@@ -93,10 +95,7 @@ export function SiteFields({ value, sites, onChange }: Props) {
             onChange({ ...value, domains: event.target.value })
           }}
         />
-        <small>
-          One per line. The accounts of this site also sign in there, so add only domains of the
-          same owner.
-        </small>
+        <small>{words.domainsHint}</small>
       </label>
     </>
   )

@@ -8,6 +8,7 @@ import {
   type SiteInfo,
 } from '../../shared/logins.ts'
 import { codeAt, parseCodeKey } from './one-time-code.ts'
+import { texts } from '../language.ts'
 
 /** Turns text into something only this computer's user can read back. */
 export interface Cipher {
@@ -124,17 +125,17 @@ export class Vault {
     const name = form.name.trim().slice(0, 60)
     const username = form.username.trim()
     const code = form.code.trim()
-    if (typed === null) throw new Error('That is not the address of a site.')
-    if (name === '') throw new Error('Give the account a nickname.')
+    if (typed === null) throw new Error(texts().vault.notASite)
+    if (name === '') throw new Error(texts().vault.noNickname)
     // A router, for one, asks only for a password.
-    if (username === '' && form.kind === 'email') throw new Error('Fill in the email.')
-    if (code !== '' && !parseCodeKey(code)) throw new Error('That is not a 2FA key.')
+    if (username === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
+    if (code !== '' && !parseCodeKey(code)) throw new Error(texts().vault.notACodeKey)
     const id = form.id ?? randomUUID()
     await this.#change((logins) => {
       const origin = this.homeOf(typed)
       const known = logins.find((login) => login.id === id)
       if (form.id !== undefined && known?.origin !== origin) {
-        throw new Error('That account is no longer there.')
+        throw new Error(texts().vault.gone)
       }
       const isTaken = logins.some(
         (login) =>
@@ -142,9 +143,9 @@ export class Vault {
           login.origin === origin &&
           login.name.toLowerCase() === name.toLowerCase(),
       )
-      if (isTaken) throw new Error(`There is already an account called "${name}" on this site.`)
+      if (isTaken) throw new Error(texts().vault.taken(name))
       const password = form.kind === 'email' ? '' : form.password || (known?.password ?? '')
-      if (form.kind === 'password' && password === '') throw new Error('Fill in the password.')
+      if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
       // Whoever could use another account must ask again for this one.
       const grants = known?.username === username ? known.grants : []
       const login = {
@@ -164,7 +165,7 @@ export class Vault {
       return { logins: changed, sites: this.#sitesWith({ ...form.site, origin }, changed) }
     })
     const saved = this.list().find((login) => login.id === id)
-    if (!saved) throw new Error('The account was not saved.')
+    if (!saved) throw new Error(texts().vault.notSaved)
     return saved
   }
 
@@ -209,7 +210,7 @@ export class Vault {
   /** The account with its secrets: only for filling a page in. */
   reveal(id: string): { username: string; password: string; code: (() => string) | null } {
     const login = this.#logins.find((candidate) => candidate.id === id)
-    if (!login) throw new Error('That account is no longer there.')
+    if (!login) throw new Error(texts().vault.gone)
     const key = parseCodeKey(login.code)
     return {
       username: login.username,
@@ -220,21 +221,21 @@ export class Vault {
 
   #sitesWith({ origin, group, env, domains }: SiteInfo, logins: Login[]): SiteInfo[] {
     if (!logins.some((login) => login.origin === origin)) {
-      throw new Error('That site has no accounts.')
+      throw new Error(texts().vault.siteWithoutAccounts)
     }
     const others = this.#sites.filter((site) => site.origin !== origin)
     const associated = new Set<string>()
     for (const text of domains) {
       const domain = siteOf(text)
-      if (domain === null) throw new Error(`"${text}" is not the address of a site.`)
+      if (domain === null) throw new Error(texts().vault.notASiteNamed(text))
       if (domain === origin) continue
       const { host } = new URL(domain)
       // Its accounts would be out of reach, or it would be unclear which ones to use.
       if (logins.some((login) => login.origin === domain)) {
-        throw new Error(`${host} has accounts of its own.`)
+        throw new Error(texts().vault.ownAccounts(host))
       }
       const owner = others.find((site) => site.domains.includes(domain))
-      if (owner) throw new Error(`${host} already belongs to ${new URL(owner.origin).host}.`)
+      if (owner) throw new Error(texts().vault.belongsTo(host, new URL(owner.origin).host))
       associated.add(domain)
     }
     const site = {
@@ -270,7 +271,7 @@ export class Vault {
   #change(change: (logins: Login[]) => Omit<Contents, 'version'>): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
-      if (!this.#isReadable) throw new Error('The saved accounts could not be opened.')
+      if (!this.#isReadable) throw new Error(texts().vault.unreadable)
       const problem = await this.#cipher.problem()
       if (problem !== null) throw new Error(problem)
       const { logins, sites: all = this.#sites } = change(this.#logins)

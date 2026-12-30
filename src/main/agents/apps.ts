@@ -6,6 +6,7 @@ import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { AgentApp } from '../../shared/types.ts'
 import { allowInJson, allowInToml, putInJson } from './allow.ts'
+import { texts } from '../language.ts'
 
 const run = promisify(execFile)
 const NAME = 'fresta'
@@ -245,7 +246,7 @@ export class AgentApps {
       return
     }
     const byFile = fileApps(this.#home).find((app) => app.id === id)
-    if (!byFile || !existsSync(byFile.folder)) throw new Error('This program is not installed')
+    if (!byFile || !existsSync(byFile.folder)) throw new Error(texts().connect.notInstalled)
     const [program, ...args] = this.#connector
     await putInJson(byFile.configFile, byFile.group, NAME, byFile.entry(program, args))
     await this.#finish(byFile)
@@ -254,7 +255,7 @@ export class AgentApps {
   async #runCommands(app: CommandApp): Promise<void> {
     const folders = programFolders(this.#home)
     const program = find(app.command, folders)
-    if (!program) throw new Error('This program is not installed')
+    if (!program) throw new Error(texts().connect.notInstalled)
     const options = {
       env: { ...process.env, ...app.env, HOME: this.#home, PATH: folders.join(delimiter) },
       timeout: 30_000,
@@ -268,7 +269,7 @@ export class AgentApps {
 
   async #finish(app: App, allowed?: CommandApp['allowed']): Promise<void> {
     await this.#teach(app)
-    if (!this.#isConnected(app, allowed)) throw new Error(`${app.name} did not keep the connection`)
+    if (!this.#isConnected(app, allowed)) throw new Error(texts().connect.notKept(app.name))
   }
 
   async #teach({ skills }: App): Promise<void> {

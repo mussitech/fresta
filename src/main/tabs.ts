@@ -20,6 +20,7 @@ import {
   type TabsState,
   type TabState,
 } from '../shared/types.ts'
+import { texts } from './language.ts'
 
 export const PROFILE = 'persist:default'
 
@@ -208,7 +209,8 @@ export class Tabs {
   restore({ tabs, active }: SavedSession): void {
     const ids = tabs.map(({ url, title, icon, accountId }) => {
       // Names are in the encrypted file, which opens later.
-      const account = accountId === null ? undefined : { id: accountId, name: 'Account' }
+      const account =
+        accountId === null ? undefined : { id: accountId, name: texts().common.accounts }
       const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
       this.#asleep.set(id, { url, title })
       this.#addresses.set(id, url)
@@ -260,7 +262,8 @@ export class Tabs {
     const asleep = this.#asleep.get(id)
     return {
       id,
-      title: asleep?.title ?? (page.getTitle().replace(/^about:blank$/, '') || 'New tab'),
+      title:
+        asleep?.title ?? (page.getTitle().replace(/^about:blank$/, '') || texts().common.newTab),
       url: asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL()),
       loading: page.isLoading(),
       canGoBack: page.navigationHistory.canGoBack(),
@@ -306,12 +309,12 @@ export class Tabs {
     })
     page.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       if (!isMainFrame || code === ERR_ABORTED) return
-      this.#errors.set(id, description || `Error ${code}`)
+      this.#errors.set(id, description || texts().page.errorCode(code))
       changed()
     })
     page.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit') return
-      this.#errors.set(id, `The page stopped working (${reason})`)
+      this.#errors.set(id, texts().page.crashed(reason))
       changed()
     })
     this.icons.watch(id, page)

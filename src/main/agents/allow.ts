@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { texts } from '../language.ts'
 
 /** Replaces the file in one go, so the program never reads half of it. Follows links. */
 async function replace(path: string, text: string): Promise<void> {
@@ -29,8 +30,7 @@ async function readSettings(path: string): Promise<Record<string, unknown>> {
   return settings
 }
 
-const unknownFormat = (path: string): Error =>
-  new Error(`${path} has a format this browser does not know, so it was not changed`)
+const unknownFormat = (path: string): Error => new Error(texts().connect.unknownFormat(path))
 
 /** Adds an entry to a group of a JSON settings file, or replaces it, and leaves the rest as it is. */
 export async function putInJson(
@@ -62,7 +62,7 @@ export async function allowInJson(path: string, rule: string): Promise<void> {
 export async function allowInToml(path: string, table: string, line: string): Promise<void> {
   const lines = (await readFile(path, 'utf8')).split('\n')
   const start = lines.findIndex((text) => text.trim() === `[${table}]`)
-  if (start === -1) throw new Error(`${path} has no ${table}`)
+  if (start === -1) throw unknownFormat(path)
   const length = lines.slice(start + 1).findIndex((text) => text.trimStart().startsWith('['))
   const end = length === -1 ? lines.length : start + 1 + length
   if (lines.slice(start, end).some((text) => text.trim() === line)) return

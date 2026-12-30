@@ -1,5 +1,6 @@
 import type { AgentState } from './agents.ts'
 import type { Bookmark } from './bookmarks.ts'
+import type { Language } from './i18n/languages.ts'
 import type {
   FillOffer,
   LoginAnswer,
@@ -55,6 +56,8 @@ export interface SettingsTab {
 
 export interface BrowserState extends TabsState {
   settings: Settings
+  /** The one in use, also when the settings leave it to the system. */
+  language: Language
   /** The browser's own tab, if it is open; `active` when it is the one on screen. */
   settingsTab: SettingsTab | null
   prompt: PermissionPrompt | null

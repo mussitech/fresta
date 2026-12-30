@@ -1,12 +1,13 @@
 import { plainAddress } from '../shared/visits.ts'
 import { Monogram } from './Monogram.tsx'
-import { useBrowserState } from './useBrowserState.ts'
+import type { BrowserState } from '../shared/types.ts'
+import { useText } from './text.ts'
 
 /** The whole content of the view under the address being typed. */
-export function Suggestions() {
-  const list = useBrowserState()?.suggestions
+export function Suggestions({ state: { suggestions: list } }: { state: BrowserState }) {
+  const { toolbar } = useText()
   return (
-    <ul className="suggestions" role="listbox" aria-label="Suggestions">
+    <ul className="suggestions" role="listbox" aria-label={toolbar.suggestions}>
       {list?.items.map(({ url, title }, index) => (
         <li
           key={url}

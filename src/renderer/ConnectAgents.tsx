@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { AgentApp } from '../shared/types.ts'
 import { CHECK, CODE, TERMINAL, WINDOW } from './icons.tsx'
 import { useAgentApps } from './useAgentApps.ts'
+import { useText } from './text.ts'
 
 const ICON: Record<AgentApp['kind'], ReactNode> = {
   terminal: TERMINAL,
@@ -11,6 +12,7 @@ const ICON: Record<AgentApp['kind'], ReactNode> = {
 
 /** The agent programs on this computer, and which of them can use the browser. */
 export function ConnectAgents() {
+  const { connect: words } = useText()
   const { apps, pending, busy, error, connect } = useAgentApps()
   if (!apps) return null
   const isReady = pending.length === 0
@@ -18,14 +20,8 @@ export function ConnectAgents() {
     <section className="connect">
       <header>
         <div>
-          <h2>On this computer</h2>
-          <p>
-            {apps.length === 0
-              ? 'No agent program was found.'
-              : isReady
-                ? 'Ready to use Fresta. Restart the sessions that were already open.'
-                : 'Connect a program once, and its agents can use Fresta from then on.'}
-          </p>
+          <h2>{words.title}</h2>
+          <p>{apps.length === 0 ? words.none : isReady ? words.ready : words.explain}</p>
         </div>
         {pending.length > 1 && (
           <button
@@ -33,7 +29,7 @@ export function ConnectAgents() {
             disabled={busy !== null}
             onClick={() => void connect(pending)}
           >
-            {busy === null ? 'Connect all' : 'Connecting…'}
+            {busy === null ? words.all : words.busy}
           </button>
         )}
       </header>
@@ -43,14 +39,16 @@ export function ConnectAgents() {
             <span className="app-icon">{ICON[app.kind]}</span>
             <span className="label">{app.name}</span>
             {app.connected ? (
-              <span className="app-ready">{CHECK} Ready</span>
+              <span className="app-ready">
+                {CHECK} {words.isReady}
+              </span>
             ) : (
               <button
                 className="secondary compact"
                 disabled={busy !== null}
                 onClick={() => void connect([app])}
               >
-                {busy === app.id ? 'Connecting…' : 'Connect'}
+                {busy === app.id ? words.busy : words.one}
               </button>
             )}
           </li>
@@ -61,14 +59,13 @@ export function ConnectAgents() {
   )
 }
 
-const listOf = new Intl.ListFormat('en', { type: 'conjunction' })
-
 /** On the new tab: one click and every agent on this computer can use the browser. */
 export function ConnectAll() {
+  const { connect: words, locale } = useText()
   const { pending, busy, error, connect } = useAgentApps()
   const [done, setDone] = useState(false)
   if (done && error === '') {
-    return <p className="setup">All set. Open a new agent session and ask it to use the browser.</p>
+    return <p className="setup">{words.allSet}</p>
   }
   if (pending.length === 0) return null
   return (
@@ -82,11 +79,14 @@ export function ConnectAll() {
           })
         }
       >
-        {busy === null ? 'Connect your agents' : 'Connecting…'}
+        {busy === null ? words.yours : words.busy}
       </button>
       <p>
-        {listOf.format(pending.map((app) => app.name))} will be able to use this browser without
-        asking you each time.
+        {words.willBeAble(
+          new Intl.ListFormat(locale, { type: 'conjunction' }).format(
+            pending.map((app) => app.name),
+          ),
+        )}
       </p>
       {error && <p role="alert">{error}</p>}
     </section>

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { AgentEntry, AgentState } from '../shared/agents.ts'
-import type { TabState } from '../shared/types.ts'
+import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf } from './agent-status.ts'
-import { useBrowserState } from './useBrowserState.ts'
+import { useText } from './text.ts'
 
 const MAX_CARDS = 3
 
@@ -37,6 +37,8 @@ interface CardProps {
 }
 
 function Card({ agent, tab, watching }: CardProps) {
+  const texts = useText()
+  const { common, hud: words } = texts
   const { run } = window.browser
   const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
   return (
@@ -44,15 +46,15 @@ function Card({ agent, tab, watching }: CardProps) {
       <header>
         <button
           className="hud-who"
-          title={tab ? 'Watch this agent' : 'Open the agents panel'}
+          title={tab ? words.watch : words.openPanel}
           onClick={() =>
             void run(tab ? { type: 'select-tab', id: tab.id } : { type: 'toggle-panel' })
           }
         >
           <span className={agent.doing === null || !agent.connected ? 'beacon' : 'beacon live'} />
           <strong>{agent.name}</strong>
-          <span key={statusOf(agent, 1)} className="label hud-status" role="status">
-            {statusOf(agent, tab ? 1 : 0)}
+          <span key={statusOf(agent, 1, texts)} className="label hud-status" role="status">
+            {statusOf(agent, tab ? 1 : 0, texts)}
           </span>
         </button>
         {agent.needs !== null ? (
@@ -60,7 +62,7 @@ function Card({ agent, tab, watching }: CardProps) {
             className="primary compact"
             onClick={() => void run({ type: 'resolve-agent', id: agent.id })}
           >
-            Done
+            {common.done}
           </button>
         ) : (
           tab && (
@@ -68,7 +70,7 @@ function Card({ agent, tab, watching }: CardProps) {
               className="secondary compact"
               onClick={() => void run({ type: 'pause-agent', id: agent.id, paused: !agent.paused })}
             >
-              {agent.paused ? 'Continue' : 'Pause'}
+              {agent.paused ? common.continue : common.pause}
             </button>
           )
         )}
@@ -77,9 +79,7 @@ function Card({ agent, tab, watching }: CardProps) {
       {agent.needs !== null ? (
         <p className="hud-message">{agent.needs}</p>
       ) : agent.paused ? (
-        <p className="hud-message">
-          The page is yours for now. Click Continue when {agent.name} can go on.
-        </p>
+        <p className="hud-message">{words.yours(agent.name)}</p>
       ) : (
         message && <Message key={message.id} entry={message} />
       )}
@@ -87,18 +87,17 @@ function Card({ agent, tab, watching }: CardProps) {
   )
 }
 
-export function Hud() {
-  const state = useBrowserState()
+export function Hud({ state }: { state: BrowserState }) {
   useLayoutEffect(fitView, [state])
 
   const latest = (agent: AgentState): number => agent.entries.at(-1)?.at ?? 0
   const tabOf = (agent: AgentState): TabState | undefined =>
-    state?.tabs.filter((tab) => tab.agentId === agent.id).at(-1)
-  const busy = (state?.agents ?? [])
+    state.tabs.filter((tab) => tab.agentId === agent.id).at(-1)
+  const busy = state.agents
     .filter((agent) => agent.needs !== null || agent.doing !== null || agent.paused)
     .sort((a, b) => Number(a.needs !== null) - Number(b.needs !== null) || latest(a) - latest(b))
     .slice(-MAX_CARDS)
-  const active = state?.tabs.find((tab) => tab.id === state.activeId)
+  const active = state.tabs.find((tab) => tab.id === state.activeId)
   return busy.map((agent) => (
     <Card key={agent.id} agent={agent} tab={tabOf(agent)} watching={active?.agentId === agent.id} />
   ))

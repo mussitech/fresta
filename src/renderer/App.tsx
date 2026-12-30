@@ -8,14 +8,12 @@ import { PermissionBar } from './PermissionBar.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
-import { useBrowserState } from './useBrowserState.ts'
+import type { BrowserState } from '../shared/types.ts'
+import { useText } from './text.ts'
 
-export function App() {
-  const state = useBrowserState()
-
+export function App({ state }: { state: BrowserState }) {
+  const { page } = useText()
   useFollowAgents(state)
-
-  if (!state) return null
   const { settingsTab } = state
   const activeId = settingsTab?.active ? null : state.activeId
   const active = state.tabs.find((tab) => tab.id === activeId)
@@ -67,10 +65,10 @@ export function App() {
       )}
       {active?.error ? (
         <main className="screen">
-          <h1>This page did not open</h1>
+          <h1>{page.failed}</h1>
           <p>{active.error}</p>
           <button className="primary" onClick={() => void window.browser.run({ type: 'reload' })}>
-            Try again
+            {page.retry}
           </button>
         </main>
       ) : (

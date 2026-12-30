@@ -6,10 +6,12 @@ import { AgentIdentity, AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { SLIDERS } from './icons.tsx'
 import { TIME } from './time.ts'
+import { useText } from './text.ts'
 
 const PREVIEW_INTERVAL = 1000
 
 function Preview({ tab }: { tab: TabState }) {
+  const { common, panel: words } = useText()
   const [picture, setPicture] = useState('')
   useEffect(() => {
     let stopped = false
@@ -30,12 +32,12 @@ function Preview({ tab }: { tab: TabState }) {
   return (
     <button
       className="preview"
-      title="Open this tab"
+      title={words.openTab}
       onClick={() => void window.browser.run({ type: 'select-tab', id: tab.id })}
     >
       <span className="picture">
         {picture && <img src={picture} alt="" />}
-        <span className="enlarge">Open</span>
+        <span className="enlarge">{common.open}</span>
       </span>
       <span className="label">{tab.title}</span>
     </button>
@@ -71,6 +73,8 @@ interface CardProps {
 }
 
 function AgentCard({ agent, tabs, activeId }: CardProps) {
+  const texts = useText()
+  const { common, panel: words } = texts
   const { run } = window.browser
   const latest = tabs.at(-1)
   return (
@@ -80,10 +84,10 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
         {tabs.length > 0 && (
           <button
             className="secondary compact"
-            title="Its tabs become yours and the agent cannot use them any more"
+            title={words.releaseHint}
             onClick={() => void run({ type: 'release-tabs', agentId: agent.id })}
           >
-            Release
+            {words.release}
           </button>
         )}
         {agent.connected && agent.needs === null && tabs.length > 0 && (
@@ -91,11 +95,11 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
             className="secondary compact"
             onClick={() => void run({ type: 'pause-agent', id: agent.id, paused: !agent.paused })}
           >
-            {agent.paused ? 'Continue' : 'Pause'}
+            {agent.paused ? common.continue : common.pause}
           </button>
         )}
       </header>
-      <p className="presence">{statusOf(agent, tabs.length)}</p>
+      <p className="presence">{statusOf(agent, tabs.length, texts)}</p>
       {agent.needs !== null && (
         <div className="needs" role="alert">
           <p>{agent.needs}</p>
@@ -104,14 +108,14 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
               className="secondary compact"
               onClick={() => void run({ type: 'select-tab', id: latest.id })}
             >
-              Open tab
+              {words.goToTab}
             </button>
           )}
           <button
             className="primary compact"
             onClick={() => void run({ type: 'resolve-agent', id: agent.id })}
           >
-            Done
+            {common.done}
           </button>
         </div>
       )}
@@ -130,6 +134,7 @@ interface PanelProps {
 
 /** Who is in the browser, what each one is doing, and who needs the person. */
 export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
+  const { common, panel: words } = useText()
   const { run } = window.browser
   const tabsOf = (agent: AgentState) => tabs.filter((tab) => tab.agentId === agent.id)
   const isBusy = (agent: AgentState): boolean =>
@@ -142,9 +147,9 @@ export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
   const ready = agents.filter((agent) => !isBusy(agent))
   const running = busy.filter((agent) => agent.connected && !agent.paused && agent.needs === null)
   return (
-    <aside className="panel" aria-label="Agents">
+    <aside className="panel" aria-label={common.agents}>
       <header className="panel-header">
-        <h2>Agents</h2>
+        <h2>{common.agents}</h2>
         {running.length > 1 && (
           <button
             className="secondary compact"
@@ -152,12 +157,12 @@ export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
               for (const { id } of running) void run({ type: 'pause-agent', id, paused: true })
             }}
           >
-            Pause all
+            {words.pauseAll}
           </button>
         )}
         <button
           className="icon"
-          title="Manage agents"
+          title={words.manage}
           onClick={() => void run({ type: 'open-settings', section: 'agents' })}
         >
           {SLIDERS}
@@ -169,16 +174,14 @@ export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
       {ready.length > 0 && (
         <section aria-labelledby="ready-agents">
           <h3 className="group-label" id="ready-agents">
-            Ready
+            {words.ready}
           </h3>
           <ul className="card">
             {ready.map((agent) => (
               <AgentRow key={agent.id} agent={agent} />
             ))}
           </ul>
-          {busy.length === 0 && (
-            <p className="hint">Ask one of them to open a page, and follow it here, live.</p>
-          )}
+          {busy.length === 0 && <p className="hint">{words.hint}</p>}
         </section>
       )}
       {agents.length === 0 && <ConnectAgents />}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { SiteInfo } from '../shared/logins.ts'
 import { messageOf } from './message-of.ts'
 import { detailsOf, SiteFields, textOf } from './SiteFields.tsx'
+import { useText } from './text.ts'
 
 interface Props {
   start: SiteInfo
@@ -11,6 +12,7 @@ interface Props {
 
 /** What all the accounts of a site share. */
 export function SiteForm({ start, sites, onClose }: Props) {
+  const { common, siteForm } = useText()
   const [text, setText] = useState(() => textOf(start))
   const [error, setError] = useState('')
   return (
@@ -29,9 +31,9 @@ export function SiteForm({ start, sites, onClose }: Props) {
       <div className="actions wide">
         {error && <p role="alert">{error}</p>}
         <button type="button" className="secondary" onClick={onClose}>
-          Cancel
+          {common.cancel}
         </button>
-        <button className="primary">Save site</button>
+        <button className="primary">{siteForm.save}</button>
       </div>
     </form>
   )

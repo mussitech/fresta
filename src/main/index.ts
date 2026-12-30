@@ -11,7 +11,13 @@ import {
   type WebContents,
 } from 'electron'
 import { resolveAddress } from '../shared/address.ts'
-import { parseSettings, SEARCH_ENGINES, settingsSectionOf } from '../shared/settings.ts'
+import { languageFrom, type Language } from '../shared/i18n/languages.ts'
+import {
+  parseSettings,
+  SEARCH_ENGINES,
+  settingsSectionOf,
+  type Settings,
+} from '../shared/settings.ts'
 import {
   PANEL_WIDTH,
   type BrowserCommand,
@@ -30,6 +36,7 @@ import { History } from './history.ts'
 import { ASK_PLACE, Cards, findPlace, HUD_PLACE } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
+import { language, setLanguage, texts } from './language.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { Permissions } from './permissions.ts'
@@ -56,6 +63,13 @@ async function savedPartitions(): Promise<string[]> {
   const folder = join(app.getPath('userData'), 'Partitions')
   const names = await readdir(folder).catch(() => [])
   return [...new Set([PROFILE, ...names.map((name) => `persist:${name}`)])]
+}
+
+/** `--lang`, as in any Chromium, goes before the languages of the system. */
+function languageOf({ language: chosen }: Settings): Language {
+  if (chosen !== 'system') return chosen
+  const forced = app.commandLine.getSwitchValue('lang')
+  return languageFrom(forced === '' ? app.getPreferredSystemLanguages() : [forced])
 }
 
 const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
@@ -114,6 +128,7 @@ function createWindow(): void {
 
   const settingsPath = join(app.getPath('userData'), 'settings.json')
   let settings = readSettings(settingsPath)
+  setLanguage(languageOf(settings))
   let settingsTab: SettingsTab | null = null
   /** What to go back to once the form an agent asked for is dealt with. */
   let beforeDraft: SettingsTab | null = null
@@ -124,6 +139,7 @@ function createWindow(): void {
   const state = (): BrowserState => ({
     ...tabs.state,
     settings,
+    language: language(),
     settingsTab,
     prompt: permissions.prompt,
     logins: vault.list(),
@@ -132,7 +148,7 @@ function createWindow(): void {
     loginPrompt: desk.prompt,
     loginDraft: desk.draft,
     agents: agents.state.map((agent) =>
-      desk.askedBy === agent.id ? { ...agent, doing: 'Waiting for your OK' } : agent,
+      desk.askedBy === agent.id ? { ...agent, doing: texts().status.waitingForOk } : agent,
     ),
     suggestions: suggested,
     fill: filler.offer,
@@ -216,7 +232,10 @@ function createWindow(): void {
   }
   const notify = (agent: { name: string }, request: string, onClick: () => void): void => {
     if (QUIET) return
-    const notification = new Notification({ title: `${agent.name} needs you`, body: request })
+    const notification = new Notification({
+      title: texts().status.agentNeedsYou(agent.name),
+      body: request,
+    })
     notification.on('click', () => {
       window.show()
       onClick()
@@ -254,7 +273,7 @@ function createWindow(): void {
     // Looking around in the page of an agent that is doing nothing is not taking it over.
     if (agent.doing === null || !agent.connected || agent.paused) return
     agent.setPaused(true)
-    agent.log('action', 'You took control')
+    agent.log('action', texts().log.tookControl)
   }
   tabs.onSession = (own) => {
     permissions.watch(own)
@@ -348,6 +367,8 @@ function createWindow(): void {
       case 'save-settings':
         settings = parseSettings(command.settings, settings)
         writeSettings(settingsPath, settings)
+        setLanguage(languageOf(settings))
+        showMenu()
         desk.settle()
         publish()
         return
@@ -446,6 +467,24 @@ function createWindow(): void {
     }
   }
 
+  const showMenu = (): void => {
+    installMenu({
+      run: (command) => {
+        run(command).catch((error: unknown) => {
+          console.error(`${command.type} failed:`, error)
+        })
+      },
+      closeTab: () => {
+        if (settingsTab?.active) void run({ type: 'close-settings' })
+        else tabs.closeActive()
+      },
+      focusAddress: () => {
+        ui.focus()
+        ui.send('focus-address')
+      },
+    })
+  }
+
   const fromUi = (event: IpcMainInvokeEvent): void => {
     if (!screens.includes(event.sender)) throw new Error('Only the browser UI may call this')
   }
@@ -489,21 +528,7 @@ function createWindow(): void {
     await run(command)
   })
 
-  installMenu({
-    run: (command) => {
-      run(command).catch((error: unknown) => {
-        console.error(`${command.type} failed:`, error)
-      })
-    },
-    closeTab: () => {
-      if (settingsTab?.active) void run({ type: 'close-settings' })
-      else tabs.closeActive()
-    },
-    focusAddress: () => {
-      ui.focus()
-      ui.send('focus-address')
-    },
-  })
+  showMenu()
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   const page = join(__dirname, '../renderer/index.html')

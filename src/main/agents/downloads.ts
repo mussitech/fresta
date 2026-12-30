@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, parse } from 'node:path'
 import { app, type Session } from 'electron'
+import { texts } from '../language.ts'
 import type { Agent } from './agents.ts'
 
 function freePath(folder: string, name: string): string {
@@ -29,9 +30,9 @@ export function saveAgentDownloads(
     item.once('done', (_done, state) => {
       reserved.delete(path)
       if (state === 'completed') {
-        agent.log('action', `Downloaded ${parse(path).base}`)
+        agent.log('action', texts().log.downloaded(parse(path).base))
         agent.addDownload(realpathSync(path))
-      } else agent.log('action', `Download failed: ${item.getFilename()}`)
+      } else agent.log('action', texts().log.downloadFailed(item.getFilename()))
     })
   })
 }

@@ -1,6 +1,7 @@
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
 import { colorOf, placeOf, statusOf } from './agent-status.ts'
+import { useText } from './text.ts'
 
 const SHOWN = 4
 /** Degrees between two agents on the orbit; the first is up and to the right. */
@@ -39,6 +40,7 @@ interface Props {
  * using the browser. What they are doing is in the corner cards.
  */
 export function AgentPill({ agents, tabs, open }: Props) {
+  const texts = useText()
   const connected = agents.filter((agent) => agent.connected)
   const present = connected.filter(
     (agent) =>
@@ -48,14 +50,14 @@ export function AgentPill({ agents, tabs, open }: Props) {
   const needy = present.find((agent) => agent.needs !== null)
   const hidden = present.length - SHOWN
   const summary = connected
-    .map((agent) => `${agent.name} (${placeOf(agent)}): ${statusOf(agent, 0)}`)
+    .map((agent) => `${agent.name} (${placeOf(agent)}): ${statusOf(agent, 0, texts)}`)
     .join('\n')
   return (
     <button
       className={needy ? 'pill needy' : 'pill'}
-      aria-label="Agents"
+      aria-label={texts.common.agents}
       aria-expanded={open}
-      title={summary || 'Agents'}
+      title={summary || texts.common.agents}
       style={needy && colorOf(needy)}
       onClick={() => void window.browser.run({ type: 'toggle-panel' })}
     >
@@ -74,7 +76,7 @@ export function AgentPill({ agents, tabs, open }: Props) {
         </span>
       )}
       {hidden > 0 && <span>+{hidden}</span>}
-      {needy && <strong>{needy.name} needs you</strong>}
+      {needy && <strong>{texts.status.agentNeedsYou(needy.name)}</strong>}
     </button>
   )
 }

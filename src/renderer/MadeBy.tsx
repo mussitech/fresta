@@ -1,10 +1,13 @@
+import { useText } from './text.ts'
+
 /** The maker's own mark and name, leading to its site. */
 export function MadeBy() {
+  const { newTab } = useText()
   return (
     <button
       className="made-by"
       aria-label="MussiTech"
-      title="Open mussi.tech"
+      title={newTab.openSite('mussi.tech')}
       onClick={() => void window.browser.run({ type: 'navigate', input: 'https://mussi.tech' })}
     >
       <svg viewBox="0 0 32 32" aria-hidden="true">

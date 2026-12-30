@@ -1,5 +1,6 @@
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 import type { BrowserCommand } from '../shared/types.ts'
+import { texts } from './language.ts'
 
 interface MenuActions {
   run: (command: BrowserCommand) => void
@@ -8,6 +9,7 @@ interface MenuActions {
 }
 
 export function installMenu({ run, closeTab, focusAddress }: MenuActions): void {
+  const { common, menu, toolbar } = texts()
   const item = (label: string, accelerator: string, click: () => void) => ({
     label,
     accelerator,
@@ -20,39 +22,39 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
       run(value)
     })
   const mac = process.platform === 'darwin'
-  const settings = command('Settings…', 'CmdOrCtrl+,', { type: 'open-settings' })
-  const history = command('History', mac ? 'Cmd+Y' : 'Ctrl+H', {
+  const settings = command(menu.settings, 'CmdOrCtrl+,', { type: 'open-settings' })
+  const history = command(common.history, mac ? 'Cmd+Y' : 'Ctrl+H', {
     type: 'open-settings',
     section: 'history',
   })
-  const bookmarks = command('Bookmarks', mac ? 'Alt+Cmd+B' : 'Ctrl+Shift+O', {
+  const bookmarks = command(common.bookmarks, mac ? 'Alt+Cmd+B' : 'Ctrl+Shift+O', {
     type: 'open-settings',
     section: 'bookmarks',
   })
   const appMenu: MenuItemConstructorOptions = {
     role: 'appMenu',
     submenu: [
-      { role: 'about' },
+      { role: 'about', label: menu.about },
       settings,
       { type: 'separator' },
-      { role: 'hide' },
-      { role: 'hideOthers' },
+      { role: 'hide', label: menu.hide },
+      { role: 'hideOthers', label: menu.hideOthers },
       { type: 'separator' },
-      { role: 'quit' },
+      { role: 'quit', label: menu.quit },
     ],
   }
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(mac ? [appMenu] : []),
       {
-        label: 'File',
+        label: menu.file,
         submenu: [
-          command('New Tab', 'CmdOrCtrl+T', { type: 'new-tab' }),
-          command('Reopen Closed Tab', 'CmdOrCtrl+Shift+T', { type: 'reopen-tab' }),
-          item('Close Tab', 'CmdOrCtrl+W', closeTab),
-          item('Open Location', 'CmdOrCtrl+L', focusAddress),
+          command(menu.newTab, 'CmdOrCtrl+T', { type: 'new-tab' }),
+          command(menu.reopenTab, 'CmdOrCtrl+Shift+T', { type: 'reopen-tab' }),
+          item(menu.closeTab, 'CmdOrCtrl+W', closeTab),
+          item(menu.openLocation, 'CmdOrCtrl+L', focusAddress),
           { type: 'separator' },
-          command('Print…', 'CmdOrCtrl+P', { type: 'print' }),
+          command(menu.print, 'CmdOrCtrl+P', { type: 'print' }),
           bookmarks,
           history,
           ...(mac ? [] : [settings]),
@@ -60,52 +62,63 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
       },
       {
         role: 'editMenu',
+        label: menu.edit,
         submenu: [
-          { role: 'undo' },
-          { role: 'redo' },
+          { role: 'undo', label: menu.undo },
+          { role: 'redo', label: menu.redo },
           { type: 'separator' },
-          { role: 'cut' },
-          { role: 'copy' },
-          { role: 'paste' },
-          { role: 'pasteAndMatchStyle' },
-          { role: 'selectAll' },
+          { role: 'cut', label: menu.cut },
+          { role: 'copy', label: menu.copy },
+          { role: 'paste', label: menu.paste },
+          { role: 'pasteAndMatchStyle', label: menu.pastePlain },
+          { role: 'selectAll', label: menu.selectAll },
           { type: 'separator' },
-          command('Find in Page…', 'CmdOrCtrl+F', { type: 'find-open' }),
-          command('Find Next', 'CmdOrCtrl+G', { type: 'find-step', forward: true }),
-          command('Find Previous', 'CmdOrCtrl+Shift+G', { type: 'find-step', forward: false }),
+          command(menu.find, 'CmdOrCtrl+F', { type: 'find-open' }),
+          command(menu.findNext, 'CmdOrCtrl+G', { type: 'find-step', forward: true }),
+          command(menu.findPrevious, 'CmdOrCtrl+Shift+G', { type: 'find-step', forward: false }),
         ],
       },
       {
-        label: 'Page',
+        label: menu.page,
         submenu: [
-          command('Reload', 'CmdOrCtrl+R', { type: 'reload' }),
-          command('Reload Without Cache', 'CmdOrCtrl+Shift+R', { type: 'reload', fresh: true }),
-          command('Back', 'CmdOrCtrl+[', { type: 'back' }),
-          command('Forward', 'CmdOrCtrl+]', { type: 'forward' }),
+          command(toolbar.reload, 'CmdOrCtrl+R', { type: 'reload' }),
+          command(menu.reloadFresh, 'CmdOrCtrl+Shift+R', { type: 'reload', fresh: true }),
+          command(toolbar.back, 'CmdOrCtrl+[', { type: 'back' }),
+          command(toolbar.forward, 'CmdOrCtrl+]', { type: 'forward' }),
           { type: 'separator' },
-          command('Bookmark This Page', 'CmdOrCtrl+D', { type: 'toggle-bookmark' }),
+          command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'toggle-bookmark' }),
           { type: 'separator' },
-          command('Zoom In', 'CmdOrCtrl+=', { type: 'zoom', step: 1 }),
-          command('Zoom Out', 'CmdOrCtrl+-', { type: 'zoom', step: -1 }),
-          command('Actual Size', 'CmdOrCtrl+0', { type: 'zoom', step: 0 }),
+          command(menu.zoomIn, 'CmdOrCtrl+=', { type: 'zoom', step: 1 }),
+          command(menu.zoomOut, 'CmdOrCtrl+-', { type: 'zoom', step: -1 }),
+          command(menu.actualSize, 'CmdOrCtrl+0', { type: 'zoom', step: 0 }),
           { type: 'separator' },
-          { role: 'togglefullscreen' },
-          command('Developer Tools', mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', { type: 'devtools' }),
+          { role: 'togglefullscreen', label: menu.fullScreen },
+          command(menu.devtools, mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', { type: 'devtools' }),
         ],
       },
       {
-        label: 'Tabs',
+        label: menu.tabs,
         submenu: [
-          command('Next Tab', 'Ctrl+Tab', { type: 'step-tab', step: 1 }),
-          command('Previous Tab', 'Ctrl+Shift+Tab', { type: 'step-tab', step: -1 }),
+          command(menu.nextTab, 'Ctrl+Tab', { type: 'step-tab', step: 1 }),
+          command(menu.previousTab, 'Ctrl+Shift+Tab', { type: 'step-tab', step: -1 }),
           { type: 'separator' },
           ...Array.from({ length: 8 }, (_, place) =>
-            command(`Tab ${place + 1}`, `CmdOrCtrl+${place + 1}`, { type: 'select-place', place }),
+            command(menu.tab(place + 1), `CmdOrCtrl+${place + 1}`, { type: 'select-place', place }),
           ),
-          command('Last Tab', 'CmdOrCtrl+9', { type: 'select-place', place: -1 }),
+          command(menu.lastTab, 'CmdOrCtrl+9', { type: 'select-place', place: -1 }),
         ],
       },
-      { role: 'windowMenu' },
+      {
+        role: 'windowMenu',
+        label: menu.window,
+        submenu: [
+          { role: 'minimize', label: menu.minimize },
+          { role: 'zoom', label: menu.zoomWindow },
+          ...(mac
+            ? [{ type: 'separator' } as const, { role: 'front', label: menu.front } as const]
+            : [{ role: 'close', label: menu.closeWindow } as const]),
+        ],
+      },
     ]),
   )
 }

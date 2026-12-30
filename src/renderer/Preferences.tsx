@@ -1,9 +1,13 @@
 import { useState } from 'react'
+import type { Texts } from '../shared/i18n/en.ts'
+import { LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
+import { useText } from './text.ts'
 
 export function Browsing({ settings }: { settings: Settings }) {
+  const { browsing: words, common, settings: settingsWords } = useText()
   const save = (change: object): void => {
     void window.browser.run({
       type: 'save-settings',
@@ -13,14 +17,33 @@ export function Browsing({ settings }: { settings: Settings }) {
   return (
     <>
       <header>
-        <h1>Browsing</h1>
-        <p>What the browser opens with, and where searches go.</p>
+        <h1>{settingsWords.browsing}</h1>
+        <p>{words.intro}</p>
       </header>
       <section className="card">
         <label className="setting">
           <span>
-            Search engine
-            <small>Used by the address bar and the new tab</small>
+            {words.language}
+            <small>{words.languageHint}</small>
+          </span>
+          <select
+            value={settings.language}
+            onChange={(event) => {
+              save({ language: event.target.value })
+            }}
+          >
+            <option value="system">{words.systemLanguage}</option>
+            {Object.entries(LANGUAGES).map(([id, { name, texts }]) => (
+              <option key={id} value={id} lang={texts.locale}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="setting">
+          <span>
+            {words.searchEngine}
+            <small>{words.searchEngineHint}</small>
           </span>
           <select
             value={settings.searchEngine}
@@ -37,8 +60,8 @@ export function Browsing({ settings }: { settings: Settings }) {
         </label>
         <label className="setting">
           <span>
-            Start with
-            <small>Agents’ tabs are never brought back</small>
+            {words.startWith}
+            <small>{words.startWithHint}</small>
           </span>
           <select
             value={settings.startWith}
@@ -46,18 +69,18 @@ export function Browsing({ settings }: { settings: Settings }) {
               save({ startWith: event.target.value })
             }}
           >
-            <option value="tabs">Tabs from last time</option>
-            <option value="home">Home page</option>
+            <option value="tabs">{words.lastTabs}</option>
+            <option value="home">{words.homePage}</option>
           </select>
         </label>
         <label className="setting">
           <span>
-            Home page
-            <small>Opens when there are no tabs to bring back. Empty is a new tab</small>
+            {words.homePage}
+            <small>{words.homePageHint}</small>
           </span>
           <input
             defaultValue={settings.homePage}
-            placeholder="New tab"
+            placeholder={common.newTab}
             spellCheck={false}
             onBlur={(event) => {
               save({ homePage: event.target.value })
@@ -69,17 +92,10 @@ export function Browsing({ settings }: { settings: Settings }) {
   )
 }
 
-type ClearStatus = 'idle' | 'confirm' | 'clearing' | 'done' | 'failed'
-
-const CLEAR_LABEL: Record<ClearStatus, string> = {
-  idle: 'Clear data',
-  confirm: 'Sign out everywhere?',
-  clearing: 'Clearing…',
-  done: 'Cleared',
-  failed: 'Failed, try again',
-}
+type ClearStatus = keyof Texts['privacy']['clear']
 
 export function Privacy() {
+  const { privacy: words, settings } = useText()
   const [clear, setClear] = useState<ClearStatus>('idle')
   const clearData = (): void => {
     if (clear !== 'confirm') {
@@ -99,24 +115,21 @@ export function Privacy() {
   return (
     <>
       <header>
-        <h1>Privacy</h1>
-        <p>What sites keep on this computer.</p>
+        <h1>{settings.privacy}</h1>
+        <p>{words.intro}</p>
       </header>
       <section className="card">
         <div className="setting">
           <span>
-            Browsing data
-            <small>
-              Cookies, cache, history and what sites stored. You will be signed out of every site;
-              your saved accounts stay.
-            </small>
+            {words.data}
+            <small>{words.dataHint}</small>
           </span>
           <button
             className={clear === 'confirm' ? 'secondary danger' : 'secondary'}
             disabled={clear === 'clearing'}
             onClick={clearData}
           >
-            {CLEAR_LABEL[clear]}
+            {words.clear[clear]}
           </button>
         </div>
       </section>
@@ -127,11 +140,12 @@ export function Privacy() {
 const chromium = /Chrome\/(\d+)/.exec(navigator.userAgent)?.[1]
 
 export function About() {
+  const { about: words, common, settings } = useText()
   return (
     <>
       <header>
-        <h1>About</h1>
-        <p>A browser for people and their agents.</p>
+        <h1>{settings.about}</h1>
+        <p>{words.intro}</p>
       </header>
       <section className="card">
         <div className="setting">
@@ -143,11 +157,11 @@ export function About() {
           <span className="value">{chromium}</span>
         </div>
         <div className="setting">
-          <span>License</span>
-          <span className="value">Open source, Apache 2.0</span>
+          <span>{words.license}</span>
+          <span className="value">{common.openSource}</span>
         </div>
         <div className="setting">
-          <span>Made by</span>
+          <span>{words.madeBy}</span>
           <MadeBy />
         </div>
       </section>

@@ -8,6 +8,7 @@ import { Accounts } from './Accounts.tsx'
 import { AgentsSection } from './AgentsSection.tsx'
 import { CLOCK, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
+import { useText } from './text.ts'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */
@@ -25,7 +26,7 @@ interface Props {
 }
 
 /** What each part of the menu answers for, in its order. */
-const GROUPS = ['Access', 'Library', 'Browser'] as const
+const GROUPS = ['access', 'library', 'browser'] as const
 
 interface Area {
   group: (typeof GROUPS)[number]
@@ -48,48 +49,49 @@ export function SettingsScreen({
   historyVersion,
   bookmarksVersion,
 }: Props) {
+  const { common, settings: words } = useText()
   const areas: Record<SettingsSection, Area> = {
     accounts: {
-      group: 'Access',
-      title: 'Accounts',
+      group: 'access',
+      title: common.accounts,
       icon: KEY,
       count: logins.length,
       show: () => <Accounts isOpen={accountsOpen} logins={logins} sites={sites} draft={draft} />,
     },
     agents: {
-      group: 'Access',
-      title: 'Agents',
+      group: 'access',
+      title: common.agents,
       icon: ORBIT,
       count: agents.filter((agent) => agent.connected).length,
       show: () => <AgentsSection agents={agents} settings={settings} />,
     },
     bookmarks: {
-      group: 'Library',
-      title: 'Bookmarks',
+      group: 'library',
+      title: common.bookmarks,
       icon: STAR,
       show: () => <BookmarksSection version={bookmarksVersion} />,
     },
     history: {
-      group: 'Library',
-      title: 'History',
+      group: 'library',
+      title: common.history,
       icon: CLOCK,
       show: () => <HistorySection version={historyVersion} />,
     },
     browsing: {
-      group: 'Browser',
-      title: 'Browsing',
+      group: 'browser',
+      title: words.browsing,
       icon: GLOBE,
       show: () => <Browsing settings={settings} />,
     },
-    privacy: { group: 'Browser', title: 'Privacy', icon: SHIELD, show: () => <Privacy /> },
-    about: { group: 'Browser', title: 'About', icon: INFO, show: () => <About /> },
+    privacy: { group: 'browser', title: words.privacy, icon: SHIELD, show: () => <Privacy /> },
+    about: { group: 'browser', title: words.about, icon: INFO, show: () => <About /> },
   }
   return (
     <div className="settings" hidden={hidden}>
-      <nav aria-label="Settings">
+      <nav aria-label={common.settings}>
         {GROUPS.map((group) => (
-          <section key={group} aria-label={group}>
-            <h2 className="group-label">{group}</h2>
+          <section key={group} aria-label={words.groups[group]}>
+            <h2 className="group-label">{words.groups[group]}</h2>
             {SETTINGS_SECTIONS.filter((id) => areas[id].group === group).map((id) => {
               const { title, icon, count = 0 } = areas[id]
               return (

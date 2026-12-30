@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
+import { texts } from '../language.ts'
 import { nameAgent, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
@@ -89,8 +90,8 @@ export class Agent {
     // Another session may be the one that comes back.
     this.#session = null
     this.#connected = true
-    this.#show('Connected', GREETING)
-    this.log('action', 'Connected')
+    this.#show(texts().status.connected, GREETING)
+    this.log('action', texts().log.connected)
   }
 
   /** Shows a step while it runs, and that the agent is thinking after it. */
@@ -99,7 +100,7 @@ export class Agent {
     try {
       return await work()
     } finally {
-      if (this.connected) this.#show('Thinking', QUIET_AFTER)
+      if (this.connected) this.#show(texts().status.thinking, QUIET_AFTER)
     }
   }
 
@@ -165,7 +166,7 @@ export class Agent {
     this.#needs = null
     this.#paused = false
     this.#changed()
-    this.#show('Finished', FAREWELL)
+    this.#show(texts().status.finished, FAREWELL)
   }
 
   #show(doing: string, forMs?: number): void {

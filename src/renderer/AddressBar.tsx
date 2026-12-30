@@ -8,6 +8,7 @@ import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
+import { useText } from './text.ts'
 
 interface Props {
   tab: TabState | undefined
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVersion }: Props) {
+  const { toolbar: words, common } = useText()
   const { run } = window.browser
   const input = useRef<HTMLInputElement>(null)
   const page = keptAddress(tab?.url ?? '')
@@ -32,7 +34,7 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
     <div className="address-row">
       <button
         className="icon"
-        aria-label="Back"
+        aria-label={words.back}
         disabled={!tab?.canGoBack}
         onClick={() => void run({ type: 'back' })}
       >
@@ -40,7 +42,7 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
       </button>
       <button
         className="icon"
-        aria-label="Forward"
+        aria-label={words.forward}
         disabled={!tab?.canGoForward}
         onClick={() => void run({ type: 'forward' })}
       >
@@ -48,7 +50,7 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
       </button>
       <button
         className="icon"
-        aria-label={tab?.loading ? 'Stop' : 'Reload'}
+        aria-label={tab?.loading ? words.stop : words.reload}
         disabled={!tab}
         onClick={() => void run({ type: tab?.loading ? 'stop' : 'reload' })}
       >
@@ -57,23 +59,23 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
       <AddressInput
         input={input}
         address={address}
-        label="Address"
-        placeholder="Search or enter address"
+        label={words.address}
+        placeholder={words.addressHint}
         autoFocus={tab?.url === ''}
       />
       {page !== null && (
         <button
           className="icon star"
-          aria-label="Bookmark this page"
+          aria-label={words.addBookmark}
           aria-pressed={isMarked}
-          title={isMarked ? 'Remove bookmark' : 'Bookmark this page'}
+          title={isMarked ? words.removeBookmark : words.addBookmark}
           onClick={() => void run({ type: 'toggle-bookmark' })}
         >
           {STAR}
         </button>
       )}
       {tab?.account != null && (
-        <span className="signed-as" title={`This tab is only for the account ${tab.account}`}>
+        <span className="signed-as" title={words.onlyFor(tab.account)}>
           <Initials account={tab.account} />
           <span className="label">{tab.account}</span>
         </span>
@@ -83,17 +85,17 @@ export function AddressBar({ tab, tabs, agents, panelOpen, settings, bookmarksVe
         <span className="divider" />
         <button
           className="icon"
-          aria-label="Developer tools"
-          title="Developer tools"
+          aria-label={words.devtools}
+          title={words.devtools}
           onClick={() => void run({ type: 'devtools' })}
         >
           {CODE}
         </button>
         <button
           className="icon"
-          aria-label="Settings"
+          aria-label={common.settings}
           aria-pressed={settings !== null}
-          title="Settings"
+          title={common.settings}
           onClick={() => void run({ type: 'open-settings' })}
         >
           {SLIDERS}

@@ -1,3 +1,5 @@
+import { en, type Texts } from './i18n/en.ts'
+
 export type PermissionPolicy = 'allow' | 'ask' | 'block'
 
 const ALLOW = new Set([
@@ -13,20 +15,15 @@ const ALLOW = new Set([
   'top-level-storage-access',
 ])
 
-const ASK = new Map([
-  ['media', 'use your camera or microphone'],
-  ['geolocation', 'know your location'],
-  ['notifications', 'show notifications'],
-  ['clipboard-read', 'read your clipboard'],
-  ['openExternal', 'open another app'],
-])
+/** Whether the person is asked, in words that every language has. */
+const isAsked = (permission: string): permission is keyof Texts['permission']['kinds'] =>
+  Object.hasOwn(en.permission.kinds, permission)
 
 /** Routine permissions never interrupt; sensitive ones ask; the rest is blocked quietly. */
 export function policyFor(permission: string): PermissionPolicy {
   if (ALLOW.has(permission)) return 'allow'
-  return ASK.has(permission) ? 'ask' : 'block'
+  return isAsked(permission) ? 'ask' : 'block'
 }
 
-export function describePermission(permission: string): string {
-  return ASK.get(permission) ?? permission
-}
+export const describePermission = (permission: string, { permission: words }: Texts): string =>
+  isAsked(permission) ? words.kinds[permission] : permission

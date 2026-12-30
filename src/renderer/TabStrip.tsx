@@ -6,15 +6,17 @@ import { colorOf, statusOf } from './agent-status.ts'
 import { CLOSE, PLUS, SLIDERS } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import { SiteIcon } from './SiteIcon.tsx'
+import { useText } from './text.ts'
 
 function Tab({ tab, active, busy }: { tab: TabState; active: boolean; busy: boolean }) {
+  const { toolbar: words } = useText()
   const { run } = window.browser
   return (
     <div className={active ? 'tab active' : 'tab'}>
       <button
         className="tab-title"
         aria-current={active}
-        title={tab.account === null ? tab.title : `${tab.title}, as ${tab.account}`}
+        title={tab.account === null ? tab.title : words.tabAs(tab.title, tab.account)}
         onClick={() => void run({ type: 'select-tab', id: tab.id })}
       >
         {tab.account === null ? (
@@ -26,7 +28,7 @@ function Tab({ tab, active, busy }: { tab: TabState; active: boolean; busy: bool
       </button>
       <button
         className="icon small"
-        aria-label={`Close ${tab.title}`}
+        aria-label={words.closeTab(tab.title)}
         onClick={() => void run({ type: 'close-tab', id: tab.id })}
       >
         {CLOSE}
@@ -37,21 +39,22 @@ function Tab({ tab, active, busy }: { tab: TabState; active: boolean; busy: bool
 
 /** The browser's own tab: an icon instead of a dot tells it from any page. */
 function Settings({ active }: { active: boolean }) {
+  const { common, toolbar: words } = useText()
   const { run } = window.browser
   return (
     <div className={active ? 'tab own active' : 'tab own'}>
       <button
         className="tab-title"
         aria-current={active}
-        title="Settings"
+        title={common.settings}
         onClick={() => void run({ type: 'open-settings' })}
       >
         {SLIDERS}
-        <span className="label">Settings</span>
+        <span className="label">{common.settings}</span>
       </button>
       <button
         className="icon small"
-        aria-label="Close Settings"
+        aria-label={words.closeTab(common.settings)}
         onClick={() => void run({ type: 'close-settings' })}
       >
         {CLOSE}
@@ -73,6 +76,7 @@ function TabGroup({
   tabs,
   activeId,
 }: Omit<Props, 'agents' | 'settings'> & { agent: AgentState }) {
+  const texts = useText()
   const [folded, setFolded] = useState(false)
   const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
   const working = agent.connected && agent.doing !== null
@@ -81,7 +85,7 @@ function TabGroup({
       <button
         className="group-name"
         aria-expanded={!folded}
-        title={`${agent.name}: ${statusOf(agent, tabs.length)}`}
+        title={`${agent.name}: ${statusOf(agent, tabs.length, texts)}`}
         onClick={() => {
           setFolded(!folded)
         }}
@@ -97,10 +101,11 @@ function TabGroup({
 }
 
 export function TabStrip({ tabs, agents, activeId, settings }: Props) {
+  const { common, toolbar } = useText()
   return (
     <nav
       className="tabs"
-      aria-label="Tabs"
+      aria-label={toolbar.tabs}
       onClick={(event) => {
         // A mouse click leaves no focus behind; the keyboard (detail 0) keeps it.
         if (event.detail > 0 && document.activeElement instanceof HTMLElement)
@@ -116,7 +121,7 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
       {settings && <Settings active={settings.active} />}
       <button
         className="icon"
-        aria-label="New tab"
+        aria-label={common.newTab}
         onClick={() => void window.browser.run({ type: 'new-tab' })}
       >
         {PLUS}

@@ -5,6 +5,7 @@ import type {
   LoginKind,
   LoginPrompt,
 } from '../../shared/logins.ts'
+import { texts } from '../language.ts'
 import type { Asker, Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
@@ -98,7 +99,7 @@ export class LoginDesk {
         else this.#now.add(key)
       },
       notify: () => {
-        this.#notify(agent, `Can it use the account "${login.name}"?`)
+        this.#notify(agent, texts().ask.notifyUse(login.name))
       },
     })
   }
@@ -125,7 +126,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, `Can it send a file to ${new URL(origin).host}?`)
+        this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host))
       },
     })
     this.#now.delete(key)
@@ -149,7 +150,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, `Can you add the account "${form.name}"?`)
+        this.#notify(agent, texts().ask.notifyAdd(form.name))
       },
     })
   }

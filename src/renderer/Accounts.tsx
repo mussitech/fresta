@@ -8,6 +8,7 @@ import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
 import { Segments } from './Segments.tsx'
 import { SiteForm } from './SiteForm.tsx'
+import { useText } from './text.ts'
 
 const EMPTY: LoginForm = {
   origin: '',
@@ -24,6 +25,7 @@ interface AccountProps {
 }
 
 function Account({ login, onEdit }: AccountProps) {
+  const { accounts: words, common } = useText()
   const { run } = window.browser
   const [isAsking, setAsking] = useState(false)
   return (
@@ -31,25 +33,30 @@ function Account({ login, onEdit }: AccountProps) {
       <div>
         <p className="account-name">
           <strong>{login.name}</strong>
-          <span className="chip">{login.kind === 'email' ? 'Email code' : 'Password'}</span>
+          <span className="chip">{login.kind === 'email' ? words.emailCode : common.password}</span>
           {login.hasCode && <span className="chip">2FA</span>}
         </p>
-        <p className="label">{login.username || 'No username'}</p>
+        <p className="label">{login.username || words.noUsername}</p>
       </div>
       <button
         className="secondary compact"
-        title="Open the site in a tab with this account's own sign-in"
+        title={words.openHint}
         onClick={() => void run({ type: 'open-login', id: login.id })}
       >
-        Open
+        {common.open}
       </button>
-      <button className="icon" aria-label={`Edit ${login.name}`} title="Edit" onClick={onEdit}>
+      <button
+        className="icon"
+        aria-label={words.editNamed(login.name)}
+        title={common.edit}
+        onClick={onEdit}
+      >
         {PENCIL}
       </button>
       <button
         className="icon remove"
-        aria-label={`Remove ${login.name}`}
-        title="Remove"
+        aria-label={common.removeNamed(login.name)}
+        title={common.remove}
         onClick={() => {
           setAsking(true)
         }}
@@ -58,15 +65,14 @@ function Account({ login, onEdit }: AccountProps) {
       </button>
       {isAsking && (
         <ConfirmDialog
-          title={`Remove ${login.name}?`}
-          action="Remove account"
+          title={words.removeSure(login.name)}
+          action={words.remove}
           onConfirm={() => void run({ type: 'remove-login', id: login.id })}
           onClose={() => {
             setAsking(false)
           }}
         >
-          Its password and its sign-in on {new URL(login.origin).host} are erased from this
-          computer, and its tabs close. This cannot be undone.
+          {words.removeText(new URL(login.origin).host)}
         </ConfirmDialog>
       )}
     </li>
@@ -74,24 +80,19 @@ function Account({ login, onEdit }: AccountProps) {
 }
 
 function NoAccounts() {
+  const { accounts: words } = useText()
   return (
     <div className="card empty">
       {KEY}
-      <h2>No accounts yet</h2>
-      <p>There are three ways to add one:</p>
+      <h2>{words.empty}</h2>
+      <p>{words.emptyHint}</p>
       <ul>
-        <li>
-          <strong>Sign in as usual</strong>
-          The browser offers to save the account.
-        </li>
-        <li>
-          <strong>Add it here</strong>
-          Several for the same site, each with a nickname.
-        </li>
-        <li>
-          <strong>Let an agent ask</strong>
-          It says which one it needs and you fill it in.
-        </li>
+        {words.ways.map(({ title, text }) => (
+          <li key={title}>
+            <strong>{title}</strong>
+            {text}
+          </li>
+        ))}
       </ul>
     </div>
   )
@@ -105,6 +106,7 @@ interface SiteProps {
 }
 
 function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
+  const { accounts: words } = useText()
   const { origin, env, domains } = site
   const { host } = new URL(origin)
   return (
@@ -117,21 +119,23 @@ function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
             {env && <span className="chip env">{env}</span>}
           </h2>
           {domains.length > 0 && (
-            <p className="label">Also {domains.map((domain) => new URL(domain).host).join(', ')}</p>
+            <p className="label">
+              {words.also(domains.map((domain) => new URL(domain).host).join(', '))}
+            </p>
           )}
         </div>
         <button
           className="icon"
-          aria-label={`Edit the site ${host}`}
-          title="Edit site: group, environment and associated domains"
+          aria-label={words.editSite(host)}
+          title={words.editSiteHint}
           onClick={onConfigure}
         >
           {PENCIL}
         </button>
         <button
           className="icon"
-          aria-label={`Add another account for ${host}`}
-          title="Add another account"
+          aria-label={words.addAnotherFor(host)}
+          title={words.addAnother}
           onClick={() => {
             onEdit({ ...EMPTY, origin })
           }}
@@ -164,6 +168,7 @@ interface Props {
 }
 
 export function Accounts({ isOpen, logins, sites, draft }: Props) {
+  const { accounts: words, common, siteForm } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
   const [filter, setFilter] = useState('')
@@ -182,13 +187,13 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
     return (
       <>
         <Breadcrumb
-          parent="Accounts"
-          path={isNew ? ['Add account'] : [new URL(form.origin).host, form.name]}
+          parent={common.accounts}
+          path={isNew ? [words.add] : [new URL(form.origin).host, form.name]}
           onBack={close}
         />
         <header>
-          <h1>{isNew ? 'Add account' : form.name}</h1>
-          <p>Encrypted on this computer. No agent ever sees the password.</p>
+          <h1>{isNew ? words.add : form.name}</h1>
+          <p>{words.addIntro}</p>
         </header>
         <AccountForm
           key={`${form.origin} ${form.name}`}
@@ -207,10 +212,14 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
     }
     return (
       <>
-        <Breadcrumb parent="Accounts" path={[new URL(configured.origin).host]} onBack={close} />
+        <Breadcrumb
+          parent={common.accounts}
+          path={[new URL(configured.origin).host]}
+          onBack={close}
+        />
         <header>
           <h1>{new URL(configured.origin).host}</h1>
-          <p>For all the accounts of this site.</p>
+          <p>{words.siteIntro}</p>
         </header>
         <SiteForm start={configured} sites={sites} onClose={close} />
       </>
@@ -229,34 +238,34 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
   return (
     <>
       <header>
-        <h1>Accounts</h1>
-        <p>
-          Click a sign-in field to use one. Agents sign in with them too, and are never given a
-          password.
-        </p>
+        <h1>{common.accounts}</h1>
+        <p>{words.intro}</p>
         <button
           className="primary"
           onClick={() => {
             setChosen(EMPTY)
           }}
         >
-          Add account
+          {words.add}
         </button>
       </header>
       {!isOpen ? (
         <div className="card empty">
           {KEY}
-          <h2>Your accounts are locked</h2>
-          <p>Your system is asking whether this browser can read them. Allow it to go on.</p>
+          <h2>{words.locked}</h2>
+          <p>{words.lockedHint}</p>
         </div>
       ) : (
         logins.length === 0 && <NoAccounts />
       )}
       {envs.length > 0 && (
         <Segments
-          label="Environment"
+          label={siteForm.environment}
           name="env"
-          options={['', ...envs].map((name) => ({ value: name, text: name || 'All' }))}
+          options={['', ...envs].map((name) => ({
+            value: name,
+            text: name || words.allEnvironments,
+          }))}
           value={env}
           onPick={setFilter}
         />
@@ -266,7 +275,7 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
         if (members.length === 0) return null
         return (
           <section key={group} className="account-group">
-            {groups.length > 0 && <h2>{group || 'No group'}</h2>}
+            {groups.length > 0 && <h2>{group || words.noGroup}</h2>}
             {members.map((site) => (
               <Site
                 key={site.origin}

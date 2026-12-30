@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { TRASH } from './icons.tsx'
+import { useText } from './text.ts'
 
 interface Props {
   title: string
@@ -11,6 +12,7 @@ interface Props {
 
 /** Asks before something that cannot be undone. Escape and a click outside mean no. */
 export function ConfirmDialog({ title, action, children, onConfirm, onClose }: Props) {
+  const { common } = useText()
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     dialog.current?.showModal()
@@ -32,7 +34,7 @@ export function ConfirmDialog({ title, action, children, onConfirm, onClose }: P
         <p id="confirm-text">{children}</p>
         <div className="actions">
           <button className="secondary" autoFocus onClick={() => dialog.current?.close()}>
-            Cancel
+            {common.cancel}
           </button>
           <button
             className="destructive"

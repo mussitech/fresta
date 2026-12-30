@@ -2,20 +2,27 @@ import { useEffect, useState } from 'react'
 import { plainAddress, type Visit, type VisitedBy } from '../shared/visits.ts'
 import { CLOSE, CLOCK } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
+import { Segments } from './Segments.tsx'
+import type { Texts } from '../shared/i18n/en.ts'
 import { TIME } from './time.ts'
+import { useText } from './text.ts'
 
-const BY: Record<VisitedBy, string> = { all: 'Everyone', person: 'You', agents: 'Agents' }
-const DAY = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' })
+const WHO: readonly VisitedBy[] = ['all', 'person', 'agents']
 
-function dayOf(at: number): string {
+function dayOf(at: number, { history, locale }: Texts): string {
   const day = new Date(at).toDateString()
   const yesterday = new Date()
   yesterday.setDate(yesterday.getDate() - 1)
-  if (day === new Date().toDateString()) return 'Today'
-  return day === yesterday.toDateString() ? 'Yesterday' : DAY.format(at)
+  if (day === new Date().toDateString()) return history.today
+  if (day === yesterday.toDateString()) return history.yesterday
+  const format = new Intl.DateTimeFormat(locale, { weekday: 'long', month: 'long', day: 'numeric' })
+  const text = format.format(at)
+  // Not every language writes its days with a capital letter, but here one starts a title.
+  return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
 }
 
 function Row({ visit }: { visit: Visit }) {
+  const { common, history: words } = useText()
   const { run } = window.browser
   const { id, url, title, at, agent } = visit
   const address = plainAddress(url)
@@ -36,8 +43,8 @@ function Row({ visit }: { visit: Visit }) {
       </button>
       <button
         className="icon small"
-        aria-label={`Remove ${title || address}`}
-        title="Remove from history"
+        aria-label={common.removeNamed(title || address)}
+        title={words.remove}
         onClick={() => void run({ type: 'remove-visit', id })}
       >
         {CLOSE}
@@ -48,6 +55,8 @@ function Row({ visit }: { visit: Visit }) {
 
 /** Every page that was opened. `version` changes when there is something new. */
 export function HistorySection({ version }: { version: number }) {
+  const texts = useText()
+  const { common, history: words } = texts
   const [text, setText] = useState('')
   const [by, setBy] = useState<VisitedBy>('all')
   const [visits, setVisits] = useState<Visit[] | null>(null)
@@ -61,12 +70,12 @@ export function HistorySection({ version }: { version: number }) {
       isCurrent = false
     }
   }, [text, by, version])
-  const days = Map.groupBy(visits ?? [], ({ at }) => dayOf(at))
+  const days = Map.groupBy(visits ?? [], ({ at }) => dayOf(at, texts))
   return (
     <>
       <header>
-        <h1>History</h1>
-        <p>Pages opened by you and your agents. Kept for 90 days, only on this computer.</p>
+        <h1>{common.history}</h1>
+        <p>{words.intro}</p>
         <button
           className={isSure ? 'secondary danger' : 'secondary'}
           onBlur={() => {
@@ -77,41 +86,33 @@ export function HistorySection({ version }: { version: number }) {
             setSure(!isSure)
           }}
         >
-          {isSure ? 'Clear everything?' : 'Clear history'}
+          {isSure ? words.clearSure : words.clear}
         </button>
       </header>
       <div className="history-filter">
         <input
           type="search"
-          aria-label="Search history"
-          placeholder="Search history"
+          aria-label={words.search}
+          placeholder={words.search}
           spellCheck={false}
           value={text}
           onChange={(event) => {
             setText(event.target.value)
           }}
         />
-        <div className="segments" role="radiogroup" aria-label="Opened by">
-          {(['all', 'person', 'agents'] as const).map((who) => (
-            <label key={who}>
-              <input
-                type="radio"
-                name="by"
-                checked={who === by}
-                onChange={() => {
-                  setBy(who)
-                }}
-              />
-              {BY[who]}
-            </label>
-          ))}
-        </div>
+        <Segments
+          label={words.openedBy}
+          name="by"
+          options={WHO.map((value) => ({ value, text: words.by[value] }))}
+          value={by}
+          onPick={setBy}
+        />
       </div>
       {visits?.length === 0 && (
         <div className="card empty">
           {CLOCK}
-          <h2>{text ? 'Nothing found' : 'Nothing here yet'}</h2>
-          <p>{text ? 'Try part of the title or of the address.' : 'Pages show up as they open.'}</p>
+          <h2>{text ? words.notFound : words.empty}</h2>
+          <p>{text ? words.notFoundHint : words.emptyHint}</p>
         </div>
       )}
       {[...days].map(([day, list]) => (

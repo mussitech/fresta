@@ -4,8 +4,10 @@ import { plainAddress } from '../shared/visits.ts'
 import { BookmarkIcon } from './BookmarkIcon.tsx'
 import { CLOSE, PENCIL, STAR } from './icons.tsx'
 import { useBookmarks } from './useBookmarks.ts'
+import { useText } from './text.ts'
 
 function Row({ bookmark }: { bookmark: Bookmark }) {
+  const { bookmarks: words, common } = useText()
   const { run } = window.browser
   const [isNaming, setNaming] = useState(false)
   const { url } = bookmark
@@ -20,7 +22,7 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
       <li className="visit naming">
         <BookmarkIcon bookmark={bookmark} />
         <input
-          aria-label={`Name of ${title}`}
+          aria-label={words.nameOf(title)}
           autoFocus
           spellCheck={false}
           defaultValue={title}
@@ -53,8 +55,8 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
       </button>
       <button
         className="icon small"
-        aria-label={`Rename ${title}`}
-        title="Rename"
+        aria-label={words.renameNamed(title)}
+        title={words.rename}
         onClick={() => {
           setNaming(true)
         }}
@@ -63,8 +65,8 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
       </button>
       <button
         className="icon small"
-        aria-label={`Remove ${title}`}
-        title="Remove bookmark"
+        aria-label={common.removeNamed(title)}
+        title={words.remove}
         onClick={() => void run({ type: 'remove-bookmark', url })}
       >
         {CLOSE}
@@ -74,18 +76,19 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
 }
 
 export function BookmarksSection({ version }: { version: number }) {
+  const { bookmarks: words, common } = useText()
   const bookmarks = useBookmarks(version)
   return (
     <>
       <header>
-        <h1>Bookmarks</h1>
-        <p>Pages to find again. The first ones are also on every new tab.</p>
+        <h1>{common.bookmarks}</h1>
+        <p>{words.intro}</p>
       </header>
       {bookmarks?.length === 0 && (
         <div className="card empty">
           {STAR}
-          <h2>Nothing here yet</h2>
-          <p>Press the star next to the address to keep a page.</p>
+          <h2>{words.empty}</h2>
+          <p>{words.emptyHint}</p>
         </div>
       )}
       {bookmarks !== null && bookmarks.length > 0 && (

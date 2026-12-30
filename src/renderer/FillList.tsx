@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { KEY } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
-import { useBrowserState } from './useBrowserState.ts'
+import type { BrowserState } from '../shared/types.ts'
+import { useText } from './text.ts'
 
 /** The saved accounts of a site, next to its sign-in field. */
-export function FillList() {
-  const offer = useBrowserState()?.fill
+export function FillList({ state: { fill: offer } }: { state: BrowserState }) {
+  const { fill: words } = useText()
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -13,7 +14,7 @@ export function FillList() {
   if (!offer) return null
   return (
     <div className="fill-list">
-      <ul ref={list} className="suggestions" role="listbox" aria-label="Saved accounts">
+      <ul ref={list} className="suggestions" role="listbox" aria-label={words.label}>
         {offer.logins.map((login, index) => (
           <li
             key={login.id}
@@ -27,7 +28,7 @@ export function FillList() {
             <span className="fill-names">
               <strong className="label">{login.name}</strong>
               <span className="label">
-                {offer.kind === 'code' ? 'Fill in the 2FA code' : login.username || 'Password only'}
+                {offer.kind === 'code' ? words.code : login.username || words.passwordOnly}
               </span>
             </span>
           </li>
@@ -40,7 +41,7 @@ export function FillList() {
         }
       >
         {KEY}
-        Manage accounts
+        {words.manage}
       </button>
     </div>
   )

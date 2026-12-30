@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import type { z } from 'zod'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
 import { HIDDEN } from '../hidden.ts'
+import { texts } from '../language.ts'
 import type { Tabs } from '../tabs.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
@@ -24,32 +25,10 @@ type Handlers = {
   [Name in ToolName]: (agent: Agent, input: Input<Name>) => Promise<string | ToolResult>
 }
 
-/** What the person reads while each tool runs. */
-const STEPS: Record<ToolName, string> = {
-  open_tab: 'Opening a page',
-  list_logins: 'Looking at your accounts',
-  login: 'Signing in',
-  request_login: 'Asking for an account',
-  list_tabs: 'Checking its tabs',
-  close_tab: 'Closing a tab',
-  keep_tab: 'Keeping a tab for you',
-  release_tab: 'Giving you a tab',
-  navigate: 'Going to a page',
-  read_page: 'Reading the page',
-  click: 'Clicking',
-  click_at: 'Clicking',
-  type_text: 'Typing',
-  press_key: 'Pressing a key',
-  select_option: 'Choosing an option',
-  scroll: 'Scrolling',
-  upload_files: 'Attaching files',
-  screenshot: 'Looking at the page',
-  wait_for_text: 'Waiting for the page',
-  wait_for_download: 'Waiting for a download',
-  page_problems: 'Checking for problems',
-  say: 'Writing to you',
-  ask_human: 'Waiting for you',
-  wait_for_human: 'Waiting for you',
+/** A step as the agent is told of it, always in English, and as the person reads it. */
+interface Done {
+  told: string
+  shown: string
 }
 
 function describeSignIn(result: SignIn, { name, username }: LoginInfo): string {
@@ -68,6 +47,21 @@ function describeSignIn(result: SignIn, { name, username }: LoginInfo): string {
       return `The sign-in went on to another site, ${result.origin}. Read the page; that site needs its own account (list_logins)`
     case 'no-form':
       return 'There is no sign-in form here that the browser understands. Read the page, open the sign-in form and call login again'
+  }
+}
+
+/** The other ends are failures, which the person reads as such. */
+function showSignIn(result: SignIn, { name }: LoginInfo): string {
+  const { log } = texts()
+  switch (result.end) {
+    case 'email-sent':
+      return log.emailSent(name)
+    case 'needs-code':
+      return log.needsCode(name)
+    case 'elsewhere':
+      return log.signInElsewhere(result.origin)
+    default:
+      return log.signedIn(name)
   }
 }
 
@@ -204,7 +198,7 @@ export class ToolRunner {
     } catch (error) {
       const text = this.#asShown(agent, error instanceof Error ? error.message : String(error))
       if (!(error instanceof AgentError)) console.error(`${tool} failed:`, error)
-      agent.log('action', `Failed: ${text.slice(0, 160)}`)
+      agent.log('action', texts().log.failed(isToolName(tool) ? texts().steps[tool] : tool))
       return { content: [{ type: 'text', text }], isError: true }
     }
   }
@@ -235,7 +229,7 @@ export class ToolRunner {
       agent: Agent,
       input: unknown,
     ) => Promise<string | ToolResult>
-    return agent.during(STEPS[tool], () => handle(agent, parsed.data))
+    return agent.during(texts().steps[tool], () => handle(agent, parsed.data))
   }
 
   #siteFor(agent: Agent, url?: string): string {
@@ -328,16 +322,16 @@ export class ToolRunner {
   async #act(
     agent: Agent,
     wanted: number | undefined,
-    step: (page: AgentPage, id: number) => Promise<string>,
+    step: (page: AgentPage, id: number) => Promise<Done>,
   ): Promise<string> {
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
-    const done = await page.do(() => step(page, id))
-    agent.log('action', done)
+    const { told, shown } = await page.do(() => step(page, id))
+    agent.log('action', shown)
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
     return [
-      done,
+      told,
       ...page.takeNotes(),
       ...opened.map((tab) => `The page opened a new tab: ${this.#describe(tab)}`),
       this.#describe(id),
@@ -374,9 +368,11 @@ export class ToolRunner {
       const others = this.#tabs.ownedBy(agent.id)
       const id = await this.#tabs.openFor(agent.id, account)
       const opened = await this.#act(agent, id, async (page) => {
-        if (target === undefined) return 'Opened a blank tab'
+        if (target === undefined)
+          return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
         await page.navigate(target)
-        return `Opened ${new URL(target).host}`
+        const { host } = new URL(target)
+        return { told: `Opened ${host}`, shown: texts().log.opened(host) }
       })
       if (others.length === 0) return opened
       const list = others.map((other) => this.#describe(other)).join('\n')
@@ -416,7 +412,7 @@ export class ToolRunner {
         const text = describeSignIn(result, login)
         if (['refused', 'no-form', 'needs-username'].includes(result.end))
           throw new AgentError(`${text}.`)
-        return text
+        return { told: text, shown: showSignIn(result, login) }
       })
     },
     request_login: async (agent, { account, username = '', url }) => {
@@ -441,13 +437,13 @@ export class ToolRunner {
     close_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
       this.#tabs.close(id)
-      agent.log('action', 'Closed a tab')
+      agent.log('action', texts().log.closedTab)
       return Promise.resolve(`Closed tab ${id}.`)
     },
     keep_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
       this.#kept.add(id)
-      agent.log('action', 'Will keep a tab open for you')
+      agent.log('action', texts().log.keepsTab)
       return Promise.resolve(`Tab ${id} will stay open for the person when you leave.`)
     },
     navigate: (agent, { to, tab }) =>
@@ -459,60 +455,70 @@ export class ToolRunner {
           if (to === 'back') history?.goBack()
           else history?.goForward()
           await page.settle()
-          return `Went ${to}`
+          const { wentBack, wentForward } = texts().log
+          return { told: `Went ${to}`, shown: to === 'back' ? wentBack : wentForward }
         }
         if (to === 'reload') {
           this.#tabs.contentsOf(id)?.reload()
           await page.settle()
-          return 'Reloaded the page'
+          return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
         await page.navigate(url)
-        return `Went to ${new URL(url).host}`
+        const { host } = new URL(url)
+        return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
       }),
     read_page: async (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
       const text = await page.do(() => page.read())
-      agent.log('action', 'Read the page')
+      agent.log('action', texts().log.read)
       return [...page.takeNotes(), this.#describe(id), '', text || '(empty page)'].join('\n')
     },
     click: (agent, { ref, double, accept_dialogs: acceptDialogs, tab }) =>
-      this.#act(
-        agent,
-        tab,
-        async (page) => `Clicked "${await page.click(ref, { double, acceptDialogs })}"`,
-      ),
+      this.#act(agent, tab, async (page) => {
+        const label = await page.click(ref, { double, acceptDialogs })
+        return { told: `Clicked "${label}"`, shown: texts().log.clicked(label) }
+      }),
     click_at: (agent, { x, y, tab }) =>
       this.#act(agent, tab, async (page) => {
         await page.clickAt(x, y)
-        return `Clicked at ${Math.round(x)}, ${Math.round(y)}`
+        const at = [Math.round(x), Math.round(y)] as const
+        return { told: `Clicked at ${at.join(', ')}`, shown: texts().log.clickedAt(...at) }
       }),
     type_text: (agent, { ref, text, submit, tab }) =>
       // The text itself is not shown: it can be private.
-      this.#act(agent, tab, async (page) => `Typed in "${await page.type(ref, text, { submit })}"`),
+      this.#act(agent, tab, async (page) => {
+        const label = await page.type(ref, text, { submit })
+        return { told: `Typed in "${label}"`, shown: texts().log.typed(label) }
+      }),
     press_key: (agent, { key, tab }) =>
       this.#act(agent, tab, async (page) => {
         await page.press(key)
-        return `Pressed ${key}`
+        return { told: `Pressed ${key}`, shown: texts().log.pressed(key) }
       }),
     select_option: (agent, { ref, option, tab }) =>
-      this.#act(
-        agent,
-        tab,
-        async (page) => `Chose "${option}" in "${await page.selectOption(ref, option)}"`,
-      ),
+      this.#act(agent, tab, async (page) => {
+        const label = await page.selectOption(ref, option)
+        return { told: `Chose "${option}" in "${label}"`, shown: texts().log.chose(option, label) }
+      }),
     scroll: (agent, { pixels, ref, tab }) =>
       this.#act(agent, tab, async (page) => {
         await page.scroll(pixels, ref)
-        return `Scrolled ${pixels < 0 ? 'up' : 'down'}`
+        const { scrolledUp, scrolledDown } = texts().log
+        return pixels < 0
+          ? { told: 'Scrolled up', shown: scrolledUp }
+          : { told: 'Scrolled down', shown: scrolledDown }
       }),
     upload_files: (agent, { ref, paths, tab }) =>
       this.#act(agent, tab, async (page, id) => {
         const files = await Promise.all(paths.map(fileAt))
         await this.#maySend(agent, this.#originOf(id), files)
         const label = await page.upload(ref, files)
-        return `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`
+        return {
+          told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,
+          shown: texts().log.gaveFiles(paths.length, label),
+        }
       }),
     screenshot: async (agent, { full_page: fullPage, save_to: path, tab }) => {
       if (path !== undefined && !(isAbsolute(path) && path.endsWith('.png'))) {
@@ -522,7 +528,7 @@ export class ToolRunner {
       const page = this.#pageOf(agent, id)
       const data = await page.do(() => page.screenshot(fullPage, this.#secretsIn(id)))
       if (path !== undefined) await savePicture(path, data)
-      agent.log('action', 'Took a screenshot')
+      agent.log('action', texts().log.screenshot)
       return {
         content: [
           { type: 'text', text: this.#describe(id) + (path ? `\nSaved to ${path}` : '') },
@@ -542,7 +548,10 @@ export class ToolRunner {
             `"${text}" ${gone ? 'is still there' : 'did not appear'} after ${seconds}s.`,
           )
         }
-        return `"${text}" ${gone ? 'is gone' : 'is on the page'}`
+        const { textGone, textAppeared } = texts().log
+        return gone
+          ? { told: `"${text}" is gone`, shown: textGone(text) }
+          : { told: `"${text}" is on the page`, shown: textAppeared(text) }
       }),
     wait_for_download: async (agent, { seconds }) => {
       if (!(await agent.until(() => agent.hasDownload, seconds * 1000))) {
@@ -560,7 +569,7 @@ export class ToolRunner {
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
       this.release(id)
-      agent.log('action', 'Gave you a tab')
+      agent.log('action', texts().log.gaveTab)
       return Promise.resolve(`Tab ${id} is now the person's: you cannot use it any more.`)
     },
     say: (agent, { message }) => {

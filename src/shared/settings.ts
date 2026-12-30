@@ -1,3 +1,5 @@
+import { isLanguage, type Language } from './i18n/languages.ts'
+
 export const SEARCH_ENGINES = {
   duckduckgo: { label: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=' },
   google: { label: 'Google', url: 'https://www.google.com/search?q=' },
@@ -14,6 +16,8 @@ export type StartWith = 'tabs' | 'home'
 export type AgentAccounts = 'ask' | 'allow'
 
 export interface Settings {
+  /** Of the browser itself. */
+  language: Language | 'system'
   searchEngine: SearchEngine
   /** What the browser opens with. */
   startWith: StartWith
@@ -23,6 +27,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  language: 'system',
   searchEngine: 'duckduckgo',
   startWith: 'tabs',
   homePage: '',
@@ -35,12 +40,15 @@ const isEngine = (value: unknown): value is SearchEngine =>
 /** Reads settings from an untrusted value, falling back field by field. */
 export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
   const raw: {
+    language?: unknown
     searchEngine?: unknown
     startWith?: unknown
     homePage?: unknown
     agentAccounts?: unknown
   } = typeof value === 'object' && value !== null ? value : {}
   return {
+    language:
+      raw.language === 'system' || isLanguage(raw.language) ? raw.language : fallback.language,
     searchEngine: isEngine(raw.searchEngine) ? raw.searchEngine : fallback.searchEngine,
     startWith:
       raw.startWith === 'tabs' || raw.startWith === 'home' ? raw.startWith : fallback.startWith,

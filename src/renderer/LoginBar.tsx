@@ -1,30 +1,25 @@
 import { useState } from 'react'
 import type { LoginAnswer, SavePrompt } from '../shared/logins.ts'
 import { messageOf } from './message-of.ts'
+import { useText } from './text.ts'
 
 const hostOf = (origin: string): string => new URL(origin).host
 
 function Question({ prompt }: { prompt: SavePrompt }) {
-  const site = <strong>{hostOf(prompt.origin)}</strong>
+  const { save } = useText()
+  const site = <strong key="site">{hostOf(prompt.origin)}</strong>
+  const who = (name: string) => <strong key="who">{name}</strong>
   switch (prompt.kind) {
     case 'update':
-      return (
-        <>
-          Save the new password of <strong>{prompt.name}</strong> for {site}?
-        </>
-      )
+      return save.update(who(prompt.name), site)
     case 'save':
-      return (
-        <>
-          Save {prompt.username ? <strong>{prompt.username}</strong> : 'the password'} for {site}
-          {prompt.hasPassword ? '' : ' (signs in by email)'}? Agents will know it by this nickname:
-        </>
-      )
+      return save.account(prompt.username ? who(prompt.username) : null, site, !prompt.hasPassword)
   }
 }
 
 /** Offers to keep an account, in the toolbar, where no page can imitate it. */
 export function LoginBar({ prompt }: { prompt: SavePrompt }) {
+  const { common, save } = useText()
   const [name, setName] = useState(prompt.kind === 'save' ? prompt.suggestion : '')
   const [error, setError] = useState('')
   const answer = (given: LoginAnswer): void => {
@@ -57,7 +52,7 @@ export function LoginBar({ prompt }: { prompt: SavePrompt }) {
       <p className="prompt">{error || <Question prompt={prompt} />}</p>
       {prompt.kind === 'save' && (
         <input
-          aria-label="Nickname"
+          aria-label={common.nickname}
           value={name}
           spellCheck={false}
           onChange={(event) => {
@@ -65,11 +60,11 @@ export function LoginBar({ prompt }: { prompt: SavePrompt }) {
           }}
         />
       )}
-      {button('Not now', { type: 'no' })}
-      {prompt.kind === 'update' && button('Update', { type: 'now' }, 'primary')}
+      {button(common.notNow, { type: 'no' })}
+      {prompt.kind === 'update' && button(save.updateButton, { type: 'now' }, 'primary')}
       {prompt.kind === 'save' && (
         <button className="primary" disabled={name.trim() === ''}>
-          Save
+          {save.saveButton}
         </button>
       )}
     </form>

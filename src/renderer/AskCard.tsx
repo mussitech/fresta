@@ -5,39 +5,33 @@ import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { useReady } from './use-ready.ts'
-import { useBrowserState } from './useBrowserState.ts'
+import type { Texts } from '../shared/i18n/en.ts'
+import type { BrowserState } from '../shared/types.ts'
+import { useText } from './text.ts'
 
-const YES = { use: 'Allow this session', files: 'Send', add: 'Add account' }
 const isOwnComputer = (host: string): boolean =>
   /^(localhost|127\.[\d.]+|\[::1\]|.*\.localhost)(:\d+)?$/.test(host)
 
-function wordsOf(prompt: AgentPrompt): { title: string; why: string } {
+function wordsOf(prompt: AgentPrompt, { ask }: Texts): { title: string; why: string } {
   const { agent } = prompt
   switch (prompt.kind) {
     case 'use':
-      return {
-        title: `Let ${agent} sign in?`,
-        why: `The browser types the password; ${agent} never sees it. Once signed in, it can act as this account.`,
-      }
+      return { title: ask.use(agent), why: ask.useWhy(agent) }
     case 'files':
-      return {
-        title: prompt.paths.length === 1 ? `Let ${agent} send a file?` : `Let ${agent} send files?`,
-        why: 'The site will have a copy. Allow it only if you expected this.',
-      }
+      return { title: ask.files(agent, prompt.paths.length), why: ask.filesWhy }
     case 'add':
-      return {
-        title: `${agent} needs an account`,
-        why: `You fill it in here, inside the browser. ${agent} never sees the password.`,
-      }
+      return { title: ask.add(agent), why: ask.addWhy(agent) }
   }
 }
 
 function Card({ prompt }: { prompt: AgentPrompt }) {
+  const texts = useText()
+  const { ask } = texts
   const isReady = useReady()
   const [error, setError] = useState('')
   const { origin } = prompt
   const { host, protocol } = new URL(origin)
-  const { title, why } = wordsOf(prompt)
+  const { title, why } = wordsOf(prompt, texts)
   const button = (
     label: string,
     type: Exclude<LoginAnswer['type'], 'save'>,
@@ -64,9 +58,7 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
         <div>
           <h1 id="ask">{title}</h1>
           <p className="label">
-            {prompt.kind === 'use'
-              ? `It works in ${prompt.folder}`
-              : 'It is waiting for your answer'}
+            {prompt.kind === 'use' ? ask.worksIn(prompt.folder) : ask.waiting}
           </p>
         </div>
       </header>
@@ -87,29 +79,26 @@ function Card({ prompt }: { prompt: AgentPrompt }) {
       )}
       <p id="why">{why}</p>
       {protocol === 'http:' && !isOwnComputer(host) && (
-        <p className="ask-warning">
-          This site is not encrypted: others on the network can read it.
-        </p>
+        <p className="ask-warning">{ask.notEncrypted}</p>
       )}
       {error && <p role="alert">{error}</p>}
       <footer>
-        {button(prompt.kind === 'add' ? 'Not now' : "Don't allow", 'no')}
-        {prompt.kind === 'use' && button('Always allow', 'always')}
-        {button(YES[prompt.kind], 'now', 'primary')}
+        {button(prompt.kind === 'add' ? texts.common.notNow : ask.deny, 'no')}
+        {prompt.kind === 'use' && button(ask.always, 'always')}
+        {button(ask.yes[prompt.kind], 'now', 'primary')}
       </footer>
     </section>
   )
 }
 
 /** What an agent asks about accounts, in a view of its own above the page. */
-export function AskCard() {
-  const state = useBrowserState()
+export function AskCard({ state }: { state: BrowserState }) {
   // Only as tall as the card, so it never covers more of the page.
   useLayoutEffect(() => {
     const height = document.getElementById('root')?.offsetHeight ?? 0
     void window.browser.run({ type: 'ask-size', height })
   })
-  const prompt = state?.loginPrompt
+  const prompt = state.loginPrompt
   if (!prompt || !isAgentPrompt(prompt)) return null
   const agent = state.agents.find((one) => one.name === prompt.agent)
   return (
