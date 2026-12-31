@@ -191,7 +191,22 @@ export function insertTabIdAt(
     maxIdx = existing.length
   }
   const desired = index !== undefined && Number.isFinite(index) ? Math.trunc(index) : maxIdx
-  const targetIdx = Math.min(maxIdx, Math.max(minIdx, desired))
+  let targetIdx = Math.min(maxIdx, Math.max(minIdx, desired))
+  if (zone === 'agent' && firstSameAgent === -1 && targetIdx > minIdx && targetIdx < maxIdx) {
+    const prevId = existing[targetIdx - 1]
+    const prevAgent = prevId === undefined ? null : (tabsById.get(prevId)?.agentId ?? null)
+    const nextId = existing[targetIdx]
+    const nextAgent = nextId === undefined ? null : (tabsById.get(nextId)?.agentId ?? null)
+    if (prevAgent !== null && prevAgent === nextAgent) {
+      while (targetIdx < maxIdx) {
+        const candidateId = existing[targetIdx]
+        const candidateAgent =
+          candidateId === undefined ? null : (tabsById.get(candidateId)?.agentId ?? null)
+        if (candidateAgent !== prevAgent) break
+        targetIdx++
+      }
+    }
+  }
   const next = [...existing]
   next.splice(targetIdx, 0, id)
   return next

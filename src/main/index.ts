@@ -580,7 +580,14 @@ function startApp(): void {
         ...(bounds !== undefined ? { bounds } : {}),
         userInitiated: true,
       })
-      const adopted = win.start({ restoreSaved: false, initialTab: tab })
+      let adopted: boolean
+      try {
+        adopted = win.start({ restoreSaved: false, initialTab: tab })
+      } catch (err: unknown) {
+        windowManager.unregister(win.id)
+        win.dispose()
+        throw err
+      }
       if (!adopted) {
         windowManager.unregister(win.id)
         win.dispose()

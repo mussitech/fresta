@@ -801,15 +801,18 @@ export class WindowController {
   /** Last-resort cleanup when both target adoption and source rollback fail. */
   discardTransferredTab(tab: TransferredTab): void {
     const page = pageOfView(tab.view)
-    if (page && !page.isDestroyed()) {
-      this.filler.closeFor(page)
-      this.profile.permissions.dropFor((candidate) => candidate === page)
-      page.close()
+    try {
+      if (page && !page.isDestroyed()) {
+        this.filler.closeFor(page)
+        this.profile.permissions.dropFor((candidate) => candidate === page)
+        page.close()
+      }
+    } finally {
+      this.profile.desk.dropForTab(tab.id)
+      this.profile.adBlock.forget(tab.id)
+      this.profile.icons.forget(tab.id)
+      tab.releasePrivateHold()
     }
-    this.profile.desk.dropForTab(tab.id)
-    this.profile.adBlock.forget(tab.id)
-    this.profile.icons.forget(tab.id)
-    tab.releasePrivateHold()
   }
 
   afterTabAdopted(): void {

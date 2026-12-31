@@ -700,7 +700,7 @@ export const pt: Texts = {
     closeTab: 'Fechar Aba',
     closeOtherTabs: 'Fechar Outras Abas',
     duplicateTab: 'Duplicar Aba',
-    moveTabToNewWindow: 'Mover aba para nova janela',
+    moveTabToNewWindow: 'Mover Aba para Nova Janela',
     pinTab: 'Fixar Aba',
     unpinTab: 'Desafixar Aba',
     muteTab: 'Silenciar Aba',

@@ -98,21 +98,6 @@ export interface PendingCertificate extends CertificateProblem {
   certificate: SiteCertificate | null
 }
 
-/** Snapshot of tab presentation metadata captured when detaching a live tab for transfer. */
-export interface TransferredTabMeta {
-  readonly title: string
-  readonly url: string
-  readonly loading: boolean
-  readonly canGoBack: boolean
-  readonly canGoForward: boolean
-  readonly audible: boolean
-  readonly muted: boolean
-  readonly security: PageSecurity
-  readonly icon: number
-  readonly blocked: number
-  readonly zoomPercent: number
-}
-
 /**
  * Live `WebContentsView` and full per-tab metadata detached from a source `Tabs` instance
  * for zero-reload adoption into another window of the same profile.
@@ -136,8 +121,6 @@ export interface TransferredTab {
   readonly wasLastSeen: boolean
   readonly isPrivate: boolean
   readonly privateSession: Session | null
-  readonly zoomFactor: number
-  readonly meta: TransferredTabMeta
   /** Releases the source's retained private-session refcount hold once (idempotent). */
   releasePrivateHold(): void
 }
@@ -1365,7 +1348,6 @@ export class Tabs {
     const page = pageOfView(view)
     if (!page || page.isDestroyed()) return null
 
-    const described = this.#describe(id, page)
     const sourceIndex = this.#order.indexOf(id)
     const wasActive = this.#activeId === id
     const account = this.#accounts.get(id)
@@ -1389,18 +1371,17 @@ export class Tabs {
     const wasLastSeen = owner !== undefined && this.#lastSeen.get(owner) === id
     const isPrivate = account?.isPrivate === true
     const privateSession = this.#privateHolds.get(id) ?? null
-    const zoomFactor = page.getZoomFactor()
 
     const humanPreferred = this.#order.filter((other) => other === id || !this.#owners.has(other))
     const idx = humanPreferred.indexOf(id)
     const neighbor = idx === -1 ? undefined : (humanPreferred[idx + 1] ?? humanPreferred[idx - 1])
 
-    // Detach every window-bound listener and remove the child view without destroying the page.
+    // Remove from `#views` before running cleanups so no callback can re-enter this tab.
+    this.#views.delete(id)
     this.#cleanupTab(id)
     this.#window.contentView.removeChildView(view)
 
     this.#order = this.#order.filter((other) => other !== id)
-    this.#views.delete(id)
     this.#accounts.delete(id)
     this.#owners.delete(id)
     this.#pinned.delete(id)
@@ -1462,20 +1443,6 @@ export class Tabs {
       wasLastSeen,
       isPrivate,
       privateSession,
-      zoomFactor,
-      meta: {
-        title: described.title,
-        url: described.url,
-        loading: described.loading,
-        canGoBack: described.canGoBack,
-        canGoForward: described.canGoForward,
-        audible: described.audible,
-        muted: described.muted,
-        security: described.security,
-        icon: described.icon,
-        blocked: described.blocked,
-        zoomPercent: described.zoomPercent,
-      },
       releasePrivateHold,
     }
   }
@@ -1530,19 +1497,20 @@ export class Tabs {
       this.#wireTab(tab.id, page, tab.account, tab.owner)
 
       const activate = options?.activate !== false || this.#activeId === null
+      if (activate) this.#activeId = tab.id
+      const addedCleanup = this.onTabAdded(page, this.#window, tab.id === this.#activeId)
+      if (addedCleanup) this.#tabCleanups.get(tab.id)?.push(addedCleanup)
       if (activate) {
-        this.#activeId = tab.id
         this.onTabSelected(page)
         this.#wake(tab.id)
       }
-      const addedCleanup = this.onTabAdded(page, this.#window, tab.id === this.#activeId)
-      if (addedCleanup) this.#tabCleanups.get(tab.id)?.push(addedCleanup)
 
+      this.#refresh()
       // Committed in destination: release the source's transfer hold (`refcount: 2 -> 1`).
       tab.releasePrivateHold()
-      this.#refresh()
       return true
     } catch (error: unknown) {
+      this.#views.delete(tab.id)
       this.#cleanupTab(tab.id)
       if (!this.#window.isDestroyed()) {
         try {
@@ -1553,7 +1521,9 @@ export class Tabs {
       }
       this.#order = prevOrder
       this.#activeId = prevActiveId
-      this.#views.delete(tab.id)
+      if (this.#front === tab.view) this.#front = null
+      if (this.#awaited === tab.id) this.#awaited = null
+      this.#pendingWake.delete(tab.id)
       this.#accounts.delete(tab.id)
       this.#owners.delete(tab.id)
       this.#pinned.delete(tab.id)
@@ -1570,6 +1540,9 @@ export class Tabs {
         else this.#lastSeen.delete(tab.owner)
       }
       if (retained && tab.privateSession !== null) {
+        if (![...this.#privateHolds.values()].includes(tab.privateSession)) {
+          this.#sessions.delete(tab.privateSession)
+        }
         this.#releasePrivateSession(tab.privateSession)
       }
       console.error(`Could not adopt transferred tab ${tab.id}:`, error)
@@ -1797,10 +1770,10 @@ export class Tabs {
     const popups = [...this.#popups.values()]
     const views = [...this.#views.entries()]
     const privateHolds = [...this.#privateHolds.values()]
+    this.#views.clear()
     for (const id of [...this.#tabCleanups.keys()]) {
       this.#cleanupTab(id)
     }
-    this.#views.clear()
     this.#popups.clear()
     this.#errors.clear()
     this.#stagedCerts.clear()

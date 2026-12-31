@@ -166,6 +166,15 @@ void test('insertTabIdAt clamps cross-window drop index to pinned, agent-group, 
   byId.set(11, { id: 11, agentId: 'agent-a', pinned: false })
   assert.deepEqual(insertTabIdAt(base, byId, 11, 0), [1, 2, 11, 10, 20, 30, 31])
   assert.deepEqual(insertTabIdAt(base, byId, 11, 99), [1, 2, 10, 11, 20, 30, 31])
+
+  // New agentId dropped mid-group snaps to the group boundary and never splits `[agent-a, agent-a]`.
+  byId.set(21, { id: 21, agentId: 'agent-b', pinned: false })
+  byId.set(25, { id: 25, agentId: 'agent-c', pinned: false })
+  const multiGroup = [1, 2, 10, 11, 20, 21, 30, 31]
+  assert.deepEqual(insertTabIdAt(multiGroup, byId, 25, 3), [1, 2, 10, 11, 25, 20, 21, 30, 31])
+  assert.deepEqual(insertTabIdAt(multiGroup, byId, 25, 5), [1, 2, 10, 11, 20, 21, 25, 30, 31])
+  assert.deepEqual(insertTabIdAt(multiGroup, byId, 25, 4), [1, 2, 10, 11, 25, 20, 21, 30, 31])
+  assert.deepEqual(insertTabIdAt(multiGroup, byId, 25, 0), [1, 2, 25, 10, 11, 20, 21, 30, 31])
 })
 
 interface FakeSession {
@@ -215,7 +224,8 @@ interface FakeTransferWindow
   readonly discardedTabIds: number[]
   afterAdoptedCount: number
   closedIfEmptyCount: number
-  failNextAdopt: 'none' | 'return-false' | 'throw'
+  failNextAdopt: 'none' | 'return-false' | 'throw' | 'throw-on-refresh'
+  throwOnDiscardClose: boolean
   closeOnNextDetach: boolean
   closing: boolean
   destroyed: boolean
@@ -368,6 +378,7 @@ function makeTransferWindow(
     afterAdoptedCount: 0,
     closedIfEmptyCount: 0,
     failNextAdopt: 'none',
+    throwOnDiscardClose: false,
     closeOnNextDetach: false,
     closing: false,
     destroyed: false,
@@ -437,19 +448,44 @@ function makeTransferWindow(
       }
       if (ctrl.isDestroyed() || records.has(transferred.id)) return false
       const rec = transferred.record
-      if (rec.privateSession !== null) deps.privateSessions.retain(rec.privateSession)
-      records.set(rec.id, rec)
-      const next = insertTabIdAt(order, orderMap(), rec.id, options?.index)
-      order.splice(0, order.length, ...next)
-      if (options?.activate !== false || activeId === null) activeId = rec.id
-      transferred.releasePrivateHold()
-      deps.events.push(`w${id}:adopt:${rec.id}`)
-      return true
+      const prevOrder = [...order]
+      const prevActiveId = activeId
+      let retained = false
+      try {
+        if (rec.privateSession !== null) {
+          deps.privateSessions.retain(rec.privateSession)
+          retained = true
+        }
+        records.set(rec.id, rec)
+        const next = insertTabIdAt(order, orderMap(), rec.id, options?.index)
+        order.splice(0, order.length, ...next)
+        if (options?.activate !== false || activeId === null) activeId = rec.id
+        if (ctrl.failNextAdopt === 'throw-on-refresh') {
+          ctrl.failNextAdopt = 'none'
+          throw new Error('Synthetic refresh failure')
+        }
+        transferred.releasePrivateHold()
+        deps.events.push(`w${id}:adopt:${rec.id}`)
+        return true
+      } catch {
+        records.delete(rec.id)
+        order.splice(0, order.length, ...prevOrder)
+        activeId = prevActiveId
+        if (retained && rec.privateSession !== null) releasePrivate(rec.privateSession)
+        return false
+      }
     },
     discardTransferredTab: (transferred) => {
       ctrl.discardedTabIds.push(transferred.id)
-      transferred.record.page.destroyed = true
-      transferred.releasePrivateHold()
+      try {
+        if (ctrl.throwOnDiscardClose) {
+          ctrl.throwOnDiscardClose = false
+          throw new Error('Synthetic page.close failure')
+        }
+        transferred.record.page.destroyed = true
+      } finally {
+        transferred.releasePrivateHold()
+      }
     },
     afterTabAdopted: () => {
       ctrl.afterAdoptedCount++
@@ -645,6 +681,14 @@ void test('WindowManager.transferTab enforces profile isolation, preserves metad
   assert.deepEqual(w2.tabs.order, originalOrder)
   assert.equal(w2.isDestroyed(), false)
 
+  // 8b. A post-retain `#refresh()` throw drops only destination's retain (`2 -> 1`), preserving source hold on rollback.
+  w2.failNextAdopt = 'throw-on-refresh'
+  assert.equal(manager.transferTab(wNew.id, 103, { kind: 'window', windowId: w2.id }), false)
+  assert.equal(wNew.hasPageId(103), true)
+  assert.equal(w2.hasPageId(103), false)
+  assert.equal(privateSessions.countOf(privSession), 1)
+  assert.equal(erased.length, 0)
+
   // 9. When BOTH target adoption fails AND source dies mid-transfer, discardTransferredTab cleans up the private hold.
   w2.failNextAdopt = 'return-false'
   wNew.closeOnNextDetach = true
@@ -652,6 +696,26 @@ void test('WindowManager.transferTab enforces profile isolation, preserves metad
   assert.deepEqual(wNew.discardedTabIds, [103])
   assert.equal(privateSessions.countOf(privSession), 0)
   assert.deepEqual(erased, [privSession])
+
+  // 10. Even if `page.close()` throws inside `discardTransferredTab`, `finally` still releases the private hold.
+  const privSession2: FakeSession = { id: 'apart-priv-2' }
+  const wDiscard = makeTransferWindow(nextWinId++, profileA, makeDeps(false))
+  allWindows.push(wDiscard)
+  manager.register(wDiscard)
+  wDiscard.tabs.addTab(
+    makeRec({ id: 104, session: privSession2, account: accountPriv, privateSession: privSession2 }),
+  )
+  w2.failNextAdopt = 'return-false'
+  wDiscard.closeOnNextDetach = true
+  wDiscard.throwOnDiscardClose = true
+  assert.throws(
+    () => manager.transferTab(wDiscard.id, 104, { kind: 'window', windowId: w2.id }),
+    /Synthetic page\.close failure/,
+  )
+  assert.equal(manager.isTransferring, false)
+  assert.deepEqual(wDiscard.discardedTabIds, [104])
+  assert.equal(privateSessions.countOf(privSession2), 0)
+  assert.deepEqual(erased, [privSession, privSession2])
 
   manager.dispose()
 })
