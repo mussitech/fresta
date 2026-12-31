@@ -20,12 +20,17 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const { common, profiles: words } = useText()
   const { run } = window.browser
   const mountedRef = useRef(true)
+  const newButtonRef = useRef<HTMLButtonElement>(null)
   const createInputRef = useRef<HTMLInputElement>(null)
   const editInputRef = useRef<HTMLInputElement>(null)
+  const returnFocusToNewRef = useRef(false)
+  const createCardId = useId()
+  const createHeadingId = useId()
   const createColorLabelId = useId()
   const editColorLabelId = useId()
 
-  // Inline create state
+  // On-demand create state (collapsed until `+ New profile` is clicked)
+  const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState<ProfileColor>(() => nextProfileColor(profiles))
   const [creating, setCreating] = useState(false)
@@ -65,16 +70,56 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }, [confirmDeleteId, editingId, profiles])
 
   useEffect(() => {
+    if (isCreateOpen) {
+      createInputRef.current?.focus()
+      return
+    }
+    if (returnFocusToNewRef.current) {
+      returnFocusToNewRef.current = false
+      newButtonRef.current?.focus()
+    }
+  }, [isCreateOpen])
+
+  useEffect(() => {
     if (editingId === null) return
     editInputRef.current?.focus()
     editInputRef.current?.select()
   }, [editingId])
 
   const atLimit = profiles.length >= MAX_PROFILES
-  const hasInFlightMutation = savingEdit || deletingId !== null
+  const hasInFlightMutation = creating || savingEdit || deletingId !== null
+
+  const closeCreateSilently = (): void => {
+    returnFocusToNewRef.current = false
+    setIsCreateOpen(false)
+    setNewName('')
+    setCreateError(null)
+  }
+
+  const beginCreate = (): void => {
+    if (atLimit || creatingRef.current || savingEditRef.current || deletingRef.current) return
+    returnFocusToNewRef.current = false
+    setEditingId(null)
+    setEditError(null)
+    setConfirmDeleteId(null)
+    setDeleteError(null)
+    setNewName('')
+    setNewColor(nextProfileColor(profiles))
+    setCreateError(null)
+    setIsCreateOpen(true)
+  }
+
+  const cancelCreate = (): void => {
+    if (creatingRef.current) return
+    returnFocusToNewRef.current = true
+    setIsCreateOpen(false)
+    setNewName('')
+    setCreateError(null)
+  }
 
   const beginEdit = (item: ProfileSummary): void => {
-    if (deletingRef.current || savingEditRef.current) return
+    if (creatingRef.current || deletingRef.current || savingEditRef.current) return
+    closeCreateSilently()
     setConfirmDeleteId(null)
     setDeleteError(null)
     setEditingId(item.id)
@@ -84,13 +129,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const cancelEdit = (): void => {
-    if (savingEditRef.current || deletingRef.current) return
+    if (creatingRef.current || savingEditRef.current || deletingRef.current) return
     setEditingId(null)
     setEditError(null)
   }
 
   const commitEdit = (profileId: string): void => {
-    if (savingEditRef.current || deletingRef.current) return
+    if (creatingRef.current || savingEditRef.current || deletingRef.current) return
     const trimmed = editName.trim()
     if (trimmed === '') {
       setEditError(words.errorNameRequired)
@@ -116,7 +161,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const beginDelete = (profileId: string): void => {
-    if (deletingRef.current || savingEditRef.current) return
+    if (creatingRef.current || deletingRef.current || savingEditRef.current) return
+    closeCreateSilently()
     setEditingId(null)
     setEditError(null)
     setConfirmDeleteId(profileId)
@@ -124,13 +170,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const cancelDelete = (): void => {
-    if (deletingRef.current || savingEditRef.current) return
+    if (creatingRef.current || deletingRef.current || savingEditRef.current) return
     setConfirmDeleteId(null)
     setDeleteError(null)
   }
 
   const confirmDelete = (profileId: string): void => {
-    if (deletingRef.current || savingEditRef.current) return
+    if (creatingRef.current || deletingRef.current || savingEditRef.current) return
     deletingRef.current = true
     setDeletingId(profileId)
     setDeleteError(null)
@@ -150,7 +196,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const commitCreate = (): void => {
-    if (creatingRef.current) return
+    if (creatingRef.current || savingEditRef.current || deletingRef.current) return
     const trimmed = newName.trim()
     if (trimmed === '') {
       setCreateError(words.errorNameRequired)
@@ -167,7 +213,10 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     void run({ type: 'create-profile', name: trimmed, color: newColor })
       .then(() => {
         if (!mountedRef.current) return
+        returnFocusToNewRef.current = false
+        setIsCreateOpen(false)
         setNewName('')
+        setCreateError(null)
         setNewColor(nextProfileColor([...profiles, { color: newColor }]))
       })
       .catch((err: unknown) => {
@@ -186,19 +235,126 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         <h1>{common.profiles}</h1>
         <p>{words.intro}</p>
         <button
+          ref={newButtonRef}
           type="button"
           className="primary profiles-header-new"
-          disabled={atLimit}
+          data-profiles-settings-new=""
+          aria-expanded={isCreateOpen}
+          aria-controls={isCreateOpen ? createCardId : undefined}
+          disabled={(atLimit && !isCreateOpen) || hasInFlightMutation}
           title={atLimit ? words.limitReached(MAX_PROFILES) : words.newProfile}
           onClick={() => {
-            createInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-            createInputRef.current?.focus()
+            if (isCreateOpen) cancelCreate()
+            else beginCreate()
+          }}
+          onKeyDown={(event) => {
+            if (
+              !isCreateOpen ||
+              event.key !== 'Escape' ||
+              event.defaultPrevented ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey
+            ) {
+              return
+            }
+            event.preventDefault()
+            cancelCreate()
           }}
         >
           {PLUS}
           <span>{words.newProfile}</span>
         </button>
       </header>
+
+      {isCreateOpen && (
+        <section
+          id={createCardId}
+          className="card profile-create-card"
+          aria-labelledby={createHeadingId}
+          data-profiles-settings-create-card=""
+          onKeyDown={(event) => {
+            if (
+              event.key !== 'Escape' ||
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey
+            ) {
+              return
+            }
+            event.preventDefault()
+            cancelCreate()
+          }}
+        >
+          <div className="profile-create-head">
+            <h2 id={createHeadingId}>{words.newProfile}</h2>
+            <p>{atLimit ? words.limitReached(MAX_PROFILES) : words.newProfileHint}</p>
+          </div>
+          <form
+            className="profile-create-settings-form"
+            data-profiles-settings-create-form=""
+            onSubmit={(event) => {
+              event.preventDefault()
+              commitCreate()
+            }}
+          >
+            <div className="profile-inline-fields">
+              <label className="profile-settings-field">
+                <span>{words.nameLabel}</span>
+                <input
+                  ref={createInputRef}
+                  type="text"
+                  data-profiles-settings-name-input=""
+                  maxLength={MAX_PROFILE_NAME_LEN}
+                  placeholder={words.namePlaceholder}
+                  spellCheck={false}
+                  disabled={creating || atLimit}
+                  value={newName}
+                  onChange={(event) => {
+                    setNewName(event.target.value)
+                    if (createError !== null) setCreateError(null)
+                  }}
+                />
+              </label>
+              <div className="profile-settings-field">
+                <span id={createColorLabelId}>{words.colorLabel}</span>
+                <ProfileColorPicker
+                  value={newColor}
+                  onChange={setNewColor}
+                  disabled={creating || atLimit}
+                  labelledBy={createColorLabelId}
+                />
+              </div>
+            </div>
+            {createError !== null && (
+              <p className="profiles-error" role="alert">
+                {createError}
+              </p>
+            )}
+            <div className="profile-inline-actions">
+              <button
+                type="button"
+                className="secondary"
+                data-profiles-settings-create-cancel=""
+                disabled={creating}
+                onClick={cancelCreate}
+              >
+                {common.cancel}
+              </button>
+              <button
+                type="submit"
+                className="primary"
+                data-profiles-settings-create-submit=""
+                disabled={creating || atLimit || newName.trim() === ''}
+              >
+                {creating ? words.creating : words.createProfile}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       <ul className="card profiles-settings-list" aria-label={common.profiles}>
         {profiles.map((item) => {
@@ -406,65 +562,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
           )
         })}
       </ul>
-
-      <section className="card profile-create-card" aria-labelledby="profile-create-heading">
-        <div className="profile-create-head">
-          <h2 id="profile-create-heading">{words.newProfile}</h2>
-          <p>{atLimit ? words.limitReached(MAX_PROFILES) : words.newProfileHint}</p>
-        </div>
-        <form
-          className="profile-create-settings-form"
-          data-profiles-settings-create-form=""
-          onSubmit={(event) => {
-            event.preventDefault()
-            commitCreate()
-          }}
-        >
-          <div className="profile-inline-fields">
-            <label className="profile-settings-field">
-              <span>{words.nameLabel}</span>
-              <input
-                ref={createInputRef}
-                type="text"
-                data-profiles-settings-name-input=""
-                maxLength={MAX_PROFILE_NAME_LEN}
-                placeholder={words.namePlaceholder}
-                spellCheck={false}
-                disabled={creating || atLimit}
-                value={newName}
-                onChange={(event) => {
-                  setNewName(event.target.value)
-                  if (createError !== null) setCreateError(null)
-                }}
-              />
-            </label>
-            <div className="profile-settings-field">
-              <span id={createColorLabelId}>{words.colorLabel}</span>
-              <ProfileColorPicker
-                value={newColor}
-                onChange={setNewColor}
-                disabled={creating || atLimit}
-                labelledBy={createColorLabelId}
-              />
-            </div>
-          </div>
-          {createError !== null && (
-            <p className="profiles-error" role="alert">
-              {createError}
-            </p>
-          )}
-          <div className="profile-inline-actions">
-            <button
-              type="submit"
-              className="primary"
-              data-profiles-settings-create-submit=""
-              disabled={creating || atLimit || newName.trim() === ''}
-            >
-              {creating ? words.creating : words.createProfile}
-            </button>
-          </div>
-        </form>
-      </section>
     </>
   )
 }
