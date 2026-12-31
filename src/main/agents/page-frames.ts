@@ -491,6 +491,7 @@ function parseFocusedTarget(value: unknown): FocusedTarget {
       reason === 'hidden' ||
       reason === 'disabled' ||
       reason === 'covered' ||
+      reason === 'offscreen' ||
       reason === 'frame' ||
       reason === 'select' ||
       reason === 'file'
@@ -744,11 +745,12 @@ export class PageFrames {
     expectedSession: string | undefined,
     expectedOrigin: string,
     expectedLoaderId?: string,
+    leafOwner?: { src?: string; sandboxed?: boolean },
   ): boolean {
     const known = this.#knownFrames.get(frameId)
     if (!known || known.session !== expectedSession) return false
     if (expectedLoaderId !== undefined && known.loaderId !== expectedLoaderId) return false
-    const policy = this.classifyChain(known)
+    const policy = this.classifyChain(known, leafOwner)
     return policy.action === 'allow' && policy.effectiveOrigin === expectedOrigin
   }
 
@@ -1350,6 +1352,48 @@ export class PageFrames {
   async ownerInfoIn(parent: Frame, childId: string): Promise<OwnerInfo | null> {
     const owner = await this.#callOnOwner(parent, childId, inspectOwner.toString())
     return owner && isOwnerInfo(owner.value) ? owner.value : null
+  }
+
+  /**
+   * Returns true if the frame's deepest open-shadow `activeElement` hosts a closed shadow root.
+   * Uses CDP `DOM.describeNode` so closed shadow trees (invisible to JS) cannot hide sensitive fields.
+   */
+  async hasClosedShadowFocus(frame: Frame): Promise<boolean> {
+    const run = async (forceFresh: boolean): Promise<boolean> => {
+      const world = await this.#worldOf(frame, { forceFresh })
+      const evalRaw = await this.#send(
+        'Runtime.evaluate',
+        {
+          expression:
+            '(()=>{let a=document.activeElement;while(a){const d=a.shadowRoot&&a.shadowRoot.activeElement;if(!d||d===a)break;a=d}return a})()',
+          contextId: world.contextId,
+          returnByValue: false,
+          objectGroup: FRAME_OBJECT_GROUP,
+        },
+        frame.session,
+      )
+      const evalErr = evaluateError(evalRaw)
+      if (evalErr !== null) throw evalErr
+      const objectId = getField(getField(evalRaw, 'result'), 'objectId')
+      if (typeof objectId !== 'string' || objectId === '') return false
+      try {
+        const descRaw = await this.#send('DOM.describeNode', { objectId, depth: 0 }, frame.session)
+        const shadowRoots = getField(getField(descRaw, 'node'), 'shadowRoots')
+        if (!Array.isArray(shadowRoots)) return false
+        return shadowRoots.some((root) => getField(root, 'shadowRootType') === 'closed')
+      } finally {
+        await this.#send('Runtime.releaseObject', { objectId }, frame.session).catch(
+          () => undefined,
+        )
+      }
+    }
+    try {
+      return await run(false)
+    } catch (error: unknown) {
+      if (!isStaleContextError(error)) throw error
+      this.#evictWorld(frame.session, frame.id)
+      return run(true)
+    }
   }
 
   /** Verifies that `point` in `parent`'s viewport hits the `<iframe>` owner unblocked and unclipped. */

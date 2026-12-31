@@ -17,7 +17,7 @@ import {
   formatDragResult,
   formatTypeResult,
 } from '../src/main/agents/click-screenshot.ts'
-import { keyStepsForText, parseKey } from '../src/main/agents/keys.ts'
+import { keyStepsForText, MAX_KEYSTROKE_TEXT_LENGTH, parseKey } from '../src/main/agents/keys.ts'
 import {
   checkOwnerHit,
   inspectOwner,
@@ -4422,4 +4422,519 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   )
   assert.deepEqual(keyEvents, [])
   assert.ok(!isolatedWorldFrames.includes('cap'))
+})
+
+void test('keyStepsForText rejects control chars and oversize input, sets Shift for uppercase, and uses text steps for non-ASCII/unmapped chars', () => {
+  for (const bad of ['\t', '12\t34', 'a\nb', 'a\rb', '\x00', '\x1b', '\x7f']) {
+    assert.throws(
+      () => keyStepsForText(bad),
+      (err: unknown) => err instanceof AgentError && /control characters/i.test(err.message),
+    )
+  }
+  assert.throws(
+    () => keyStepsForText('9'.repeat(MAX_KEYSTROKE_TEXT_LENGTH + 1)),
+    (err: unknown) => err instanceof AgentError && /too long/i.test(err.message),
+  )
+  assert.equal(keyStepsForText('9'.repeat(MAX_KEYSTROKE_TEXT_LENGTH)).length, 256)
+
+  const steps = keyStepsForText('A:ßé🚀!')
+  assert.deepEqual(steps, [
+    {
+      kind: 'key',
+      press: { key: 'A', code: 'KeyA', modifiers: 8, windowsVirtualKeyCode: 65, text: 'A' },
+    },
+    {
+      kind: 'key',
+      press: { key: ':', code: 'Semicolon', modifiers: 8, windowsVirtualKeyCode: 186, text: ':' },
+    },
+    { kind: 'text', text: 'ß' },
+    { kind: 'text', text: 'é' },
+    { kind: 'text', text: '🚀' },
+    { kind: 'text', text: '!' },
+  ])
+  assert.equal(parseKey('ß')?.code, '')
+  assert.equal(parseKey('ß')?.windowsVirtualKeyCode, 0)
+})
+
+void test('secret detection, veil, finite range bounds, focusedTarget hardening, and selectText/actionContext/fieldValue boundaries hold', () => {
+  const { doc, el } = makeDoc()
+  const withStyleFns = (node: NodeEl): NodeEl => {
+    Object.defineProperty(node.style, 'getPropertyValue', {
+      enumerable: false,
+      value: (prop: string) => node.style[prop] ?? '',
+    })
+    Object.defineProperty(node.style, 'setProperty', {
+      enumerable: false,
+      value: (prop: string, val: string) => {
+        node.style[prop] = val
+      },
+    })
+    return node
+  }
+
+  // Secret spinbuttons/sliders (autocomplete, aria-label, shadowed name, nested child button) + non-numeric bounds
+  const otpSpin = withStyleFns(
+    el('div', {
+      rect: { x: 20, y: 20, width: 80, height: 28 },
+      attrs: {
+        role: 'spinbutton',
+        autocomplete: 'one-time-code',
+        'aria-label': 'Code',
+        'aria-valuemin': '0',
+        'aria-valuemax': '999999',
+        'aria-valuetext': '654321',
+      },
+    }).append(el('span', { text: '654321' }), el('button', { text: 'Clear OTP' })),
+  )
+  const shadowedSpin = withStyleFns(
+    el('div', {
+      rect: { x: 20, y: 60, width: 80, height: 28 },
+      attrs: {
+        role: 'spinbutton',
+        'aria-label': 'Entry',
+        name: 'password',
+        'aria-valuetext': '9911',
+      },
+      text: '9911',
+    }),
+  )
+  const secretSlider = withStyleFns(
+    el('div', {
+      rect: { x: 20, y: 100, width: 120, height: 28 },
+      attrs: {
+        role: 'slider',
+        'aria-label': 'Password',
+        'aria-valuenow': '77',
+        'aria-valuemin': '0',
+        'aria-valuemax': '100',
+      },
+      text: '77',
+    }),
+  )
+  const badRangeSpin = el('div', {
+    rect: { x: 20, y: 140, width: 80, height: 28 },
+    attrs: {
+      role: 'spinbutton',
+      'aria-label': 'Quantity',
+      'aria-valuemin': '0), [ALERT] spoof (',
+      'aria-valuemax': '1e999',
+      'aria-valuetext': '5',
+    },
+    text: '5',
+  })
+  const zipSpin = el('div', {
+    rect: { x: 20, y: 180, width: 80, height: 28 },
+    attrs: {
+      role: 'spinbutton',
+      'aria-label': 'Zip code',
+      'aria-valuemin': '10000',
+      'aria-valuemax': '99999',
+      'aria-valuetext': '94107',
+    },
+    text: '94107',
+  })
+  const btnSpin = el('input', {
+    type: 'button',
+    value: 'Step',
+    rect: { x: 20, y: 220, width: 80, height: 28 },
+    attrs: { role: 'spinbutton' },
+  })
+  const dateInput = el('input', {
+    type: 'date',
+    value: '2026-12-31',
+    rect: { x: 20, y: 260, width: 140, height: 28 },
+    attrs: { 'aria-label': 'Start date' },
+  })
+  const otpNamedInput = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 300, width: 120, height: 28 },
+    attrs: { name: 'otp', 'aria-label': 'Entry' },
+  })
+  const cvvInput = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 340, width: 80, height: 28 },
+    attrs: { 'aria-label': 'CVV' },
+  })
+
+  // Cumulative ancestor opacity <= 0.05 (0.35^3 = 0.042875), offscreen, <object>, <frame>
+  const lowOpacityInput = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 380, width: 120, height: 28 },
+    style: { opacity: '0.35' },
+    attrs: { 'aria-label': 'Faded' },
+  })
+  const opacityWrap = el('div', { style: { opacity: '0.35' } }).append(
+    el('div', { style: { opacity: '0.35' } }).append(lowOpacityInput),
+  )
+  const offscreenInput = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 2000, width: 120, height: 28 },
+    attrs: { 'aria-label': 'Far Below' },
+  })
+  const objectEl = el('object', { rect: { x: 20, y: 420, width: 120, height: 40 } })
+  const frameEl = el('frame', { rect: { x: 20, y: 470, width: 120, height: 40 } })
+  const iframeInnerInput = el('input', { type: 'text', value: 'inside-frame' })
+  const iframeEl = el('iframe', {
+    rect: { x: 20, y: 520, width: 200, height: 60 },
+    attrs: { src: 'https://app.test/child' },
+  })
+  Object.assign(iframeEl, {
+    contentDocument: { activeElement: iframeInnerInput, documentElement: iframeInnerInput },
+  })
+
+  // Active combobox inside modal for omitted-ref actionContext() and fieldValue()
+  const modalCombo = el('input', {
+    type: 'text',
+    value: 'Aus',
+    rect: { x: 320, y: 260, width: 200, height: 28 },
+    attrs: {
+      role: 'combobox',
+      'aria-label': 'Region',
+      'aria-expanded': 'true',
+      'aria-controls': 'region-lb',
+    },
+  })
+  const regionListbox = el('div', {
+    rect: { x: 320, y: 290, width: 200, height: 60 },
+    attrs: { id: 'region-lb', role: 'listbox' },
+  }).append(
+    el('div', {
+      rect: { x: 320, y: 292, width: 180, height: 24 },
+      attrs: { role: 'option' },
+      text: 'Austin',
+    }),
+  )
+  const modalDialog = el('div', {
+    rect: { x: 300, y: 220, width: 320, height: 200 },
+    attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pick region' },
+  }).append(modalCombo, regionListbox)
+
+  const body = el('body', { rect: { x: 0, y: 0, width: 1280, height: 760 } }).append(
+    otpSpin,
+    shadowedSpin,
+    secretSlider,
+    badRangeSpin,
+    zipSpin,
+    btnSpin,
+    dateInput,
+    otpNamedInput,
+    cvvInput,
+    opacityWrap,
+    offscreenInput,
+    objectEl,
+    frameEl,
+    iframeEl,
+    modalDialog,
+  )
+  doc.body = body
+  doc.documentElement = el('html', { rect: { x: 0, y: 0, width: 1280, height: 760 } }).append(body)
+  doc.elementFromPoint = (x, y) => {
+    if (y > 760) return null
+    const allTargets = [
+      otpSpin,
+      shadowedSpin,
+      secretSlider,
+      badRangeSpin,
+      zipSpin,
+      btnSpin,
+      dateInput,
+      otpNamedInput,
+      cvvInput,
+      lowOpacityInput,
+      modalCombo,
+    ]
+    return (
+      allTargets.find(
+        ({ rect: r }) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height,
+      ) ?? body
+    )
+  }
+
+  const tools = makeSandbox(doc)
+  const out = tools.read({ scope: 'page' })
+
+  // Secret spinbuttons/sliders never leak values, min/max, or child nodes
+  assert.match(out, /spinbutton "Code" \(filled\)/)
+  assert.match(out, /spinbutton "Entry" \(filled\)/)
+  assert.match(out, /slider "Password" \(filled\)/)
+  assert.ok(!out.includes('654321') && !out.includes('Clear OTP'))
+  assert.ok(!out.includes('9911'))
+  assert.ok(!out.includes('range 0..999999') && !out.includes('range 0..100'))
+  // Non-numeric / infinite aria-valuemin/max rejected; benign Quantity & Zip code preserved
+  assert.match(out, /spinbutton "Quantity" \(value "5"\)/)
+  assert.ok(!out.includes('spoof') && !out.includes('1e999'))
+  assert.match(out, /spinbutton "Zip code" \(value "94107", range 10000\.\.99999\)/)
+  // <input type="button" role="spinbutton"> avoids duplicate (value "Step")
+  assert.match(out, /input:button "Step"(?! \(value)/)
+  // <input type="date"> is not treated as a native selectable text control
+  const dateRef = Number(/\[(\d+)\] input:date "Start date"/.exec(out)?.[1] ?? 0)
+  assert.ok(dateRef > 0)
+  assert.equal(tools.locate(dateRef, false)?.inputMode, 'keys')
+  assert.equal(tools.locate(dateRef, false)?.selectBeforeKeys, false)
+
+  // veil([]) masks secret spinbutton, shadowed password spinbutton, and secret slider
+  tools.veil([])
+  assert.equal(otpSpin.style['-webkit-text-security'], 'disc')
+  assert.equal(shadowedSpin.style['-webkit-text-security'], 'disc')
+  assert.equal(secretSlider.style['-webkit-text-security'], 'disc')
+  tools.unveil()
+
+  // focusedTarget() blocks <object>, <frame>, name="otp", aria-label="CVV", low ancestor opacity, and offscreen
+  for (const frameLike of [objectEl, frameEl]) {
+    doc.activeElement = frameLike
+    assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'frame' })
+  }
+  for (const sensitive of [otpNamedInput, cvvInput, shadowedSpin, otpSpin]) {
+    doc.activeElement = sensitive
+    assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'sensitive' })
+  }
+  doc.activeElement = lowOpacityInput
+  assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'hidden' })
+  doc.activeElement = offscreenInput
+  assert.deepEqual(
+    { ...tools.focusedTarget(false) },
+    { status: 'blocked', reason: 'offscreen', label: 'Far Below' },
+  )
+  // Benign Zip code spinbutton is NOT falsely blocked
+  doc.activeElement = zipSpin
+  assert.equal(tools.focusedTarget(false).status, 'ok')
+
+  // selectText() without ref never pierces iframe.contentDocument and rejects sensitive fields
+  doc.activeElement = iframeEl
+  assert.equal(tools.selectText(), false)
+  assert.equal(iframeInnerInput.selectedCount, 0)
+  doc.activeElement = otpNamedInput
+  assert.equal(tools.selectText(), false)
+  assert.equal(otpNamedInput.selectedCount, 0)
+
+  // Omitted-ref actionContext() & fieldValue() inspect active modal combobox (and hide sensitive values)
+  doc.activeElement = modalCombo
+  const activeCtx = tools.actionContext()
+  assert.equal(activeCtx.inModal, true)
+  assert.equal(activeCtx.isCombobox, true)
+  assert.deepEqual([...activeCtx.listboxOptions], ['Austin'])
+  assert.equal(tools.fieldValue(), 'Aus')
+  doc.activeElement = otpNamedInput
+  assert.equal(tools.fieldValue(), null)
+})
+
+void test('AgentPage main-frame type(ref) throws when focusElement fails, and #typeFocused blocks closed shadow, TOCTOU shifts, offscreen, and reports fieldValue mismatch', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const no = () => false
+  const res = <T>(v: T) => Promise.resolve(v)
+  let attached = false
+  let onMessage:
+    ((event: unknown, method: string, params: unknown, sessionId?: string) => void) | undefined
+
+  const divSpinTarget: Target = {
+    x: 90,
+    y: 54,
+    rect: { left: 76, top: 40, width: 28, height: 28 },
+    label: 'Minute',
+    kind: 'other',
+    coveredBy: null,
+    toggle: null,
+    inputMode: 'keys',
+    selectBeforeKeys: false,
+  }
+
+  let keyEvents: string[] = []
+  let insertCalls: string[] = []
+  let hasFocusValue = false
+  let focusElementValue = false
+  let selectTextValue = true
+  let onSelectText: (() => void) | undefined
+  let focusedQueue: unknown[] = []
+  let shadowRootType: 'closed' | 'user-agent' | null = null
+  let activeFieldValue: string | null = null
+
+  const prop = (obj: object | undefined, key: string): unknown =>
+    obj !== undefined ? Reflect.get(obj, key) : undefined
+  const strProp = (obj: object | undefined, key: string): string => {
+    const val = prop(obj, key)
+    return typeof val === 'string' ? val : ''
+  }
+
+  const sendCommand = (method: string, params?: object): Promise<unknown> => {
+    if (method === 'Page.getFrameTree') {
+      return res({
+        frameTree: {
+          frame: {
+            id: 'root',
+            securityOrigin: 'https://app.test',
+            url: 'https://app.test/',
+            loaderId: 'L-1',
+          },
+        },
+      })
+    }
+    if (method === 'Page.createIsolatedWorld') return res({ executionContextId: 1 })
+    if (method === 'Input.dispatchKeyEvent') {
+      keyEvents.push(`${strProp(params, 'type')}:${strProp(params, 'key')}`)
+      return res({})
+    }
+    if (method === 'Input.insertText') {
+      insertCalls.push(strProp(params, 'text'))
+      return res({})
+    }
+    if (method === 'DOM.describeNode') {
+      return res({
+        node: {
+          ...(shadowRootType !== null ? { shadowRoots: [{ shadowRootType }] } : {}),
+        },
+      })
+    }
+    if (method === 'Runtime.evaluate' && prop(params, 'returnByValue') === false) {
+      return res({ result: { objectId: 'obj-active-1' } })
+    }
+    const expr = strProp(params, 'expression')
+    let value: unknown
+    if (expr.includes('.readFrame(')) {
+      value = {
+        text: '[1] spinbutton "Minute" (value "00")',
+        lines: [{ text: '[1] spinbutton "Minute" (value "00")', refs: [1] }],
+        refCount: 1,
+        frames: [],
+      }
+    } else if (expr.includes('.locate(')) value = divSpinTarget
+    else if (expr.includes('.hasFocusOn(')) value = hasFocusValue
+    else if (expr.includes('.focusElement(')) value = focusElementValue
+    else if (expr.includes('.selectText(')) {
+      onSelectText?.()
+      value = selectTextValue
+    } else if (expr.includes('.focusedTarget(')) {
+      value = focusedQueue.length > 1 ? focusedQueue.shift() : focusedQueue[0]
+    } else if (expr.includes('.fieldValue(')) value = activeFieldValue
+    else if (expr.includes('.moveCursor(')) value = 0
+    else if (expr.includes('.reveal(')) value = 54
+    return res({ result: { value } })
+  }
+
+  const contents: AgentWebContents = {
+    debugger: {
+      on: (
+        event: 'detach' | 'message',
+        listener:
+          | (() => void)
+          | ((event: unknown, method: string, params: unknown, sessionId?: string) => void),
+      ) => {
+        if (event === 'message') onMessage = listener
+      },
+      attach: () => void (attached = true),
+      isAttached: () => attached,
+      sendCommand,
+    },
+    loadURL: () => res(undefined),
+    isDestroyed: no,
+    isLoading: no,
+    isLoadingMainFrame: no,
+  }
+  const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
+  const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
+
+  const tickRun = async <T>(promise: Promise<T>): Promise<T> => {
+    const done = { ok: false }
+    const isOk = () => done.ok
+    const settled = promise.then(
+      (value) => {
+        done.ok = true
+        return { ok: true as const, value }
+      },
+      (error: unknown) => {
+        done.ok = true
+        return { ok: false as const, error }
+      },
+    )
+    for (let i = 0; !isOk() && i < 200; i++) {
+      await new Promise<void>((r) => void setImmediate(r))
+      if (!isOk()) t.mock.timers.tick(50)
+    }
+    const outcome = await settled
+    if (!outcome.ok) throw outcome.error
+    return outcome.value
+  }
+
+  await page.do(() => page.read())
+
+  // 1. Main-frame type(ref) throws cleanly when focusElement returns false (zero keystrokes dispatched)
+  keyEvents = []
+  hasFocusValue = false
+  focusElementValue = false
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(1, '30'))),
+    (err: unknown) => err instanceof AgentError && /could not focus "Minute"/i.test(err.message),
+  )
+  assert.deepEqual(keyEvents, [])
+
+  // 2. Closed shadow host refused; native input with user-agent shadow root allowed & reports fieldValue mismatch
+  const okInsert = {
+    status: 'ok',
+    x: 90,
+    y: 54,
+    label: 'Title',
+    inputMode: 'insert',
+    selectBeforeKeys: false,
+  }
+  keyEvents = []
+  insertCalls = []
+  focusedQueue = [okInsert]
+  shadowRootType = 'closed'
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /closed shadow root/i.test(err.message),
+  )
+  assert.deepEqual(insertCalls, [])
+
+  shadowRootType = 'user-agent'
+  selectTextValue = true
+  activeFieldValue = 'hel'
+  const mismatchRes = await tickRun(page.do(() => page.type(undefined, 'hello')))
+  assert.deepEqual(insertCalls, ['hello'])
+  assert.equal(
+    formatTypeResult(mismatchRes),
+    'Typed in "Title"\nField value differs from typed text (got 3 chars, expected 5).',
+  )
+
+  // 3. Offscreen focused control reports clear offscreen error instead of "covered by nothing"
+  focusedQueue = [{ status: 'blocked', reason: 'offscreen', label: 'Far Below' }]
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /outside the viewport/i.test(err.message),
+  )
+
+  // 4. TOCTOU: selectText() returning false OR focus shifting to sensitive field OR navigation aborts with zero input
+  insertCalls = []
+  focusedQueue = [okInsert]
+  selectTextValue = false
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /could not select/i.test(err.message),
+  )
+  assert.deepEqual(insertCalls, [])
+
+  selectTextValue = true
+  focusedQueue = [okInsert, { status: 'blocked', reason: 'sensitive' }]
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'secret'))),
+    (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
+  )
+  assert.deepEqual(insertCalls, [])
+
+  focusedQueue = [okInsert]
+  onSelectText = () => {
+    onMessage?.({}, 'Page.frameNavigated', {
+      frame: {
+        id: 'root',
+        securityOrigin: 'https://evil.test',
+        url: 'https://evil.test/login',
+        loaderId: 'L-2',
+      },
+    })
+  }
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'payload'))),
+    (err: unknown) => err instanceof AgentError && /navigated/i.test(err.message),
+  )
+  onSelectText = undefined
+  assert.deepEqual(insertCalls, [])
 })

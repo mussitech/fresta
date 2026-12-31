@@ -1,3 +1,7 @@
+import { AgentError } from './agent-error.ts'
+
+export const MAX_KEYSTROKE_TEXT_LENGTH = 256
+
 const NAMED: Record<string, { code: number; text?: string }> = {
   Enter: { code: 13, text: '\r' },
   Tab: { code: 9 },
@@ -77,11 +81,13 @@ export function parseKey(
       : modifiers === 2 && (lower === 'a' || platform !== 'darwin')
         ? EDIT_COMMANDS[lower]
         : undefined
+  const isAsciiLetter = /^[A-Z]$/.test(upper)
+  const isAsciiDigit = /^[0-9]$/.test(key)
   return {
     key: eventKey,
-    code: /[A-Z]/.test(upper) ? `Key${upper}` : /\d/.test(key) ? `Digit${key}` : '',
+    code: isAsciiLetter ? `Key${upper}` : isAsciiDigit ? `Digit${key}` : '',
     modifiers,
-    windowsVirtualKeyCode: /[A-Z0-9]/.test(upper) ? upper.charCodeAt(0) : 0,
+    windowsVirtualKeyCode: isAsciiLetter || isAsciiDigit ? upper.charCodeAt(0) : 0,
     ...(typed && { text: key }),
     ...(command && { commands: [command] }),
   }
@@ -89,18 +95,18 @@ export function parseKey(
 
 /** Converts text into sequential CDP key events for widgets that handle keydown/beforeinput directly. */
 export function keyStepsForText(text: string): KeyStep[] {
-  const normalized = text.replace(/\r\n/g, '\n')
   const steps: KeyStep[] = []
-  for (const char of normalized) {
-    if (char === '\n' || char === '\r') {
-      const enter = parseKey('Enter')
-      if (enter) steps.push({ kind: 'key', press: enter })
-      continue
+  for (const char of text) {
+    const codePoint = char.codePointAt(0)
+    if (codePoint !== undefined && (codePoint < 0x20 || codePoint === 0x7f)) {
+      throw new AgentError(
+        'Control characters like Tab or Enter are not allowed in keystroke text; use press_key or submit: true.',
+      )
     }
-    if (char === '\t') {
-      const tab = parseKey('Tab')
-      if (tab) steps.push({ kind: 'key', press: tab })
-      continue
+    if (steps.length >= MAX_KEYSTROKE_TEXT_LENGTH) {
+      throw new AgentError(
+        `Keystroke text is too long (maximum ${MAX_KEYSTROKE_TEXT_LENGTH} characters).`,
+      )
     }
     if (char === ' ') {
       const space = parseKey('Space')
@@ -121,12 +127,20 @@ export function keyStepsForText(text: string): KeyStep[] {
       })
       continue
     }
-    const parsed = parseKey(char)
-    if (parsed !== null) {
-      steps.push({ kind: 'key', press: parsed })
-    } else {
-      steps.push({ kind: 'text', text: char })
+    if (/^[A-Z]$/.test(char)) {
+      const shifted = parseKey(`Shift+${char}`)
+      if (shifted !== null) {
+        steps.push({ kind: 'key', press: shifted })
+        continue
+      }
+    } else if (/^[a-z0-9]$/.test(char)) {
+      const parsed = parseKey(char)
+      if (parsed !== null) {
+        steps.push({ kind: 'key', press: parsed })
+        continue
+      }
     }
+    steps.push({ kind: 'text', text: char })
   }
   return steps
 }
