@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { BrowserWindow, Session, WebContents } from 'electron'
 import { isLocalHost } from '../shared/address.ts'
+import { isPartitionOwnedByProfile, isValidProfileId } from '../shared/profiles.ts'
 import {
   mergeSettings,
   normalizeAdBlockHost,
@@ -141,6 +142,7 @@ export class PrivateSessionTracker<Sess extends object = Session> {
 
 /** Per-profile stores shared across all windows (`Tabs` instances) of the same profile. */
 export interface TabProfileServices<Sess extends PrivateSessionLike = Session> {
+  readonly profileId: string
   readonly icons: SiteIcons
   readonly certificates: CertificateAllowlist
   readonly siteCerts: SiteCertStore
@@ -265,6 +267,8 @@ export class ProfileContext<
       onHumanDownloadStart: (pageId) => {
         this.#host.onHumanDownloadStart(pageId)
       },
+      isAllowedPartition: (partition) =>
+        isValidProfileId(options.id) && isPartitionOwnedByProfile(partition, options.id),
     })
     this.savedTabs = new SavedTabs(join(options.dataDir, 'tabs.json'), () =>
       this.#host.getSavedSession(),
@@ -319,6 +323,7 @@ export class ProfileContext<
 
   get tabServices(): TabProfileServices<Sess> {
     return {
+      profileId: this.id,
       icons: this.icons,
       certificates: this.certificates,
       siteCerts: this.siteCerts,

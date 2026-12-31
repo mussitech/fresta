@@ -1,5 +1,4 @@
-import { constants, open, readdir, type FileHandle } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants, open, type FileHandle } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import {
   app,
@@ -26,6 +25,16 @@ import {
 } from '../shared/extensions.ts'
 import { isAgentPrompt, type LoginForm, type LoginPrompt } from '../shared/logins.ts'
 import type { PermissionPrompt, ShareSource } from '../shared/permissions.ts'
+import {
+  isPartitionOwnedByProfile,
+  isValidAccountId,
+  isValidProfileId,
+  parsePartitionOwner,
+  partitionOfAccount,
+  partitionOfProfile,
+  type ProfileColor,
+  type ProfileSummary,
+} from '../shared/profiles.ts'
 import {
   activeSettingsSection,
   normalizeAdBlockHost,
@@ -71,6 +80,7 @@ import { HIDDEN, QUIET, STARTED_BY_AGENT } from './hidden.ts'
 import { texts } from './language.ts'
 import { installMenu, openBookmarkContextMenu, openTabContextMenu, openTabMenu } from './menu.ts'
 import type { ProfileContext } from './profile-context.ts'
+import { savedPartitionsForProfile } from './profiles.ts'
 import {
   DEFAULT_WINDOW_HEIGHT,
   DEFAULT_WINDOW_WIDTH,
@@ -84,7 +94,7 @@ import {
 import { give, listSources, streamsOf } from './screen-share.ts'
 import { writeToSupport } from './support.ts'
 import type { TabDragStartInput, TabDragTabMeta } from './tab-drag.ts'
-import { partitionOf, PROFILE, Tabs, type TransferredTab } from './tabs.ts'
+import { Tabs, type TransferredTab } from './tabs.ts'
 import type { TabTransferDestination } from './window-manager.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
 import type { LoginPromptTarget } from './vault/login-desk.ts'
@@ -145,13 +155,6 @@ async function readCsvFile(
   } finally {
     await handle.close().catch(() => undefined)
   }
-}
-
-/** Also those of accounts, even while the accounts themselves cannot be read. */
-async function savedPartitions(dataDir: string): Promise<string[]> {
-  const folder = join(dataDir, 'Partitions')
-  const names = await readdir(folder).catch(() => [])
-  return [...new Set([PROFILE, ...names.map((name) => `persist:${name}`)])]
 }
 
 const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
@@ -271,6 +274,15 @@ export interface WindowControllerHost {
     isPrivate: boolean,
   ) => void
   readonly watchDownloadsSession: (profile: ProfileContext, own: Session, partition: string) => void
+  readonly getProfileSummary: (profileId: string) => ProfileSummary
+  readonly listProfiles: () => ProfileSummary[]
+  readonly switchProfile: (profileId: string) => void
+  readonly createProfile: (input: { name: string; color: ProfileColor; avatar?: string }) => void
+  readonly updateProfile: (
+    profileId: string,
+    patch: { name?: string; color?: ProfileColor; avatar?: string },
+  ) => void
+  readonly deleteProfile: (profileId: string) => Promise<void>
 }
 
 export interface WindowControllerOptions {
@@ -338,6 +350,7 @@ export class WindowController {
   #downloadsNeedsFocus = false
   #menuOpen: OpenMenu | null = null
   #menuNeedsFocus = false
+  #profilesOpen = false
   #closingMain = false
   #closeTimer: ReturnType<typeof setTimeout> | null = null
   #disposed = false
@@ -601,9 +614,9 @@ export class WindowController {
           {
             createTab: (url, partition, activate) => {
               if (activate && this.#settingsTab?.active) this.#leaveSettings()
-              const accountId = partition.startsWith('persist:account-')
-                ? partition.slice('persist:account-'.length)
-                : null
+              const owner = parsePartitionOwner(partition)
+              const accountId =
+                owner !== null && owner.profileId === this.profile.id ? owner.accountId : null
               const account =
                 accountId === null
                   ? undefined
@@ -969,6 +982,9 @@ export class WindowController {
       tabDropIndex: tabDropPreview?.index ?? null,
       tabDropPreview,
       tornOffTabId: this.#host.tabDragTornOffTabIdFor(this.id),
+      profile: this.#host.getProfileSummary(this.profile.id),
+      profiles: this.#host.listProfiles(),
+      profilesOpen: this.#profilesOpen,
     }
   }
 
@@ -1188,7 +1204,10 @@ export class WindowController {
 
   handleRetryDownload(id: number): boolean {
     return this.profile.downloads.retry(id, (partition) => {
-      const target = partition ?? PROFILE
+      const target =
+        partition !== null && isPartitionOwnedByProfile(partition, this.profile.id)
+          ? partition
+          : partitionOfProfile(this.profile.id)
       const own = session.fromPartition(target)
       this.#host.watchDownloadsSession(this.profile, own, target)
       return own
@@ -2041,8 +2060,14 @@ export class WindowController {
         return
       }
       case 'clear-data': {
+        const accountIds = vault.list().map((item) => item.id)
+        const partitions = await savedPartitionsForProfile(
+          this.#appContext.userDataDir,
+          this.profile.id,
+          accountIds,
+        )
         await Promise.all(
-          (await savedPartitions(this.profile.dataDir)).map(async (partition) => {
+          partitions.map(async (partition) => {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
             await own.clearData()
@@ -2209,13 +2234,15 @@ export class WindowController {
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.closeAccount(command.id)
         }
-        const own = session.fromPartition(partitionOf(command.id))
-        this.profile.siteCerts.forgetSession(own)
-        this.profile.certificates.forgetSession(own)
-        for (const win of this.#host.windowsForProfile(this.profile.id)) {
-          win.forgetExtensionSession(own)
+        if (isValidAccountId(command.id)) {
+          const own = session.fromPartition(partitionOfAccount(this.profile.id, command.id))
+          this.profile.siteCerts.forgetSession(own)
+          this.profile.certificates.forgetSession(own)
+          for (const win of this.#host.windowsForProfile(this.profile.id)) {
+            win.forgetExtensionSession(own)
+          }
+          await own.clearData()
         }
-        await own.clearData()
         this.#host.publishProfile(this.profile.id)
         return
       }
@@ -2235,6 +2262,62 @@ export class WindowController {
         this.profile.tools?.giveBack(command.id)
         agent?.setPaused(false)
         agent?.resolveNeed()
+        return
+      }
+      case 'open-profiles': {
+        if (this.#profilesOpen) {
+          this.#profilesOpen = false
+          this.publish()
+          return
+        }
+        this.#dismissToolbarPopovers('profiles')
+        this.#dismissSuggestions()
+        this.#closeMainFiller()
+        this.#profilesOpen = true
+        this.publish()
+        return
+      }
+      case 'close-profiles': {
+        if (!this.#profilesOpen) return
+        this.#profilesOpen = false
+        this.publish()
+        if (
+          command.restoreFocus !== false &&
+          !this.window.isDestroyed() &&
+          (this.window.isFocused() || HIDDEN)
+        ) {
+          this.tabs.focusActive()
+        }
+        return
+      }
+      case 'switch-profile': {
+        if (!isValidProfileId(command.profileId)) return
+        if (this.#dismissToolbarPopovers()) this.publish()
+        this.#host.switchProfile(command.profileId)
+        return
+      }
+      case 'create-profile': {
+        this.#host.createProfile({
+          name: command.name,
+          color: command.color,
+          ...(command.avatar !== undefined ? { avatar: command.avatar } : {}),
+        })
+        if (this.#dismissToolbarPopovers()) this.publish()
+        return
+      }
+      case 'update-profile': {
+        if (!isValidProfileId(command.profileId)) return
+        this.#host.updateProfile(command.profileId, {
+          ...(command.name !== undefined ? { name: command.name } : {}),
+          ...(command.color !== undefined ? { color: command.color } : {}),
+          ...(command.avatar !== undefined ? { avatar: command.avatar } : {}),
+        })
+        return
+      }
+      case 'delete-profile': {
+        if (!isValidProfileId(command.profileId)) return
+        await this.#host.deleteProfile(command.profileId)
+        if (!this.isDestroyed() && this.#dismissToolbarPopovers()) this.publish()
         return
       }
       default: {
@@ -2619,9 +2702,21 @@ export class WindowController {
     if (this.tabs.activeId === tabId) this.#extensions?.closePopup()
   }
 
+  #detachProfilesPopover(): boolean {
+    if (!this.#profilesOpen) return false
+    this.#profilesOpen = false
+    return true
+  }
+
   #dismissToolbarPopovers(
     except?:
-      'security' | 'bookmarks-folder' | 'bookmark-editor' | 'downloads' | 'menu' | 'extensions',
+      | 'security'
+      | 'bookmarks-folder'
+      | 'bookmark-editor'
+      | 'downloads'
+      | 'menu'
+      | 'profiles'
+      | 'extensions',
   ): boolean {
     let closed = false
     if (except !== 'security') closed = this.#detachSiteInfo() || closed
@@ -2629,6 +2724,7 @@ export class WindowController {
     if (except !== 'bookmark-editor') closed = this.#detachBookmarkEditor() || closed
     if (except !== 'downloads') closed = this.#detachDownloadsPopover() || closed
     if (except !== 'menu') closed = this.#detachMenu() || closed
+    if (except !== 'profiles') closed = this.#detachProfilesPopover() || closed
     if (except !== 'extensions') this.#extensions?.closePopup()
     return closed
   }
@@ -2772,12 +2868,14 @@ export class WindowController {
     const closedBookmarkEditor = this.#detachBookmarkEditor()
     const closedDownloads = this.#detachDownloadsPopover()
     const closedMenu = this.#detachMenu()
+    const closedProfiles = this.#detachProfilesPopover()
     if (
       closedSiteInfo ||
       closedBookmarkFolder ||
       closedBookmarkEditor ||
       closedDownloads ||
-      closedMenu
+      closedMenu ||
+      closedProfiles
     ) {
       this.publish()
       if (

@@ -23,6 +23,7 @@ import { SiteIcons } from './site-icons.ts'
 import { isLocalHost, securityOf, type PageSecurity } from '../shared/address.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, zoomPercentOf } from '../shared/menu.ts'
+import { DEFAULT_PROFILE_ID, partitionOfAccount, partitionOfProfile } from '../shared/profiles.ts'
 import { normalizeAdBlockHost, siteHostOf } from '../shared/settings.ts'
 import {
   insertTabIdAt,
@@ -48,20 +49,10 @@ import { texts } from './language.ts'
 
 export type { TabAccount }
 
-export const PROFILE = 'persist:default'
-
 /** Chromium's code for a load that was replaced by another one, such as a redirect. */
 const ERR_ABORTED = -3
 
-export const partitionOf = (accountId: string): string => `persist:account-${accountId}`
-/** Electron keeps on disk only what starts with `persist:`. */
-const partitionFor = (account: TabAccount | undefined): string => {
-  if (!account) return PROFILE
-  return account.isTemporary ? `apart-${account.id}` : partitionOf(account.id)
-}
-
 const PAGE_PREFERENCES = {
-  partition: PROFILE,
   preload: join(__dirname, '../preload/page.js'),
   sandbox: true,
   contextIsolation: true,
@@ -104,6 +95,7 @@ export interface PendingCertificate extends CertificateProblem {
  */
 export interface TransferredTab {
   readonly id: number
+  readonly profileId: string
   readonly view: WebContentsView
   readonly sourceIndex: number
   readonly wasActive: boolean
@@ -138,6 +130,7 @@ function sameOrigin(a: string, b: string): boolean {
 }
 
 export class Tabs {
+  readonly #profileId: string
   readonly #window: Electron.BrowserWindow
   readonly #onChange: () => void
   readonly #resolve: (input: string) => string
@@ -236,6 +229,7 @@ export class Tabs {
     onChange: () => void,
     services?: TabProfileServices,
   ) {
+    this.#profileId = services?.profileId ?? DEFAULT_PROFILE_ID
     this.#resolve = resolve
     this.#window = window
     this.#onChange = onChange
@@ -944,8 +938,16 @@ export class Tabs {
     }
   }
 
+  /** Electron keeps on disk only what starts with `persist:`. */
+  #partitionFor(account: TabAccount | undefined): string {
+    if (!account) return partitionOfProfile(this.#profileId)
+    return account.isTemporary
+      ? `apart-${account.id}`
+      : partitionOfAccount(this.#profileId, account.id)
+  }
+
   #viewFor(preferences: typeof PAGE_PREFERENCES, account?: TabAccount): WebContentsView {
-    const partition = partitionFor(account)
+    const partition = this.#partitionFor(account)
     const own = session.fromPartition(partition)
     this.#ensureSession(own, partition, account?.isPrivate === true)
     return new WebContentsView({ webPreferences: { ...preferences, partition } })
@@ -1427,6 +1429,7 @@ export class Tabs {
 
     return {
       id,
+      profileId: this.#profileId,
       view,
       sourceIndex,
       wasActive,
@@ -1454,6 +1457,7 @@ export class Tabs {
    */
   adoptTransferred(tab: TransferredTab, options?: { index?: number; activate?: boolean }): boolean {
     if (this.#disposed || this.#window.isDestroyed()) return false
+    if (tab.profileId !== this.#profileId) return false
     const page = pageOfView(tab.view)
     if (!page || page.isDestroyed()) return false
     if (this.#views.has(tab.id)) return false
@@ -1463,7 +1467,7 @@ export class Tabs {
     const prevLastSeen = tab.owner !== undefined ? this.#lastSeen.get(tab.owner) : undefined
     let retained = false
     try {
-      const partition = partitionFor(tab.account)
+      const partition = this.#partitionFor(tab.account)
       this.#ensureSession(page.session, partition, tab.isPrivate)
       if (tab.isPrivate && tab.privateSession !== null) {
         this.#retainPrivateSession(tab.privateSession)
@@ -1845,7 +1849,7 @@ export class Tabs {
   }
 
   #guard(page: WebContents, account: TabAccount | undefined, tab?: number): () => void {
-    const partition = partitionFor(account)
+    const partition = this.#partitionFor(account)
     page.setWindowOpenHandler(({ url, disposition }) => {
       if (!isWebUrl(url)) return { action: 'deny' }
       // Asked every time: an agent can give its tab to the person.

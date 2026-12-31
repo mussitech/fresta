@@ -6,6 +6,7 @@ import {
   clipboard,
   ipcMain,
   screen,
+  session,
   shell,
   systemPreferences,
   webContents,
@@ -13,19 +14,29 @@ import {
   type WebContents,
 } from 'electron'
 import { extractWebUrlFromArgv, parseWebUrl } from '../shared/address.ts'
+import {
+  DEFAULT_PROFILE_COLOR,
+  DEFAULT_PROFILE_ID,
+  DEFAULT_PROFILE_NAME,
+  isValidProfileId,
+  partitionDirName,
+  type ProfileColor,
+  type ProfileSummary,
+} from '../shared/profiles.ts'
 import type { BrowserCommand } from '../shared/types.ts'
 import { decideBeforeRequest } from './ad-block.ts'
 import { socketPathFor } from './agents/address.ts'
 import type { Agent } from './agents/agents.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { ProfileTabHost } from './agents/tab-host.ts'
-import { AppContext, DEFAULT_PROFILE_ID } from './app-context.ts'
+import { AppContext } from './app-context.ts'
 import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
+import { ProfileManager, savedPartitionsForProfile } from './profiles.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -45,6 +56,7 @@ const MAX_PENDING_EXTERNAL_URLS = 20
 const pendingExternalUrls: string[] = []
 let pendingFocusOnly = false
 let handleExternalOpen: ((url: string | null) => void) | null = null
+let isProfileTransitioning = (): boolean => false
 
 function downloadsRoot(): string {
   const override = QUIET ? process.env['FRESTA_TEST_DOWNLOADS_DIR']?.trim() : undefined
@@ -201,12 +213,20 @@ function createIpcHost(appContext: AppContext, windowManager: BrowserWindowManag
 
 function startApp(): void {
   const userDataDir = app.getPath('userData')
+  // Boot ProfileManager first: flushes pendingDelete[] and completes atomic v1.0.3 migration
+  // into `<userDataDir>/profiles/default/` before any ProfileContext or Electron Session opens.
+  const profileManager = new ProfileManager(userDataDir)
   const preloadPath = join(__dirname, '../preload/index.js')
   const rendererPagePath = join(__dirname, '../renderer/index.html')
   const devUrl = process.env['ELECTRON_RENDERER_URL']
 
   let quitting = false
   let publishAll = (): void => undefined
+  const deletingProfiles = new Set<string>()
+  isProfileTransitioning = () => deletingProfiles.size > 0
+  let lastFocusedProfileId: string = DEFAULT_PROFILE_ID
+  const isShuttingDown = (): boolean => quitting || appContext.disposed || windowManager.disposed
+
   const updates = new Updates(() => {
     publishAll()
   })
@@ -222,34 +242,38 @@ function startApp(): void {
     console.error('The skill was not updated:', error)
   })
 
-  const profile = new ProfileContext({
-    id: DEFAULT_PROFILE_ID,
-    dataDir: userDataDir,
-    cipher: systemCipher,
-    clipboard,
-    isOwner: (account, targetWindow) => {
-      if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
-      return isOwner(targetWindow, account)
-    },
-    downloadDeps: {
-      agentFolder: () => join(downloadsRoot(), 'Fresta'),
-      userDownloadsFolder: () => downloadsRoot(),
-      openPath: (path) => shell.openPath(path),
-      showItemInFolder: (path) => {
-        shell.showItemInFolder(path)
+  const createProfileContext = (profileId: string): ProfileContext =>
+    new ProfileContext({
+      id: profileId,
+      dataDir: profileManager.dataDirOf(profileId),
+      cipher: systemCipher,
+      clipboard,
+      isOwner: (account, targetWindow) => {
+        if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
+        return isOwner(targetWindow, account)
       },
-      writeClipboard: (text) => clipboard.writeText(text),
-    },
-    permissionsRuntime: {
-      getAllPages: () => webContents.getAllWebContents(),
-      systemAllows: async (permission) => {
-        if (process.platform !== 'darwin' || HIDDEN) return true
-        if (permission !== 'camera' && permission !== 'microphone') return true
-        return systemPreferences.askForMediaAccess(permission)
+      downloadDeps: {
+        agentFolder: () => join(downloadsRoot(), 'Fresta'),
+        userDownloadsFolder: () => downloadsRoot(),
+        openPath: (path) => shell.openPath(path),
+        showItemInFolder: (path) => {
+          shell.showItemInFolder(path)
+        },
+        writeClipboard: (text) => clipboard.writeText(text),
       },
-    },
-  })
+      permissionsRuntime: {
+        getAllPages: () => webContents.getAllWebContents(),
+        systemAllows: async (permission) => {
+          if (process.platform !== 'darwin' || HIDDEN) return true
+          if (permission !== 'camera' && permission !== 'microphone') return true
+          return systemPreferences.askForMediaAccess(permission)
+        },
+      },
+    })
+
+  const profile = createProfileContext(DEFAULT_PROFILE_ID)
   appContext.registerProfile(profile)
+  profileManager.touchLastUsed(DEFAULT_PROFILE_ID)
 
   const watchedSessions = new WeakMap<ProfileContext, WeakSet<Session>>()
   const sessionsOf = (target: ProfileContext): WeakSet<Session> => {
@@ -339,11 +363,193 @@ function startApp(): void {
       ...(options?.isPrivate === true ? { isPrivate: true } : {}),
       ...(options?.reopenTab === true ? { reopenTab: true } : {}),
     })
+    profileManager.touchLastUsed(targetProfile.id)
     if (!hadWindows) targetProfile.savedTabs.rearm()
-    else windowManager.publishProfile(targetProfile.id)
+    windowManager.publishAll()
     if (options?.userInitiated === true) focusWindow(win)
     if (menuWindowId === null || win.isFocused()) refreshMenu(win)
     return win
+  }
+
+  const openWindowCountOf = (profileId: string): number =>
+    windowManager
+      .windowsForProfile(profileId)
+      .filter((win) => !win.isClosing() && !win.isDestroyed()).length
+
+  const listProfiles = (): ProfileSummary[] => profileManager.list(openWindowCountOf)
+
+  const getProfileSummary = (profileId: string): ProfileSummary =>
+    profileManager.summaryOf(profileId, openWindowCountOf(profileId)) ?? {
+      id: profileId,
+      name: profileId === DEFAULT_PROFILE_ID ? DEFAULT_PROFILE_NAME : profileId,
+      color: DEFAULT_PROFILE_COLOR,
+      isDefault: profileId === DEFAULT_PROFILE_ID,
+      openWindows: openWindowCountOf(profileId),
+      createdAt: 0,
+      lastUsedAt: 0,
+    }
+
+  /** Lazily creates and registers a non-default `ProfileContext`; never binds `agents.sock`. */
+  const ensureProfileContext = (profileId: string): ProfileContext | null => {
+    if (quitting || appContext.disposed || windowManager.disposed) return null
+    if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return null
+    if (deletingProfiles.has(profileId)) return null
+    const existing = appContext.getProfile(profileId)
+    if (existing && !existing.disposed) return existing
+    const created = createProfileContext(profileId)
+    appContext.registerProfile(created)
+    bindProfileHost(created, windowManager, {
+      snapshotWindows: snapshotProfileWindows,
+      syncAppBadge,
+      onPrivateSessionEnd: (own) => {
+        sessionsOf(created).delete(own)
+      },
+    })
+    return created
+  }
+
+  const openProfileWindows = (
+    targetProfile: ProfileContext,
+    options?: { userInitiated?: boolean },
+  ): WindowController | null => {
+    if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+      return null
+    }
+    const savedWindows =
+      targetProfile.settings.startWith === 'tabs' ? targetProfile.savedTabs.readWindows() : []
+    if (savedWindows.length === 0) {
+      return openFreshWindow(targetProfile, {
+        ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+      })
+    }
+    const hadWindows = windowManager
+      .windowsForProfile(targetProfile.id)
+      .some((win) => !win.isClosing())
+    const entries = savedWindows.map((saved) => {
+      const bounds = boundsForRestored(saved.bounds)
+      return {
+        controller: windowManager.openWindow(targetProfile, {
+          ...(bounds !== undefined ? { bounds } : {}),
+          ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+        }),
+        saved,
+      }
+    })
+    for (const entry of entries) {
+      entry.controller.start({ savedSession: entry.saved })
+    }
+    profileManager.touchLastUsed(targetProfile.id)
+    if (!hadWindows) targetProfile.savedTabs.rearm()
+    const primary = entries.at(-1)?.controller ?? null
+    if (primary) {
+      if (options?.userInitiated === true) focusWindow(primary)
+      if (menuWindowId === null || primary.isFocused()) refreshMenu(primary)
+    }
+    windowManager.publishAll()
+    return primary
+  }
+
+  const switchProfile = (profileId: string): void => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return
+    if (deletingProfiles.has(profileId)) return
+    profileManager.touchLastUsed(profileId)
+    lastFocusedProfileId = profileId
+    const existing = windowManager.focusedOrLast(profileId)
+    if (existing) {
+      focusWindow(existing)
+      refreshMenu(existing)
+      windowManager.publishAll()
+      return
+    }
+    const targetProfile = ensureProfileContext(profileId)
+    if (!targetProfile) return
+    openProfileWindows(targetProfile, { userInitiated: true })
+  }
+
+  const createProfile = (input: { name: string; color: ProfileColor; avatar?: string }): void => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    const created = profileManager.create(input)
+    const targetProfile = ensureProfileContext(created.id)
+    if (targetProfile) {
+      lastFocusedProfileId = created.id
+      openFreshWindow(targetProfile, { userInitiated: true })
+    } else {
+      windowManager.publishAll()
+    }
+  }
+
+  const updateProfile = (
+    profileId: string,
+    patch: { name?: string; color?: ProfileColor; avatar?: string },
+  ): void => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    if (!isValidProfileId(profileId) || deletingProfiles.has(profileId)) return
+    const updated = profileManager.update(profileId, patch)
+    if (updated !== null) windowManager.publishAll()
+  }
+
+  const deleteProfile = async (profileId: string): Promise<void> => {
+    if (profileId === DEFAULT_PROFILE_ID) {
+      throw new Error('Cannot delete the default profile')
+    }
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return
+    if (deletingProfiles.has(profileId)) return
+    deletingProfiles.add(profileId)
+    try {
+      const hasSurvivingWindow = windowManager
+        .allWindows()
+        .some((win) => win.profile.id !== profileId && !win.isClosing() && !win.isDestroyed())
+      if (!hasSurvivingWindow) {
+        const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
+        openProfileWindows(defaultTarget, { userInitiated: true })
+      }
+
+      const existingContext = appContext.getProfile(profileId)
+      const accountIds = existingContext ? existingContext.vault.list().map((item) => item.id) : []
+      const partitions = await savedPartitionsForProfile(userDataDir, profileId, accountIds)
+      const partitionDirs = partitions.map((partition) => partitionDirName(partition))
+
+      for (const win of windowManager.windowsForProfile(profileId)) {
+        windowManager.unregister(win.id)
+        tabDrag?.onWindowClosed(win.id)
+        win.dispose()
+      }
+
+      if (existingContext) {
+        existingContext.dispose()
+        appContext.unregisterProfile(profileId)
+      }
+
+      await Promise.all(
+        partitions.map(async (partition) => {
+          const own = session.fromPartition(partition)
+          await own.closeAllConnections().catch(() => undefined)
+          await own.clearData().catch((error: unknown) => {
+            console.error(`Could not clear data for partition "${partition}":`, error)
+          })
+        }),
+      )
+
+      profileManager.queueDelete(profileId, partitionDirs)
+
+      if (!isShuttingDown()) {
+        const fallback =
+          windowManager.focusedOrLast(DEFAULT_PROFILE_ID) ?? windowManager.focusedOrLast()
+        if (fallback) {
+          lastFocusedProfileId = fallback.profile.id
+          focusWindow(fallback)
+          refreshMenu(fallback)
+        } else {
+          refreshMenu()
+        }
+        syncAppBadge()
+        windowManager.publishAll()
+      }
+    } finally {
+      deletingProfiles.delete(profileId)
+    }
   }
 
   const runWithoutWindow = (command: BrowserCommand): void => {
@@ -366,6 +572,10 @@ function startApp(): void {
     if (command.type === 'reopen-tab') {
       if (profile.closedHistory.size === 0) return
       openFreshWindow(profile, { reopenTab: true, userInitiated: true })
+      return
+    }
+    if (command.type === 'switch-profile') {
+      switchProfile(command.profileId)
       return
     }
     if (command.type === 'open-settings' || command.type === 'check-updates') {
@@ -514,6 +724,10 @@ function startApp(): void {
         host: {
           onFocus: (controller) => {
             windowManager.noteFocus(controller.id)
+            if (controller.profile.id !== lastFocusedProfileId) {
+              lastFocusedProfileId = controller.profile.id
+              profileManager.touchLastUsed(controller.profile.id)
+            }
             if (menuWindowId !== controller.id) refreshMenu(controller)
             if (controller.profile.desk.hasTablessPrompt) {
               windowManager.publishProfile(controller.profile.id)
@@ -521,6 +735,7 @@ function startApp(): void {
           },
           onWillClose: (controller) => {
             tabDrag?.onWindowClosed(controller.id)
+            if (deletingProfiles.has(controller.profile.id)) return
             if (quitting) {
               controller.profile.flush({ saveTabs: false })
               return
@@ -534,9 +749,16 @@ function startApp(): void {
           onClosed: (controller) => {
             windowManager.unregister(controller.id)
             tabDrag?.onWindowClosed(controller.id)
-            if (!quitting && windowManager.windowsForProfile(controller.profile.id).length > 0) {
-              controller.profile.savedTabs.touch()
-              windowManager.publishProfile(controller.profile.id)
+            if (!quitting) {
+              if (
+                !deletingProfiles.has(controller.profile.id) &&
+                windowManager.windowsForProfile(controller.profile.id).length > 0
+              ) {
+                controller.profile.savedTabs.touch()
+              }
+              if (windowManager.allWindows().length > 0) {
+                windowManager.publishAll()
+              }
             }
             if (menuWindowId === controller.id || windowManager.allWindows().length === 0) {
               refreshMenu()
@@ -588,6 +810,12 @@ function startApp(): void {
           byPageId: (pageId) => windowManager.byPageId(pageId),
           attachSession,
           watchDownloadsSession,
+          getProfileSummary,
+          listProfiles,
+          switchProfile,
+          createProfile,
+          updateProfile,
+          deleteProfile,
         },
       }),
     createWindowForTransfer: (targetProfile, source, tab, requestedBounds) => {
@@ -622,6 +850,7 @@ function startApp(): void {
       if (menuWindowId === null || target.isFocused()) refreshMenu(target)
     },
     onLastProfileWindowClosed: (closedProfile) => {
+      if (deletingProfiles.has(closedProfile.id)) return
       closedProfile.flush({ saveTabs: false })
     },
   })
@@ -765,6 +994,7 @@ function startApp(): void {
     if (quitting) return
     quitting = true
     for (const registered of appContext.profiles) {
+      if (deletingProfiles.has(registered.id)) continue
       const snapshot = snapshotProfileWindows(registered.id)
       if (snapshot !== null) {
         registered.flush({ savedSession: snapshot })
@@ -785,7 +1015,7 @@ function startApp(): void {
 
   handleExternalOpen = (url) => {
     if (quitting || appContext.disposed || windowManager.disposed) return
-    const target = windowManager.focusedOrLast(profile.id)
+    const target = windowManager.focusedOrLast()
     if (target) {
       focusWindow(target)
       if (url !== null) {
@@ -811,6 +1041,7 @@ function startApp(): void {
   app.once('quit', () => {
     quitting = true
     handleExternalOpen = null
+    isProfileTransitioning = () => false
     app.off('before-quit', onBeforeQuit)
     app.off('activate', onActivate)
     if (lastDockBadge !== '') {
@@ -850,6 +1081,7 @@ if (app.requestSingleInstanceLock()) {
   })
   void app.whenReady().then(startApp)
   app.on('window-all-closed', () => {
+    if (isProfileTransitioning()) return
     if (process.platform !== 'darwin' || HIDDEN) app.quit()
   })
 } else {

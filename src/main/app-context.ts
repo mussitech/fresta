@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
+import { DEFAULT_PROFILE_ID, isValidProfileId } from '../shared/profiles.ts'
 import { parseAppSettings, type AppSettings } from '../shared/settings.ts'
 import type { ToolResult } from '../shared/tools.ts'
 import type { UpdateState } from '../shared/types.ts'
@@ -12,7 +13,7 @@ import { bindLanguageSource } from './language.ts'
 import type { ProfileContext } from './profile-context.ts'
 import { readAppSettings, writeAppSettings } from './settings-file.ts'
 
-export const DEFAULT_PROFILE_ID = 'default'
+export { DEFAULT_PROFILE_ID }
 
 const normalizePathCase = (value: string): string =>
   process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
@@ -173,6 +174,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
 
   registerProfile(profile: P): void {
     if (this.#disposed) throw new Error('AppContext is disposed')
+    if (!isValidProfileId(profile.id)) throw new Error('Invalid profile ID')
     if (profile.disposed) throw new Error(`Profile "${profile.id}" is disposed`)
     const existing = this.#profiles.get(profile.id)
     if (existing !== undefined && existing !== profile) {

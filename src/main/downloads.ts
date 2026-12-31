@@ -96,6 +96,8 @@ export interface DownloadDeps {
   askWhereToSave: () => boolean
   isViewingDownloads?: () => boolean
   onHumanDownloadStart?: (pageId: number) => void
+  /** Restricts persisted download retry partitions to those owned by the current profile. */
+  isAllowedPartition?: (partition: string) => boolean
   openPath: (path: string) => Promise<string>
   showItemInFolder: (path: string) => void
   writeClipboard: (text: string) => Promise<void>
@@ -120,7 +122,10 @@ const originOf = (raw: string): string => {
   return clean === '' ? '' : new URL(clean).origin
 }
 
-function parseDownloads(value: unknown): StoredDownload[] {
+function parseDownloads(
+  value: unknown,
+  isAllowedPartition: (partition: string) => boolean,
+): StoredDownload[] {
   if (!isUnknownArray(value)) return []
   const items: StoredDownload[] = []
   const seen = new Set<number>()
@@ -165,7 +170,7 @@ function parseDownloads(value: unknown): StoredDownload[] {
     const isPrivate = raw.private === true
     const unseen = (raw.state === 'completed' || raw.state === 'interrupted') && raw.unseen === true
     const partition =
-      !isPrivate && typeof raw.partition === 'string' && isPersistentPartition(raw.partition)
+      !isPrivate && typeof raw.partition === 'string' && isAllowedPartition(raw.partition)
         ? raw.partition
         : null
     items.push({
@@ -214,7 +219,7 @@ export class Downloads {
     this.#path = path
     this.#onChange = onChange
     this.#deps = deps
-    this.#items = parseDownloads(readJson(path))
+    this.#items = parseDownloads(readJson(path), (partition) => this.#isAllowedPartition(partition))
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
   }
 
@@ -228,7 +233,9 @@ export class Downloads {
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
     const persistedPartition =
-      !isPrivate && partition !== undefined && isPersistentPartition(partition) ? partition : null
+      !isPrivate && partition !== undefined && this.#isAllowedPartition(partition)
+        ? partition
+        : null
     session.on('will-download', (_event, item, page) => {
       this.#handleDownload(item, page, agentOf, session, isPrivate, persistedPartition)
     })
@@ -473,6 +480,10 @@ export class Downloads {
 
   #isDisposed(): boolean {
     return this.#disposed
+  }
+
+  #isAllowedPartition(partition: string): boolean {
+    return isPersistentPartition(partition) && (this.#deps.isAllowedPartition?.(partition) ?? true)
   }
 
   #sessionOf(id: number): DownloadSession | undefined {

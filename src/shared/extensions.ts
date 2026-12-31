@@ -1,3 +1,5 @@
+import { parsePartitionOwner } from './profiles.ts'
+
 /** Temporarily gates Chrome extension loading, toolbar actions, and Settings UI. */
 export const EXTENSIONS_ENABLED: boolean = false
 export const EXTENSIONS_DISABLED_ERROR = 'Extensions are temporarily disabled'
@@ -42,7 +44,6 @@ export const CHROME_WEB_STORE_URL = 'https://chromewebstore.google.com/'
 export const MAX_STATE_ENTRIES = 200
 
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/
-const ACCOUNT_PARTITION_PREFIX = 'persist:account-'
 const MAX_BADGE_COLOR_LEN = 48
 const HEX_COLOR_PATTERN = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 const RGB_COMMA_PATTERN =
@@ -220,17 +221,13 @@ export function parseExtensionId(input: unknown): string | null {
 
 /**
  * Whether an Electron session partition may host Chrome extensions.
- * Strictly limited to the persistent default profile (`persist:default`) and saved account
- * profiles (`persist:account-*`). Private, temporary (`apart-*`), and default internal sessions
- * are always excluded.
+ * Strictly limited to persistent Fresta profile and saved account partitions (`persist:default`,
+ * `persist:account-*`, `persist:profile-*`, and `persist:p-*-account-*`). Private, temporary
+ * (`apart-*`), and default internal sessions are always excluded.
  */
 export function isExtensionPartition(partition: string, isPersistent: boolean): boolean {
   if (!isPersistent) return false
-  if (partition === 'persist:default') return true
-  return (
-    partition.startsWith(ACCOUNT_PARTITION_PREFIX) &&
-    partition.length > ACCOUNT_PARTITION_PREFIX.length
-  )
+  return parsePartitionOwner(partition) !== null
 }
 
 /** Reads `extensions-state.json` from an untrusted value, deduplicating and sanitizing entries. */

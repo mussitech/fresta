@@ -27,10 +27,17 @@ import type {
   SiteInfo,
   SeenPassword,
 } from './logins.ts'
+import type { ProfileColor, ProfileSummary } from './profiles.ts'
 import type { Settings, SettingsSection } from './settings.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
-export type { ExtensionActionItem, ExtensionInfo, InstallExtensionResult }
+export type {
+  ExtensionActionItem,
+  ExtensionInfo,
+  InstallExtensionResult,
+  ProfileColor,
+  ProfileSummary,
+}
 
 /** Details of an invalid certificate blocking a tab, without raw key material or fingerprints. */
 export interface CertificateProblem {
@@ -207,6 +214,12 @@ export interface BrowserState extends TabsState {
   tabDropPreview: TabDropPreview | null
   /** Tab ID currently torn off from this window into a floating drag ghost, or null. */
   tornOffTabId: number | null
+  /** Active profile of this browser window. */
+  profile: ProfileSummary
+  /** All configured browser profiles with live open window counts. */
+  profiles: ProfileSummary[]
+  /** Whether the profile switcher popover (`#profiles`) is open in this window. */
+  profilesOpen: boolean
 }
 
 /** An agent program installed on this computer. */
@@ -383,6 +396,18 @@ export type BrowserCommand =
   | { type: 'remove-login'; id: string }
   | { type: 'revoke-login'; id: string; agent: string }
   | { type: 'open-login'; id: string }
+  | { type: 'switch-profile'; profileId: string }
+  | { type: 'create-profile'; name: string; color: ProfileColor; avatar?: string }
+  | {
+      type: 'update-profile'
+      profileId: string
+      name?: string
+      color?: ProfileColor
+      avatar?: string
+    }
+  | { type: 'delete-profile'; profileId: string }
+  | { type: 'open-profiles'; x?: number; y?: number; width?: number; height?: number }
+  | { type: 'close-profiles'; restoreFocus?: boolean }
 
 export type ImportPasswordsError = 'too-large' | 'unreadable' | 'no-columns' | 'vault-locked'
 

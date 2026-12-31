@@ -1,0 +1,605 @@
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { AppContext } from '../src/main/app-context.ts'
+import type { DownloadSession } from '../src/main/downloads.ts'
+import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
+import { ProfileContext } from '../src/main/profile-context.ts'
+import {
+  LEGACY_PROFILE_FILES,
+  MIGRATION_MARKER_NAME,
+  PROFILES_FILE_NAME,
+  ProfileManager,
+  savedPartitionsForProfile,
+} from '../src/main/profiles.ts'
+import type { Cipher } from '../src/main/vault/vault.ts'
+import { isExtensionPartition } from '../src/shared/extensions.ts'
+import {
+  DEFAULT_PROFILE_ID,
+  isDeletablePartitionDir,
+  isPartitionOwnedByProfile,
+  isProfileColor,
+  isValidProfileId,
+  MAX_PROFILES,
+  normalizeProfileAvatar,
+  normalizeProfileName,
+  parsePartitionOwner,
+  partitionDirName,
+  partitionOfAccount,
+  partitionOfProfile,
+} from '../src/shared/profiles.ts'
+
+const cipher: Cipher = {
+  problem: () => Promise.resolve(null),
+  encrypt: (text) => Promise.resolve(Buffer.from(Buffer.from(text).map((byte) => byte ^ 0x5a))),
+  decrypt: (data) => Promise.resolve(Buffer.from(data.map((byte) => byte ^ 0x5a)).toString()),
+}
+
+interface FakeSession extends PermissionSessionLike<FakePage>, DownloadSession {
+  checkHandler: Parameters<PermissionSessionLike<FakePage>['setPermissionCheckHandler']>[0]
+  requestHandler: Parameters<PermissionSessionLike<FakePage>['setPermissionRequestHandler']>[0]
+}
+
+interface FakePage extends PermissionPageLike {
+  readonly session: FakeSession
+}
+
+function makeSession(persistent = true): FakeSession {
+  const own: FakeSession = {
+    checkHandler: null,
+    requestHandler: null,
+    isPersistent: () => persistent,
+    setPermissionCheckHandler: (handler) => {
+      own.checkHandler = handler
+    },
+    setPermissionRequestHandler: (handler) => {
+      own.requestHandler = handler
+    },
+    on: () => undefined,
+    downloadURL: () => undefined,
+  }
+  return own
+}
+
+function makePage(own: FakeSession): FakePage {
+  return {
+    session: own,
+    isDestroyed: () => false,
+    send: () => undefined,
+    once: () => undefined,
+    off: () => undefined,
+  }
+}
+
+void test('partition naming, disjoint ownership, savedPartitionsForProfile, and isExtensionPartition isolate profiles', async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), 'fresta-prof-part-'))
+  t.after(() => {
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  // Zero-logout v1.0.3 compatibility for default; disjoint namespaces for non-default profiles.
+  assert.equal(partitionOfProfile(DEFAULT_PROFILE_ID), 'persist:default')
+  assert.equal(partitionOfAccount(DEFAULT_PROFILE_ID, 'acc-1'), 'persist:account-acc-1')
+  assert.equal(partitionOfProfile('work'), 'persist:profile-work')
+  assert.equal(partitionOfAccount('work', 'acc-1'), 'persist:p-work-account-acc-1')
+  assert.equal(partitionOfAccount('my-account', 'acc-1'), 'persist:p-my-account-account-acc-1')
+
+  assert.equal(partitionDirName('persist:default'), 'default')
+  assert.equal(partitionDirName('persist:profile-work'), 'profile-work')
+  assert.equal(partitionDirName('persist:p-work-account-123'), 'p-work-account-123')
+  assert.throws(() => partitionDirName('apart-123'))
+  assert.throws(() => partitionDirName('persist:../default'))
+  assert.throws(() => partitionOfProfile('../evil'))
+  assert.throws(() => partitionOfAccount('work', '../evil'))
+  assert.throws(() => partitionOfAccount('work', 'account-1'))
+
+  // Strict unique ownership: zero cross-profile overlap, even on tricky names.
+  assert.equal(isPartitionOwnedByProfile('persist:default', 'default'), true)
+  assert.equal(isPartitionOwnedByProfile('persist:account-123', 'default'), true)
+  assert.equal(isPartitionOwnedByProfile('persist:profile-work', 'default'), false)
+  assert.equal(isPartitionOwnedByProfile('persist:p-work-account-123', 'default'), false)
+
+  assert.equal(isPartitionOwnedByProfile('persist:profile-work', 'work'), true)
+  assert.equal(isPartitionOwnedByProfile('persist:p-work-account-123', 'work'), true)
+  assert.equal(isPartitionOwnedByProfile('persist:default', 'work'), false)
+  assert.equal(isPartitionOwnedByProfile('persist:account-123', 'work'), false)
+  assert.equal(isPartitionOwnedByProfile('persist:profile-personal', 'work'), false)
+  assert.equal(isPartitionOwnedByProfile('persist:p-my-account-account-123', 'my'), false)
+  assert.equal(isPartitionOwnedByProfile('persist:p-my-account-account-123', 'my-account'), true)
+
+  for (const invalid of [
+    'persist:profile-default',
+    'persist:p-default-account-123',
+    'persist:profile-',
+    'persist:p-work-account-',
+    'apart-123',
+    'persist:other',
+  ]) {
+    assert.equal(parsePartitionOwner(invalid), null, invalid)
+    assert.equal(isPartitionOwnedByProfile(invalid, 'default'), false, invalid)
+    assert.equal(isPartitionOwnedByProfile(invalid, 'work'), false, invalid)
+  }
+
+  // Extension partitions cover default + non-default persistent partitions only.
+  for (const ok of [
+    'persist:default',
+    'persist:account-123',
+    'persist:profile-work',
+    'persist:p-work-account-123',
+  ]) {
+    assert.equal(isExtensionPartition(ok, true), true, ok)
+    assert.equal(isExtensionPartition(ok, false), false, `${ok} non-persistent`)
+  }
+  for (const blocked of [
+    'apart-123',
+    'persist:profile-default',
+    'persist:p-default-account-123',
+    'persist:profile-',
+    'persist:p-work-account-',
+    'persist:profile-../evil',
+  ]) {
+    assert.equal(isExtensionPartition(blocked, true), false, blocked)
+  }
+
+  // savedPartitionsForProfile returns strictly owned partitions (disk + vault) with zero overlap.
+  const partitionsDir = join(userData, 'Partitions')
+  for (const dir of [
+    'default',
+    'account-d-disk',
+    'profile-work',
+    'p-work-account-w-disk',
+    'profile-personal',
+    'p-personal-account-p-disk',
+    'profile-default',
+    'p-default-account-forged',
+    'unknown-dir',
+  ]) {
+    mkdirSync(join(partitionsDir, dir), { recursive: true })
+  }
+
+  const defaultParts = new Set(await savedPartitionsForProfile(userData, 'default', ['d-vault']))
+  const workParts = new Set(await savedPartitionsForProfile(userData, 'work', ['w-vault']))
+  const personalParts = new Set(await savedPartitionsForProfile(userData, 'personal', []))
+
+  assert.deepEqual(
+    defaultParts,
+    new Set(['persist:default', 'persist:account-d-vault', 'persist:account-d-disk']),
+  )
+  assert.deepEqual(
+    workParts,
+    new Set([
+      'persist:profile-work',
+      'persist:p-work-account-w-vault',
+      'persist:p-work-account-w-disk',
+    ]),
+  )
+  assert.deepEqual(
+    personalParts,
+    new Set(['persist:profile-personal', 'persist:p-personal-account-p-disk']),
+  )
+  for (const part of defaultParts) {
+    assert.equal(workParts.has(part), false)
+    assert.equal(personalParts.has(part), false)
+  }
+  for (const part of workParts) {
+    assert.equal(personalParts.has(part), false)
+  }
+})
+
+void test('atomic v1.0.3 migration preserves exact legacy files, ignores non-profile files/symlinks, and recovers crashes', (t) => {
+  // 1. Full v1.0.3 upgrade migration
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-mig-'))
+  const outside = mkdtempSync(join(tmpdir(), 'fresta-prof-outside-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  const legacyPayloads: Record<string, Buffer> = {
+    accounts: Buffer.from([0x01, 0x02, 0xff, 0x00, 0x42, 0x7f]),
+    'settings.json': Buffer.from(JSON.stringify({ searchEngine: 'brave', adBlock: true })),
+    'tabs.json': Buffer.from(JSON.stringify({ tabs: [{ url: 'https://keep.test/' }], active: 0 })),
+    'history.json': Buffer.from(JSON.stringify([{ url: 'https://keep.test/', title: 'Keep' }])),
+    'bookmarks.json': Buffer.from(JSON.stringify({ items: [] })),
+    'downloads.json': Buffer.from(JSON.stringify([])),
+    'permissions.json': Buffer.from(JSON.stringify([])),
+    'extensions-state.json': Buffer.from(JSON.stringify({ disabledIds: [], unpackedPaths: [] })),
+  }
+  assert.deepEqual(Object.keys(legacyPayloads).sort(), [...LEGACY_PROFILE_FILES].sort())
+  for (const [name, content] of Object.entries(legacyPayloads)) {
+    writeFileSync(join(root, name), content)
+  }
+  // Global/runtime files and caches that must NOT be copied into profiles/default/.
+  writeFileSync(join(root, 'app.json'), JSON.stringify({ language: 'pt', updates: 'manual' }))
+  writeFileSync(join(root, 'agents.sock'), 'sock-placeholder')
+  mkdirSync(join(root, 'Partitions', 'default'), { recursive: true })
+  mkdirSync(join(root, 'Cache'), { recursive: true })
+
+  // Plant a stale `.migrating` directory to verify automatic cleanup before migration.
+  const staleDir = join(root, 'profiles', 'default.migrating')
+  mkdirSync(staleDir, { recursive: true })
+  writeFileSync(join(staleDir, 'stale.txt'), 'interrupted')
+
+  const manager = new ProfileManager(root, { now: () => 1000 })
+  const defaultDir = manager.dataDirOf(DEFAULT_PROFILE_ID)
+  assert.equal(defaultDir, join(root, 'profiles', 'default'))
+  assert.equal(existsSync(staleDir), false)
+  assert.equal(existsSync(join(defaultDir, MIGRATION_MARKER_NAME)), true)
+  assert.equal(existsSync(join(root, PROFILES_FILE_NAME)), true)
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(root, PROFILES_FILE_NAME)).mode & 0o777, 0o600)
+    assert.equal(statSync(defaultDir).mode & 0o777, 0o700)
+  }
+
+  for (const [name, expected] of Object.entries(legacyPayloads)) {
+    const migratedPath = join(defaultDir, name)
+    assert.equal(existsSync(migratedPath), true, name)
+    assert.deepEqual(readFileSync(migratedPath), expected, name)
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(migratedPath).mode & 0o777, 0o600, name)
+    }
+    // Legacy root files remain untouched for safe v1.0.3 rollback.
+    assert.deepEqual(readFileSync(join(root, name)), expected, `legacy ${name}`)
+  }
+  assert.equal(existsSync(join(defaultDir, 'app.json')), false)
+  assert.equal(existsSync(join(defaultDir, 'agents.sock')), false)
+  assert.equal(existsSync(join(defaultDir, 'Partitions')), false)
+  assert.equal(existsSync(join(defaultDir, 'Cache')), false)
+
+  // 2. Symlink at legacy file path is strictly skipped during migration.
+  const symRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-sym-'))
+  t.after(() => {
+    rmSync(symRoot, { recursive: true, force: true })
+  })
+  const secretFile = join(outside, 'secret.txt')
+  writeFileSync(secretFile, 'top-secret')
+  symlinkSync(secretFile, join(symRoot, 'accounts'))
+  writeFileSync(join(symRoot, 'settings.json'), JSON.stringify({ searchEngine: 'duckduckgo' }))
+  const symManager = new ProfileManager(symRoot, { now: () => 2000 })
+  assert.equal(existsSync(join(symManager.dataDirOf('default'), 'accounts')), false)
+  assert.equal(existsSync(join(symManager.dataDirOf('default'), 'settings.json')), true)
+
+  // 3. Recovery from orphan `profiles/default/.migrated-v1` when `profiles.json` is missing.
+  const recoverRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-rec-'))
+  t.after(() => {
+    rmSync(recoverRoot, { recursive: true, force: true })
+  })
+  const recoverDefaultDir = join(recoverRoot, 'profiles', 'default')
+  mkdirSync(recoverDefaultDir, { recursive: true })
+  writeFileSync(join(recoverDefaultDir, MIGRATION_MARKER_NAME), '{"version":1}')
+  writeFileSync(join(recoverDefaultDir, 'accounts'), 'already-migrated-v2')
+  // Different legacy root file must NOT overwrite already-migrated `profiles/default/accounts`.
+  writeFileSync(join(recoverRoot, 'accounts'), 'old-v1-root')
+  const recovered = new ProfileManager(recoverRoot, { now: () => 3000 })
+  assert.equal(
+    readFileSync(join(recovered.dataDirOf('default'), 'accounts'), 'utf8'),
+    'already-migrated-v2',
+  )
+  assert.equal(recovered.list().length, 1)
+  assert.equal(recovered.list()[0]?.id, 'default')
+  assert.equal(existsSync(join(recoverRoot, PROFILES_FILE_NAME)), true)
+
+  // 4. Fresh install (empty userDataDir) creates `profiles/default` and `profiles.json` cleanly.
+  const freshRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-fresh-'))
+  t.after(() => {
+    rmSync(freshRoot, { recursive: true, force: true })
+  })
+  const fresh = new ProfileManager(freshRoot, { now: () => 4000 })
+  assert.equal(fresh.list().length, 1)
+  assert.equal(fresh.list()[0]?.isDefault, true)
+  assert.equal(existsSync(join(fresh.dataDirOf('default'), MIGRATION_MARKER_NAME)), true)
+})
+
+void test('ProfileManager CRUD validation, pendingDelete next-boot cleanup, EBUSY retry, and tamper defense', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-crud-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  // Validation checks
+  assert.equal(isValidProfileId('default'), true)
+  assert.equal(isValidProfileId('work-1'), true)
+  for (const bad of ['', '../x', 'a/b', 'a\\b', 'Work', '-lead', 'con', 'a'.repeat(33)]) {
+    assert.equal(isValidProfileId(bad), false, bad)
+  }
+  assert.equal(normalizeProfileName('  Work\n\x00\u202eTeam  '), 'Work Team')
+  assert.equal(normalizeProfileName('   \x00  '), null)
+  assert.equal(normalizeProfileAvatar('  🚀\x00 '), '🚀')
+  assert.equal(isProfileColor('emerald'), true)
+  assert.equal(isProfileColor('neon'), false)
+  assert.equal(isDeletablePartitionDir('profile-work', 'work'), true)
+  assert.equal(isDeletablePartitionDir('p-work-account-abc', 'work'), true)
+  assert.equal(isDeletablePartitionDir('default', 'work'), false)
+  assert.equal(isDeletablePartitionDir('account-abc', 'work'), false)
+  assert.equal(isDeletablePartitionDir('profile-other', 'work'), false)
+  assert.equal(isDeletablePartitionDir('../default', 'work'), false)
+
+  let clock = 10_000
+  const manager = new ProfileManager(root, { now: () => ++clock })
+  assert.throws(() => manager.dataDirOf('../escape'))
+  assert.throws(
+    () => manager.queueDelete(DEFAULT_PROFILE_ID, ['default']),
+    /Cannot delete the default profile/,
+  )
+
+  const work = manager.create({ name: 'Work', color: 'emerald', avatar: '💼' })
+  assert.equal(work.id, 'work')
+  assert.equal(work.avatar, '💼')
+  const work2 = manager.create({ name: 'Work', color: 'amber' })
+  assert.equal(work2.id, 'work-2')
+  const defaultNamed = manager.create({ name: 'Default', color: 'sky' })
+  assert.notEqual(defaultNamed.id, DEFAULT_PROFILE_ID)
+
+  const updated = manager.update(work.id, { name: 'Engineering', color: 'rose', avatar: '' })
+  assert.ok(updated !== null)
+  assert.equal(updated.name, 'Engineering')
+  assert.equal(updated.color, 'rose')
+  assert.equal(updated.avatar, undefined)
+
+  // Prepare on-disk profile + partitions for work, plus protected default/other partitions.
+  const workProfileDir = manager.dataDirOf('work')
+  const workMainPart = join(root, 'Partitions', 'profile-work')
+  const workAccPart = join(root, 'Partitions', 'p-work-account-acc1')
+  const defaultPart = join(root, 'Partitions', 'default')
+  const defaultAccPart = join(root, 'Partitions', 'account-acc1')
+  const work2Part = join(root, 'Partitions', 'profile-work-2')
+  for (const dir of [
+    workProfileDir,
+    workMainPart,
+    workAccPart,
+    defaultPart,
+    defaultAccPart,
+    work2Part,
+  ]) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'marker'), 'ok')
+  }
+
+  // Simulate EBUSY on immediate profiles/work delete and verify pendingDelete[] retention + ID reservation.
+  const busyManager = new ProfileManager(root, {
+    now: () => ++clock,
+    removeDir: () => {
+      throw new Error('EBUSY')
+    },
+  })
+  assert.equal(
+    busyManager.queueDelete('work', [
+      'profile-work',
+      'p-work-account-acc1',
+      'default',
+      'account-acc1',
+      '../escape',
+      'profile-work-2',
+    ]),
+    true,
+  )
+  assert.equal(busyManager.has('work'), false)
+  assert.deepEqual(busyManager.pendingDeletes(), [
+    { id: 'work', partitionDirs: ['profile-work', 'p-work-account-acc1'] },
+  ])
+  // Creating a new "Work" while "work" is in pendingDelete[] must not collide with "work".
+  const work3 = busyManager.create({ name: 'Work', color: 'violet' })
+  assert.equal(work3.id, 'work-3')
+
+  // Tamper profiles.json with malicious pendingDelete entries before next boot.
+  const manifestPath = join(root, PROFILES_FILE_NAME)
+  const parsedRaw: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  assert.ok(typeof parsedRaw === 'object' && parsedRaw !== null && 'pendingDelete' in parsedRaw)
+  assert.ok(Array.isArray(parsedRaw.pendingDelete))
+  parsedRaw.pendingDelete.push(
+    { id: 'default', partitionDirs: ['default', 'account-acc1'] },
+    { id: '../escape', partitionDirs: ['../escape'] },
+    { id: 'work-2', partitionDirs: ['profile-work-2'] }, // active profile must never be deleted
+  )
+  writeFileSync(manifestPath, JSON.stringify(parsedRaw))
+
+  // Boot 1: simulate EBUSY on `p-work-account-acc1` only — retains only the failed partition.
+  const nextBootRetry = new ProfileManager(root, {
+    now: () => ++clock,
+    removeDir: (targetPath) => {
+      if (targetPath.endsWith('p-work-account-acc1')) throw new Error('EBUSY')
+      rmSync(targetPath, { recursive: true, force: true })
+    },
+  })
+  assert.equal(existsSync(workProfileDir), false)
+  assert.equal(existsSync(workMainPart), false)
+  assert.equal(existsSync(workAccPart), true)
+  assert.deepEqual(nextBootRetry.pendingDeletes(), [
+    { id: 'work', partitionDirs: ['p-work-account-acc1'] },
+  ])
+  // Protected default and active profile partitions were never touched!
+  assert.equal(existsSync(defaultPart), true)
+  assert.equal(existsSync(defaultAccPart), true)
+  assert.equal(existsSync(work2Part), true)
+
+  // Boot 2: EBUSY clears — finishes deleting `p-work-account-acc1` and empties pendingDelete[].
+  const nextBootClean = new ProfileManager(root, { now: () => ++clock })
+  assert.equal(existsSync(workAccPart), false)
+  assert.deepEqual(nextBootClean.pendingDeletes(), [])
+
+  // Enforces MAX_PROFILES cap (20 total including default).
+  while (nextBootClean.list().length < MAX_PROFILES) {
+    nextBootClean.create({ name: `P${nextBootClean.list().length}`, color: 'slate' })
+  }
+  assert.throws(() => nextBootClean.create({ name: 'Overflow', color: 'indigo' }), /Maximum/)
+})
+
+void test('AppContext + ProfileContext isolate default and work profiles, vault, permissions, downloads, socket, and clipboard wipe', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-iso-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const manager = new ProfileManager(root)
+  const workRecord = manager.create({ name: 'Work', color: 'emerald' })
+
+  // Plant a foreign `persist:default` download entry inside work's downloads.json: must be sanitized away.
+  writeFileSync(
+    join(manager.dataDirOf(workRecord.id), 'downloads.json'),
+    JSON.stringify([
+      {
+        id: 1,
+        filename: 'cross-profile.pdf',
+        url: 'https://files.test/cross-profile.pdf',
+        savePath: '',
+        state: 'interrupted',
+        receivedBytes: 0,
+        totalBytes: 100,
+        startedAt: 1,
+        completedAt: 2,
+        mimeType: 'application/pdf',
+        origin: 'https://files.test',
+        agent: null,
+        partition: 'persist:default',
+      },
+    ]),
+  )
+
+  let clipText = ''
+  const clipboard = {
+    readText: () => Promise.resolve(clipText),
+    writeText: (next: string) => {
+      clipText = next
+      return Promise.resolve()
+    },
+  }
+
+  const sessionDefault = makeSession(true)
+  const sessionWork = makeSession(true)
+  const pageDefault = makePage(sessionDefault)
+  const pageWork = makePage(sessionWork)
+
+  const makeCtx = (
+    id: string,
+    pages: FakePage[],
+  ): ProfileContext<string, FakePage, { dispose(): void }> =>
+    new ProfileContext<string, FakePage, { dispose(): void }>({
+      id,
+      dataDir: manager.dataDirOf(id),
+      cipher,
+      clipboard,
+      isOwner: () => Promise.resolve(true),
+      downloadDeps: {
+        agentFolder: () => join(root, 'dl-agent'),
+        userDownloadsFolder: () => join(root, 'dl-user'),
+        openPath: () => Promise.resolve(''),
+        showItemInFolder: () => undefined,
+        writeClipboard: () => Promise.resolve(),
+      },
+      permissionsRuntime: {
+        getAllPages: () => pages,
+        systemAllows: () => Promise.resolve(true),
+      },
+    })
+
+  const appCtx = new AppContext<ProfileContext<string, FakePage, { dispose(): void }>>({
+    userDataDir: root,
+    getLocale: () => 'en-US',
+    listenAgents: () => () => undefined,
+  })
+  t.after(() => {
+    appCtx.dispose()
+  })
+
+  const defaultCtx = makeCtx(DEFAULT_PROFILE_ID, [pageDefault])
+  const workCtx = makeCtx(workRecord.id, [pageWork])
+  appCtx.registerProfile(defaultCtx)
+  appCtx.registerProfile(workCtx)
+
+  assert.notEqual(defaultCtx.dataDir, workCtx.dataDir)
+  assert.equal(defaultCtx.tabServices.profileId, 'default')
+  assert.equal(workCtx.tabServices.profileId, 'work')
+
+  // Foreign partition in work's downloads.json was stripped to `null` (cannot request `persist:default`).
+  const retriedPartitions: (string | null)[] = []
+  assert.equal(
+    workCtx.downloads.retry(1, (partition) => {
+      retriedPartitions.push(partition)
+      return sessionWork
+    }),
+    true,
+  )
+  assert.deepEqual(retriedPartitions, [null])
+
+  // Agent socket strictly rejects non-default profile and accepts default.
+  const handlers = {
+    call: () => Promise.resolve({ content: [] }),
+    onArrive: () => undefined,
+    onLeave: () => undefined,
+  }
+  assert.throws(() => appCtx.bindAgentSocket(workCtx, handlers), /default profile/)
+  appCtx.bindAgentSocket(defaultCtx, handlers)
+
+  // Vault (`accounts`) files are completely separate on disk and in memory.
+  const loginDefault = await defaultCtx.vault.save({
+    origin: 'https://app.test',
+    name: 'personal',
+    username: 'me@app.test',
+    kind: 'password',
+    password: 'default-secret-pw',
+    code: '',
+  })
+  const loginWork = await workCtx.vault.save({
+    origin: 'https://app.test',
+    name: 'work',
+    username: 'work@app.test',
+    kind: 'password',
+    password: 'work-secret-pw',
+    code: '',
+  })
+  assert.equal(existsSync(join(defaultCtx.dataDir, 'accounts')), true)
+  assert.equal(existsSync(join(workCtx.dataDir, 'accounts')), true)
+  assert.deepEqual(
+    defaultCtx.vault.list().map((item) => item.id),
+    [loginDefault.id],
+  )
+  assert.deepEqual(
+    workCtx.vault.list().map((item) => item.id),
+    [loginWork.id],
+  )
+
+  // Permissions are strictly isolated per profile.
+  defaultCtx.permissions.watch(sessionDefault)
+  workCtx.permissions.watch(sessionWork)
+  sessionDefault.requestHandler?.(pageDefault, 'notifications', () => undefined, {
+    requestingUrl: 'https://notify.test/',
+  })
+  assert.ok(defaultCtx.permissions.prompt !== null)
+  assert.equal(workCtx.permissions.prompt, null)
+  await defaultCtx.permissions.answer(defaultCtx.permissions.prompt.id, 'always')
+  assert.equal(
+    defaultCtx.permissions.handlePagePermission(
+      pageDefault,
+      'https://notify.test',
+      'notifications',
+    ),
+    'granted',
+  )
+  assert.equal(
+    workCtx.permissions.handlePagePermission(pageWork, 'https://notify.test', 'notifications'),
+    'prompt',
+  )
+
+  // Copied password wipe works across both profiles AND survives unregistering a deleted profile.
+  assert.equal(await defaultCtx.passwords.copy(loginDefault.id, 'win-default'), true)
+  assert.equal(await workCtx.passwords.copy(loginWork.id, 'win-work'), true)
+  assert.equal(clipText, 'work-secret-pw')
+  assert.equal(appCtx.hasCopiedPasswords(), true)
+  workCtx.dispose()
+  appCtx.unregisterProfile(workRecord.id)
+  await appCtx.clearCopiedPasswords()
+  assert.equal(clipText, '')
+  assert.equal(appCtx.hasCopiedPasswords(), false)
+})
