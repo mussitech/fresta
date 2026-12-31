@@ -476,7 +476,7 @@ export class Tabs {
       else this.#load(target.page, target.url)
       if (target.id === awaitedTabId) this.#awaited = awaitedTabId
     }
-    this.#refresh()
+    if (affected.length > 0) this.#refresh()
   }
 
   /** Leaves a certificate error screen, returning to the previous safe page or a blank tab. */
@@ -577,6 +577,7 @@ export class Tabs {
     }
     const view = this.#viewFor(AGENT_PREFERENCES, account)
     const id = this.#add(view, { owner: agentId, account })
+    if (!this.#views.has(id)) throw new Error('Window is closed.')
     const wait = this.beforeFirstLoad(view.webContents.session)
     if (wait) await wait
     if (this.#isDisposed() || this.#window.isDestroyed()) {
@@ -712,6 +713,7 @@ export class Tabs {
     const url = isWebUrl(rawUrl) ? rawUrl : 'about:blank'
     const account = this.#accounts.get(id)
     const newId = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account, afterId: id })
+    if (!this.#views.has(newId)) return false
     const newPage = this.contentsOf(newId)
     if (newPage && url === 'about:blank') this.#load(newPage, url)
     else this.#head(newId, url)
@@ -871,6 +873,7 @@ export class Tabs {
   open(url = 'about:blank', account?: TabAccount, openerId?: number): number {
     if (this.#disposed || this.#window.isDestroyed()) return -1
     const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
+    if (!this.#views.has(id)) return -1
     if (openerId !== undefined && this.#views.has(openerId)) {
       this.#spawnedFrom.set(id, openerId)
     }
@@ -885,10 +888,11 @@ export class Tabs {
 
   /** Opens a tab in the specified profile/account session for an extension API call. */
   openInPartition(url: string, account: TabAccount | undefined, activate: boolean): WebContents {
+    if (this.#disposed || this.#window.isDestroyed()) throw new Error('Window is closed.')
     const view = this.#viewFor(PAGE_PREFERENCES, account)
     const id = this.#add(view, { account })
+    if (!this.#views.has(id)) throw new Error('Window is closed.')
     const page = view.webContents
-    if (this.#disposed || this.#window.isDestroyed()) return page
     if (url === 'about:blank') this.#load(page, url)
     else {
       this.#head(id, url)
