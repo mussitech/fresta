@@ -79,6 +79,17 @@ export class CertificateAllowlist {
     return fingerprints !== undefined && fingerprints.size > 0
   }
 
+  /** Snapshot of every origin with a bypassed invalid-certificate exception in `session`. */
+  originsOf(session: object): Set<string> {
+    const origins = this.#allowed.get(session)
+    if (!origins) return new Set()
+    const result = new Set<string>()
+    for (const [origin, fingerprints] of origins) {
+      if (fingerprints.size > 0) result.add(origin)
+    }
+    return result
+  }
+
   /** Stored certificate details and error for an allowed bad-cert origin in `session`. */
   allowedInfo(session: object, origin: string): AllowedCertificate | null {
     if (origin === '' || origin === 'null') return null

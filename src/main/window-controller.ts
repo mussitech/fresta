@@ -1002,6 +1002,11 @@ export class WindowController {
     return this.#extensions ? this.#extensions.list() : []
   }
 
+  /** Detaches a removed account session from this window's extension manager. */
+  forgetExtensionSession(own: Session): void {
+    this.#extensions?.forgetSession(own)
+  }
+
   handleInstallExtension(input: unknown): InstallExtensionResult | Promise<InstallExtensionResult> {
     if (!this.#extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
     return this.#extensions.installFromStore(input)
@@ -1717,13 +1722,24 @@ export class WindowController {
         return
       }
       case 'clear-data': {
-        const profileWindows = this.#host.windowsForProfile(this.profile.id)
         await Promise.all(
           (await savedPartitions(this.profile.dataDir)).map(async (partition) => {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
             await own.clearData()
-            await Promise.all(profileWindows.map((win) => win.tabs.revokeSessionCertificates(own)))
+            const bypassedOrigins = this.profile.certificates.originsOf(own)
+            this.profile.certificates.forgetSession(own)
+            if (bypassedOrigins.size > 0) {
+              await own.closeAllConnections().catch(() => undefined)
+              const profileWindows = this.#host.windowsForProfile(this.profile.id)
+              await Promise.all(
+                profileWindows.map((win) =>
+                  win.tabs.revokeSessionCertificates(own, bypassedOrigins, {
+                    closeConnections: false,
+                  }),
+                ),
+              )
+            }
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()
@@ -1855,7 +1871,9 @@ export class WindowController {
         const own = session.fromPartition(partitionOf(command.id))
         this.profile.siteCerts.forgetSession(own)
         this.profile.certificates.forgetSession(own)
-        this.#extensions?.forgetSession(own)
+        for (const win of this.#host.windowsForProfile(this.profile.id)) {
+          win.forgetExtensionSession(own)
+        }
         await own.clearData()
         this.#host.publishProfile(this.profile.id)
         return

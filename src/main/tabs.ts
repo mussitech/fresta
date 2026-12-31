@@ -426,28 +426,27 @@ export class Tabs {
   }
 
   /** Revokes all bypassed certificate exceptions for `own` and reloads any open human tabs on them. */
-  async revokeSessionCertificates(own: Session): Promise<void> {
-    const bypassedOrigins = new Set<string>()
-    for (const [id, view] of this.#views) {
-      if (this.#owners.has(id)) continue
-      const page = view.webContents
-      if (page.isDestroyed() || page.session !== own) continue
-      const asleep = this.#asleep.get(id)
-      if (asleep?.isRestored) continue
-      const url = asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL())
-      const origin = certOriginOf(url)
-      if (origin !== '' && this.certificates.hasOrigin(own, origin)) bypassedOrigins.add(origin)
-    }
-    this.certificates.forgetSession(own)
-    if (bypassedOrigins.size > 0) {
-      await this.#reloadAfterCertRevoke(own, (origin) => bypassedOrigins.has(origin))
-    }
+  async revokeSessionCertificates(
+    own: Session,
+    preSnapshotOrigins?: ReadonlySet<string>,
+    options?: { closeConnections?: boolean },
+  ): Promise<void> {
+    const bypassedOrigins = preSnapshotOrigins ?? this.certificates.originsOf(own)
+    if (preSnapshotOrigins === undefined) this.certificates.forgetSession(own)
+    if (this.#disposed || bypassedOrigins.size === 0) return
+    await this.#reloadAfterCertRevoke(
+      own,
+      (origin) => bypassedOrigins.has(origin),
+      undefined,
+      options?.closeConnections ?? true,
+    )
   }
 
   async #reloadAfterCertRevoke(
     targetSession: Session,
     matchesOrigin: (origin: string) => boolean,
     awaitedTabId?: number,
+    closeConnections = true,
   ): Promise<void> {
     const affected: { id: number; page: WebContents; url: string; gen: number }[] = []
     for (const [id, view] of this.#views) {
@@ -461,8 +460,11 @@ export class Tabs {
       if (origin === '' || !matchesOrigin(origin)) continue
       affected.push({ id, page: other, url, gen: this.#navGen.get(id) ?? 0 })
     }
-    // Drop keep-alive TLS sockets so Chromium re-verifies and blocks the untrusted cert on reload.
-    await targetSession.closeAllConnections().catch(() => undefined)
+    if (closeConnections) {
+      // Drop keep-alive TLS sockets so Chromium re-verifies and blocks the untrusted cert on reload.
+      await targetSession.closeAllConnections().catch(() => undefined)
+      if (this.#disposed) return
+    }
     for (const target of affected) {
       if (target.page.isDestroyed() || this.contentsOf(target.id) !== target.page) continue
       if ((this.#navGen.get(target.id) ?? 0) !== target.gen) continue
@@ -570,10 +572,16 @@ export class Tabs {
 
   /** Opens a tab for an agent, without changing the one the person is looking at. */
   async openFor(agentId: string, account?: TabAccount): Promise<number> {
+    if (this.#disposed || this.#window.isDestroyed()) {
+      throw new Error('Cannot open tab on a disposed window')
+    }
     const view = this.#viewFor(AGENT_PREFERENCES, account)
     const id = this.#add(view, { owner: agentId, account })
     const wait = this.beforeFirstLoad(view.webContents.session)
     if (wait) await wait
+    if (this.#isDisposed() || this.#window.isDestroyed()) {
+      throw new Error('Window closed before the tab could load')
+    }
     // Until something loads there is no page to drive.
     await this.contentsOf(id)?.loadURL('about:blank')
     return id
@@ -777,6 +785,7 @@ export class Tabs {
 
   /** Brings the tabs back. Each page opens when the person goes to it, so many cost nothing. */
   restore({ tabs, active }: SavedSession): void {
+    if (this.#disposed || this.#window.isDestroyed()) return
     const ids = tabs.map(({ url, title, icon, accountId, pinned, back, forward }) => {
       // Names are in the encrypted file, which opens later.
       const account =
@@ -860,6 +869,7 @@ export class Tabs {
   }
 
   open(url = 'about:blank', account?: TabAccount, openerId?: number): number {
+    if (this.#disposed || this.#window.isDestroyed()) return -1
     const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
     if (openerId !== undefined && this.#views.has(openerId)) {
       this.#spawnedFrom.set(id, openerId)
@@ -878,6 +888,7 @@ export class Tabs {
     const view = this.#viewFor(PAGE_PREFERENCES, account)
     const id = this.#add(view, { account })
     const page = view.webContents
+    if (this.#disposed || this.#window.isDestroyed()) return page
     if (url === 'about:blank') this.#load(page, url)
     else {
       this.#head(id, url)
@@ -1042,6 +1053,10 @@ export class Tabs {
   ): number {
     const page = view.webContents
     const id = page.id
+    if (this.#disposed || this.#window.isDestroyed()) {
+      if (!page.isDestroyed()) page.close()
+      return id
+    }
     this.#views.set(id, view)
     if (account) this.#accounts.set(id, account)
     if (pinned && owner === undefined) this.#pinned.add(id)
@@ -1364,13 +1379,13 @@ export class Tabs {
         this.#window.webContents.off('before-input-event', this.#onChromeInput)
       }
     }
-    this.closePopups()
+    const popups = [...this.#popups.values()]
     const views = [...this.#views.entries()]
     const privateAccounts: TabAccount[] = []
     for (const account of this.#accounts.values()) {
       if (account.isPrivate) privateAccounts.push(account)
     }
-    for (const { account } of this.#popups.values()) {
+    for (const { account } of popups) {
       if (account?.isPrivate) privateAccounts.push(account)
     }
     this.#views.clear()
@@ -1393,6 +1408,10 @@ export class Tabs {
     this.#activeId = null
     this.#front = null
     this.#awaited = null
+    for (const { window: popup } of popups) {
+      if (!popup.isDestroyed()) popup.close()
+      if (!popup.isDestroyed()) popup.destroy()
+    }
     for (const [id, view] of views) {
       this.adBlock.forget(id)
       if (!view.webContents.isDestroyed()) this.onTabRemoved(view.webContents)
@@ -1406,6 +1425,10 @@ export class Tabs {
       this.#erase(account)
     }
     this.#sessions.clear()
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #activePage(): WebContents | undefined {

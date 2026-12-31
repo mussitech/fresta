@@ -248,7 +248,7 @@ export class Cards {
 
   /** Visible overlay height on screen, or 0 when hidden/disallowed. */
   get visibleHeight(): number {
-    return this.#allowed && this.#height > 0 ? this.#height : 0
+    return !this.#disposed && this.#allowed && this.#height > 0 ? this.#height : 0
   }
 
   /** Live Electron bounds of the overlay while visible on screen, or null when hidden. */
@@ -261,7 +261,7 @@ export class Cards {
 
   /** Target docked bounds for the given window size while visible, or null when hidden. */
   dockedBounds(window: { width: number; height: number }): Rectangle | null {
-    if (!this.#allowed || this.#height <= 0) return null
+    if (this.#disposed || !this.#allowed || this.#height <= 0) return null
     return this.#place(window, this.#height, this.#width)
   }
 
@@ -403,7 +403,7 @@ export class Cards {
     }
     this.view.setVisible(visible)
     this.onLayout?.()
-    if (wasSettling && !this.#window.isDestroyed()) this.onSettle?.()
+    if (wasSettling && !this.#isDisposed() && !this.#window.isDestroyed()) this.onSettle?.()
   }
 
   #isDisposed(): boolean {

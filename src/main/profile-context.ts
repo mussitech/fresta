@@ -28,7 +28,6 @@ import { SavedTabs, type SavedSession } from './saved-tabs.ts'
 import { readProfileSettings, writeProfileSettings } from './settings-file.ts'
 import { SiteIcons } from './site-icons.ts'
 import { LoginDesk, type TypedLogin } from './vault/login-desk.ts'
-import type { LoginFiller } from './vault/login-filler.ts'
 import { PasswordViewer, type ClipboardLike } from './vault/password-viewer.ts'
 import { TypedLogins } from './vault/typed-logins.ts'
 import { Vault, type Cipher } from './vault/vault.ts'
@@ -102,7 +101,7 @@ export interface TabProfileServices {
 /** Window-layer callbacks wired onto a `ProfileContext` by its hosting controller or manager. */
 export interface ProfileContextHost<Page extends PermissionPageLike = WebContents> {
   onChange: () => void
-  getSavedSession: () => SavedSession
+  getSavedSession: () => SavedSession | null
   isPageBehind: (page: Page) => boolean
   isViewingDownloads: () => boolean
   onHumanDownloadStart: (pageId: number) => void
@@ -128,7 +127,7 @@ export interface ProfileContextOptions<
   readonly host?: Partial<ProfileContextHost<Page>>
 }
 
-const emptySession = (): SavedSession => ({ tabs: [], active: 0 })
+const noSavedSession = (): SavedSession | null => null
 
 /**
  * Owns every per-profile store, security boundary, and service so two profiles never share
@@ -137,7 +136,6 @@ const emptySession = (): SavedSession => ({ tabs: [], active: 0 })
 export class ProfileContext<
   PromptTarget = BrowserWindow,
   Page extends PermissionPageLike = WebContents,
-  Filler extends { dispose(): void } = LoginFiller,
   Tools extends { dispose(): void } = ToolRunner,
 > {
   readonly id: string
@@ -162,7 +160,6 @@ export class ProfileContext<
   readonly #host: ProfileContextHost<Page>
   #settings: ProfileSettings
   #adBlockAllowSet: Set<string>
-  #filler: Filler | null = null
   #tools: Tools | null = null
   #disposed = false
 
@@ -174,7 +171,7 @@ export class ProfileContext<
     this.#adBlockAllowSet = new Set(this.#settings.adBlockAllow)
     this.#host = {
       onChange: options.host?.onChange ?? (() => undefined),
-      getSavedSession: options.host?.getSavedSession ?? emptySession,
+      getSavedSession: options.host?.getSavedSession ?? noSavedSession,
       isPageBehind: options.host?.isPageBehind ?? (() => false),
       isViewingDownloads: options.host?.isViewingDownloads ?? (() => false),
       onHumanDownloadStart: options.host?.onHumanDownloadStart ?? (() => undefined),
@@ -267,10 +264,6 @@ export class ProfileContext<
     }
   }
 
-  get filler(): Filler | null {
-    return this.#filler
-  }
-
   get tools(): Tools | null {
     return this.#tools
   }
@@ -290,15 +283,6 @@ export class ProfileContext<
   /** Wires live window-layer delegates onto this profile (used by window controllers / managers). */
   bindHost(partial: Partial<ProfileContextHost<Page>>): void {
     Object.assign(this.#host, partial)
-  }
-
-  attachFiller(filler: Filler): void {
-    if (this.#disposed) {
-      filler.dispose()
-      return
-    }
-    if (this.#filler !== null && this.#filler !== filler) this.#filler.dispose()
-    this.#filler = filler
   }
 
   attachTools(tools: Tools): void {
@@ -420,11 +404,13 @@ export class ProfileContext<
     this.privateAdBlock.forgetSession(session)
   }
 
-  /** Flushes persisted profile state before windows tear down their tabs. */
-  flush(): void {
+  /** Flushes persisted profile stores, optionally finalizing saved tabs with an explicit snapshot. */
+  flush(options?: { saveTabs?: boolean; savedSession?: SavedSession }): void {
     this.history.save()
     this.downloads.flush()
-    this.savedTabs.finish()
+    if (options?.saveTabs !== false) {
+      this.savedTabs.finish(options?.savedSession)
+    }
   }
 
   /** Idempotently closes and cleans all per-profile timers, watchers, and in-memory state. */
@@ -444,10 +430,6 @@ export class ProfileContext<
     run('tools', () => {
       this.#tools?.dispose()
       this.#tools = null
-    })
-    run('filler', () => {
-      this.#filler?.dispose()
-      this.#filler = null
     })
     run('agents', () => {
       this.agents.dispose()

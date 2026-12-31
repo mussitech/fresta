@@ -214,6 +214,9 @@ test('certificate exceptions share display metadata within a session without PEM
   )
   assert.equal(allowlist.allow(sessionA, originB, 'sha256/BBBB', false), true)
   assert.equal(allowlist.allow(sessionB, originA, cert.fingerprint, false), true)
+  assert.deepEqual([...allowlist.originsOf(sessionA)], [originA, originB])
+  assert.deepEqual([...allowlist.originsOf(sessionB)], [originA])
+  assert.deepEqual([...allowlist.originsOf({ id: 'empty' })], [])
 
   // Another tab in sessionA reads the same certificate metadata; sessionB stays isolated.
   assert.deepEqual(allowlist.allowedInfo(sessionA, originA), {
@@ -233,8 +236,10 @@ test('certificate exceptions share display metadata within a session without PEM
   assert.equal(allowlist.allowedInfo(sessionA, originA), null)
   assert.equal(allowlist.hasOrigin(sessionA, originB), true)
   assert.equal(allowlist.hasOrigin(sessionB, originA), true)
+  assert.deepEqual([...allowlist.originsOf(sessionA)], [originB])
 
   assert.equal(allowlist.revoke(sessionA, originB), true)
+  assert.deepEqual([...allowlist.originsOf(sessionA)], [])
   assert.equal(allowlist.revoke(sessionA, ''), false)
   assert.equal(allowlist.revoke({ id: 'unknown' }, originA), false)
 })

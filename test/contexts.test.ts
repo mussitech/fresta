@@ -98,7 +98,7 @@ function assertDeniesAll(session: FakeSession, page: FakePage): void {
   assert.equal(granted, false)
 }
 
-type TestProfile = ProfileContext<string, FakePage, { dispose(): void }, { dispose(): void }>
+type TestProfile = ProfileContext<string, FakePage, { dispose(): void }>
 
 function makeProfile(
   id: string,
@@ -108,7 +108,7 @@ function makeProfile(
   pages: FakePage[] = [],
   systemAllows: (permission: Permission) => Promise<boolean> = () => Promise.resolve(true),
 ): TestProfile {
-  return new ProfileContext<string, FakePage, { dispose(): void }, { dispose(): void }>({
+  return new ProfileContext<string, FakePage, { dispose(): void }>({
     id,
     dataDir,
     cipher,
@@ -415,13 +415,7 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   assert.equal(profileA.isAdBlockAllowlisted('ads.test'), true)
   assert.equal(profileB.isAdBlockAllowlisted('ads.test'), false)
 
-  let fillerDisposed = 0
   let toolsDisposed = 0
-  profileA.attachFiller({
-    dispose: () => {
-      fillerDisposed++
-    },
-  })
   profileA.attachTools({
     dispose: () => {
       toolsDisposed++
@@ -432,7 +426,6 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   allowOwnerA = false
   appCtx.dispose()
   assert.equal(socketStopped, 1)
-  assert.equal(fillerDisposed, 1)
   assert.equal(toolsDisposed, 1)
   assert.equal(profileA.disposed, true)
   assert.equal(profileB.disposed, true)
@@ -960,6 +953,53 @@ void test('ProfileContext.dispose runs savedTabs.finish while tools.holdsGiven i
     profile.savedTabs.read().tabs.map((tab) => tab.url),
     ['https://safe.test/'],
   )
+})
+
+void test('ProfileContext.flush preserves tabs.json when no live window exists and accepts an explicit snapshot', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-saved-tabs-preserve-'))
+  const clip = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
+  const profileA = makeProfile(DEFAULT_PROFILE_ID, dir, clip, () => Promise.resolve(true))
+  t.after(() => {
+    profileA.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // Closing the last window normally saves its explicit live snapshot even if focusedOrLast is null.
+  profileA.bindHost({ getSavedSession: () => null })
+  profileA.flush({
+    savedSession: {
+      tabs: [
+        {
+          url: 'https://keep.test/',
+          title: 'Keep',
+          icon: '',
+          accountId: null,
+          back: [],
+          forward: [],
+        },
+      ],
+      active: 0,
+    },
+  })
+  assert.deepEqual(
+    profileA.savedTabs.read().tabs.map((tab) => tab.url),
+    ['https://keep.test/'],
+  )
+
+  // Abnormal window.destroy() skipping onWillClose must not overwrite existing tabs.json with empty.
+  const profileB = makeProfile(DEFAULT_PROFILE_ID, dir, clip, () => Promise.resolve(true))
+  t.after(() => {
+    profileB.dispose()
+  })
+  profileB.bindHost({ getSavedSession: () => null })
+  profileB.history.add('https://keep.test/', 'Keep', null)
+  profileB.flush({ saveTabs: false })
+  profileB.dispose()
+  assert.deepEqual(
+    profileB.savedTabs.read().tabs.map((tab) => tab.url),
+    ['https://keep.test/'],
+  )
+  assert.equal(profileB.history.list('', 'all').length, 1)
 })
 
 void test('Permissions.answer guards cancelled persistent prompts and forgetSession ignores unwatched sessions', async (t) => {

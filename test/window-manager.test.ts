@@ -201,6 +201,41 @@ void test('focusedOrLast tracks MRU focus, falls back on close, and never crosse
   assert.equal(manager.focusedOrLast(), w1)
 })
 
+void test('closing windows are excluded from focusedOrLast and hasOtherOpenWindow', () => {
+  const manager = new WindowManager<
+    FakeProfile,
+    FakeBrowserWindow,
+    FakeWebContents,
+    FakeWindowController
+  >()
+  const profileA: FakeProfile = { id: 'default' }
+  const profileB: FakeProfile = { id: 'work' }
+  const w1 = makeWindow(1, profileA, { focused: true })
+  const w2 = makeWindow(2, profileA)
+  const w3 = makeWindow(3, profileB)
+  manager.register(w1)
+  manager.register(w2)
+  manager.register(w3)
+
+  assert.equal(manager.focusedOrLast('default'), w1)
+  assert.equal(manager.hasOtherOpenWindow('default', w1.id), true)
+  assert.equal(manager.hasOtherOpenWindow('default', w2.id), true)
+
+  // Marking the focused MRU window as closing skips it in favor of the open window.
+  w1.closing = true
+  assert.equal(manager.focusedOrLast('default'), w2)
+  assert.equal(manager.focusedOrLast(), w2)
+  assert.equal(manager.hasOtherOpenWindow('default', w1.id), true)
+  assert.equal(manager.hasOtherOpenWindow('default', w2.id), false)
+
+  // Once the remaining profile window is also closing, profile-scoped lookup returns null.
+  w2.closing = true
+  assert.equal(manager.focusedOrLast('default'), null)
+  assert.equal(manager.focusedOrLast(), w3)
+  assert.equal(manager.hasOtherOpenWindow('default', w1.id), false)
+  assert.equal(manager.hasOtherOpenWindow('default', w2.id), false)
+})
+
 void test('byBrowserWindow, byScreen, and byPageId route across multiple windows and profiles', () => {
   const manager = new WindowManager<
     FakeProfile,

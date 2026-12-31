@@ -44,12 +44,12 @@ function pagesIn(list: unknown): PastPage[] {
 /** The person's tabs, for the next start. */
 export class SavedTabs {
   readonly #path: string
-  readonly #current: () => SavedSession
+  readonly #current: () => SavedSession | null
   #timer: NodeJS.Timeout | undefined
   #written = ''
   #isOver = false
 
-  constructor(path: string, current: () => SavedSession) {
+  constructor(path: string, current: () => SavedSession | null) {
     this.#path = path
     this.#current = current
   }
@@ -87,16 +87,18 @@ export class SavedTabs {
   }
 
   /** The window is closing: from here on tabs go away without the person closing them. */
-  finish(): void {
+  finish(snapshot?: SavedSession): void {
     if (this.#isOver) return
-    this.#save()
+    this.#save(snapshot)
     this.#isOver = true
   }
 
-  #save(): void {
+  #save(snapshot?: SavedSession): void {
     clearTimeout(this.#timer)
     this.#timer = undefined
-    const { tabs, active } = this.#current()
+    const current = snapshot ?? this.#current()
+    if (current === null) return
+    const { tabs, active } = current
     const session = {
       tabs: tabs.map(({ pinned, ...tab }) => ({
         ...tab,

@@ -40,7 +40,7 @@ function bindProfileHost(profile: ProfileContext, windowManager: BrowserWindowMa
     },
     getSavedSession: () => {
       const target = windowManager.focusedOrLast(profile.id)
-      return target ? target.savedSession() : { tabs: [], active: 0 }
+      return target ? target.savedSession() : null
     },
     isPageBehind: (page) => {
       const owner = windowManager.byPageId(page.id)
@@ -350,10 +350,9 @@ function startApp(): void {
           },
           onWillClose: (controller) => {
             if (!windowManager.hasOtherOpenWindow(controller.profile.id, controller.id)) {
-              controller.profile.flush()
+              controller.profile.flush({ savedSession: controller.savedSession() })
             } else {
-              controller.profile.history.save()
-              controller.profile.downloads.flush()
+              controller.profile.flush({ saveTabs: false })
             }
           },
           onClosed: (controller) => {
@@ -382,7 +381,7 @@ function startApp(): void {
         },
       }),
     onLastProfileWindowClosed: (closedProfile) => {
-      closedProfile.flush()
+      closedProfile.flush({ saveTabs: false })
     },
   })
   publishAll = () => {

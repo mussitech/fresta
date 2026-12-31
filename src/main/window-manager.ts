@@ -183,13 +183,14 @@ export class WindowManager<
   }
 
   /**
-   * Returns the currently focused live window, or the most recently focused live window.
+   * Returns the currently focused live non-closing window, or the most recently focused one.
    * When `profileId` is given, strictly filters to that profile and never falls back across profiles.
    */
   focusedOrLast(profileId?: string): C | null {
     const matches = (controller: C | undefined): controller is C =>
       controller !== undefined &&
       !controller.isDestroyed() &&
+      controller.isClosing?.() !== true &&
       (profileId === undefined || controller.profile.id === profileId)
 
     for (const id of this.#focusOrder) {
