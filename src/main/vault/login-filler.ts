@@ -1,5 +1,4 @@
 import {
-  ipcMain,
   webFrameMain,
   type Event as ElectronEvent,
   type Input,
@@ -175,94 +174,94 @@ export class LoginFiller {
     this.#placeOf = placeOf
     this.#onChange = onChange
     this.#onClockSkew = onClockSkew
+  }
 
-    ipcMain.on('page-login-field', (event, raw: unknown) => {
-      const frame = event.senderFrame
-      if (!isLiveFrame(frame)) return
-      if (raw !== null && typeof raw === 'object' && 'kind' in raw && 'box' in raw) {
-        const box = parseBox(raw.box)
-        if (!box) return
-        void this.#offer(event.sender, frame, raw.kind, box)
-        return
-      }
-      if (raw !== null) return
-      if (
-        this.#pendingOffer &&
-        event.sender === this.#pendingOffer.page &&
-        frame === this.#pendingOffer.frame
-      ) {
-        this.#cancelPendingOffer()
-      }
-      if (this.#offered && event.sender === this.#offered.page && frame === this.#offered.frame) {
-        this.close()
-      }
-      if (
-        this.#pendingFill &&
-        event.sender === this.#pendingFill.page &&
-        frame === this.#pendingFill.frame
-      ) {
-        this.#cancelPendingFill()
-      }
-    })
+  handleLoginField(sender: WebContents, senderFrame: WebFrameMain | null, raw: unknown): void {
+    const frame = senderFrame
+    if (!isLiveFrame(frame)) return
+    if (raw !== null && typeof raw === 'object' && 'kind' in raw && 'box' in raw) {
+      const box = parseBox(raw.box)
+      if (!box) return
+      void this.#offer(sender, frame, raw.kind, box)
+      return
+    }
+    if (raw !== null) return
+    if (
+      this.#pendingOffer &&
+      sender === this.#pendingOffer.page &&
+      frame === this.#pendingOffer.frame
+    ) {
+      this.#cancelPendingOffer()
+    }
+    if (this.#offered && sender === this.#offered.page && frame === this.#offered.frame) {
+      this.close()
+    }
+    if (
+      this.#pendingFill &&
+      sender === this.#pendingFill.page &&
+      frame === this.#pendingFill.frame
+    ) {
+      this.#cancelPendingFill()
+    }
+  }
 
-    ipcMain.on('page-frame-box-result', (event, raw: unknown) => {
-      if (typeof raw !== 'object' || raw === null || !('reqId' in raw) || !('point' in raw)) return
-      if (typeof raw.reqId !== 'number') return
-      const pending = this.#boxRequests.get(raw.reqId)
-      if (!pending) return
-      if (event.sender !== pending.page || event.senderFrame !== pending.frame) return
-      this.#boxRequests.delete(raw.reqId)
-      clearTimeout(pending.timer)
-      pending.resolve(parsePoint(raw.point))
-    })
+  handleFrameBoxResult(sender: WebContents, senderFrame: WebFrameMain | null, raw: unknown): void {
+    if (typeof raw !== 'object' || raw === null || !('reqId' in raw) || !('point' in raw)) return
+    if (typeof raw.reqId !== 'number') return
+    const pending = this.#boxRequests.get(raw.reqId)
+    if (!pending) return
+    if (sender !== pending.page || senderFrame !== pending.frame) return
+    this.#boxRequests.delete(raw.reqId)
+    clearTimeout(pending.timer)
+    pending.resolve(parsePoint(raw.point))
+  }
 
-    ipcMain.on('page-ancestor-scroll', (event) => {
-      const frame = event.senderFrame
-      if (!isLiveFrame(frame)) return
-      if (
-        this.#pendingOffer &&
-        event.sender === this.#pendingOffer.page &&
-        isAncestorOf(frame, this.#pendingOffer.frame)
-      ) {
-        this.#cancelPendingOffer()
-      }
-      if (
-        this.#offered &&
-        event.sender === this.#offered.page &&
-        isAncestorOf(frame, this.#offered.frame)
-      ) {
-        this.close()
-      }
-      if (
-        this.#pendingFill &&
-        event.sender === this.#pendingFill.page &&
-        isAncestorOf(frame, this.#pendingFill.frame)
-      ) {
-        this.#cancelPendingFill()
-      }
-    })
+  handleAncestorScroll(sender: WebContents, senderFrame: WebFrameMain | null): void {
+    const frame = senderFrame
+    if (!isLiveFrame(frame)) return
+    if (
+      this.#pendingOffer &&
+      sender === this.#pendingOffer.page &&
+      isAncestorOf(frame, this.#pendingOffer.frame)
+    ) {
+      this.#cancelPendingOffer()
+    }
+    if (
+      this.#offered &&
+      sender === this.#offered.page &&
+      isAncestorOf(frame, this.#offered.frame)
+    ) {
+      this.close()
+    }
+    if (
+      this.#pendingFill &&
+      sender === this.#pendingFill.page &&
+      isAncestorOf(frame, this.#pendingFill.frame)
+    ) {
+      this.#cancelPendingFill()
+    }
+  }
 
-    ipcMain.on('page-frame-dismiss', (event) => {
-      const frame = event.senderFrame
-      if (!isLiveFrame(frame)) return
-      if (
-        this.#pendingOffer &&
-        event.sender === this.#pendingOffer.page &&
-        frame !== this.#pendingOffer.frame
-      ) {
-        this.#cancelPendingOffer()
-      }
-      if (this.#offered && event.sender === this.#offered.page && frame !== this.#offered.frame) {
-        this.close()
-      }
-      if (
-        this.#pendingFill &&
-        event.sender === this.#pendingFill.page &&
-        frame !== this.#pendingFill.frame
-      ) {
-        this.#cancelPendingFill()
-      }
-    })
+  handleFrameDismiss(sender: WebContents, senderFrame: WebFrameMain | null): void {
+    const frame = senderFrame
+    if (!isLiveFrame(frame)) return
+    if (
+      this.#pendingOffer &&
+      sender === this.#pendingOffer.page &&
+      frame !== this.#pendingOffer.frame
+    ) {
+      this.#cancelPendingOffer()
+    }
+    if (this.#offered && sender === this.#offered.page && frame !== this.#offered.frame) {
+      this.close()
+    }
+    if (
+      this.#pendingFill &&
+      sender === this.#pendingFill.page &&
+      frame !== this.#pendingFill.frame
+    ) {
+      this.#cancelPendingFill()
+    }
   }
 
   get offer(): FillOffer | null {

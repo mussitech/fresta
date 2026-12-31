@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { ipcMain, systemPreferences, webContents, type Session, type WebContents } from 'electron'
+import { systemPreferences, webContents, type Session, type WebContents } from 'electron'
 import {
   askedBy,
   isPermission,
@@ -70,13 +70,10 @@ export class Permissions {
     this.#isBehind = isBehind
     this.#onChange = onChange
     for (const rule of parse(readJson(path))) this.#rules.set(keyOf(rule), rule)
-    ipcMain.on('page-permission', (event, name: unknown) => {
-      event.returnValue = this.#stateFor(event.sender, event.senderFrame?.origin ?? '', name)
-    })
   }
 
   /** What a page is told about a permission; null for what the person is never asked. */
-  #stateFor(page: WebContents, origin: string, name: unknown): PermissionState | null {
+  handlePagePermission(page: WebContents, origin: string, name: unknown): PermissionState | null {
     const scope = this.#scopes.get(page.session)
     if (scope === undefined || typeof name !== 'string' || !isPermission(name)) return null
     const known = this.#known({ origin, permissions: [name], app: '', scope })

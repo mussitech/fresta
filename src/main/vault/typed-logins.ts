@@ -21,10 +21,6 @@ export interface TypedLoginEvent {
   readonly senderFrame: TypedLoginFrame | null
 }
 
-export interface TypedLoginIpc {
-  on(channel: string, listener: (event: TypedLoginEvent, ...args: unknown[]) => void): unknown
-}
-
 interface StoredLogin extends TypedLogin {
   at: number
 }
@@ -50,37 +46,34 @@ function parseRawLogin(
 }
 
 /** Hears from the pages about sign-ins the person typed, and tells once the site let them in. */
-export function hearTypedLogins(
-  isPersonTyping: (page: number) => boolean,
-  onLogin: (login: TypedLogin, page: number) => void,
-  ipc: TypedLoginIpc,
-): void {
-  const typed = new Map<number, Map<number, StoredLogin>>()
-  const watched = new WeakSet<TypedLoginSender>()
+export class TypedLogins {
+  readonly #isPersonTyping: (page: number) => boolean
+  readonly #onLogin: (login: TypedLogin, page: number) => void
+  readonly #typed = new Map<number, Map<number, StoredLogin>>()
+  readonly #watched = new WeakSet<TypedLoginSender>()
 
-  const watchPage = (sender: TypedLoginSender): void => {
-    if (watched.has(sender)) return
-    watched.add(sender)
-    const pageId = sender.id
-    sender.once('destroyed', () => {
-      typed.delete(pageId)
-    })
+  constructor(
+    isPersonTyping: (page: number) => boolean,
+    onLogin: (login: TypedLogin, page: number) => void,
+  ) {
+    this.#isPersonTyping = isPersonTyping
+    this.#onLogin = onLogin
   }
 
-  ipc.on('page-login', (event, rawArg) => {
+  handlePageLogin(event: TypedLoginEvent, rawArg: unknown): void {
     // The frame's address comes from the browser, never from the message.
     const frame = event.senderFrame
-    if (!isLiveWebFrame(frame) || !isPersonTyping(event.sender.id)) return
+    if (!isLiveWebFrame(frame) || !this.#isPersonTyping(event.sender.id)) return
     const raw = parseRawLogin(rawArg)
     if (!raw) return
     const pageId = event.sender.id
     const frameId = frame.frameTreeNodeId
     const { origin } = frame
-    watchPage(event.sender)
-    let frames = typed.get(pageId)
+    this.#watchPage(event.sender)
+    let frames = this.#typed.get(pageId)
     if (!frames) {
       frames = new Map()
-      typed.set(pageId, frames)
+      this.#typed.set(pageId, frames)
     }
     const before = frames.get(frameId)
     // Something else sent right after a sign-in does not take its place.
@@ -100,31 +93,43 @@ export function hearTypedLogins(
       // Never offered by itself.
       at: raw.isHint ? 0 : Date.now(),
     })
-  })
+  }
 
-  ipc.on('page-login-passed', (event) => {
+  handlePageLoginPassed(event: TypedLoginEvent): void {
     const frame = event.senderFrame
     if (!isLiveWebFrame(frame)) return
     const pageId = event.sender.id
     const frameId = frame.frameTreeNodeId
-    const frames = typed.get(pageId)
+    const frames = this.#typed.get(pageId)
     if (!frames) return
     const login = frames.get(frameId)
     if (!login) return
     frames.delete(frameId)
-    if (frames.size === 0) typed.delete(pageId)
+    if (frames.size === 0) this.#typed.delete(pageId)
     if (login.origin !== frame.origin) return
     if (Date.now() - login.at < KEEP) {
-      onLogin({ origin: login.origin, username: login.username, password: login.password }, pageId)
+      this.#onLogin(
+        { origin: login.origin, username: login.username, password: login.password },
+        pageId,
+      )
     }
     // The password step may still come, and then without the email in sight.
     if (login.password === '') {
-      let kept = typed.get(pageId)
+      let kept = this.#typed.get(pageId)
       if (!kept) {
         kept = new Map()
-        typed.set(pageId, kept)
+        this.#typed.set(pageId, kept)
       }
       kept.set(frameId, { ...login, at: 0 })
     }
-  })
+  }
+
+  #watchPage(sender: TypedLoginSender): void {
+    if (this.#watched.has(sender)) return
+    this.#watched.add(sender)
+    const pageId = sender.id
+    sender.once('destroyed', () => {
+      this.#typed.delete(pageId)
+    })
+  }
 }
