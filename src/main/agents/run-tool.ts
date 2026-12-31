@@ -132,6 +132,7 @@ export class ToolRunner {
   readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
   readonly #newPasswords: NewPasswords
+  #disposed = false
 
   constructor(
     tabs: Tabs,
@@ -164,6 +165,7 @@ export class ToolRunner {
 
   /** What the person typed is no more for agents than what the vault holds. */
   learn({ password, origin }: TypedLogin): void {
+    if (this.#disposed) return
     this.#given.add(password, [origin])
   }
 
@@ -174,6 +176,7 @@ export class ToolRunner {
 
   /** The person clicked or typed in an agent's tab. */
   take(tab: number): void {
+    if (this.#disposed) return
     this.#taken.add(tab)
   }
 
@@ -183,11 +186,13 @@ export class ToolRunner {
   }
 
   giveBack(agentId: string): void {
+    if (this.#disposed) return
     for (const id of this.#tabs.ownedBy(agentId)) this.#taken.delete(id)
   }
 
   /** An agent is here, maybe back: it goes on with its tabs. */
   arrive(agent: Agent): void {
+    if (this.#disposed) return
     clearTimeout(this.#leaving.get(agent.id))
     this.#leaving.delete(agent.id)
     for (const id of this.#tabs.ownedBy(agent.id)) this.#pages.get(id)?.resume()
@@ -195,8 +200,10 @@ export class ToolRunner {
 
   /** Its tabs wait for it. The ones nobody needs close if it does not come back soon. */
   leave(agent: Agent): void {
+    if (this.#disposed) return
     for (const id of this.#tabs.ownedBy(agent.id)) this.#rest(id)
     const timer = setTimeout(() => {
+      if (this.#disposed) return
       this.#leaving.delete(agent.id)
       for (const id of this.#tabs.ownedBy(agent.id)) {
         const needed = this.#kept.has(id) || this.#taken.has(id) || this.#tabs.isLastSeen(id)
@@ -209,17 +216,26 @@ export class ToolRunner {
 
   /** The tab stops being the agent's, for good. */
   release(id: number): void {
+    if (this.#disposed) return
     this.#rest(id)
     this.#tabs.release(id)
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     for (const timer of this.#leaving.values()) clearTimeout(timer)
     this.#leaving.clear()
     this.#pages.clear()
     this.#lastTab.clear()
     this.#kept.clear()
     this.#taken.clear()
+    this.#given.clear()
+    this.#newPasswords.clear()
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #rest(id: number): void {
@@ -232,9 +248,15 @@ export class ToolRunner {
   }
 
   async run(agent: Agent, tool: string, input: unknown): Promise<ToolResult> {
+    if (this.#isDisposed()) {
+      return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+    }
     try {
       if (!isToolName(tool)) throw new AgentError(`Unknown tool "${tool}".`)
       const result = await this.#dispatch(agent, tool, input)
+      if (this.#isDisposed()) {
+        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+      }
       const { content } =
         typeof result === 'string' ? { content: [{ type: 'text' as const, text: result }] } : result
       return {
@@ -243,6 +265,9 @@ export class ToolRunner {
         ),
       }
     } catch (error) {
+      if (this.#isDisposed()) {
+        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+      }
       const text = this.#asShown(agent, error instanceof Error ? error.message : String(error))
       if (!(error instanceof AgentError)) console.error(`${tool} failed:`, error)
       agent.log('action', texts().log.failed(isToolName(tool) ? texts().steps[tool] : tool))
@@ -438,6 +463,7 @@ export class ToolRunner {
   }
 
   #pageOf(agent: Agent, id: number): AgentPage {
+    if (this.#disposed) throw new AgentError('Browser profile is closed.')
     const known = this.#pages.get(id)
     if (known) return known
     const contents = this.#tabs.contentsOf(id)

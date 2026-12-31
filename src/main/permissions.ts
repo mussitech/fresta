@@ -49,6 +49,12 @@ export interface PermissionSessionLike<P extends PermissionPageLike = Permission
   ): void
 }
 
+export interface ForgettablePermissionSession {
+  isPersistent?(): boolean
+  setPermissionCheckHandler?: ((handler: null) => void) | undefined
+  setPermissionRequestHandler?: ((handler: null) => void) | undefined
+}
+
 export interface PermissionsRuntime<P extends PermissionPageLike = WebContents> {
   readonly getAllPages: () => readonly P[]
   readonly systemAllows: (permission: Permission) => Promise<boolean>
@@ -100,8 +106,10 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   readonly #passing = new Map<string, SiteRule>()
   /** The scope of each session that asks here. */
   readonly #scopes = new Map<object, string>()
+  readonly #sessions = new Map<object, PermissionSessionLike<P>>()
   #pending: Pending<P>[] = []
   #nextId = 1
+  #disposed = false
 
   /** `isBehind` tells the tabs that the person is not looking at: their questions wait. */
   constructor(
@@ -119,6 +127,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** What a page is told about a permission; null for what the person is never asked. */
   handlePagePermission(page: P, origin: string, name: unknown): PermissionState | null {
+    if (this.#disposed) return null
     const scope = this.#scopes.get(page.session)
     if (scope === undefined || typeof name !== 'string' || !isPermission(name)) return null
     const known = this.#known({ origin, permissions: [name], app: '', scope })
@@ -128,6 +137,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Pages may be showing what they were told before. */
   #changed(): void {
+    if (this.#disposed) return
     for (const page of this.#runtime.getAllPages()) {
       if (!page.isDestroyed() && this.#scopes.has(page.session)) page.send('permissions-changed')
     }
@@ -136,15 +146,28 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Decides for the sites of this session too. */
   watch(session: PermissionSessionLike<P>): void {
+    if (this.#disposed) {
+      session.setPermissionCheckHandler(() => false)
+      session.setPermissionRequestHandler((_page, _name, settle) => {
+        settle(false)
+      })
+      return
+    }
     // What was allowed in a tab that leaves nothing behind is only for that tab, and the reverse.
     const scope = session.isPersistent() ? '' : randomUUID()
     this.#scopes.set(session, scope)
+    this.#sessions.set(session, session)
     session.setPermissionCheckHandler((_page, name, url, details) => {
+      if (this.#disposed || this.#scopes.get(session) !== scope) return false
       const permissions = askedBy(name, [details.mediaType])
       if (typeof permissions === 'string') return permissions === 'allow'
       return this.#known({ origin: originOf(url), permissions, app: '', scope }) === true
     })
     session.setPermissionRequestHandler((page, name, settle, details) => {
+      if (this.#disposed || this.#scopes.get(session) !== scope) {
+        settle(false)
+        return
+      }
       const permissions = askedBy(name, details.mediaTypes ?? [])
       const origin = originOf(details.requestingUrl)
       if (typeof permissions === 'string' || origin === 'null') {
@@ -157,10 +180,22 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     })
   }
 
-  /** Drops an ended ephemeral session so its scope and temporary rules do not linger. */
-  forgetSession(session: object): void {
-    const scope = this.#scopes.get(session)
-    this.#scopes.delete(session)
+  /** Drops an ended session, denying its pending prompts and detaching its handlers. */
+  forgetSession(own: ForgettablePermissionSession): void {
+    const scope = this.#scopes.get(own)
+    const watched = this.#sessions.get(own)
+    this.#scopes.delete(own)
+    this.#sessions.delete(own)
+    if (watched) {
+      watched.setPermissionCheckHandler(null)
+      watched.setPermissionRequestHandler(null)
+    } else {
+      own.setPermissionCheckHandler?.(null)
+      own.setPermissionRequestHandler?.(null)
+    }
+    if (this.#pending.some(({ page }) => page.session === own)) {
+      this.#settle((pending) => (pending.page.session === own ? false : undefined))
+    }
     if (scope === undefined || scope === '') return
     const prefix = `${scope} `
     for (const key of [...this.#passing.keys()]) {
@@ -181,20 +216,27 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   }
 
   async answer(id: number, answer: PermissionAnswer): Promise<void> {
+    if (this.#isDisposed()) return
     const asked = this.#pending.find((pending) => pending.id === id)
     if (!asked) return
-    const { origin, permissions, app, scope } = asked
+    const session = asked.page.session
+    const scope = this.#scopes.get(session)
+    if (scope === undefined || scope !== asked.scope) return
+    const { origin, permissions, app } = asked
     if (isShare(permissions)) {
       if (answer === 'no') this.#settle((pending) => (pending === asked ? false : undefined))
       return
     }
     if (answer !== 'no') {
       for (const permission of permissions) {
-        if (!(await this.#runtime.systemAllows(permission))) {
+        const allowed = await this.#runtime.systemAllows(permission)
+        if (this.#isDisposed() || this.#scopes.get(session) !== scope) return
+        if (!allowed) {
           throw new Error(texts().permission.systemBlocks(texts().permission.names[permission]))
         }
       }
     }
+    if (this.#isDisposed() || this.#scopes.get(session) !== scope) return
     const rules = scope === '' ? this.#rules : this.#passing
     for (const permission of permissions) {
       const rule = { origin, permission, app, answer }
@@ -213,16 +255,19 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Only `give` knows what the page may see, so nothing else can say yes. */
   share(id: number): void {
+    if (this.#disposed) return
     this.#settle((pending) => (pending.id === id ? true : undefined))
   }
 
   /** Whether agents may send files to the site without asking. */
   takesFiles(origin: string): boolean {
+    if (this.#disposed) return false
     return this.#rules.has(keyOf({ origin, permission: 'files', app: '' }))
   }
 
   /** From now on, until the person takes it back. */
   takeFiles(origin: string): void {
+    if (this.#disposed) return
     const rule: SiteRule = { origin, permission: 'files', app: '', answer: 'always' }
     this.#rules.set(keyOf(rule), rule)
     this.#save()
@@ -231,12 +276,14 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** The site has to ask again. */
   forget(rule: SiteRule): void {
+    if (this.#disposed) return
     this.#rules.delete(keyOf(rule))
     this.#save()
     this.#changed()
   }
 
   forgetAll(): void {
+    if (this.#disposed) return
     this.#rules.clear()
     this.#passing.clear()
     this.#save()
@@ -244,11 +291,23 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     const pending = this.#pending
     this.#pending = []
+    const sessions = [...this.#sessions.values()]
+    this.#sessions.clear()
     this.#scopes.clear()
     this.#passing.clear()
+    for (const session of sessions) {
+      session.setPermissionCheckHandler(null)
+      session.setPermissionRequestHandler(null)
+    }
     for (const item of pending) item.settle(false)
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #save(): void {
@@ -278,10 +337,14 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
       else pending.settle(allowed)
     }
     this.#pending = waiting
-    this.#onChange()
+    if (!this.#disposed) this.#onChange()
   }
 
   #ask(asked: Asked, page: P, settle: (allowed: boolean) => void): void {
+    if (this.#disposed || this.#scopes.get(page.session) !== asked.scope) {
+      settle(false)
+      return
+    }
     const known = this.#known(asked)
     if (known !== undefined) {
       settle(known)
@@ -295,8 +358,10 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     page.once('did-navigate', drop)
     page.once('destroyed', drop)
     const finish = (allowed: boolean): void => {
-      page.off('did-navigate', drop)
-      page.off('destroyed', drop)
+      if (!page.isDestroyed()) {
+        page.off('did-navigate', drop)
+        page.off('destroyed', drop)
+      }
       settle(allowed)
     }
     // Asked only for what is not known yet.

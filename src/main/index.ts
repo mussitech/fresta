@@ -32,6 +32,7 @@ import { isAgentPrompt } from '../shared/logins.ts'
 import {
   activeSettingsSection,
   normalizeAdBlockHost,
+  parseAppSettings,
   SEARCH_ENGINES,
   settingsSectionOf,
   siteHostOf,
@@ -1845,11 +1846,31 @@ function createWindow(
         else showSettings(null)
         return
       case 'save-settings': {
-        appContext.saveSettings(command.settings)
-        profile.savePreferences(command.settings)
-        syncChromeHeight()
-        showMenu()
-        publish()
+        const prevApp = appContext.settings
+        const nextApp = parseAppSettings(command.settings, prevApp)
+        const appChanged =
+          nextApp.language !== prevApp.language || nextApp.updates !== prevApp.updates
+        let appSaved = false
+        try {
+          if (appChanged) {
+            appContext.saveSettings(nextApp)
+            appSaved = true
+          }
+          profile.savePreferences(command.settings)
+        } catch (error: unknown) {
+          if (appSaved) {
+            try {
+              appContext.saveSettings(prevApp)
+            } catch (rollbackError: unknown) {
+              console.error('Could not roll back app settings:', rollbackError)
+            }
+          }
+          throw error
+        } finally {
+          syncChromeHeight()
+          showMenu()
+          publish()
+        }
         return
       }
       case 'set-ask-where-to-save': {

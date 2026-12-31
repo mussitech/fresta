@@ -59,10 +59,11 @@ export class Updates {
   }
 
   async check(): Promise<void> {
-    if (!['idle', 'latest', 'failed'].includes(this.state.step)) return
+    if (this.#isDisposed() || !['idle', 'latest', 'failed'].includes(this.state.step)) return
     this.#set({ step: 'checking' })
     try {
       const found = await autoUpdater.checkForUpdates()
+      if (this.#isDisposed()) return
       if (!found?.isUpdateAvailable) {
         this.#set({ step: 'latest' })
         return
@@ -71,6 +72,7 @@ export class Updates {
       if (!BY_HAND) {
         this.#set({ step: 'downloading', version })
         await found.downloadPromise
+        if (this.#isDisposed()) return
       }
       this.#set({ step: BY_HAND ? 'by-hand' : 'ready', version, isAnnounced: true })
     } catch {
@@ -80,12 +82,13 @@ export class Updates {
 
   /** The card leaves; the settings still offer the update. */
   putAway(): void {
+    if (this.#disposed) return
     if ('isAnnounced' in this.state) this.#set({ ...this.state, isAnnounced: false })
   }
 
   /** Closes the browser and opens the new version. */
   install(): void {
-    if (this.state.step !== 'ready') return
+    if (this.#disposed || this.state.step !== 'ready') return
     const { version } = this.state
     const giveUp = (): void => {
       this.#set({ step: 'by-hand', version, isAnnounced: true })
@@ -106,6 +109,10 @@ export class Updates {
     }
     autoUpdater.once('error', giveUp)
     autoUpdater.quitAndInstall(true, true)
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #set(state: UpdateState): void {

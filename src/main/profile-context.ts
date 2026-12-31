@@ -18,7 +18,12 @@ import { Bookmarks } from './bookmarks.ts'
 import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
 import { Downloads, type DownloadDeps, type DownloadSession } from './downloads.ts'
 import { History } from './history.ts'
-import { Permissions, type PermissionPageLike, type PermissionsRuntime } from './permissions.ts'
+import {
+  Permissions,
+  type ForgettablePermissionSession,
+  type PermissionPageLike,
+  type PermissionsRuntime,
+} from './permissions.ts'
 import { SavedTabs, type SavedSession } from './saved-tabs.ts'
 import { readProfileSettings, writeProfileSettings } from './settings-file.ts'
 import { SiteIcons } from './site-icons.ts'
@@ -274,6 +279,10 @@ export class ProfileContext<
     return this.passwords.hasCopied
   }
 
+  get pendingPasswordClear(): Promise<void> | null {
+    return this.passwords.pendingClear
+  }
+
   clearCopiedPasswords(): Promise<void> {
     return this.passwords.clear()
   }
@@ -306,6 +315,7 @@ export class ProfileContext<
    * allowlist/HUD/bookmarks-bar/download-prompt state and strictly excluding global settings.
    */
   savePreferences(raw: unknown): ProfileSettings {
+    if (this.#disposed) return this.settings
     const incoming = typeof raw === 'object' && raw !== null ? raw : {}
     const parsed = parseProfileSettings(
       {
@@ -318,6 +328,13 @@ export class ProfileContext<
       this.#settings,
     )
     const next: ProfileSettings = { ...parsed, adBlockAllow: [...this.#settings.adBlockAllow] }
+    const changed =
+      next.searchEngine !== this.#settings.searchEngine ||
+      next.startWith !== this.#settings.startWith ||
+      next.homePage !== this.#settings.homePage ||
+      next.agentAccounts !== this.#settings.agentAccounts ||
+      next.adBlock !== this.#settings.adBlock
+    if (!changed) return this.settings
     writeProfileSettings(this.settingsPath, next)
     this.#settings = next
     this.desk.settle()
@@ -325,55 +342,50 @@ export class ProfileContext<
   }
 
   setBookmarksBar(show: boolean): boolean {
-    const next = parseProfileSettings({ ...this.#settings, showBookmarksBar: show }, this.#settings)
-    if (next.showBookmarksBar === this.#settings.showBookmarksBar) return false
-    this.#settings = next
-    try {
-      writeProfileSettings(this.settingsPath, this.#settings)
-    } catch (error: unknown) {
-      console.error('Could not save bookmarks bar setting:', error)
-    }
-    return true
+    return this.#updateSetting({ showBookmarksBar: show }, 'bookmarks bar setting')
   }
 
   setAskWhereToSave(ask: boolean): boolean {
-    const next = parseProfileSettings({ ...this.#settings, askWhereToSave: ask }, this.#settings)
-    if (next.askWhereToSave === this.#settings.askWhereToSave) return false
-    this.#settings = next
-    try {
-      writeProfileSettings(this.settingsPath, this.#settings)
-    } catch (error: unknown) {
-      console.error('Could not save download prompt setting:', error)
-    }
-    return true
+    return this.#updateSetting({ askWhereToSave: ask }, 'download prompt setting')
   }
 
   setHudCompact(compact: boolean): boolean {
-    const next = parseProfileSettings({ ...this.#settings, hudCompact: compact }, this.#settings)
-    if (next.hudCompact === this.#settings.hudCompact) return false
-    this.#settings = next
-    try {
-      writeProfileSettings(this.settingsPath, this.#settings)
-    } catch (error: unknown) {
-      console.error('Could not save HUD mode:', error)
-    }
-    return true
+    return this.#updateSetting({ hudCompact: compact }, 'HUD mode')
   }
 
   setHudCorner(corner: HudCorner): boolean {
-    const next = parseProfileSettings({ ...this.#settings, hudCorner: corner }, this.#settings)
-    if (next.hudCorner === this.#settings.hudCorner) return false
-    this.#settings = next
-    try {
-      writeProfileSettings(this.settingsPath, this.#settings)
-    } catch (error: unknown) {
-      console.error('Could not save HUD corner:', error)
+    return this.#updateSetting({ hudCorner: corner }, 'HUD corner')
+  }
+
+  #updateSetting(
+    patch: Partial<
+      Pick<ProfileSettings, 'showBookmarksBar' | 'askWhereToSave' | 'hudCompact' | 'hudCorner'>
+    >,
+    label: string,
+  ): boolean {
+    if (this.#disposed) return false
+    const next = parseProfileSettings({ ...this.#settings, ...patch }, this.#settings)
+    if (
+      next.showBookmarksBar === this.#settings.showBookmarksBar &&
+      next.askWhereToSave === this.#settings.askWhereToSave &&
+      next.hudCompact === this.#settings.hudCompact &&
+      next.hudCorner === this.#settings.hudCorner
+    ) {
+      return false
     }
+    try {
+      writeProfileSettings(this.settingsPath, next)
+    } catch (error: unknown) {
+      console.error(`Could not save ${label}:`, error)
+      return false
+    }
+    this.#settings = next
     return true
   }
 
   /** Toggles `rawHost` in this profile's persistent ad-block allowlist. */
   toggleAdBlockHost(rawHost: string): boolean {
+    if (this.#disposed) return false
     const host = normalizeAdBlockHost(rawHost)
     if (host === '' || isLocalHost(host)) return false
     const nextAllow = this.#adBlockAllowSet.has(host)
@@ -388,6 +400,7 @@ export class ProfileContext<
 
   /** Removes `rawHost` from this profile's persistent ad-block allowlist if present. */
   removeAdBlockHost(rawHost: string): boolean {
+    if (this.#disposed) return false
     const host = normalizeAdBlockHost(rawHost)
     if (host === '' || !this.#adBlockAllowSet.has(host)) return false
     const nextAllow = this.#settings.adBlockAllow.filter((item) => item !== host)
@@ -399,7 +412,7 @@ export class ProfileContext<
   }
 
   /** Forgets an ended ephemeral session across all per-profile session-keyed stores. */
-  forgetSession(session: DownloadSession): void {
+  forgetSession(session: DownloadSession & ForgettablePermissionSession): void {
     this.downloads.forgetSession(session)
     this.permissions.forgetSession(session)
     this.certificates.forgetSession(session)
@@ -443,7 +456,7 @@ export class ProfileContext<
       this.desk.dispose()
     })
     run('passwords', () => {
-      this.passwords.dispose()
+      void this.passwords.dispose()
     })
     run('permissions', () => {
       this.permissions.dispose()

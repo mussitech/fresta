@@ -143,4 +143,8 @@ export class NewPasswords {
     await this.#desk.settlePassword(agent, login, accepted)
     this.#unconfirmed.get(agent.id)?.delete(login.id)
   }
+
+  clear(): void {
+    this.#unconfirmed.clear()
+  }
 }

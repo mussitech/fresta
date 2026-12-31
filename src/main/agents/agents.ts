@@ -170,6 +170,7 @@ export class Agent {
   }
 
   disconnect(): void {
+    if (!this.#connected) return
     this.#connected = false
     this.#needs = null
     this.#paused = false
@@ -258,6 +259,13 @@ export class Agents {
   prune(hasTabs: (id: string) => boolean): void {
     for (const [id, agent] of this.#agents) {
       if (!agent.connected && agent.doing === null && !hasTabs(id)) this.#agents.delete(id)
+    }
+  }
+
+  /** Marks all connected agents as disconnected without disposing the registry. */
+  disconnectAll(): void {
+    for (const agent of this.#agents.values()) {
+      if (agent.connected) agent.disconnect()
     }
   }
 

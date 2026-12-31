@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { parseAppSettings, type AppSettings } from '../shared/settings.ts'
 import type { ToolResult } from '../shared/tools.ts'
@@ -25,8 +24,11 @@ export interface UpdatesLike {
 
 export interface ManagedProfile {
   readonly id: string
+  readonly dataDir: string
+  readonly disposed?: boolean
   readonly agents: Agents
   readonly hasCopiedPasswords: boolean
+  readonly pendingPasswordClear?: Promise<void> | null
   clearCopiedPasswords(): Promise<void>
   dispose(): void
 }
@@ -70,6 +72,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   readonly #getLocale: () => string
   readonly #listenAgents: typeof listenForAgents
   readonly #profiles = new Map<string, P>()
+  readonly #pendingClears = new Set<Promise<void>>()
   readonly #unbindLanguage: () => void
   #settings: AppSettings
   #disposeAgentServer: (() => void) | null = null
@@ -124,13 +127,12 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
 
   /** Updates global `language` and `updates` in `app.json`. */
   saveSettings(raw: unknown): SavedAppSettingsResult {
+    if (this.#disposed) throw new Error('AppContext is disposed')
     const prevLanguage = this.language
     const next = parseAppSettings(raw, this.#settings)
     const changed =
       next.language !== this.#settings.language || next.updates !== this.#settings.updates
-    const explicit =
-      typeof raw === 'object' && raw !== null && ('language' in raw || 'updates' in raw)
-    if (changed || (explicit && !existsSync(this.appSettingsPath))) {
+    if (changed) {
       writeAppSettings(this.appSettingsPath, next)
     }
     this.#settings = next
@@ -143,9 +145,19 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
 
   registerProfile(profile: P): void {
     if (this.#disposed) throw new Error('AppContext is disposed')
+    if (profile.disposed) throw new Error(`Profile "${profile.id}" is disposed`)
     const existing = this.#profiles.get(profile.id)
     if (existing !== undefined && existing !== profile) {
       throw new Error(`Profile "${profile.id}" is already registered`)
+    }
+    const resolvedDir = resolve(profile.dataDir)
+    if (profile.id !== DEFAULT_PROFILE_ID && resolvedDir === resolve(this.userDataDir)) {
+      throw new Error('Only the default profile may use the app userDataDir')
+    }
+    for (const other of this.#profiles.values()) {
+      if (other !== profile && resolve(other.dataDir) === resolvedDir) {
+        throw new Error(`Profile dataDir "${resolvedDir}" is already registered by "${other.id}"`)
+      }
     }
     this.#profiles.set(profile.id, profile)
   }
@@ -153,8 +165,15 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   unregisterProfile(id: string): P | undefined {
     const profile = this.#profiles.get(id)
     if (!profile) return undefined
-    if (id === DEFAULT_PROFILE_ID) this.#stopAgentSocket()
+    if (id === DEFAULT_PROFILE_ID) {
+      this.#stopAgentSocket()
+      profile.agents.disconnectAll()
+    }
     this.#profiles.delete(id)
+    if (profile.pendingPasswordClear) this.#trackPendingClear(profile.pendingPasswordClear)
+    if (!profile.disposed && profile.hasCopiedPasswords) {
+      this.#trackPendingClear(profile.clearCopiedPasswords())
+    }
     return profile
   }
 
@@ -170,26 +189,50 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     return [...this.#profiles.values()]
   }
 
-  /** True when any active profile still tracks a password it copied to the system clipboard. */
+  /** True when any active profile or pending teardown clear still tracks a copied password. */
   hasCopiedPasswords(): boolean {
+    if (this.#pendingClears.size > 0) return true
     for (const profile of this.#profiles.values()) {
       if (profile.hasCopiedPasswords) return true
     }
     return false
   }
 
-  /** Clears copied passwords across every active profile, even if one profile throws. */
+  /** Clears copied passwords across every active profile and pending teardown clear. */
   async clearCopiedPasswords(): Promise<void> {
     const errors: Error[] = []
-    await Promise.all(
-      [...this.#profiles.values()].map(async (profile) => {
-        try {
-          await profile.clearCopiedPasswords()
-        } catch (error: unknown) {
-          errors.push(error instanceof Error ? error : new Error(String(error)))
-        }
-      }),
-    )
+    const record = async (clearing: Promise<void>): Promise<void> => {
+      try {
+        await clearing
+      } catch (error: unknown) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+      }
+    }
+    const seen = new Set<Promise<void>>()
+    const initialPending = [...this.#pendingClears]
+    for (const clearing of initialPending) seen.add(clearing)
+    const activeTasks = [...this.#profiles.values()].map((profile) => {
+      try {
+        const clearing = profile.clearCopiedPasswords()
+        seen.add(clearing)
+        return record(clearing)
+      } catch (error: unknown) {
+        errors.push(error instanceof Error ? error : new Error(String(error)))
+        return Promise.resolve()
+      }
+    })
+    await Promise.all([...activeTasks, ...initialPending.map((clearing) => record(clearing))])
+    for (
+      let added = [...this.#pendingClears].filter((clearing) => !seen.has(clearing));
+      added.length > 0;
+      added = [...this.#pendingClears].filter((clearing) => !seen.has(clearing))
+    ) {
+      for (const clearing of added) seen.add(clearing)
+      await Promise.all(added.map((clearing) => record(clearing)))
+    }
+    if (errors.length > 1) {
+      throw new AggregateError(errors, 'Could not clear copied passwords')
+    }
     const [firstError] = errors
     if (firstError !== undefined) throw firstError
   }
@@ -233,7 +276,10 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       this.#profiles.clear()
       for (const profile of owned) {
         try {
+          const existingClear = profile.pendingPasswordClear
+          if (existingClear) this.#trackPendingClear(existingClear)
           profile.dispose()
+          this.#trackPendingClear(profile.pendingPasswordClear)
         } catch (error: unknown) {
           console.error(`Could not dispose profile "${profile.id}":`, error)
         }
@@ -241,6 +287,16 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     } finally {
       this.#unbindLanguage()
     }
+  }
+
+  #trackPendingClear(promise: Promise<void> | null | undefined): void {
+    if (!promise || this.#pendingClears.has(promise)) return
+    this.#pendingClears.add(promise)
+    void promise
+      .catch(() => undefined)
+      .finally(() => {
+        this.#pendingClears.delete(promise)
+      })
   }
 
   #stopAgentSocket(): void {

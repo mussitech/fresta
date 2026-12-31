@@ -52,4 +52,9 @@ export class GivenPasswords {
   of(origin: string): string[] {
     return [...this.#origins].filter(([, origins]) => origins.has(origin)).map(([given]) => given)
   }
+
+  clear(): void {
+    this.#forms.clear()
+    this.#origins.clear()
+  }
 }

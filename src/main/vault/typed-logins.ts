@@ -51,6 +51,7 @@ export class TypedLogins {
   readonly #onLogin: (login: TypedLogin, page: number) => void
   readonly #typed = new Map<number, Map<number, StoredLogin>>()
   readonly #watched = new WeakSet<TypedLoginSender>()
+  #disposed = false
 
   constructor(
     isPersonTyping: (page: number) => boolean,
@@ -61,6 +62,7 @@ export class TypedLogins {
   }
 
   handlePageLogin(event: TypedLoginEvent, rawArg: unknown): void {
+    if (this.#disposed) return
     // The frame's address comes from the browser, never from the message.
     const frame = event.senderFrame
     if (!isLiveWebFrame(frame) || !this.#isPersonTyping(event.sender.id)) return
@@ -96,6 +98,7 @@ export class TypedLogins {
   }
 
   handlePageLoginPassed(event: TypedLoginEvent): void {
+    if (this.#disposed) return
     const frame = event.senderFrame
     if (!isLiveWebFrame(frame)) return
     const pageId = event.sender.id
@@ -125,11 +128,13 @@ export class TypedLogins {
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     this.#typed.clear()
   }
 
   #watchPage(sender: TypedLoginSender): void {
-    if (this.#watched.has(sender)) return
+    if (this.#disposed || this.#watched.has(sender)) return
     this.#watched.add(sender)
     const pageId = sender.id
     sender.once('destroyed', () => {

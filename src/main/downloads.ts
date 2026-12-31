@@ -206,6 +206,7 @@ export class Downloads {
   #dirty = false
   #lastNotify = 0
   #latestCompletedAt: number | null = null
+  #disposed = false
   /** Grows with each change, so that a screen knows when to ask again. */
   version = 0
 
@@ -223,7 +224,7 @@ export class Downloads {
     agentOf: (pageId: number) => DownloadAgent | undefined,
     partition?: string,
   ): void {
-    if (this.#watched.has(session)) return
+    if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
     const persistedPartition =
@@ -235,6 +236,7 @@ export class Downloads {
 
   /** Drops references to an ended ephemeral session so its downloads cannot be retried. */
   forgetSession(session: DownloadSession): void {
+    if (this.#disposed) return
     this.#endedSessions.add(session)
     let changed = false
     for (const [id, ref] of this.#sessions) {
@@ -309,6 +311,7 @@ export class Downloads {
   }
 
   pause(id: number): void {
+    if (this.#disposed) return
     const live = this.#live.get(id)
     const entry = this.#items.find((item) => item.id === id)
     if (!live || !entry || entry.state !== 'progressing') return
@@ -319,6 +322,7 @@ export class Downloads {
   }
 
   resume(id: number): void {
+    if (this.#disposed) return
     const live = this.#live.get(id)
     const entry = this.#items.find((item) => item.id === id)
     if (!live || !entry || !live.canResume()) return
@@ -330,12 +334,14 @@ export class Downloads {
   }
 
   cancel(id: number): void {
+    if (this.#disposed) return
     const live = this.#live.get(id)
     if (!live) return
     live.cancel()
   }
 
   markAllSeen(): void {
+    if (this.#disposed) return
     let changed = false
     for (const item of this.#items) {
       if (this.#clearUnseen(item)) changed = true
@@ -346,6 +352,7 @@ export class Downloads {
   }
 
   async open(id: number): Promise<void> {
+    if (this.#isDisposed()) return
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || entry.state !== 'completed' || entry.savePath === '') return
     const marked = this.#clearUnseen(entry)
@@ -359,10 +366,11 @@ export class Downloads {
       this.#notifyImmediate()
     }
     const error = await this.#deps.openPath(entry.savePath)
-    if (error !== '') this.#notifyImmediate()
+    if (error !== '' && !this.#isDisposed()) this.#notifyImmediate()
   }
 
   showInFolder(id: number): void {
+    if (this.#disposed) return
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || entry.savePath === '') return
     const marked = this.#clearUnseen(entry)
@@ -379,6 +387,7 @@ export class Downloads {
   }
 
   async copyLink(id: number): Promise<void> {
+    if (this.#isDisposed()) return
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || entry.url === '') return
     await this.#deps.writeClipboard(entry.url)
@@ -388,6 +397,7 @@ export class Downloads {
     id: number,
     sessionFor: (partition: string | null) => DownloadSession | undefined,
   ): boolean {
+    if (this.#disposed) return false
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || this.#isInFlight(entry)) return false
     const url = sanitizeDownloadUrl(entry.url)
@@ -404,6 +414,7 @@ export class Downloads {
   }
 
   remove(id: number): void {
+    if (this.#disposed) return
     const index = this.#items.findIndex((item) => item.id === id)
     if (index === -1) return
     this.#items.splice(index, 1)
@@ -418,6 +429,7 @@ export class Downloads {
   }
 
   clearFinished(): void {
+    if (this.#disposed) return
     const kept = this.#items.filter((item) => this.#isInFlight(item))
     if (kept.length === this.#items.length) return
     const keptIds = new Set(kept.map((item) => item.id))
@@ -431,6 +443,7 @@ export class Downloads {
   }
 
   flush(): void {
+    if (this.#disposed) return
     if (this.#progressTimer !== undefined) {
       clearTimeout(this.#progressTimer)
       this.#progressTimer = undefined
@@ -439,10 +452,16 @@ export class Downloads {
   }
 
   dispose(): void {
+    if (this.#disposed) return
     this.flush()
+    this.#disposed = true
     this.#live.clear()
     this.#sessions.clear()
     this.#reserved.clear()
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #sessionOf(id: number): DownloadSession | undefined {
@@ -481,6 +500,7 @@ export class Downloads {
     isPrivate: boolean,
     partition: string | null,
   ): void {
+    if (this.#disposed) return
     const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : null
     const agent = livePage ? agentOf(livePage.id) : undefined
     const url = sanitizeDownloadUrl(item.getURL())
@@ -548,6 +568,7 @@ export class Downloads {
     }
 
     item.on('updated', (_event, state) => {
+      if (this.#disposed) return
       const nextPath = item.getSavePath()
       if (nextPath !== '') notifyHumanStart()
       if (!this.#items.includes(entry)) return
@@ -574,6 +595,7 @@ export class Downloads {
     })
 
     item.once('done', (_event, state) => {
+      if (this.#disposed) return
       if (reservedPath !== null) this.#reserved.delete(reservedPath)
       this.#live.delete(id)
       const finalPath = item.getSavePath() || reservedPath || entry.savePath
@@ -673,14 +695,16 @@ export class Downloads {
   }
 
   #scheduleSave(): void {
+    if (this.#disposed) return
     this.#dirty = true
     this.#saveTimer ??= setTimeout(() => {
       this.#saveTimer = undefined
-      this.#save()
+      if (!this.#disposed) this.#save()
     }, SAVE_AFTER)
   }
 
   #notifyImmediate(): void {
+    if (this.#disposed) return
     if (this.#progressTimer !== undefined) {
       clearTimeout(this.#progressTimer)
       this.#progressTimer = undefined
@@ -691,6 +715,7 @@ export class Downloads {
   }
 
   #notifyThrottled(): void {
+    if (this.#disposed) return
     const wait = PROGRESS_THROTTLE - (Date.now() - this.#lastNotify)
     if (wait <= 0) {
       this.#notifyImmediate()
@@ -698,7 +723,7 @@ export class Downloads {
     }
     this.#progressTimer ??= setTimeout(() => {
       this.#progressTimer = undefined
-      this.#notifyImmediate()
+      if (!this.#disposed) this.#notifyImmediate()
     }, wait)
   }
 }

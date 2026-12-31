@@ -161,6 +161,7 @@ export class LoginFiller {
   #offerSeq = 0
   #fillSeq = 0
   #boxReqSeq = 0
+  #disposed = false
 
   constructor(
     vault: Vault,
@@ -177,6 +178,7 @@ export class LoginFiller {
   }
 
   handleLoginField(sender: WebContents, senderFrame: WebFrameMain | null, raw: unknown): void {
+    if (this.#disposed) return
     const frame = senderFrame
     if (!isLiveFrame(frame)) return
     if (raw !== null && typeof raw === 'object' && 'kind' in raw && 'box' in raw) {
@@ -206,6 +208,7 @@ export class LoginFiller {
   }
 
   handleFrameBoxResult(sender: WebContents, senderFrame: WebFrameMain | null, raw: unknown): void {
+    if (this.#disposed) return
     if (typeof raw !== 'object' || raw === null || !('reqId' in raw) || !('point' in raw)) return
     if (typeof raw.reqId !== 'number') return
     const pending = this.#boxRequests.get(raw.reqId)
@@ -217,6 +220,7 @@ export class LoginFiller {
   }
 
   handleAncestorScroll(sender: WebContents, senderFrame: WebFrameMain | null): void {
+    if (this.#disposed) return
     const frame = senderFrame
     if (!isLiveFrame(frame)) return
     if (
@@ -243,6 +247,7 @@ export class LoginFiller {
   }
 
   handleFrameDismiss(sender: WebContents, senderFrame: WebFrameMain | null): void {
+    if (this.#disposed) return
     const frame = senderFrame
     if (!isLiveFrame(frame)) return
     if (
@@ -272,6 +277,7 @@ export class LoginFiller {
 
   /** Leaves with the page it belongs to. */
   check(): void {
+    if (this.#disposed) return
     if (this.#offered && !this.#isStill(this.#offered)) this.close()
     else if (
       this.#pendingFill &&
@@ -294,7 +300,13 @@ export class LoginFiller {
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     this.close()
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   /** Closes the active offer, pending offer, or pending fill only when `match(page)` holds. */
@@ -310,6 +322,7 @@ export class LoginFiller {
   }
 
   fill(id: string): void {
+    if (this.#disposed) return
     const offered = this.#offered
     if (!offered || Date.now() - offered.at < READY_AFTER) return
     this.close()
@@ -344,10 +357,10 @@ export class LoginFiller {
           skews.push(warning)
         },
       })
-      if (seq !== this.#fillSeq || !this.#isStill(offered)) return
+      if (this.#isDisposed() || seq !== this.#fillSeq || !this.#isStill(offered)) return
       for (const warning of skews) {
         this.#onClockSkew(warning)
-        if (seq !== this.#fillSeq || !this.#isStill(offered)) return
+        if (this.#isDisposed() || seq !== this.#fillSeq || !this.#isStill(offered)) return
       }
       this.#sendFill(page, frame, { origin, username: '', password: '', code: value })
     } finally {
@@ -365,7 +378,7 @@ export class LoginFiller {
     if (!page.isDestroyed()) page.off('before-input-event', this.#onKey)
     list.hide()
     this.#syncNavWatch()
-    this.#onChange()
+    if (!this.#disposed) this.#onChange()
   }
 
   #sendFill(page: WebContents, frame: WebFrameMain, fill: Fill): void {
@@ -425,7 +438,7 @@ export class LoginFiller {
   }
 
   #requestFrameBox(page: WebContents, ancestor: WebFrameMain): Promise<Point | null> {
-    if (page.isDestroyed() || !isLiveFrame(ancestor)) return Promise.resolve(null)
+    if (this.#disposed || page.isDestroyed() || !isLiveFrame(ancestor)) return Promise.resolve(null)
     const reqId = ++this.#boxReqSeq
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -449,7 +462,7 @@ export class LoginFiller {
     kind: unknown,
     box: Rectangle,
   ): Promise<void> {
-    if (page.isDestroyed() || !isLiveFrame(frame)) return
+    if (this.#isDisposed() || page.isDestroyed() || !isLiveFrame(frame)) return
     const place = this.#placeOf(page)
     const { origin } = frame
     if (!place || !isKind(kind) || !isWebOrigin(origin)) return
@@ -494,7 +507,7 @@ export class LoginFiller {
         ancestors.map((ancestor) => this.#requestFrameBox(page, ancestor)),
       )
       this.#finishPendingOffer(seq)
-      if (seq !== this.#offerSeq) return
+      if (this.#isDisposed() || seq !== this.#offerSeq) return
       for (const offset of offsets) {
         if (!offset) return
         x += offset.x
@@ -502,7 +515,7 @@ export class LoginFiller {
       }
     }
 
-    if (seq !== this.#offerSeq) return
+    if (this.#isDisposed() || seq !== this.#offerSeq) return
     const currentPlace = this.#placeOf(page)
     if (!currentPlace || !this.#isTargetStill(page, frame, origin)) return
 
@@ -552,6 +565,7 @@ export class LoginFiller {
     frameProcessId: number,
     frameRoutingId: number,
   ): void => {
+    if (this.#disposed) return
     const navigated = webFrameMain.fromId(frameProcessId, frameRoutingId)
     if (this.#offered && matchesFrameOrAncestor(navigated, isMainFrame, this.#offered.frame)) {
       this.close()
@@ -567,6 +581,7 @@ export class LoginFiller {
 
   /** The keyboard stays in the field, so its keys are read before the page gets them. */
   readonly #onKey = (event: { preventDefault: () => void }, { type, key }: Input): void => {
+    if (this.#disposed) return
     const offered = this.#offered
     if (!offered || type !== 'keyDown') return
     if (key === 'Tab') {

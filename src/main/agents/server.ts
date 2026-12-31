@@ -18,14 +18,14 @@ export function listenForAgents(
   onArrive: (agent: Agent) => void,
   onLeave: (agent: Agent) => void,
 ): () => void {
-  const sockets = new Set<Socket>()
+  const sockets = new Map<Socket, Agent | null>()
   let disposed = false
   const serve = (socket: Socket): void => {
     if (disposed) {
       socket.destroy()
       return
     }
-    sockets.add(socket)
+    sockets.set(socket, null)
     let agent: Agent | null = null
     socket.on('error', () => {
       // `close` always follows and does the cleaning.
@@ -42,6 +42,7 @@ export function listenForAgents(
       if (message.type === 'hello') {
         if (agent) return
         agent = agents.connect(message.client, message.folder)
+        sockets.set(socket, agent)
         onArrive(agent)
         return
       }
@@ -75,8 +76,12 @@ export function listenForAgents(
     if (disposed) return
     disposed = true
     process.off('exit', cleanup)
-    for (const socket of sockets) socket.destroy()
+    const active = [...sockets.entries()]
     sockets.clear()
+    for (const [socket, agent] of active) {
+      socket.destroy()
+      if (agent?.connected) agent.disconnect()
+    }
     server.close()
     cleanup()
   }

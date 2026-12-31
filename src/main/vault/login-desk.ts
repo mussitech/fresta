@@ -53,6 +53,8 @@ export class LoginDesk {
   #pending: Pending[] = []
   #draft: { form: LoginForm; agent: Agent; key: string } | null = null
   #nextId = 1
+  #disposed = false
+  readonly #disposedSignal = Promise.withResolvers<undefined>()
 
   constructor(
     vault: Vault,
@@ -90,16 +92,19 @@ export class LoginDesk {
   }
 
   async answer(id: number, answer: LoginAnswer): Promise<void> {
+    if (this.#isDisposed()) return
     const asked = this.#pending.find((pending) => pending.prompt.id === id)
     if (!asked) return
     if (answer.type === 'no') this.#refused.set(asked.key, Date.now() + NO_LASTS)
     // Saving can fail: the question stays until it worked.
     else await asked.answer(answer)
+    if (this.#isDisposed()) return
     this.#close(asked)
   }
 
   /** Whether the agent may use the account; asks the person when they have not said. */
   async allow(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     const key = `use ${agent.id} ${login.id}`
     const allowed = (): boolean =>
       this.#allowsAll() || this.#now.has(key) || this.#vault.isAllowed(login.id, agent)
@@ -117,7 +122,7 @@ export class LoginDesk {
       },
       answer: async ({ type }) => {
         if (type === 'always') await this.#vault.allow(login.id, agent)
-        else this.#now.add(key)
+        else if (!this.#isDisposed()) this.#now.add(key)
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyUse(login.name))
@@ -131,6 +136,7 @@ export class LoginDesk {
     { origin: page, name, username }: { origin: string; name: string; username: string },
     waitMs: number,
   ): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     const origin = this.#vault.homeOf(page)
     const key = `new ${agent.id} ${origin}`
     const allowed = (): boolean =>
@@ -147,8 +153,10 @@ export class LoginDesk {
         origin,
       },
       answer: ({ type }) => {
-        this.#now.add(key)
-        if (type === 'always') this.#addsAlways.add(key)
+        if (!this.#isDisposed()) {
+          this.#now.add(key)
+          if (type === 'always') this.#addsAlways.add(key)
+        }
         return Promise.resolve()
       },
       notify: () => {
@@ -159,6 +167,7 @@ export class LoginDesk {
 
   /** Whether the agent may change its password: asked every time for an account of the person. */
   async allowChange(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     if (login.byAgent) return this.allow(agent, login, waitMs)
     const key = `change ${agent.id} ${login.id}`
     if (this.#now.has(key)) return 'yes'
@@ -175,7 +184,7 @@ export class LoginDesk {
         env,
       },
       answer: () => {
-        this.#now.add(key)
+        if (!this.#isDisposed()) this.#now.add(key)
         return Promise.resolve()
       },
       notify: () => {
@@ -186,7 +195,9 @@ export class LoginDesk {
 
   /** Keeps an account the agent is creating, before the site gets its password. */
   async create(agent: Agent, form: LoginForm): Promise<LoginInfo> {
+    if (this.#isDisposed()) throw new Error('LoginDesk is disposed')
     const login = await this.#vault.save(form, true)
+    if (this.#isDisposed()) return login
     this.#unproven.set(login.id, agent.id)
     const always = this.#addsAlways.has(`new ${agent.id} ${login.origin}`)
     await this.#vault.allow(login.id, agent, always)
@@ -200,8 +211,10 @@ export class LoginDesk {
 
   /** The site took the password that was waiting, or did not. */
   async settlePassword(agent: Agent, login: LoginInfo, accepted: boolean): Promise<void> {
+    if (this.#isDisposed()) return
     if (!accepted && this.isUnproven(agent, login.id)) await this.#vault.remove(login.id)
     else if (login.isChanging) await this.#vault.settleNext(login.id, accepted)
+    if (this.#isDisposed()) return
     this.#unproven.delete(login.id)
     this.#now.delete(`change ${agent.id} ${login.id}`)
     this.#onChange()
@@ -209,6 +222,7 @@ export class LoginDesk {
 
   /** Takes away the questions that the person has answered for good. */
   settle(): void {
+    if (this.#isDisposed()) return
     const settled = this.#pending.filter(({ prompt: { kind, origin } }) => {
       if (kind === 'files') return this.maySend(origin)
       return this.#allowsAll() && (kind === 'use' || kind === 'new')
@@ -220,6 +234,7 @@ export class LoginDesk {
 
   /** The person said that agents need not ask to send files to this site. */
   maySend(origin: string): boolean {
+    if (this.#isDisposed()) return false
     return this.#fileRules.takesFiles(origin)
   }
 
@@ -229,12 +244,14 @@ export class LoginDesk {
     { origin, paths }: { origin: string; paths: string[] },
     waitMs: number,
   ): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     if (this.maySend(origin)) return 'yes'
     const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
     const allowed = (): boolean => this.#now.has(key) || this.maySend(origin)
     const outcome = await this.#ask(key, allowed, waitMs, {
       prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
       answer: ({ type }) => {
+        if (this.#isDisposed()) return Promise.resolve()
         if (type === 'always') {
           this.#fileRules.takeFiles(origin)
           this.settle()
@@ -251,6 +268,7 @@ export class LoginDesk {
 
   /** Asks the person to add an account that an agent needs. */
   async request(agent: Agent, wanted: LoginForm, waitMs: number): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     const form = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
     const key = `add ${agent.id} ${form.origin} ${form.name.toLowerCase()}`
     const added = (): boolean =>
@@ -269,12 +287,14 @@ export class LoginDesk {
         origin: form.origin,
       },
       answer: async (answer) => {
+        if (this.#isDisposed()) return
         if (answer.type !== 'fill') {
           this.#draft = { form, agent, key }
           return
         }
         const { username, password } = answer
         const login = await this.#vault.save({ ...form, username, password })
+        if (this.#isDisposed()) return
         await this.#vault.allow(login.id, agent)
       },
       notify: () => {
@@ -284,19 +304,22 @@ export class LoginDesk {
   }
 
   async save(form: LoginForm, allowAgent: boolean): Promise<void> {
+    if (this.#isDisposed()) return
     const before = this.#vault.list().find(({ id }) => id === form.id)
     const login = await this.#vault.save(form)
+    if (this.#isDisposed()) return
     // With another username it is another account, for which nobody has said yes.
     if (before && before.username !== login.username) this.#endNow(login.id)
     if (this.#draft && allowAgent && login.origin === this.#draft.form.origin) {
       await this.#vault.allow(login.id, this.#draft.agent)
+      if (this.#isDisposed()) return
     }
     this.#draft = null
     this.#onChange()
   }
 
   dropDraft(): void {
-    if (!this.#draft) return
+    if (this.#isDisposed() || !this.#draft) return
     this.#refused.set(this.#draft.key, Date.now() + NO_LASTS)
     this.#draft = null
     this.#onChange()
@@ -304,6 +327,7 @@ export class LoginDesk {
 
   /** The person signed in by hand: offers to keep the account. */
   offer({ origin: page, username, password }: TypedLogin): void {
+    if (this.#isDisposed()) return
     const origin = this.#vault.homeOf(page)
     const kind: LoginKind = password === '' ? 'email' : 'password'
     const accounts = this.#vault.list(origin)
@@ -342,6 +366,7 @@ export class LoginDesk {
 
   /** Also ends what was allowed "for now" on the account, or the agent would go on using it. */
   async revoke(id: string, agent: string): Promise<void> {
+    if (this.#isDisposed()) return
     await this.#vault.revoke(id, agent)
     this.#endNow(id)
   }
@@ -352,6 +377,7 @@ export class LoginDesk {
 
   /** "For now" ends when the agent leaves, and so do its questions. */
   forget(agentId: string): void {
+    if (this.#isDisposed()) return
     for (const keys of [this.#now, this.#addsAlways]) {
       for (const key of keys) if (key.split(' ')[1] === agentId) keys.delete(key)
     }
@@ -362,6 +388,8 @@ export class LoginDesk {
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     const pending = this.#pending
     this.#pending = []
     this.#draft = null
@@ -370,6 +398,11 @@ export class LoginDesk {
     this.#unproven.clear()
     this.#refused.clear()
     for (const item of pending) item.finish()
+    this.#disposedSignal.resolve(undefined)
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
   }
 
   #freeName(origin: string, base: string): string {
@@ -389,7 +422,7 @@ export class LoginDesk {
     waitMs: number,
     { prompt, answer, notify }: Ask,
   ): Promise<Outcome> {
-    if (this.#isRefused(key)) return 'no'
+    if (this.#isDisposed() || this.#isRefused(key)) return 'no'
     let asked = this.#pending.find((pending) => pending.key === key)
     if (!asked) {
       asked = this.#add(key, prompt, answer)
@@ -397,17 +430,20 @@ export class LoginDesk {
     }
     const deadline = Date.now() + waitMs
     await within(asked.done, waitMs)
-    if (this.#isRefused(key)) return 'no'
+    if (this.#isDisposed() || this.#isRefused(key)) return 'no'
     return this.#until(met, Math.max(0, deadline - Date.now()))
   }
 
   async #until(met: () => boolean, waitMs: number): Promise<Outcome> {
+    if (this.#isDisposed()) return 'no'
     const deadline = Date.now() + waitMs
     while (!met()) {
-      if (Date.now() >= deadline) return 'waiting'
-      await within(new Promise(() => undefined), 200)
+      if (this.#isDisposed()) return 'no'
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return 'waiting'
+      await within(this.#disposedSignal.promise, Math.min(200, remaining))
     }
-    return 'yes'
+    return this.#isDisposed() ? 'no' : 'yes'
   }
 
   #add(key: string, prompt: Question, answer: (answer: LoginAnswer) => Promise<void>): Pending {
@@ -427,6 +463,7 @@ export class LoginDesk {
   }
 
   #close(pending: Pending): void {
+    if (this.#isDisposed()) return
     this.#pending = this.#pending.filter((other) => other !== pending)
     pending.finish()
     this.#onChange()

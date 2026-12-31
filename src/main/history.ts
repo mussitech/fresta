@@ -32,6 +32,7 @@ export class History {
   readonly #onChange: () => void
   #visits: Visit[] = []
   #timer: NodeJS.Timeout | undefined
+  #disposed = false
   /** Grows with each change, so that a screen knows when to ask again. */
   version = 0
 
@@ -44,6 +45,7 @@ export class History {
   }
 
   add(address: string, title: string, agent: string | null): void {
+    if (this.#disposed) return
     const url = keptAddress(address)
     if (url === null) return
     const last = this.#visits.findLast((visit) => visit.agent === agent)
@@ -60,6 +62,7 @@ export class History {
 
   /** Pages say their title only after they opened. */
   setTitle(url: string, title: string, agent: string | null): void {
+    if (this.#disposed) return
     const visit = this.#visits.findLast((one) => one.agent === agent && one.url === url)
     if (!visit || visit.title === title) return
     visit.title = title
@@ -102,6 +105,7 @@ export class History {
 
   /** Answers with the address that was there. */
   remove(id: number): string | undefined {
+    if (this.#disposed) return undefined
     const url = this.#visits.find((visit) => visit.id === id)?.url
     this.#visits = this.#visits.filter((visit) => visit.id !== id)
     this.#changed()
@@ -109,23 +113,27 @@ export class History {
   }
 
   clear(): void {
+    if (this.#disposed) return
     this.#visits = []
     this.#changed()
     this.save()
   }
 
   save(): void {
-    if (this.#timer === undefined) return
+    if (this.#disposed || this.#timer === undefined) return
     clearTimeout(this.#timer)
     this.#timer = undefined
     writeJson(this.#path, this.#visits)
   }
 
   dispose(): void {
+    if (this.#disposed) return
     this.save()
+    this.#disposed = true
   }
 
   #changed(): void {
+    if (this.#disposed) return
     this.version++
     this.#timer ??= setTimeout(() => {
       this.save()
