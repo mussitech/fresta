@@ -12,10 +12,8 @@ import {
   session,
   shell,
   type BrowserWindowConstructorOptions,
-  type Certificate,
   type Event as ElectronEvent,
   type Input,
-  type IpcMainInvokeEvent,
   type MouseInputEvent,
   type Rectangle,
   type WebContents,
@@ -51,7 +49,7 @@ import {
   type InstallExtensionResult,
   type SettingsTab,
 } from '../shared/types.ts'
-import type { SuggestionList, VisitedBy } from '../shared/visits.ts'
+import type { SuggestionList } from '../shared/visits.ts'
 import { decideBeforeRequest } from './ad-block.ts'
 import { Agents, type Agent } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
@@ -78,6 +76,7 @@ import {
 } from './cards.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
+import { registerIpc } from './ipc.ts'
 import { language, setLanguage, texts } from './language.ts'
 import { installMenu, openBookmarkContextMenu, openTabContextMenu, openTabMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
@@ -94,7 +93,7 @@ import { LoginFiller } from './vault/login-filler.ts'
 import { PasswordViewer } from './vault/password-viewer.ts'
 import { isOwner } from './vault/person-check.ts'
 import { systemCipher } from './vault/system-cipher.ts'
-import { hearTypedLogins } from './vault/typed-logins.ts'
+import { TypedLogins } from './vault/typed-logins.ts'
 import { Vault } from './vault/vault.ts'
 import { HIDDEN, QUIET, STARTED_BY_AGENT } from './hidden.ts'
 
@@ -531,24 +530,6 @@ function createWindow(): void {
   }
   syncChromeHeight()
   tabs.isAdBlockAllowlisted = (host) => adBlockAllowSet.has(host)
-  const onCertificateError = (
-    event: ElectronEvent,
-    webContents: WebContents,
-    url: string,
-    error: string,
-    certificate: Certificate,
-    callback: (isTrusted: boolean) => void,
-    isMainFrame: boolean,
-  ): void => {
-    event.preventDefault()
-    let allowed = false
-    try {
-      allowed = tabs.handleCertificateError(webContents, url, error, certificate, isMainFrame)
-    } finally {
-      callback(allowed)
-    }
-  }
-  app.on('certificate-error', onCertificateError)
   window.on('closed', () => {
     hud.dispose()
     bookmarksFolderCard.dispose()
@@ -558,7 +539,6 @@ function createWindow(): void {
     dismissToolbarPopovers()
     extensions?.dispose()
     tabs.adBlock.dispose()
-    app.off('certificate-error', onCertificateError)
   })
   const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
     const { tabs: open, active } = tabs.session
@@ -1215,7 +1195,7 @@ function createWindow(): void {
       })
     },
   )
-  hearTypedLogins(
+  const typedLogins = new TypedLogins(
     (page) => tabs.hasPage(page) && tools.isPersonTyping(page),
     (login, page) => {
       tools.learn(login)
@@ -1224,7 +1204,6 @@ function createWindow(): void {
         desk.offer(login)
       })
     },
-    ipcMain,
   )
   tabs.onAgentTabInput = (tab) => {
     const agent = agentOf(tab)
@@ -2197,168 +2176,137 @@ function createWindow(): void {
     })
   }
 
-  const fromUi = (event: IpcMainInvokeEvent): void => {
-    if (
-      !screens.has(event.sender) ||
-      event.senderFrame === null ||
-      event.senderFrame !== event.sender.mainFrame
-    ) {
-      throw new Error('Only the browser UI may call this')
-    }
-  }
-  ipcMain.handle('get-state', (event) => {
-    fromUi(event)
-    return state()
-  })
-  ipcMain.handle('preview', async (event, tab: number) => {
-    fromUi(event)
-    const picture = await tabs.contentsOf(tab)?.capturePage()
-    if (!picture || picture.isEmpty()) return ''
-    const small = picture.resize({ width: 592, quality: 'good' })
-    return `data:image/jpeg;base64,${small.toJPEG(70).toString('base64')}`
-  })
-  ipcMain.handle('icon', (event, tab: number) => {
-    fromUi(event)
-    return tabs.icons.imageOf(tab)
-  })
-  ipcMain.handle('history', (event, text: string, by: VisitedBy) => {
-    fromUi(event)
-    return history.list(text, by)
-  })
-  ipcMain.handle('suggest', (event, text: string) => {
-    fromUi(event)
-    return history.suggest(text, bookmarks.list)
-  })
-  ipcMain.handle('bookmarks', (event) => {
-    fromUi(event)
-    return bookmarks.list
-  })
-  ipcMain.handle('downloads', (event) => {
-    fromUi(event)
-    return downloads.list()
-  })
-  ipcMain.handle('retry-download', (event, id: unknown) => {
-    fromUi(event)
-    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return false
-    return downloads.retry(id, (partition) => {
-      const target = partition ?? PROFILE
-      const own = session.fromPartition(target)
-      downloads.watch(own, agentOf, target)
-      return own
-    })
-  })
-  ipcMain.handle('extensions', (event) => {
-    fromUi(event)
-    return extensions ? extensions.list() : []
-  })
-  ipcMain.handle('install-extension', (event, input: unknown) => {
-    fromUi(event)
-    if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
-    return extensions.installFromStore(input)
-  })
-  let pickingExtension = false
-  ipcMain.handle(
-    'load-unpacked-extension',
-    async (event, dir?: unknown): Promise<InstallExtensionResult | null> => {
-      fromUi(event)
-      if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
-      if (window.isDestroyed() || pickingExtension) return null
-      pickingExtension = true
-      try {
-        if (QUIET) {
-          if (process.env['FRESTA_TEST_UNPACKED_EXT'] !== '1') return null
-          if (typeof dir !== 'string' || dir.trim() === '') return null
-          return await extensions.loadUnpacked(dir)
-        }
-        const chosen = await dialog.showOpenDialog(window, {
-          properties: ['openDirectory'],
-        })
-        if (window.isDestroyed()) return null
-        const [folderPath] = chosen.filePaths
-        if (chosen.canceled || folderPath === undefined) return null
-        return await extensions.loadUnpacked(folderPath)
-      } finally {
-        pickingExtension = false
-      }
-    },
-  )
-  ipcMain.handle('share-sources', (event) => {
-    fromUi(event)
-    return listSources()
-  })
-  ipcMain.handle('agent-apps', (event) => {
-    fromUi(event)
-    return agentApps.list()
-  })
-  ipcMain.handle('connect-agent-app', async (event, id: string) => {
-    fromUi(event)
-    await agentApps.connect(id)
-  })
   const passwords = new PasswordViewer(vault, clipboard, (account) => isOwner(window, account))
-  app.on('will-quit', (event) => {
-    if (!passwords.hasCopied) return
-    event.preventDefault()
-    void passwords.clear().finally(() => {
-      app.quit()
-    })
-  })
-  ipcMain.handle('see-password', (event, id: string) => {
-    fromUi(event)
-    return passwords.see(id)
-  })
-  ipcMain.handle('copy-password', (event, id: string) => {
-    fromUi(event)
-    return passwords.copy(id)
-  })
+  let pickingExtension = false
   let importingPasswords = false
-  ipcMain.handle('import-passwords', async (event): Promise<ImportPasswordsResult | null> => {
-    fromUi(event)
-    if (window.isDestroyed() || importingPasswords) return null
-    importingPasswords = true
-    try {
-      const chosen = await dialog.showOpenDialog(window, {
-        properties: ['openFile'],
-        filters: [{ name: 'CSV', extensions: ['csv'] }],
-      })
-      const [filePath] = chosen.filePaths
-      if (chosen.canceled || filePath === undefined) return null
-      const read = await readCsvFile(filePath, MAX_CSV_BYTES)
-      if ('error' in read) {
-        return { added: 0, skipped: 0, failed: 0, error: read.error }
-      }
-      const parsed = parsePasswordCsv(read.text)
-      if (!parsed.hasColumns) {
-        return { added: 0, skipped: 0, failed: 0, error: 'no-columns' }
-      }
-      await vault.ready
-      if ((await systemCipher.problem()) !== null) {
-        return { added: 0, skipped: 0, failed: 0, error: 'vault-locked' }
-      }
-      try {
-        const imported = await vault.importLogins(parsed.rows)
-        publish()
-        return {
-          added: imported.added,
-          skipped: imported.skipped,
-          failed: parsed.invalid + imported.failed,
+  const disposeIpc = registerIpc(
+    {
+      isUiSender: (sender) => screens.has(sender),
+      getState: () => state(),
+      preview: async (_sender, tab) => {
+        const picture = await tabs.contentsOf(tab)?.capturePage()
+        if (!picture || picture.isEmpty()) return ''
+        const small = picture.resize({ width: 592, quality: 'good' })
+        return `data:image/jpeg;base64,${small.toJPEG(70).toString('base64')}`
+      },
+      icon: (_sender, tab) => tabs.icons.imageOf(tab),
+      history: (_sender, text, by) => history.list(text, by),
+      suggest: (_sender, text) => history.suggest(text, bookmarks.list),
+      bookmarks: () => bookmarks.list,
+      downloads: () => downloads.list(),
+      retryDownload: (_sender, id) =>
+        downloads.retry(id, (partition) => {
+          const target = partition ?? PROFILE
+          const own = session.fromPartition(target)
+          downloads.watch(own, agentOf, target)
+          return own
+        }),
+      extensions: () => (extensions ? extensions.list() : []),
+      installExtension: (_sender, input) => {
+        if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
+        return extensions.installFromStore(input)
+      },
+      loadUnpackedExtension: async (_sender, dir): Promise<InstallExtensionResult | null> => {
+        if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
+        if (window.isDestroyed() || pickingExtension) return null
+        pickingExtension = true
+        try {
+          if (QUIET) {
+            if (process.env['FRESTA_TEST_UNPACKED_EXT'] !== '1') return null
+            if (typeof dir !== 'string' || dir.trim() === '') return null
+            return await extensions.loadUnpacked(dir)
+          }
+          const chosen = await dialog.showOpenDialog(window, {
+            properties: ['openDirectory'],
+          })
+          if (window.isDestroyed()) return null
+          const [folderPath] = chosen.filePaths
+          if (chosen.canceled || folderPath === undefined) return null
+          return await extensions.loadUnpacked(folderPath)
+        } finally {
+          pickingExtension = false
         }
-      } catch {
-        const locked = (await systemCipher.problem().catch(() => null)) !== null
-        return {
-          added: 0,
-          skipped: 0,
-          failed: 0,
-          error: locked ? 'vault-locked' : 'unreadable',
+      },
+      shareSources: () => listSources(),
+      agentApps: () => agentApps.list(),
+      connectAgentApp: async (_sender, id) => {
+        await agentApps.connect(id)
+      },
+      seePassword: (_sender, id) => passwords.see(id),
+      copyPassword: (_sender, id) => passwords.copy(id),
+      importPasswords: async (): Promise<ImportPasswordsResult | null> => {
+        if (window.isDestroyed() || importingPasswords) return null
+        importingPasswords = true
+        try {
+          const chosen = await dialog.showOpenDialog(window, {
+            properties: ['openFile'],
+            filters: [{ name: 'CSV', extensions: ['csv'] }],
+          })
+          const [filePath] = chosen.filePaths
+          if (chosen.canceled || filePath === undefined) return null
+          const read = await readCsvFile(filePath, MAX_CSV_BYTES)
+          if ('error' in read) {
+            return { added: 0, skipped: 0, failed: 0, error: read.error }
+          }
+          const parsed = parsePasswordCsv(read.text)
+          if (!parsed.hasColumns) {
+            return { added: 0, skipped: 0, failed: 0, error: 'no-columns' }
+          }
+          await vault.ready
+          if ((await systemCipher.problem()) !== null) {
+            return { added: 0, skipped: 0, failed: 0, error: 'vault-locked' }
+          }
+          try {
+            const imported = await vault.importLogins(parsed.rows)
+            publish()
+            return {
+              added: imported.added,
+              skipped: imported.skipped,
+              failed: parsed.invalid + imported.failed,
+            }
+          } catch {
+            const locked = (await systemCipher.problem().catch(() => null)) !== null
+            return {
+              added: 0,
+              skipped: 0,
+              failed: 0,
+              error: locked ? 'vault-locked' : 'unreadable',
+            }
+          }
+        } finally {
+          importingPasswords = false
         }
-      }
-    } finally {
-      importingPasswords = false
-    }
-  })
-  ipcMain.handle('run', async (event, command: BrowserCommand) => {
-    fromUi(event)
-    await run(command, event.sender)
-  })
+      },
+      run: (sender, command) => run(command, sender),
+      handlePagePermission: (sender, origin, name) =>
+        permissions.handlePagePermission(sender, origin, name),
+      handlePageLogin: (sender, senderFrame, rawArg) => {
+        typedLogins.handlePageLogin({ sender, senderFrame }, rawArg)
+      },
+      handlePageLoginPassed: (sender, senderFrame) => {
+        typedLogins.handlePageLoginPassed({ sender, senderFrame })
+      },
+      handleLoginField: (sender, senderFrame, raw) => {
+        filler.handleLoginField(sender, senderFrame, raw)
+      },
+      handleFrameBoxResult: (sender, senderFrame, raw) => {
+        filler.handleFrameBoxResult(sender, senderFrame, raw)
+      },
+      handleAncestorScroll: (sender, senderFrame) => {
+        filler.handleAncestorScroll(sender, senderFrame)
+      },
+      handleFrameDismiss: (sender, senderFrame) => {
+        filler.handleFrameDismiss(sender, senderFrame)
+      },
+      handleCertificateError: (webContents, url, error, certificate, isMainFrame) =>
+        !window.isDestroyed() &&
+        tabs.handleCertificateError(webContents, url, error, certificate, isMainFrame),
+      hasCopiedPasswords: () => passwords.hasCopied,
+      clearCopiedPasswords: () => passwords.clear(),
+    },
+    { ipcMain, app },
+  )
+  app.once('quit', disposeIpc)
 
   showMenu()
 
