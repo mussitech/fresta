@@ -12,8 +12,10 @@ import {
   createPageTools,
   type ActionContext,
   type Box,
+  type FocusedTarget,
   type FrameReadLine,
   type FrameReadResult,
+  type InputMode,
   type LoginView,
   type NewPasswordView,
   type PageTools,
@@ -427,6 +429,10 @@ function parseToggleStateOrNull(value: unknown): ToggleState | null {
   return { kind, checked }
 }
 
+function isInputMode(value: unknown): value is InputMode {
+  return value === 'insert' || value === 'keys'
+}
+
 function parseTargetOrNull(value: unknown): Target | null {
   if (value === null || value === undefined) return null
   const x = getField(value, 'x')
@@ -436,6 +442,8 @@ function parseTargetOrNull(value: unknown): Target | null {
   const kind = getField(value, 'kind')
   const coveredBy = getField(value, 'coveredBy')
   const rawToggle = getField(value, 'toggle')
+  const rawInputMode = getField(value, 'inputMode')
+  const rawSelectBeforeKeys = getField(value, 'selectBeforeKeys')
   if (
     typeof x !== 'number' ||
     typeof y !== 'number' ||
@@ -444,13 +452,77 @@ function parseTargetOrNull(value: unknown): Target | null {
     rect === null ||
     typeof label !== 'string' ||
     (kind !== 'select' && kind !== 'file' && kind !== 'other') ||
-    (coveredBy !== null && typeof coveredBy !== 'string')
+    (coveredBy !== null && typeof coveredBy !== 'string') ||
+    (rawInputMode !== undefined && !isInputMode(rawInputMode)) ||
+    (rawSelectBeforeKeys !== undefined && typeof rawSelectBeforeKeys !== 'boolean')
   ) {
     return null
   }
   const toggle = rawToggle === null ? null : parseToggleStateOrNull(rawToggle)
   if (rawToggle !== null && toggle === null) return null
-  return { x, y, rect, label, kind, coveredBy, toggle }
+  return {
+    x,
+    y,
+    rect,
+    label,
+    kind,
+    coveredBy,
+    toggle,
+    ...(rawInputMode !== undefined ? { inputMode: rawInputMode } : {}),
+    ...(rawSelectBeforeKeys !== undefined ? { selectBeforeKeys: rawSelectBeforeKeys } : {}),
+  }
+}
+
+function parseFocusedTarget(value: unknown): FocusedTarget {
+  const status = getField(value, 'status')
+  if (status === 'none') return { status: 'none' }
+  if (status === 'frame') {
+    const frameId = getField(value, 'frameId')
+    return typeof frameId === 'string' && frameId !== ''
+      ? { status: 'frame', frameId }
+      : { status: 'blocked', reason: 'frame' }
+  }
+  if (status === 'blocked') {
+    const reason = getField(value, 'reason')
+    const label = getField(value, 'label')
+    const coveredBy = getField(value, 'coveredBy')
+    if (
+      reason === 'sensitive' ||
+      reason === 'hidden' ||
+      reason === 'disabled' ||
+      reason === 'covered' ||
+      reason === 'frame' ||
+      reason === 'select' ||
+      reason === 'file'
+    ) {
+      return {
+        status: 'blocked',
+        reason,
+        ...(typeof label === 'string' ? { label } : {}),
+        ...(typeof coveredBy === 'string' ? { coveredBy } : {}),
+      }
+    }
+    return { status: 'blocked', reason: 'hidden' }
+  }
+  if (status === 'ok') {
+    const x = getField(value, 'x')
+    const y = getField(value, 'y')
+    const label = getField(value, 'label')
+    const inputMode = getField(value, 'inputMode')
+    const selectBeforeKeys = getField(value, 'selectBeforeKeys')
+    if (
+      typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(x) &&
+      Number.isFinite(y) &&
+      typeof label === 'string' &&
+      isInputMode(inputMode) &&
+      typeof selectBeforeKeys === 'boolean'
+    ) {
+      return { status: 'ok', x, y, label, inputMode, selectBeforeKeys }
+    }
+  }
+  return { status: 'none' }
 }
 
 function parseStringArray(value: unknown): string[] | null {
@@ -583,6 +655,8 @@ const TOOL_PARSERS: ToolParsers = {
   locate: parseTargetOrNull,
   scrollLocalTo: (value) => value === true,
   hasFocusOn: (value) => value === true,
+  focusElement: (value) => value === true,
+  focusedTarget: parseFocusedTarget,
   actionContext: parseActionContext,
   toggleState: parseToggleStateOrNull,
   fieldValue: (value) => (typeof value === 'string' ? value : null),

@@ -53,6 +53,8 @@ export interface ActionContext {
   listboxOptions: string[]
 }
 
+export type InputMode = 'insert' | 'keys'
+
 export interface Target {
   x: number
   y: number
@@ -61,7 +63,29 @@ export interface Target {
   kind: 'select' | 'file' | 'other'
   coveredBy: string | null
   toggle: ToggleState | null
+  /** How `type_text` should enter text into this target (`keys` for spinbuttons & non-editable widgets). */
+  inputMode?: InputMode
+  /** True when the target is an `<input>` or `<textarea>` (safe to `.select()` before keystrokes). */
+  selectBeforeKeys?: boolean
 }
+
+export type FocusedTarget =
+  | { status: 'none' }
+  | { status: 'frame'; frameId: string }
+  | {
+      status: 'blocked'
+      reason: 'sensitive' | 'hidden' | 'disabled' | 'covered' | 'frame' | 'select' | 'file'
+      label?: string
+      coveredBy?: string
+    }
+  | {
+      status: 'ok'
+      x: number
+      y: number
+      label: string
+      inputMode: InputMode
+      selectBeforeKeys: boolean
+    }
 
 /** What a sign-in page asks for right now. */
 export interface LoginView {
@@ -95,6 +119,8 @@ export interface PageTools extends CursorTools {
   locate: (ref: number, scroll?: LocateScroll, localOnly?: boolean) => Target | null
   scrollLocalTo: (ref: number) => boolean
   hasFocusOn: (ref: number) => boolean
+  focusElement: (ref: number) => boolean
+  focusedTarget: (localOnly?: boolean) => FocusedTarget
   /** Current modal, alert, combobox and submit context around an optional ref. */
   actionContext: (ref?: number) => ActionContext
   /** Current checked state of a toggleable control, or null when disconnected or not a toggle. */
@@ -157,7 +183,7 @@ export function createPageTools(
     '[contenteditable="true"]',
     '[contenteditable="plaintext-only"]',
     '[tabindex]:not([tabindex="-1"])',
-    ...'button link checkbox radio switch tab menuitem option combobox textbox searchbox slider'
+    ...'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton'
       .split(' ')
       .map((role) => `[role="${role}"]`),
   ].join(',')
@@ -284,6 +310,25 @@ export function createPageTools(
     return type === 'radio' || type === 'checkbox' || type === 'file'
   }
 
+  const autocompleteTokens = (element: Element): string[] => {
+    const attr = element.getAttribute('autocomplete')
+    const prop: unknown = attr === null ? Reflect.get(element, 'autocomplete') : attr
+    return (typeof prop === 'string' ? prop : '')
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((token) => token !== '')
+  }
+
+  const hasSensitiveAutocomplete = (element: Element): boolean =>
+    autocompleteTokens(element).some(
+      (token) =>
+        token === 'current-password' ||
+        token === 'new-password' ||
+        token === 'one-time-code' ||
+        token.startsWith('cc-'),
+    )
+
   const isSecretInput = (element: HTMLInputElement): boolean => {
     const type = inputTypeOf(element)
     if (
@@ -294,19 +339,26 @@ export function createPageTools(
     ) {
       return true
     }
-    const attr = element.getAttribute('autocomplete')
-    const prop: unknown = attr === null ? Reflect.get(element, 'autocomplete') : attr
-    const tokens = (typeof prop === 'string' ? prop : '').trim().toLowerCase().split(/\s+/)
+    const tokens = autocompleteTokens(element)
     return tokens.includes('current-password') || tokens.includes('new-password')
   }
 
   const isSecretTextarea = (element: HTMLTextAreaElement): boolean => {
     if (hasTextSecurity(element)) return true
-    const attr = element.getAttribute('autocomplete')
-    const prop: unknown = attr === null ? Reflect.get(element, 'autocomplete') : attr
-    const tokens = (typeof prop === 'string' ? prop : '').trim().toLowerCase().split(/\s+/)
+    const tokens = autocompleteTokens(element)
     return tokens.includes('current-password') || tokens.includes('new-password')
   }
+
+  const isSpinbutton = (element: Element): boolean => element.getAttribute('role') === 'spinbutton'
+  const isSlider = (element: Element): boolean => element.getAttribute('role') === 'slider'
+  const isRangeWidget = (element: Element): boolean => isSpinbutton(element) || isSlider(element)
+
+  const isNativeTextControl = (element: Element): boolean =>
+    isTag(element, 'textarea') ||
+    (isTag(element, 'input') &&
+      !['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'hidden'].includes(
+        inputTypeOf(element),
+      ))
 
   const isCombobox = (element: Element): boolean => {
     if (isTag(element, 'input') && isSecretInput(element)) return false
@@ -326,7 +378,8 @@ export function createPageTools(
     isTag(element, 'input') ||
     isTag(element, 'select') ||
     isTag(element, 'textarea') ||
-    isCombobox(element)
+    isCombobox(element) ||
+    isSpinbutton(element)
 
   const cssProp = (style: CSSStyleDeclaration, property: string): string => {
     const getProp: unknown = Reflect.get(style, 'getPropertyValue')
@@ -1171,7 +1224,7 @@ export function createPageTools(
       const text = clean(label.textContent)
       if (text !== '') return text
     }
-    if (!isCustomTextbox(element)) return ''
+    if (!isCustomTextbox(element) && !isRangeWidget(element)) return ''
     const id = element.id || element.getAttribute('id') || ''
     if (id !== '') {
       const root = element.getRootNode()
@@ -1235,6 +1288,65 @@ export function createPageTools(
     return hasTextSecurity(element) || SECRET_TEXTBOX_NAME.test(label)
   }
 
+  function isSecretRangeWidget(element: Element, label = nameOf(element)): boolean {
+    if (isTag(element, 'input')) return isSecretInput(element)
+    if (isTag(element, 'textarea')) return isSecretTextarea(element)
+    return isSecretCustomTextbox(element, label)
+  }
+
+  function rangeWidgetValue(element: Element): string {
+    const valueText = clean(element.getAttribute('aria-valuetext'))
+    if (valueText !== '') return valueText
+    const valueNow = clean(element.getAttribute('aria-valuenow'))
+    if (valueNow !== '') return valueNow
+    if (isTag(element, 'input') || isTag(element, 'textarea')) {
+      const inputVal = clean(element.value)
+      if (inputVal !== '') return inputVal
+    }
+    const visible = clean(customTextboxText(element))
+    if (visible !== '') return visible
+    const rawValue: unknown = Reflect.get(element, 'value')
+    return typeof rawValue === 'string' ? clean(rawValue) : ''
+  }
+
+  function isSensitiveField(element: Element): boolean {
+    if (hasSensitiveAutocomplete(element) || hasTextSecurity(element)) return true
+    if (isTag(element, 'input')) {
+      return isSecretInput(element) || SECRET_TEXTBOX_NAME.test(nameOf(element))
+    }
+    if (isTag(element, 'textarea')) {
+      return isSecretTextarea(element) || SECRET_TEXTBOX_NAME.test(nameOf(element))
+    }
+    if (isCustomTextbox(element) || isRangeWidget(element)) {
+      return isSecretCustomTextbox(element)
+    }
+    return SECRET_TEXTBOX_NAME.test(nameOf(element))
+  }
+
+  function targetInputMode(element: Element): { inputMode: InputMode; selectBeforeKeys: boolean } {
+    if (isSpinbutton(element)) {
+      return { inputMode: 'keys', selectBeforeKeys: isNativeTextControl(element) }
+    }
+    if (isNativeTextControl(element) || isContentEditable(element)) {
+      return { inputMode: 'insert', selectBeforeKeys: false }
+    }
+    return { inputMode: 'keys', selectBeforeKeys: false }
+  }
+
+  function hasDocumentLayout(): boolean {
+    const rootEl: unknown = Reflect.get(document, 'documentElement')
+    if (isElementValue(rootEl)) {
+      const r = rectOf(rootEl)
+      if (r.width > 0 || r.height > 0) return true
+    }
+    const bodyEl: unknown = Reflect.get(document, 'body')
+    if (isElementValue(bodyEl)) {
+      const r = rectOf(bodyEl)
+      if (r.width > 0 || r.height > 0) return true
+    }
+    return false
+  }
+
   function containerNameOf(element: Element): string {
     const candidates = [
       element.getAttribute('aria-label'),
@@ -1252,7 +1364,8 @@ export function createPageTools(
         ? element.value
         : ''
     const customBox = isCustomTextbox(element)
-    const own = isTag(element, 'select') || customBox ? '' : element.textContent
+    const rangeWidget = isRangeWidget(element)
+    const own = isTag(element, 'select') || customBox || rangeWidget ? '' : element.textContent
     const candidates = [
       element.getAttribute('aria-label'),
       labelledBy,
@@ -1272,35 +1385,66 @@ export function createPageTools(
   function describe(element: Element, includeUrls = false, isContainer = false): string {
     const facts: string[] = []
     const customBox = isCustomTextbox(element)
-    const label = isContainer && !customBox ? containerNameOf(element) : nameOf(element)
+    const rangeWidget = isRangeWidget(element)
+    const label =
+      isContainer && !customBox && !rangeWidget ? containerNameOf(element) : nameOf(element)
     const combo = isCombobox(element)
     let role = element.getAttribute('role') ?? element.localName
     if (isTag(element, 'a')) role = 'link'
+    let describedValue = false
     if (isTag(element, 'input')) {
+      const secret = isSecretInput(element)
       if (combo) {
         role = 'combobox'
         facts.push('pick from list')
+      } else if (
+        rangeWidget &&
+        !secret &&
+        !['checkbox', 'radio', 'file', 'submit', 'button', 'reset'].includes(element.type)
+      ) {
+        role = isSpinbutton(element) ? 'spinbutton' : 'slider'
       } else {
         role = `input:${element.type}`
       }
       if (element.type === 'checkbox' || element.type === 'radio') {
         if (element.checked) facts.push('checked')
-      } else if (isSecretInput(element)) {
+        describedValue = true
+      } else if (secret) {
         // A password is never read back, only whether there is one.
         if (element.value) {
           facts.push(element.type === 'password' ? 'filled' : 'value "[hidden password]"')
         }
-      } else if (element.value && !['submit', 'button', 'reset'].includes(element.type)) {
+        describedValue = true
+      } else if (
+        !rangeWidget &&
+        element.value &&
+        !['submit', 'button', 'reset'].includes(element.type)
+      ) {
         facts.push(`value "${short(element.value)}"`)
+        describedValue = true
       }
     } else if (combo) {
       role = 'combobox'
       facts.push('pick from list')
     }
-    if (isTag(element, 'textarea') && element.value) {
-      facts.push(isSecretTextarea(element) ? 'filled' : `value "${short(element.value)}"`)
+    if (!describedValue && rangeWidget) {
+      const secret = isSecretRangeWidget(element, label)
+      const val = rangeWidgetValue(element)
+      if (val !== '') {
+        facts.push(secret ? 'filled' : `value "${short(val)}"`)
+      }
+      const min = clean(element.getAttribute('aria-valuemin'))
+      const max = clean(element.getAttribute('aria-valuemax'))
+      if (min !== '' && max !== '') facts.push(`range ${min}..${max}`)
+      else if (min !== '') facts.push(`min ${min}`)
+      else if (max !== '') facts.push(`max ${max}`)
+      describedValue = true
     }
-    if (customBox) {
+    if (!describedValue && isTag(element, 'textarea') && element.value) {
+      facts.push(isSecretTextarea(element) ? 'filled' : `value "${short(element.value)}"`)
+      describedValue = true
+    }
+    if (!describedValue && customBox) {
       const text = clean(customTextboxText(element))
       if (text !== '') {
         facts.push(isSecretCustomTextbox(element, label) ? 'filled' : `value "${short(text)}"`)
@@ -1328,7 +1472,8 @@ export function createPageTools(
     if (safeMatches(element, ':disabled,[aria-disabled="true"]')) facts.push('disabled')
     const href = includeUrls && isTag(element, 'a') ? compactHref(element) : null
     const suffix = href !== null ? ` -> ${href}` : ''
-    const head = isContainer && !customBox && label === '' ? role : `${role} "${label}"`
+    const head =
+      isContainer && !customBox && !rangeWidget && label === '' ? role : `${role} "${label}"`
     return `${head}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}${suffix}`
   }
 
@@ -1367,19 +1512,7 @@ export function createPageTools(
         line = ''
       }
       const activeModal = scope === 'page' ? null : findActiveModal()
-      const hasRealLayout = ((): boolean => {
-        const rootEl: unknown = Reflect.get(document, 'documentElement')
-        if (isElementValue(rootEl)) {
-          const r = rectOf(rootEl)
-          if (r.width > 0 || r.height > 0) return true
-        }
-        const bodyEl: unknown = Reflect.get(document, 'body')
-        if (isElementValue(bodyEl)) {
-          const r = rectOf(bodyEl)
-          if (r.width > 0 || r.height > 0) return true
-        }
-        return false
-      })()
+      const hasRealLayout = hasDocumentLayout()
 
       const canWrapOverlayInputs = (element: Element): boolean =>
         !isTag(element, 'input') &&
@@ -1749,6 +1882,7 @@ export function createPageTools(
             isTag(element, 'input') ||
             isTag(element, 'textarea') ||
             (isCustomTextbox(element) && isSecretCustomTextbox(element)) ||
+            (isRangeWidget(element) && isSecretRangeWidget(element)) ||
             (!element.shadowRoot &&
               !hasInteractiveOrFrameDescendant(element, ariaHidden, effectiveOpacity, nextZeroClip))
           ) {
@@ -1880,6 +2014,9 @@ export function createPageTools(
   function fieldValue(ref: number): string | null {
     const element = ref > 0 ? refs[ref - 1] : undefined
     if (!element?.isConnected) return null
+    if (isRangeWidget(element)) {
+      return isSecretRangeWidget(element) ? null : rangeWidgetValue(element)
+    }
     if (isTag(element, 'textarea')) return isSecretTextarea(element) ? null : element.value
     if (isTag(element, 'input')) {
       if (isSecretInput(element)) return null
@@ -1929,7 +2066,7 @@ export function createPageTools(
 
   const isInteractiveOther = (hit: Element, control: Element): boolean => {
     const inner = hit.closest(
-      'a[href],button,select,textarea,input,[role="button"],[role="link"],summary,[contenteditable]:not([contenteditable="false"])',
+      'a[href],button,select,textarea,input,[role="button"],[role="link"],[role="spinbutton"],summary,[contenteditable]:not([contenteditable="false"])',
     )
     return inner !== null && inner !== control
   }
@@ -2324,6 +2461,83 @@ export function createPageTools(
     return false
   }
 
+  function focusElement(ref: number): boolean {
+    const element = ref > 0 ? refs[ref - 1] : undefined
+    if (!element?.isConnected) return false
+    const focus: unknown = Reflect.get(element, 'focus')
+    if (typeof focus === 'function') Reflect.apply(focus, element, [])
+    return hasFocusOn(ref)
+  }
+
+  function focusedTarget(localOnly = false): FocusedTarget {
+    return withPassCache(() => {
+      const hasDocFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : true
+      if (!hasDocFocus) return { status: 'none' }
+      let active = document.activeElement
+      while (active) {
+        if (isTag(active, 'iframe')) {
+          const frameId = frameIds.get(active)
+          return frameId !== undefined
+            ? { status: 'frame', frameId }
+            : { status: 'blocked', reason: 'frame' }
+        }
+        const deeper = active.shadowRoot?.activeElement
+        if (!deeper || deeper === active) break
+        active = deeper
+      }
+      if (!active || !active.isConnected) return { status: 'none' }
+      const isBody = active === active.ownerDocument.body || active.localName === 'body'
+      const isHtml = active === active.ownerDocument.documentElement || active.localName === 'html'
+      if (isHtml || (isBody && !isContentEditable(active))) return { status: 'none' }
+
+      const label = nameOf(active) || active.getAttribute('role') || active.localName
+      if (isTag(active, 'select')) {
+        return { status: 'blocked', reason: 'select', label }
+      }
+      if (isTag(active, 'input') && inputTypeOf(active) === 'file') {
+        return { status: 'blocked', reason: 'file', label }
+      }
+      if (isSensitiveField(active)) {
+        return { status: 'blocked', reason: 'sensitive' }
+      }
+      if (safeMatches(active, ':disabled,[aria-disabled="true"]')) {
+        return { status: 'blocked', reason: 'disabled', label }
+      }
+      const hasRealLayout = hasDocumentLayout()
+      const selfStyle = styleOf(active)
+      if (
+        !isRenderedVisible(active) ||
+        selfStyle.contentVisibility === 'hidden' ||
+        isCssClipHidden(selfStyle) ||
+        isOffscreenPositioned(active, selfStyle, hasRealLayout) ||
+        isTinyClippedBox(active, selfStyle, hasRealLayout) ||
+        (hasRealLayout && isTinyOrZeroInteractive(active, selfStyle, hasRealLayout))
+      ) {
+        return { status: 'blocked', reason: 'hidden' }
+      }
+      const aimed = aim(active, false, localOnly)
+      if (!aimed.reached) {
+        return {
+          status: 'blocked',
+          reason: 'covered',
+          label,
+          coveredBy: aimed.hit
+            ? short(`${aimed.hit.localName} "${clean(aimed.hit.textContent)}"`)
+            : 'nothing',
+        }
+      }
+      const { inputMode, selectBeforeKeys } = targetInputMode(active)
+      return {
+        status: 'ok',
+        x: aimed.x,
+        y: aimed.y,
+        label,
+        inputMode,
+        selectBeforeKeys,
+      }
+    })
+  }
+
   /** The page only moves when it must. Inside a frame there is no telling what the frame hides. */
   const mustScroll = (element: Element): boolean =>
     !aim(element).reached || element.ownerDocument !== document
@@ -2368,11 +2582,12 @@ export function createPageTools(
     const box = element.getBoundingClientRect()
     const topLeft = inTopViewport(element, box.x, box.y, localOnly)
     const file = isTag(element, 'input') && element.type === 'file'
+    const { inputMode, selectBeforeKeys } = targetInputMode(element)
     return {
       x,
       y,
       rect: { left: topLeft.x, top: topLeft.y, width: box.width, height: box.height },
-      label: nameOf(element) || element.localName,
+      label: nameOf(element) || element.getAttribute('role') || element.localName,
       kind: isTag(element, 'select') ? 'select' : file ? 'file' : 'other',
       coveredBy: reached
         ? null
@@ -2380,6 +2595,8 @@ export function createPageTools(
           ? short(`${hit.localName} "${clean(hit.textContent)}"`)
           : 'nothing',
       toggle: toggleStateOf(element),
+      inputMode,
+      selectBeforeKeys,
     }
   }
 
@@ -2412,7 +2629,7 @@ export function createPageTools(
       if (isRenderedVisible(element)) push(element.textContent)
     }
     for (const element of findElements(
-      'input,select,textarea,[role="combobox"],[aria-haspopup="listbox"]',
+      'input,select,textarea,[role="combobox"],[role="spinbutton"],[aria-haspopup="listbox"]',
       scopeRoot,
     )) {
       if (isRenderedVisible(element) && isInvalidControl(element)) {
@@ -3291,7 +3508,7 @@ export function createPageTools(
 
   const veiled = new Map<Element, string>()
   const VEIL_TARGET_SELECTOR =
-    'input:not([type="password"]),textarea,[contenteditable],[role="textbox"]'
+    'input:not([type="password"]),textarea,[contenteditable],[role="textbox"],[role="spinbutton"]'
 
   const veilElement = (element: Element): void => {
     if (veiled.has(element)) return
@@ -3322,6 +3539,8 @@ export function createPageTools(
           if (isSecretTextarea(element)) veilElement(element)
         } else if (isCustomTextbox(element) && isSecretCustomTextbox(element)) {
           veilElement(element)
+        } else if (isRangeWidget(element) && isSecretRangeWidget(element)) {
+          veilElement(element)
         }
       }
       return
@@ -3332,6 +3551,7 @@ export function createPageTools(
       if (isTag(element, 'input')) return holds(element.value) || isSecretInput(element)
       if (isTag(element, 'textarea')) return holds(element.value) || isSecretTextarea(element)
       if (isCustomTextbox(element) && isSecretCustomTextbox(element)) return true
+      if (isRangeWidget(element) && isSecretRangeWidget(element)) return true
       return [...element.childNodes].some((node) => {
         if (node.nodeType !== Node.TEXT_NODE) return false
         const data: unknown = Reflect.get(node, 'data')
@@ -3362,6 +3582,8 @@ export function createPageTools(
     locate,
     scrollLocalTo,
     hasFocusOn,
+    focusElement,
+    focusedTarget,
     actionContext,
     toggleState,
     fieldValue,

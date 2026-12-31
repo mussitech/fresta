@@ -17,7 +17,7 @@ import {
   formatDragResult,
   formatTypeResult,
 } from '../src/main/agents/click-screenshot.ts'
-import { parseKey } from '../src/main/agents/keys.ts'
+import { keyStepsForText, parseKey } from '../src/main/agents/keys.ts'
 import {
   checkOwnerHit,
   inspectOwner,
@@ -327,6 +327,8 @@ type SandboxTools = Pick<
   | 'locate'
   | 'scrollLocalTo'
   | 'hasFocusOn'
+  | 'focusElement'
+  | 'focusedTarget'
   | 'choose'
   | 'actionContext'
   | 'fieldValue'
@@ -349,6 +351,8 @@ const isPageTools = (value: unknown): value is SandboxTools =>
     'locate',
     'scrollLocalTo',
     'hasFocusOn',
+    'focusElement',
+    'focusedTarget',
     'choose',
     'actionContext',
     'fieldValue',
@@ -3962,4 +3966,460 @@ void test('read_page visibility filter handles real-layout aspect-ratio boxes, f
   ]) {
     assert.ok(!out.includes(hidden), `hidden element leaked into read_page: ${hidden}`)
   }
+})
+
+void test('read_page exposes segmented role=spinbutton refs/values/ranges and focusedTarget enforces sensitive-field and occlusion guards', () => {
+  const { doc, el } = makeDoc()
+
+  // 1. Meta Business Suite / React Aria / MUI-style segmented time picker inside role="group"
+  const hourSeg = el('div', {
+    rect: { x: 40, y: 40, width: 28, height: 28 },
+    attrs: {
+      role: 'spinbutton',
+      tabindex: '0',
+      'aria-label': 'Hour',
+      'aria-valuemin': '0',
+      'aria-valuemax': '23',
+      'aria-valuenow': '9',
+      'aria-valuetext': '09',
+    },
+    text: '09',
+  })
+  const minuteSeg = el('span', {
+    rect: { x: 76, y: 40, width: 28, height: 28 },
+    attrs: {
+      role: 'spinbutton',
+      tabindex: '-1',
+      contenteditable: 'false',
+      'aria-label': 'Minute',
+      'aria-valuemin': '0',
+      'aria-valuemax': '59',
+      'aria-valuenow': '30',
+    },
+    text: '30',
+  })
+  const periodSeg = el('div', {
+    rect: { x: 112, y: 40, width: 32, height: 28 },
+    attrs: { role: 'spinbutton', title: 'AM/PM' },
+    text: 'AM',
+  })
+  const timeGroup = el('div', {
+    rect: { x: 36, y: 36, width: 120, height: 36 },
+    attrs: { role: 'group', 'aria-label': 'Schedule time' },
+  }).append(hourSeg, el('span', { text: ':' }), minuteSeg, periodSeg)
+
+  // 2. Interactive wrapper (role="application" tabindex="0") must NOT swallow spinbutton child
+  const secondSeg = el('div', {
+    rect: { x: 40, y: 90, width: 28, height: 28 },
+    attrs: { role: 'spinbutton', tabindex: '-1', 'aria-label': 'Seconds', 'aria-valuetext': '00' },
+  }).append(el('span', { attrs: { 'aria-hidden': 'true' }, text: '00' }))
+  const appWrapper = el('div', {
+    rect: { x: 36, y: 86, width: 80, height: 36 },
+    attrs: { role: 'application', tabindex: '0', 'aria-label': 'Time widget' },
+  }).append(secondSeg)
+
+  // 3. Associated <label for> + contenteditable="true" spinbutton (single value, keystroke mode)
+  const labelForSpin = el('label', { text: 'Start hour', attrs: { for: 'ce-hour' } })
+  const ceSpin = el('div', {
+    rect: { x: 40, y: 140, width: 32, height: 28 },
+    attrs: {
+      id: 'ce-hour',
+      role: 'spinbutton',
+      contenteditable: 'true',
+      'aria-valuetext': '14',
+    },
+    text: '14',
+  })
+
+  // 4. Native <input role="spinbutton"> exposes spinbutton role + selectBeforeKeys: true
+  const inputSpin = el('input', {
+    type: 'text',
+    value: '08',
+    rect: { x: 40, y: 180, width: 36, height: 28 },
+    attrs: { role: 'spinbutton', 'aria-label': 'Input hour' },
+  })
+
+  // 5. Secret spinbutton + sensitive fields for focusedTarget guard checks
+  const secretSpin = el('div', {
+    rect: { x: 40, y: 220, width: 60, height: 28 },
+    attrs: { role: 'spinbutton', 'aria-label': 'Password', 'aria-valuetext': '4242' },
+    text: '4242',
+  })
+  const pwInput = el('input', {
+    type: 'password',
+    rect: { x: 40, y: 260, width: 160, height: 28 },
+    attrs: { 'aria-label': 'Secret' },
+  })
+  const otpInput = el('input', {
+    type: 'text',
+    rect: { x: 40, y: 300, width: 160, height: 28 },
+    attrs: { autocomplete: 'one-time-code', 'aria-label': 'Code' },
+  })
+  const ccInput = el('input', {
+    type: 'text',
+    rect: { x: 40, y: 340, width: 160, height: 28 },
+    attrs: { autocomplete: 'shipping cc-number', 'aria-label': 'Card' },
+  })
+  const maskedDiv = el('div', {
+    rect: { x: 40, y: 380, width: 160, height: 28 },
+    style: { '-webkit-text-security': 'disc' },
+    attrs: { contenteditable: 'true', 'aria-label': 'PIN' },
+  })
+  const coveredInput = el('input', {
+    type: 'text',
+    rect: { x: 40, y: 420, width: 160, height: 28 },
+    attrs: { 'aria-label': 'Behind Modal' },
+  })
+  const overlay = el('div', {
+    rect: { x: 0, y: 410, width: 300, height: 60 },
+    text: 'Blocking backdrop',
+  })
+
+  const body = el('body', { rect: { x: 0, y: 0, width: 1280, height: 760 } }).append(
+    timeGroup,
+    appWrapper,
+    labelForSpin,
+    ceSpin,
+    inputSpin,
+    secretSpin,
+    pwInput,
+    otpInput,
+    ccInput,
+    maskedDiv,
+    coveredInput,
+    overlay,
+  )
+  doc.body = body
+  doc.documentElement = el('html', { rect: { x: 0, y: 0, width: 1280, height: 760 } }).append(body)
+
+  const hitTargets = [
+    hourSeg,
+    minuteSeg,
+    periodSeg,
+    secondSeg,
+    ceSpin,
+    inputSpin,
+    secretSpin,
+    pwInput,
+    otpInput,
+    ccInput,
+    maskedDiv,
+  ]
+  doc.elementFromPoint = (x, y) => {
+    if (y >= 410 && y <= 470) return overlay
+    return (
+      hitTargets.find(
+        ({ rect: r }) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height,
+      ) ?? body
+    )
+  }
+
+  const tools = makeSandbox(doc)
+  const out = tools.read()
+
+  assert.match(out, /\[1\] spinbutton "Hour" \(value "09", range 0\.\.23\)/)
+  assert.match(out, /\[2\] spinbutton "Minute" \(value "30", range 0\.\.59\)/)
+  assert.match(out, /\[3\] spinbutton "AM\/PM" \(value "AM"\)/)
+  assert.match(out, /\[4\] application "Time widget"/)
+  assert.match(out, /\[5\] spinbutton "Seconds" \(value "00"\)/)
+  assert.match(out, /\[6\] spinbutton "Start hour" \(value "14"\)/)
+  assert.equal(out.match(/value "14"/g)?.length, 1)
+  assert.match(out, /\[7\] spinbutton "Input hour" \(value "08"\)/)
+  assert.match(out, /\[8\] spinbutton "Password" \(filled\)/)
+  assert.ok(!out.includes('4242'))
+  assert.equal(tools.fieldValue(1), '09')
+  assert.equal(tools.fieldValue(8), null)
+
+  // locate() sets keystroke inputMode on spinbuttons (and selectBeforeKeys only on <input>)
+  assert.equal(tools.locate(2, false)?.inputMode, 'keys')
+  assert.equal(tools.locate(2, false)?.selectBeforeKeys, false)
+  assert.equal(tools.locate(6, false)?.inputMode, 'keys')
+  assert.equal(tools.locate(6, false)?.selectBeforeKeys, false)
+  assert.equal(tools.locate(7, false)?.inputMode, 'keys')
+  assert.equal(tools.locate(7, false)?.selectBeforeKeys, true)
+
+  // focusedTarget() allows visible unoccluded spinbutton and blocks sensitive / covered / body targets
+  doc.activeElement = body
+  assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'none' })
+  doc.activeElement = minuteSeg
+  assert.deepEqual(
+    { ...tools.focusedTarget(false) },
+    {
+      status: 'ok',
+      x: 90,
+      y: 54,
+      label: 'Minute',
+      inputMode: 'keys',
+      selectBeforeKeys: false,
+    },
+  )
+  for (const sensitive of [secretSpin, pwInput, otpInput, ccInput, maskedDiv]) {
+    doc.activeElement = sensitive
+    assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'sensitive' })
+  }
+  doc.activeElement = coveredInput
+  const coveredResult = tools.focusedTarget(false)
+  assert.equal(coveredResult.status, 'blocked')
+  assert.equal(coveredResult.reason, 'covered')
+})
+
+void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforces sensitive/CAPTCHA guards when ref is omitted', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const no = () => false
+  const yes = () => true
+  const res = <T>(v: T) => Promise.resolve(v)
+
+  // Pure key-sequence helper maps digits and punctuation without pauses
+  const digitSteps = keyStepsForText('30')
+  assert.deepEqual(
+    digitSteps.map((s) => (s.kind === 'key' ? [s.press.key, s.press.code, s.press.text] : s.text)),
+    [
+      ['3', 'Digit3', '3'],
+      ['0', 'Digit0', '0'],
+    ],
+  )
+  const timeSteps = keyStepsForText('09:30')
+  assert.equal(timeSteps.length, 5)
+  assert.equal(timeSteps[2]?.kind === 'key' ? timeSteps[2].press.code : null, 'Semicolon')
+
+  const divSpinTarget: Target = {
+    x: 90,
+    y: 54,
+    rect: { left: 76, top: 40, width: 28, height: 28 },
+    label: 'Minute',
+    kind: 'other',
+    coveredBy: null,
+    toggle: null,
+    inputMode: 'keys',
+    selectBeforeKeys: false,
+  }
+  const inputSpinTarget: Target = {
+    x: 58,
+    y: 194,
+    rect: { left: 40, top: 180, width: 36, height: 28 },
+    label: 'Input hour',
+    kind: 'other',
+    coveredBy: null,
+    toggle: null,
+    inputMode: 'keys',
+    selectBeforeKeys: true,
+  }
+
+  let attached = false
+  let keyEvents: { type: string; key: string; code: string; text?: string }[] = []
+  let insertCalls: string[] = []
+  let selectCalls = 0
+  let fieldValueCalls = 0
+  let isolatedWorldFrames: string[] = []
+  let focusedResponse: unknown = {
+    status: 'ok',
+    x: 90,
+    y: 54,
+    label: 'Minute',
+    inputMode: 'keys',
+    selectBeforeKeys: false,
+  }
+  let includeCaptchaChild = false
+
+  const prop = (obj: object | undefined, key: string): unknown =>
+    obj !== undefined ? Reflect.get(obj, key) : undefined
+  const strProp = (obj: object | undefined, key: string): string => {
+    const val = prop(obj, key)
+    return typeof val === 'string' ? val : ''
+  }
+
+  const sendCommand = (method: string, params?: object): Promise<unknown> => {
+    if (method === 'Page.getFrameTree') {
+      return res({
+        frameTree: {
+          frame: { id: 'root', securityOrigin: 'https://app.test', url: 'https://app.test/' },
+          ...(includeCaptchaChild
+            ? {
+                childFrames: [
+                  {
+                    frame: {
+                      id: 'cap',
+                      parentId: 'root',
+                      securityOrigin: 'https://challenges.cloudflare.com',
+                      url: 'https://challenges.cloudflare.com/turnstile',
+                    },
+                  },
+                ],
+              }
+            : {}),
+        },
+      })
+    }
+    if (method === 'Page.createIsolatedWorld') {
+      const fid = strProp(params, 'frameId')
+      isolatedWorldFrames.push(fid)
+      return res({ executionContextId: fid === 'root' ? 1 : 2 })
+    }
+    if (method === 'DOM.getFrameOwner') return res({ backendNodeId: 700 })
+    if (method === 'DOM.resolveNode') return res({ object: { objectId: 'oid-cap' } })
+    if (method === 'Runtime.callFunctionOn') {
+      const decl = strProp(params, 'functionDeclaration')
+      if (decl.includes('setFrameId')) return res({ result: { value: undefined } })
+      const owner: OwnerInfo = {
+        visible: true,
+        displayHidden: false,
+        width: 300,
+        height: 65,
+        src: 'https://challenges.cloudflare.com/turnstile',
+        sandboxed: false,
+        inModal: false,
+        isOffscreenTracker: false,
+        opacityHidden: false,
+        inertOrHidden: false,
+        clippedOut: false,
+      }
+      return res({ result: { value: owner } })
+    }
+    if (method === 'Input.dispatchKeyEvent') {
+      const text = prop(params, 'text')
+      keyEvents.push({
+        type: strProp(params, 'type'),
+        key: strProp(params, 'key'),
+        code: strProp(params, 'code'),
+        ...(typeof text === 'string' ? { text } : {}),
+      })
+      return res({})
+    }
+    if (method === 'Input.insertText') {
+      insertCalls.push(strProp(params, 'text'))
+      return res({})
+    }
+    const expr = strProp(params, 'expression')
+    let value: unknown
+    if (expr.includes('.readFrame(')) {
+      value = {
+        text: '[1] spinbutton "Minute" (value "00")\n[2] spinbutton "Input hour" (value "08")',
+        lines: [
+          { text: '[1] spinbutton "Minute" (value "00")', refs: [1] },
+          { text: '[2] spinbutton "Input hour" (value "08")', refs: [2] },
+        ],
+        refCount: 2,
+        frames: [],
+      }
+    } else if (expr.includes('.locate(...[1')) value = divSpinTarget
+    else if (expr.includes('.locate(...[2')) value = inputSpinTarget
+    else if (expr.includes('.hasFocusOn(')) value = true
+    else if (expr.includes('.selectText(')) {
+      selectCalls++
+      value = true
+    } else if (expr.includes('.fieldValue(')) {
+      fieldValueCalls++
+      value = '00'
+    } else if (expr.includes('.focusedTarget(')) value = focusedResponse
+    else if (expr.includes('.moveCursor(')) value = 0
+    else if (expr.includes('.reveal(')) value = 54
+    return res({ result: { value } })
+  }
+
+  const contents: AgentWebContents = {
+    debugger: {
+      on: () => undefined,
+      attach: () => void (attached = true),
+      isAttached: () => attached,
+      sendCommand,
+    },
+    loadURL: () => res(undefined),
+    isDestroyed: no,
+    isLoading: no,
+    isLoadingMainFrame: no,
+  }
+  const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
+  // Watched mode (yes) proves spinbutton keystrokes never insert TYPING_PAUSE or Input.insertText
+  const page = new AgentPage(contents, new Agent(meta, () => undefined), yes)
+
+  const tickRun = async <T>(promise: Promise<T>): Promise<T> => {
+    const done = { ok: false }
+    const isOk = () => done.ok
+    const settled = promise.then(
+      (value) => {
+        done.ok = true
+        return { ok: true as const, value }
+      },
+      (error: unknown) => {
+        done.ok = true
+        return { ok: false as const, error }
+      },
+    )
+    for (let i = 0; !isOk() && i < 200; i++) {
+      await new Promise<void>((r) => void setImmediate(r))
+      if (!isOk()) t.mock.timers.tick(50)
+    }
+    const outcome = await settled
+    if (!outcome.ok) throw outcome.error
+    return outcome.value
+  }
+
+  await page.do(() => page.read())
+
+  // 1. Non-input role="spinbutton": rapid keyDown/keyUp for "3" then "0", zero selectText, zero insertText, zero fieldValue retry
+  keyEvents = []
+  insertCalls = []
+  selectCalls = 0
+  fieldValueCalls = 0
+  const spinRes = await tickRun(page.do(() => page.type(1, '30')))
+  assert.equal(formatTypeResult(spinRes), 'Typed in "Minute"')
+  assert.deepEqual(insertCalls, [])
+  assert.equal(selectCalls, 0)
+  assert.equal(fieldValueCalls, 0)
+  assert.deepEqual(keyEvents, [
+    { type: 'keyDown', key: '3', code: 'Digit3', text: '3' },
+    { type: 'keyUp', key: '3', code: 'Digit3' },
+    { type: 'keyDown', key: '0', code: 'Digit0', text: '0' },
+    { type: 'keyUp', key: '0', code: 'Digit0' },
+  ])
+
+  // 2. Empty text on spinbutton clears cleanly with Backspace
+  keyEvents = []
+  await tickRun(page.do(() => page.type(1, '')))
+  assert.deepEqual(keyEvents, [
+    { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace' },
+    { type: 'keyUp', key: 'Backspace', code: 'Backspace' },
+  ])
+
+  // 3. <input role="spinbutton"> selects native input first, then dispatches rapid keystrokes
+  keyEvents = []
+  selectCalls = 0
+  await tickRun(page.do(() => page.type(2, '14')))
+  assert.equal(selectCalls, 1)
+  assert.deepEqual(
+    keyEvents.filter((e) => e.type === 'keyDown').map((e) => e.key),
+    ['1', '4'],
+  )
+
+  // 4. Optional ref omitted: types into valid focused spinbutton
+  keyEvents = []
+  selectCalls = 0
+  const focusedRes = await tickRun(page.do(() => page.type(undefined, '45')))
+  assert.equal(formatTypeResult(focusedRes), 'Typed in "Minute"')
+  assert.equal(selectCalls, 0)
+  assert.deepEqual(
+    keyEvents.filter((e) => e.type === 'keyDown').map((e) => e.key),
+    ['4', '5'],
+  )
+
+  // 5. Optional ref omitted: refuses sensitive focused field (password/OTP/cc-*) with zero keystrokes
+  keyEvents = []
+  focusedResponse = { status: 'blocked', reason: 'sensitive' }
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'secret'))),
+    (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
+  )
+  assert.deepEqual(keyEvents, [])
+
+  // 6. Optional ref omitted: refuses focused CAPTCHA iframe without ever creating an isolated world in it
+  keyEvents = []
+  isolatedWorldFrames = []
+  includeCaptchaChild = true
+  focusedResponse = { status: 'frame', frameId: 'cap' }
+  await assert.rejects(
+    () => tickRun(page.do(() => page.type(undefined, 'bot'))),
+    (err: unknown) => err instanceof AgentError && /captcha frame/i.test(err.message),
+  )
+  assert.deepEqual(keyEvents, [])
+  assert.ok(!isolatedWorldFrames.includes('cap'))
 })

@@ -17,6 +17,16 @@ const NAMED: Record<string, { code: number; text?: string }> = {
 const MODIFIERS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }
 /** macOS runs these through the menu, which a page in the background never reaches. */
 const EDIT_COMMANDS: Record<string, string> = { a: 'selectAll', z: 'undo' }
+const PUNCTUATION: Record<string, { code: string; vk: number; modifiers?: number }> = {
+  '-': { code: 'Minus', vk: 189 },
+  '.': { code: 'Period', vk: 190 },
+  '/': { code: 'Slash', vk: 191 },
+  ',': { code: 'Comma', vk: 188 },
+  ':': { code: 'Semicolon', vk: 186, modifiers: 8 },
+  ';': { code: 'Semicolon', vk: 186 },
+  '+': { code: 'Equal', vk: 187, modifiers: 8 },
+  '=': { code: 'Equal', vk: 187 },
+}
 
 export interface KeyPress {
   key: string
@@ -26,6 +36,8 @@ export interface KeyPress {
   text?: string
   commands?: string[]
 }
+
+export type KeyStep = { kind: 'key'; press: KeyPress } | { kind: 'text'; text: string }
 
 /** Reads a key such as `Enter`, `a` or `Control+Shift+K`; null when it is not one. */
 export function parseKey(
@@ -73,4 +85,48 @@ export function parseKey(
     ...(typed && { text: key }),
     ...(command && { commands: [command] }),
   }
+}
+
+/** Converts text into sequential CDP key events for widgets that handle keydown/beforeinput directly. */
+export function keyStepsForText(text: string): KeyStep[] {
+  const normalized = text.replace(/\r\n/g, '\n')
+  const steps: KeyStep[] = []
+  for (const char of normalized) {
+    if (char === '\n' || char === '\r') {
+      const enter = parseKey('Enter')
+      if (enter) steps.push({ kind: 'key', press: enter })
+      continue
+    }
+    if (char === '\t') {
+      const tab = parseKey('Tab')
+      if (tab) steps.push({ kind: 'key', press: tab })
+      continue
+    }
+    if (char === ' ') {
+      const space = parseKey('Space')
+      if (space) steps.push({ kind: 'key', press: space })
+      continue
+    }
+    const punct = Object.hasOwn(PUNCTUATION, char) ? PUNCTUATION[char] : undefined
+    if (punct !== undefined) {
+      steps.push({
+        kind: 'key',
+        press: {
+          key: char,
+          code: punct.code,
+          modifiers: punct.modifiers ?? 0,
+          windowsVirtualKeyCode: punct.vk,
+          text: char,
+        },
+      })
+      continue
+    }
+    const parsed = parseKey(char)
+    if (parsed !== null) {
+      steps.push({ kind: 'key', press: parsed })
+    } else {
+      steps.push({ kind: 'text', text: char })
+    }
+  }
+  return steps
 }

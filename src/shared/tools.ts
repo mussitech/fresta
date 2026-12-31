@@ -244,9 +244,13 @@ export const TOOLS = {
   type_text: {
     title: 'Type',
     description:
-      'Replace the text of a field (pass "" to clear it). Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
+      'Replace the text of a field by `ref` (pass "" to clear it), or omit `ref` to type into the currently focused control (refuses password, OTP, payment and blocked-frame fields). Dispatches rapid keystrokes for spinbuttons and custom segmented widgets. Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
     input: z.object({
-      ref,
+      ref: ref
+        .optional()
+        .describe(
+          'The number shown in [brackets] by read_page. Omit to type into the currently focused control.',
+        ),
       text: z.string().describe('Text to enter, or "" to clear the field.'),
       submit: z.boolean().default(false).describe('Press Enter afterwards.'),
       tab,

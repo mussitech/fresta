@@ -14,9 +14,10 @@ mouse, keyboard or focus. They can watch you work and take over at any time.
    `"reload"`), then `read_page`: interactive elements get a number in `[brackets]`.
    - `read_page` auto-focuses on the topmost open modal (pass `scope: "page"` for the background, or
      `scope: "modal"` explicitly). Pass `include_urls: true` on any read to show link paths inline.
-2. Act by `[ref]` with `click`, `type_text` (`""` clears), `select_option`, `drag`, `press_key` and
-   `scroll` (positive goes down; pass `ref` to scroll a container). Read again after the page changes:
-   numbers change on every `read_page`.
+2. Act by `[ref]` with `click`, `type_text` (`""` clears; works on `spinbutton` segments and accepts
+   an omitted `ref` to type into the currently focused control), `select_option`, `drag`,
+   `press_key` and `scroll` (positive goes down; pass `ref` to scroll a container). Read again after
+   the page changes: numbers change on every `read_page`.
    - Use `select_option` on native `<select>` lists only. On a `combobox` (`pick from list`), type to
      filter, then `read_page` and `click` an option.
    - `drag` accepts `from_ref`/`to_ref` or CSS viewport coords (`from_x`/`from_y`, `to_x`/`to_y`), with
