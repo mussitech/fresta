@@ -3,13 +3,17 @@ import type { BrowserCommand, TabState } from '../shared/types.ts'
 import { texts } from './language.ts'
 
 const NEW_TAB = 'CmdOrCtrl+T'
+const NEW_WINDOW = 'CmdOrCtrl+N'
 const NEW_PRIVATE_TAB = 'CmdOrCtrl+Shift+N'
 
-interface MenuActions {
+export interface MenuActions {
   run: (command: BrowserCommand) => void
+  newWindow: () => void
   closeTab: () => void
   focusAddress: () => void
   showBookmarksBar: boolean
+  hasWindow?: boolean
+  canReopenTab?: boolean
 }
 
 /** What the button for a new tab can open. */
@@ -185,19 +189,43 @@ export function openBookmarkContextMenu(
   Menu.buildFromTemplate(template).popup({ window, x, y })
 }
 
-export function installMenu({ run, closeTab, focusAddress, showBookmarksBar }: MenuActions): void {
+export function installMenu({
+  run,
+  newWindow,
+  closeTab,
+  focusAddress,
+  showBookmarksBar,
+  hasWindow = true,
+  canReopenTab = hasWindow,
+}: MenuActions): void {
   const { common, menu, toolbar } = texts()
-  const item = (label: string, accelerator: string, click: () => void) => ({
+  const item = (
+    label: string,
+    accelerator: string,
+    click: () => void,
+    enabled = true,
+  ): MenuItemConstructorOptions => ({
     label,
     accelerator,
+    enabled,
     click: () => {
       click()
     },
   })
-  const command = (label: string, accelerator: string, value: BrowserCommand) =>
-    item(label, accelerator, () => {
-      run(value)
-    })
+  const command = (
+    label: string,
+    accelerator: string,
+    value: BrowserCommand,
+    enabled = true,
+  ): MenuItemConstructorOptions =>
+    item(
+      label,
+      accelerator,
+      () => {
+        run(value)
+      },
+      enabled,
+    )
   const mac = process.platform === 'darwin'
   const settings = command(menu.settings, 'CmdOrCtrl+,', { type: 'open-settings' })
   const history = command(common.history, mac ? 'Cmd+Y' : 'Ctrl+H', {
@@ -239,12 +267,13 @@ export function installMenu({ run, closeTab, focusAddress, showBookmarksBar }: M
         label: menu.file,
         submenu: [
           command(menu.newTab, NEW_TAB, { type: 'new-tab' }),
+          item(menu.newWindow, NEW_WINDOW, newWindow),
           command(menu.newPrivateTab, NEW_PRIVATE_TAB, { type: 'new-tab', isPrivate: true }),
-          command(menu.reopenTab, 'CmdOrCtrl+Shift+T', { type: 'reopen-tab' }),
-          item(menu.closeTab, 'CmdOrCtrl+W', closeTab),
-          item(menu.openLocation, 'CmdOrCtrl+L', focusAddress),
+          command(menu.reopenTab, 'CmdOrCtrl+Shift+T', { type: 'reopen-tab' }, canReopenTab),
+          item(menu.closeTab, 'CmdOrCtrl+W', closeTab, hasWindow),
+          item(menu.openLocation, 'CmdOrCtrl+L', focusAddress, hasWindow),
           { type: 'separator' },
-          command(menu.print, 'CmdOrCtrl+P', { type: 'print' }),
+          command(menu.print, 'CmdOrCtrl+P', { type: 'print' }, hasWindow),
           bookmarks,
           history,
           downloads,
@@ -264,48 +293,69 @@ export function installMenu({ run, closeTab, focusAddress, showBookmarksBar }: M
           { role: 'pasteAndMatchStyle', label: menu.pastePlain },
           { role: 'selectAll', label: menu.selectAll },
           { type: 'separator' },
-          command(menu.find, 'CmdOrCtrl+F', { type: 'find-open' }),
-          command(menu.findNext, 'CmdOrCtrl+G', { type: 'find-step', forward: true }),
-          command(menu.findPrevious, 'CmdOrCtrl+Shift+G', { type: 'find-step', forward: false }),
+          command(menu.find, 'CmdOrCtrl+F', { type: 'find-open' }, hasWindow),
+          command(menu.findNext, 'CmdOrCtrl+G', { type: 'find-step', forward: true }, hasWindow),
+          command(
+            menu.findPrevious,
+            'CmdOrCtrl+Shift+G',
+            { type: 'find-step', forward: false },
+            hasWindow,
+          ),
         ],
       },
       {
         label: menu.page,
         submenu: [
-          command(toolbar.reload, 'CmdOrCtrl+R', { type: 'reload' }),
-          command(menu.reloadFresh, 'CmdOrCtrl+Shift+R', { type: 'reload', fresh: true }),
-          command(toolbar.back, 'CmdOrCtrl+[', { type: 'back' }),
-          command(toolbar.forward, 'CmdOrCtrl+]', { type: 'forward' }),
+          command(toolbar.reload, 'CmdOrCtrl+R', { type: 'reload' }, hasWindow),
+          command(
+            menu.reloadFresh,
+            'CmdOrCtrl+Shift+R',
+            { type: 'reload', fresh: true },
+            hasWindow,
+          ),
+          command(toolbar.back, 'CmdOrCtrl+[', { type: 'back' }, hasWindow),
+          command(toolbar.forward, 'CmdOrCtrl+]', { type: 'forward' }, hasWindow),
           { type: 'separator' },
-          command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'open-bookmark-editor' }),
+          command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'open-bookmark-editor' }, hasWindow),
           {
             label: menu.showBookmarksBar,
             type: 'checkbox',
             checked: showBookmarksBar,
+            enabled: hasWindow,
             accelerator: 'CmdOrCtrl+Shift+B',
             click: (menuItem) => {
               run({ type: 'set-bookmarks-bar', show: menuItem.checked })
             },
           },
           { type: 'separator' },
-          command(menu.zoomIn, 'CmdOrCtrl+=', { type: 'zoom', step: 1 }),
-          command(menu.zoomOut, 'CmdOrCtrl+-', { type: 'zoom', step: -1 }),
-          command(menu.actualSize, 'CmdOrCtrl+0', { type: 'zoom', step: 0 }),
+          command(menu.zoomIn, 'CmdOrCtrl+=', { type: 'zoom', step: 1 }, hasWindow),
+          command(menu.zoomOut, 'CmdOrCtrl+-', { type: 'zoom', step: -1 }, hasWindow),
+          command(menu.actualSize, 'CmdOrCtrl+0', { type: 'zoom', step: 0 }, hasWindow),
           { type: 'separator' },
           { role: 'togglefullscreen', label: menu.fullScreen },
-          command(menu.devtools, mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I', { type: 'devtools' }),
+          command(
+            menu.devtools,
+            mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',
+            { type: 'devtools' },
+            hasWindow,
+          ),
         ],
       },
       {
         label: menu.tabs,
         submenu: [
-          command(menu.nextTab, 'Ctrl+Tab', { type: 'step-tab', step: 1 }),
-          command(menu.previousTab, 'Ctrl+Shift+Tab', { type: 'step-tab', step: -1 }),
+          command(menu.nextTab, 'Ctrl+Tab', { type: 'step-tab', step: 1 }, hasWindow),
+          command(menu.previousTab, 'Ctrl+Shift+Tab', { type: 'step-tab', step: -1 }, hasWindow),
           { type: 'separator' },
           ...Array.from({ length: 8 }, (_, place) =>
-            command(menu.tab(place + 1), `CmdOrCtrl+${place + 1}`, { type: 'select-place', place }),
+            command(
+              menu.tab(place + 1),
+              `CmdOrCtrl+${place + 1}`,
+              { type: 'select-place', place },
+              hasWindow,
+            ),
           ),
-          command(menu.lastTab, 'CmdOrCtrl+9', { type: 'select-place', place: -1 }),
+          command(menu.lastTab, 'CmdOrCtrl+9', { type: 'select-place', place: -1 }, hasWindow),
         ],
       },
       {

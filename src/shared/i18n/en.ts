@@ -705,6 +705,7 @@ export const en = {
     exit: 'Exit',
     file: 'File',
     newTab: 'New Tab',
+    newWindow: 'New Window',
     newPrivateTab: 'New Private Tab',
     reopenTab: 'Reopen Closed Tab',
     closeTab: 'Close Tab',

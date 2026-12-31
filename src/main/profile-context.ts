@@ -24,7 +24,7 @@ import {
   type PermissionPageLike,
   type PermissionsRuntime,
 } from './permissions.ts'
-import { SavedTabs, type SavedSession } from './saved-tabs.ts'
+import { SavedTabs, type SavedSessionInput } from './saved-tabs.ts'
 import { readProfileSettings, writeProfileSettings } from './settings-file.ts'
 import { SiteIcons } from './site-icons.ts'
 import { LoginDesk, type TypedLogin } from './vault/login-desk.ts'
@@ -101,7 +101,7 @@ export interface TabProfileServices {
 /** Window-layer callbacks wired onto a `ProfileContext` by its hosting controller or manager. */
 export interface ProfileContextHost<Page extends PermissionPageLike = WebContents> {
   onChange: () => void
-  getSavedSession: () => SavedSession | null
+  getSavedSession: () => SavedSessionInput | null
   isPageBehind: (page: Page) => boolean
   isViewingDownloads: () => boolean
   onHumanDownloadStart: (pageId: number) => void
@@ -127,7 +127,7 @@ export interface ProfileContextOptions<
   readonly host?: Partial<ProfileContextHost<Page>>
 }
 
-const noSavedSession = (): SavedSession | null => null
+const noSavedSession = (): SavedSessionInput | null => null
 
 /**
  * Owns every per-profile store, security boundary, and service so two profiles never share
@@ -405,7 +405,7 @@ export class ProfileContext<
   }
 
   /** Flushes persisted profile stores, optionally finalizing saved tabs with an explicit snapshot. */
-  flush(options?: { saveTabs?: boolean; savedSession?: SavedSession }): void {
+  flush(options?: { saveTabs?: boolean; savedSession?: SavedSessionInput }): void {
     this.history.save()
     this.downloads.flush()
     if (options?.saveTabs !== false) {

@@ -697,6 +697,7 @@ export const es: Texts = {
     exit: 'Salir',
     file: 'Archivo',
     newTab: 'Nueva pestaña',
+    newWindow: 'Nueva ventana',
     newPrivateTab: 'Nueva pestaña privada',
     reopenTab: 'Reabrir pestaña cerrada',
     closeTab: 'Cerrar pestaña',

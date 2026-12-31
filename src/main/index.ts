@@ -4,12 +4,15 @@ import {
   app,
   clipboard,
   ipcMain,
+  screen,
   shell,
   systemPreferences,
   webContents,
   type Session,
   type WebContents,
 } from 'electron'
+import { extractWebUrlFromArgv, parseWebUrl } from '../shared/address.ts'
+import type { BrowserCommand } from '../shared/types.ts'
 import { decideBeforeRequest } from './ad-block.ts'
 import { socketPathFor } from './agents/address.ts'
 import type { Agent } from './agents/agents.ts'
@@ -18,8 +21,15 @@ import { AppContext, DEFAULT_PROFILE_ID } from './app-context.ts'
 import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
+import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
+import {
+  cascadeWindowBounds,
+  clampWindowBounds,
+  type SavedSession,
+  type WindowBounds,
+} from './saved-tabs.ts'
 import { watchForErrors } from './support.ts'
 import { Updates } from './updates.ts'
 import { isOwner } from './vault/person-check.ts'
@@ -27,21 +37,31 @@ import { systemCipher } from './vault/system-cipher.ts'
 import { WindowController } from './window-controller.ts'
 import { WindowManager, type BrowserWindowManager } from './window-manager.ts'
 
+const MAX_PENDING_EXTERNAL_URLS = 20
+const pendingExternalUrls: string[] = []
+let pendingFocusOnly = false
+let handleExternalOpen: ((url: string | null) => void) | null = null
+
 function downloadsRoot(): string {
   const override = QUIET ? process.env['FRESTA_TEST_DOWNLOADS_DIR']?.trim() : undefined
   if (override !== undefined && override !== '' && isAbsolute(override)) return override
   return app.getPath('downloads')
 }
 
-function bindProfileHost(profile: ProfileContext, windowManager: BrowserWindowManager): void {
+function bindProfileHost(
+  profile: ProfileContext,
+  windowManager: BrowserWindowManager,
+  deps: {
+    readonly snapshotWindows: (profileId: string) => SavedSession[] | null
+    readonly syncAppBadge: () => void
+  },
+): void {
   profile.bindHost({
     onChange: () => {
       windowManager.publishProfile(profile.id)
+      deps.syncAppBadge()
     },
-    getSavedSession: () => {
-      const target = windowManager.focusedOrLast(profile.id)
-      return target ? target.savedSession() : null
-    },
+    getSavedSession: () => deps.snapshotWindows(profile.id),
     isPageBehind: (page) => {
       const owner = windowManager.byPageId(page.id)
       if (!owner || owner.profile.id !== profile.id) return false
@@ -168,6 +188,7 @@ function startApp(): void {
   const rendererPagePath = join(__dirname, '../renderer/index.html')
   const devUrl = process.env['ELECTRON_RENDERER_URL']
 
+  let quitting = false
   let publishAll = (): void => undefined
   const updates = new Updates(() => {
     publishAll()
@@ -223,11 +244,144 @@ function startApp(): void {
     return seen
   }
 
+  let lastDockBadge = ''
+  const syncAppBadge = (): void => {
+    const waiting = appContext.profiles.reduce(
+      (count, item) => count + (item.desk.askedBy === null ? 0 : 1),
+      0,
+    )
+    const next = waiting === 0 ? '' : String(waiting)
+    if (next === lastDockBadge) return
+    lastDockBadge = next
+    app.dock?.setBadge(next)
+  }
+
+  const snapshotProfileWindows = (profileId: string): SavedSession[] | null => {
+    const open = windowManager
+      .windowsForProfile(profileId)
+      .filter((win) => !win.isClosing() && !win.isDestroyed())
+    if (open.length === 0) return null
+    return open.map((win) => win.savedSession())
+  }
+
+  const boundsForRestored = (bounds?: WindowBounds): WindowBounds | undefined => {
+    if (!bounds) return undefined
+    const workArea = screen.getDisplayMatching(bounds).workArea
+    return clampWindowBounds(bounds, workArea)
+  }
+
+  const boundsForCascaded = (anchor: WindowController | null): WindowBounds | undefined => {
+    if (!anchor || anchor.isDestroyed()) return undefined
+    const raw = anchor.window.getNormalBounds()
+    const parent =
+      Number.isFinite(raw.width) && raw.width > 0 && Number.isFinite(raw.height) && raw.height > 0
+        ? raw
+        : anchor.window.getBounds()
+    if (
+      !Number.isFinite(parent.x) ||
+      !Number.isFinite(parent.y) ||
+      !Number.isFinite(parent.width) ||
+      !Number.isFinite(parent.height) ||
+      parent.width <= 0 ||
+      parent.height <= 0
+    ) {
+      return undefined
+    }
+    const workArea = screen.getDisplayMatching(parent).workArea
+    return cascadeWindowBounds(parent, workArea)
+  }
+
+  const focusWindow = (target: WindowController): void => {
+    if (HIDDEN || target.isDestroyed()) return
+    if (target.window.isMinimized()) target.window.restore()
+    target.window.show()
+    target.window.focus()
+  }
+
   let menuWindowId: number | null = null
+  const openFreshWindow = (
+    targetProfile: ProfileContext,
+    options?: {
+      fromWindow?: WindowController
+      url?: string
+      isPrivate?: boolean
+      reopenTab?: boolean
+      userInitiated?: boolean
+    },
+  ): WindowController | null => {
+    if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+      return null
+    }
+    const hadWindows = windowManager.windowsForProfile(targetProfile.id).length > 0
+    if (!hadWindows) targetProfile.savedTabs.rearm()
+    const anchor = options?.fromWindow ?? windowManager.focusedOrLast(targetProfile.id)
+    const bounds = boundsForCascaded(anchor)
+    const win = windowManager.openWindow(targetProfile, {
+      ...(bounds !== undefined ? { bounds } : {}),
+      ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+    })
+    const safeUrl = options?.url !== undefined ? (parseWebUrl(options.url) ?? undefined) : undefined
+    win.start({
+      restoreSaved: false,
+      ...(safeUrl !== undefined ? { url: safeUrl } : {}),
+      ...(options?.isPrivate === true ? { isPrivate: true } : {}),
+      ...(options?.reopenTab === true ? { reopenTab: true } : {}),
+    })
+    if (options?.userInitiated === true) focusWindow(win)
+    if (menuWindowId === null || win.isFocused()) refreshMenu(win)
+    return win
+  }
+
+  const runWithoutWindow = (command: BrowserCommand): void => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    if (command.type === 'new-window') {
+      openFreshWindow(profile, {
+        ...(command.url !== undefined ? { url: command.url } : {}),
+        userInitiated: true,
+      })
+      return
+    }
+    if (command.type === 'new-tab') {
+      openFreshWindow(profile, {
+        ...(command.url !== undefined ? { url: command.url } : {}),
+        ...(command.isPrivate === true ? { isPrivate: true } : {}),
+        userInitiated: true,
+      })
+      return
+    }
+    if (command.type === 'reopen-tab') {
+      if (profile.closedHistory.size === 0) return
+      openFreshWindow(profile, { reopenTab: true, userInitiated: true })
+      return
+    }
+    if (command.type === 'open-settings' || command.type === 'check-updates') {
+      const existing = windowManager.focusedOrLast(profile.id)
+      const target = existing ?? openFreshWindow(profile, { userInitiated: true })
+      if (target) {
+        target.handleCommand(command).catch((error: unknown) => {
+          console.error(`${command.type} failed:`, error)
+        })
+      }
+    }
+  }
+
   const refreshMenu = (target?: WindowController | null): void => {
     const active = target ?? windowManager.focusedOrLast()
     if (!active) {
       menuWindowId = null
+      if (process.platform === 'darwin' && !quitting && !appContext.disposed) {
+        installMenu({
+          run: runWithoutWindow,
+          newWindow: () => {
+            openFreshWindow(profile, { userInitiated: true })
+          },
+          closeTab: () => undefined,
+          focusAddress: () => undefined,
+          showBookmarksBar: profile.settings.showBookmarksBar,
+          hasWindow: false,
+          canReopenTab: profile.closedHistory.size > 0,
+        })
+      }
       return
     }
     menuWindowId = active.id
@@ -335,7 +489,7 @@ function startApp(): void {
   }
 
   const windowManager: BrowserWindowManager = new WindowManager({
-    createWindow: (targetProfile) =>
+    createWindow: (targetProfile, openOptions) =>
       new WindowController({
         profile: targetProfile,
         appContext,
@@ -343,22 +497,39 @@ function startApp(): void {
         preloadPath,
         rendererPagePath,
         devUrl,
+        bounds: openOptions?.bounds,
+        userInitiated: openOptions?.userInitiated,
         host: {
           onFocus: (controller) => {
             windowManager.noteFocus(controller.id)
             if (menuWindowId !== controller.id) refreshMenu(controller)
           },
           onWillClose: (controller) => {
+            if (quitting) {
+              controller.profile.flush({ saveTabs: false })
+              return
+            }
             if (!windowManager.hasOtherOpenWindow(controller.profile.id, controller.id)) {
-              controller.profile.flush({ savedSession: controller.savedSession() })
+              controller.profile.flush({ savedSession: [controller.savedSession()] })
             } else {
               controller.profile.flush({ saveTabs: false })
             }
           },
           onClosed: (controller) => {
             windowManager.unregister(controller.id)
-            if (menuWindowId === controller.id) refreshMenu()
+            if (!quitting && windowManager.windowsForProfile(controller.profile.id).length > 0) {
+              controller.profile.savedTabs.touch()
+            }
+            if (menuWindowId === controller.id || windowManager.allWindows().length === 0) {
+              refreshMenu()
+            }
+            syncAppBadge()
           },
+          openNewWindow: (target, options) =>
+            openFreshWindow(target, {
+              ...options,
+              userInitiated: true,
+            }),
           publishProfile: (profileId) => {
             windowManager.publishProfile(profileId)
           },
@@ -370,6 +541,7 @@ function startApp(): void {
               win.syncChromeHeight()
             }
           },
+          syncAppBadge,
           refreshMenu: () => {
             refreshMenu()
           },
@@ -388,10 +560,31 @@ function startApp(): void {
     windowManager.publishAll()
   }
 
-  bindProfileHost(profile, windowManager)
+  bindProfileHost(profile, windowManager, {
+    snapshotWindows: snapshotProfileWindows,
+    syncAppBadge,
+  })
   const disposeIpc = registerIpc(createIpcHost(appContext, windowManager), { ipcMain, app })
 
-  const mainWindow = windowManager.openWindow(profile)
+  const startUrl = process.env['FRESTA_START_URL']
+  const savedWindows =
+    startUrl === undefined && profile.settings.startWith === 'tabs'
+      ? profile.savedTabs.readWindows()
+      : []
+  const initialEntries: { controller: WindowController; saved?: SavedSession }[] =
+    savedWindows.length > 0
+      ? savedWindows.map((saved) => {
+          const bounds = boundsForRestored(saved.bounds)
+          return {
+            controller: windowManager.openWindow(profile, bounds ? { bounds } : undefined),
+            saved,
+          }
+        })
+      : [{ controller: windowManager.openWindow(profile) }]
+  const [firstEntry] = initialEntries
+  if (!firstEntry) throw new Error('Could not open initial browser window')
+  const mainWindow = firstEntry.controller
+
   const tools = new ToolRunner(
     mainWindow.tabs,
     {
@@ -428,9 +621,73 @@ function startApp(): void {
   })
 
   refreshMenu(mainWindow)
-  mainWindow.start({ restoreSaved: true })
+  for (const entry of initialEntries) {
+    if (entry.saved !== undefined) {
+      entry.controller.start({ savedSession: entry.saved })
+    } else {
+      entry.controller.start({
+        restoreSaved: false,
+        ...(startUrl !== undefined ? { url: startUrl } : {}),
+      })
+    }
+  }
+
+  const onBeforeQuit = (): void => {
+    if (quitting) return
+    quitting = true
+    for (const registered of appContext.profiles) {
+      const snapshot = snapshotProfileWindows(registered.id)
+      if (snapshot !== null) {
+        registered.flush({ savedSession: snapshot })
+      } else {
+        registered.flush({ saveTabs: false })
+      }
+    }
+  }
+  app.on('before-quit', onBeforeQuit)
+
+  const onActivate = (): void => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    if (windowManager.allWindows().length === 0) {
+      openFreshWindow(profile, { userInitiated: true })
+    }
+  }
+  app.on('activate', onActivate)
+
+  handleExternalOpen = (url) => {
+    if (quitting || appContext.disposed || windowManager.disposed) return
+    const target = windowManager.focusedOrLast(profile.id)
+    if (target) {
+      focusWindow(target)
+      if (url !== null) {
+        target.handleCommand({ type: 'new-tab', url }).catch((error: unknown) => {
+          console.error('Could not open external URL:', error)
+        })
+      }
+      return
+    }
+    openFreshWindow(profile, {
+      ...(url !== null ? { url } : {}),
+      userInitiated: true,
+    })
+  }
+  for (const queuedUrl of pendingExternalUrls.splice(0)) {
+    handleExternalOpen(queuedUrl)
+  }
+  if (pendingFocusOnly) {
+    pendingFocusOnly = false
+    handleExternalOpen(null)
+  }
 
   app.once('quit', () => {
+    quitting = true
+    handleExternalOpen = null
+    app.off('before-quit', onBeforeQuit)
+    app.off('activate', onActivate)
+    if (lastDockBadge !== '') {
+      lastDockBadge = ''
+      app.dock?.setBadge('')
+    }
     disposeIpc()
     windowManager.dispose()
     appContext.dispose()
@@ -441,10 +698,29 @@ watchForErrors()
 
 if (app.requestSingleInstanceLock()) {
   if (HIDDEN) app.dock?.hide()
+  app.on('open-url', (event, rawUrl) => {
+    event.preventDefault()
+    const url = parseWebUrl(rawUrl)
+    if (url === null) return
+    if (handleExternalOpen) {
+      handleExternalOpen(url)
+    } else if (pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
+      pendingExternalUrls.push(url)
+    }
+  })
+  app.on('second-instance', (_event, argv) => {
+    const url = extractWebUrlFromArgv(argv)
+    if (handleExternalOpen) {
+      handleExternalOpen(url)
+    } else if (url !== null && pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
+      pendingExternalUrls.push(url)
+    } else if (url === null) {
+      pendingFocusOnly = true
+    }
+  })
   void app.whenReady().then(startApp)
-  // shortcut: one window per run, until multi-window needs its own state per window.
   app.on('window-all-closed', () => {
-    app.quit()
+    if (process.platform !== 'darwin' || HIDDEN) app.quit()
   })
 } else {
   app.quit()

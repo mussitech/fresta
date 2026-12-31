@@ -1,6 +1,12 @@
 import type { BrowserWindow, WebContents } from 'electron'
 import type { ProfileContext } from './profile-context.ts'
+import type { WindowBounds } from './saved-tabs.ts'
 import type { WindowController } from './window-controller.ts'
+
+export interface WindowOpenOptions {
+  readonly bounds?: WindowBounds
+  readonly userInitiated?: boolean
+}
 
 export interface WindowProfileLike {
   readonly id: string
@@ -279,5 +285,6 @@ export type BrowserWindowManager = WindowManager<
   ProfileContext,
   BrowserWindow,
   WebContents,
-  WindowController
+  WindowController,
+  WindowOpenOptions
 >

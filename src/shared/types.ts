@@ -294,6 +294,7 @@ export type BrowserCommand =
   | { type: 'open-menu'; x?: number; y?: number; width?: number; height?: number }
   | { type: 'close-menu'; restoreFocus?: boolean }
   | { type: 'toggle-full-screen' }
+  | { type: 'new-window'; url?: string }
   | { type: 'close-window' }
   | { type: 'quit' }
   /** The kinds of tab there are to open. */

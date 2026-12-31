@@ -16,7 +16,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { isLocalHost, resolveAddress } from '../shared/address.ts'
+import { isLocalHost, parseWebUrl, resolveAddress } from '../shared/address.ts'
 import { keptAddress, type BookmarkEditorAnchor } from '../shared/bookmarks.ts'
 import type { PopoverAnchor } from '../shared/downloads.ts'
 import {
@@ -70,7 +70,15 @@ import { HIDDEN, QUIET, STARTED_BY_AGENT } from './hidden.ts'
 import { texts } from './language.ts'
 import { installMenu, openBookmarkContextMenu, openTabContextMenu, openTabMenu } from './menu.ts'
 import type { ProfileContext } from './profile-context.ts'
-import type { PastPage, SavedSession } from './saved-tabs.ts'
+import {
+  DEFAULT_WINDOW_HEIGHT,
+  DEFAULT_WINDOW_WIDTH,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  type PastPage,
+  type SavedSession,
+  type WindowBounds,
+} from './saved-tabs.ts'
 import { give, listSources, streamsOf } from './screen-share.ts'
 import { writeToSupport } from './support.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
@@ -206,7 +214,10 @@ interface OpenMenu {
 
 export interface WindowStartOptions {
   readonly restoreSaved?: boolean
+  readonly savedSession?: SavedSession
   readonly url?: string
+  readonly isPrivate?: boolean
+  readonly reopenTab?: boolean
 }
 
 /** Manager-level coordination callbacks provided to each `WindowController`. */
@@ -214,9 +225,14 @@ export interface WindowControllerHost {
   readonly onFocus: (controller: WindowController) => void
   readonly onWillClose: (controller: WindowController) => void
   readonly onClosed: (controller: WindowController) => void
+  readonly openNewWindow: (
+    profile: ProfileContext,
+    options?: { fromWindow?: WindowController; url?: string },
+  ) => WindowController | null
   readonly publishProfile: (profileId: string) => void
   readonly publishAll: () => void
   readonly syncProfileChromeHeight: (profileId: string) => void
+  readonly syncAppBadge: () => void
   readonly refreshMenu: () => void
   readonly windowsForProfile: (profileId: string) => readonly WindowController[]
   readonly byPageId: (pageId: number) => WindowController | null
@@ -237,6 +253,8 @@ export interface WindowControllerOptions {
   readonly preloadPath: string
   readonly rendererPagePath: string
   readonly devUrl?: string | undefined
+  readonly bounds?: WindowBounds | undefined
+  readonly userInitiated?: boolean | undefined
   readonly host: WindowControllerHost
 }
 
@@ -312,12 +330,15 @@ export class WindowController {
     this.#devUrl = options.devUrl
     this.#host = options.host
 
+    const showImmediately = !HIDDEN && (!STARTED_BY_AGENT || options.userInitiated === true)
+    const bounds = options.bounds
     const window = new BrowserWindow({
-      show: !HIDDEN && !STARTED_BY_AGENT,
-      width: 1360,
-      height: 880,
-      minWidth: 640,
-      minHeight: 480,
+      show: showImmediately,
+      ...(bounds !== undefined
+        ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }
+        : { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT }),
+      minWidth: MIN_WINDOW_WIDTH,
+      minHeight: MIN_WINDOW_HEIGHT,
       backgroundColor: BACKGROUND,
       ...FRAME,
       webPreferences: {
@@ -330,7 +351,7 @@ export class WindowController {
     })
     // Fixed per-window overlays (Cards, DropLists, Tabs, popover dismiss, extensions) listen on window events.
     window.setMaxListeners(28)
-    if (STARTED_BY_AGENT && !HIDDEN) {
+    if (STARTED_BY_AGENT && !HIDDEN && options.userInitiated !== true) {
       window.once('ready-to-show', this.#onReadyToShow)
     }
     this.window = window
@@ -678,14 +699,27 @@ export class WindowController {
     }
     const startUrl =
       options.url ?? (options.restoreSaved ? process.env['FRESTA_START_URL'] : undefined)
-    const saved = options.restoreSaved ? this.profile.savedTabs.read() : null
+    const saved =
+      options.savedSession ?? (options.restoreSaved ? this.profile.savedTabs.read() : null)
     if (
       startUrl === undefined &&
+      options.isPrivate !== true &&
       saved !== null &&
       this.profile.settings.startWith === 'tabs' &&
       saved.tabs.length > 0
     ) {
       this.tabs.restore(saved)
+    } else if (options.reopenTab === true) {
+      this.tabs.run({ type: 'reopen-tab' })
+      if (this.tabs.isEmpty) {
+        this.tabs.open(startUrl ?? this.#resolve(this.profile.settings.homePage))
+      }
+    } else if (options.isPrivate === true) {
+      this.tabs.run({
+        type: 'new-tab',
+        isPrivate: true,
+        ...(startUrl !== undefined ? { url: startUrl } : {}),
+      })
     } else {
       this.tabs.open(startUrl ?? this.#resolve(this.profile.settings.homePage))
     }
@@ -802,7 +836,7 @@ export class WindowController {
     agents.prune((id) =>
       this.#host.windowsForProfile(this.profile.id).some((win) => win.tabs.ownedBy(id).length > 0),
     )
-    app.dock?.setBadge(desk.askedBy === null ? '' : '1')
+    this.#host.syncAppBadge()
     this.filler.check()
     this.#finder.check(this.tabs.onScreen)
     if (
@@ -892,6 +926,13 @@ export class WindowController {
           console.error(`${command.type} failed:`, error)
         })
       },
+      newWindow: () => {
+        if (!this.isDestroyed()) {
+          this.handleCommand({ type: 'new-window' }).catch((error: unknown) => {
+            console.error('new-window failed:', error)
+          })
+        }
+      },
       closeTab: () => {
         void this.handleCommand({ type: 'close-active-tab' })
       },
@@ -960,6 +1001,7 @@ export class WindowController {
     const kept = open.filter(
       (tab) => this.profile.settings.startWith === 'tabs' && !holdsGiven(tab),
     )
+    const bounds = this.#normalBounds()
     return {
       tabs: kept.map((tab) => ({
         ...tab,
@@ -970,6 +1012,7 @@ export class WindowController {
         0,
         kept.findIndex((tab) => tab === open[active]),
       ),
+      ...(bounds !== undefined ? { bounds } : {}),
     }
   }
 
@@ -1140,6 +1183,16 @@ export class WindowController {
         this.#closeMenu()
         if (!this.window.isDestroyed()) this.window.setFullScreen(!this.window.isFullScreen())
         return
+      case 'new-window': {
+        this.#closeMenu(false)
+        this.#dismissToolbarPopovers()
+        const url = parseWebUrl(command.url)
+        this.#host.openNewWindow(this.profile, {
+          fromWindow: this,
+          ...(url !== null ? { url } : {}),
+        })
+        return
+      }
       case 'close-window':
         this.#closeMenu(false)
         if (!this.window.isDestroyed()) this.window.close()
@@ -1984,6 +2037,31 @@ export class WindowController {
     if (!this.window.isDestroyed()) this.window.destroy()
   }
 
+  #normalBounds(): WindowBounds | undefined {
+    if (this.window.isDestroyed()) return undefined
+    const raw = this.window.getNormalBounds()
+    const source =
+      Number.isFinite(raw.width) && raw.width > 0 && Number.isFinite(raw.height) && raw.height > 0
+        ? raw
+        : this.window.getBounds()
+    if (
+      !Number.isFinite(source.x) ||
+      !Number.isFinite(source.y) ||
+      !Number.isFinite(source.width) ||
+      !Number.isFinite(source.height) ||
+      source.width <= 0 ||
+      source.height <= 0
+    ) {
+      return undefined
+    }
+    return {
+      x: Math.round(source.x),
+      y: Math.round(source.y),
+      width: Math.round(source.width),
+      height: Math.round(source.height),
+    }
+  }
+
   #topHeight(): number {
     return toolbarHeightOf(this.profile.settings.showBookmarksBar)
   }
@@ -2382,11 +2460,13 @@ export class WindowController {
   readonly #onMove = (): void => {
     this.#closePopovers(false)
     this.#extensions?.closePopup()
+    if (!this.#closingMain && !this.#disposed) this.profile.savedTabs.touch()
   }
 
   readonly #onResize = (): void => {
     this.#closePopovers(true)
     this.#extensions?.closePopup()
+    if (!this.#closingMain && !this.#disposed) this.profile.savedTabs.touch()
   }
 
   readonly #onClose = (): void => {

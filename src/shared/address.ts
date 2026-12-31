@@ -81,6 +81,31 @@ export function isWebOrigin(origin: string): boolean {
   return /^https?:\/\//i.test(origin) && URL.canParse(origin)
 }
 
+/** Whether `url` is a valid `http:` or `https:` web URL (strictly rejecting `file:`, `javascript:`, `data:`, etc.). */
+export function isWebUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) return false
+  const parsed = new URL(url)
+  return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== ''
+}
+
+/** Normalizes a valid `http:` or `https:` URL to its href, returning null for any non-web or invalid input. */
+export function parseWebUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!isWebUrl(trimmed)) return null
+  return new URL(trimmed).href
+}
+
+/** Extracts the first safe `http:`/`https:` URL argument from a process `argv` list (skipping executable and flags). */
+export function extractWebUrlFromArgv(argv: readonly string[]): string | null {
+  for (const arg of argv.slice(1)) {
+    if (arg.startsWith('-')) continue
+    const parsed = parseWebUrl(arg)
+    if (parsed !== null) return parsed
+  }
+  return null
+}
+
 /** Security level implied by the URL alone (before checking bypassed certificates). */
 export function securityOf(url: string): Exclude<PageSecurity, 'bad-cert'> {
   if (url === '' || !URL.canParse(url)) return 'neutral'

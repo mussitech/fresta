@@ -31,6 +31,7 @@ import {
   REOPEN,
   SEARCH,
   SLIDERS,
+  WINDOW,
 } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
 import { IS_MAC } from './system.ts'
@@ -494,7 +495,10 @@ function MenuPanel({
 
   const choose = (command: BrowserCommand): void => {
     const keepsOwnFocus =
-      command.type === 'open-settings' || command.type === 'find-open' || command.type === 'quit'
+      command.type === 'open-settings' ||
+      command.type === 'find-open' ||
+      command.type === 'new-window' ||
+      command.type === 'quit'
     void run({ type: 'close-menu', restoreFocus: !keepsOwnFocus })
     void run(command)
   }
@@ -657,6 +661,16 @@ function MenuPanel({
             onHover={hoverOtherRow}
             onSelect={() => {
               choose({ type: 'new-tab' })
+            }}
+          />
+          <MenuItem
+            id="new-window"
+            icon={WINDOW}
+            label={menu.newWindow}
+            hint={shortcut('⌘N', 'Ctrl+N')}
+            onHover={hoverOtherRow}
+            onSelect={() => {
+              choose({ type: 'new-window' })
             }}
           />
           <MenuItem

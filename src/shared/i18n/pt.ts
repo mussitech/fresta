@@ -694,6 +694,7 @@ export const pt: Texts = {
     exit: 'Sair',
     file: 'Arquivo',
     newTab: 'Nova Aba',
+    newWindow: 'Nova Janela',
     newPrivateTab: 'Nova Aba Anônima',
     reopenTab: 'Reabrir Aba Fechada',
     closeTab: 'Fechar Aba',
