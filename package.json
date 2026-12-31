@@ -1,7 +1,7 @@
 {
   "name": "fresta",
   "productName": "Fresta",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "An open source desktop browser that AI agents can drive natively.",
   "license": "Apache-2.0",
