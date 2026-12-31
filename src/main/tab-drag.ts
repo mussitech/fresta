@@ -98,6 +98,7 @@ export type TabDragHit =
 export interface TabDragGhost {
   show(state: TabGhostState, bounds: WindowBounds): void
   hide(): void
+  destroyWindow(): void
   dispose(): void
 }
 
@@ -344,6 +345,14 @@ export class TabDragCoordinator {
     }
   }
 
+  hasDockCandidate(windowId: number): boolean {
+    if (this.#disposed) return false
+    const windows = this.#host.windowsInZOrder()
+    const source = windows.find((win) => win.id === windowId)
+    if (!source || source.isDestroyed() || source.isClosing()) return false
+    return this.#hasSameProfileDockCandidate(windows, source)
+  }
+
   tornOffTabIdFor(windowId: number): number | null {
     return this.#active !== null && this.#active.sourceWindowId === windowId
       ? this.#active.tabId
@@ -578,17 +587,23 @@ export class TabDragCoordinator {
   }
 
   onWindowClosed(windowId: number): void {
+    if (this.#disposed) return
     const current = this.#active
-    if (current === null) return
-    if (current.sourceWindowId === windowId) {
-      this.cancel()
-      return
+    if (current !== null) {
+      if (current.sourceWindowId === windowId) {
+        this.cancel()
+      } else {
+        if (current.targetWindowId === windowId) {
+          current.targetWindowId = null
+          current.targetDropIndex = null
+        }
+        this.move(current.sourceWindowId, current.screenX, current.screenY)
+      }
     }
-    if (current.targetWindowId === windowId) {
-      current.targetWindowId = null
-      current.targetDropIndex = null
+    const remaining = this.#host.windowsInZOrder()
+    if (remaining.length === 0 || remaining.every((win) => win.isDestroyed())) {
+      this.#ghost.destroyWindow()
     }
-    this.move(current.sourceWindowId, current.screenX, current.screenY)
   }
 
   onTabRemoved(windowId: number, tabId: number): void {
@@ -650,6 +665,7 @@ export function createTabDragGhost(options: TabDragGhostOptions): TabDragGhost {
     return {
       show: () => undefined,
       hide: () => undefined,
+      destroyWindow: () => undefined,
       dispose: () => undefined,
     }
   }
@@ -731,7 +747,7 @@ export function createTabDragGhost(options: TabDragGhostOptions): TabDragGhost {
     })
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.once('did-finish-load', () => {
-      if (disposed || created.isDestroyed() || contents.isDestroyed()) return
+      if (disposed || win !== created || created.isDestroyed() || contents.isDestroyed()) return
       ready = true
       if (!visible || pendingState === null || pendingBounds === null) {
         if (created.isVisible()) created.hide()
@@ -759,6 +775,18 @@ export function createTabDragGhost(options: TabDragGhostOptions): TabDragGhost {
     return created
   }
 
+  const destroyWindow = (): void => {
+    visible = false
+    pendingState = null
+    pendingBounds = null
+    lastBounds = null
+    lastPayloadKey = ''
+    const current = win
+    win = null
+    ready = false
+    if (current !== null && !current.isDestroyed()) current.destroy()
+  }
+
   return {
     show(state, bounds) {
       if (disposed) return
@@ -782,18 +810,11 @@ export function createTabDragGhost(options: TabDragGhostOptions): TabDragGhost {
       }
       if (win.isVisible()) win.hide()
     },
+    destroyWindow,
     dispose() {
       if (disposed) return
       disposed = true
-      visible = false
-      pendingState = null
-      pendingBounds = null
-      lastBounds = null
-      lastPayloadKey = ''
-      const current = win
-      win = null
-      ready = false
-      if (current !== null && !current.isDestroyed()) current.destroy()
+      destroyWindow()
     },
   }
 }

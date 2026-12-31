@@ -110,6 +110,7 @@ interface RecordedGhost extends TabDragGhost {
   lastBounds: WindowBounds | null
   showCount: number
   hideCount: number
+  destroyWindowCount: number
   disposeCount: number
 }
 
@@ -120,6 +121,7 @@ function makeFakeGhost(): RecordedGhost {
     lastBounds: null,
     showCount: 0,
     hideCount: 0,
+    destroyWindowCount: 0,
     disposeCount: 0,
     show(state, bounds) {
       ghost.visible = true
@@ -130,6 +132,10 @@ function makeFakeGhost(): RecordedGhost {
     hide() {
       ghost.visible = false
       ghost.hideCount++
+    },
+    destroyWindow() {
+      ghost.visible = false
+      ghost.destroyWindowCount++
     },
     dispose() {
       ghost.visible = false
@@ -218,6 +224,33 @@ void test('hitTestTabDropTarget enforces z-order front-to-back, skips inactive/m
     45,
   )
   assert.equal(occludedBySource.kind, 'desktop')
+
+  // A foreground non-source window body occludes a peer window's strip behind it.
+  const frontBodyOccluder = makeDragWindow(
+    8,
+    'default',
+    { x: 820, y: -300, width: 800, height: 600 },
+    [{ id: 80 }],
+  )
+  assert.equal(
+    hitTestTabDropTarget([source, frontBodyOccluder, peerBack], source, normalTab, 920, 20).kind,
+    'desktop',
+  )
+
+  // Negative multi-monitor coordinates (secondary display left/above primary) dock with accurate slot index.
+  const leftMonitorPeer = makeDragWindow(
+    9,
+    'default',
+    { x: -1200, y: -40, width: 800, height: 600 },
+    [{ id: 90 }, { id: 91 }],
+  )
+  const leftHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -1150, -20)
+  assert.equal(leftHit.kind, 'dock')
+  assert.equal(leftHit.target.id, leftMonitorPeer.id)
+  assert.equal(leftHit.index, 0)
+  const rightHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -450, -20)
+  assert.equal(rightHit.kind, 'dock')
+  assert.equal(rightHit.index, 2)
 
   // On macOS, a native full-screen source window lives on its own Space and never hits another Space's window.
   const macFullScreenSource = makeDragWindow(
@@ -419,6 +452,57 @@ void test('TabDragCoordinator docks with zone clamping, materializes new windows
   assert.equal(coordinator.dropPreviewFor(peer.id), null)
   assert.equal(transfers.length, transfersBeforeCancel)
 
+  // 7. hasDockCandidate mirrors interactive same-profile rules (skips minimized/hidden/off-workspace, macOS full-screen).
+  windows = [source, peer]
+  assert.equal(coordinator.hasDockCandidate(source.id), true)
+  peer.minimized = true
+  assert.equal(coordinator.hasDockCandidate(source.id), false)
+  peer.minimized = false
+  peer.visible = false
+  assert.equal(coordinator.hasDockCandidate(source.id), false)
+  peer.visible = true
+  peer.onCurrentWorkspace = false
+  assert.equal(coordinator.hasDockCandidate(source.id), false)
+  peer.onCurrentWorkspace = true
+
+  const macCoordinator = new TabDragCoordinator(
+    {
+      windowsInZOrder: () => windows,
+      transferTab: () => false,
+      language: () => 'en',
+      isMac: true,
+    },
+    makeFakeGhost(),
+  )
+  source.fullScreen = true
+  assert.equal(macCoordinator.hasDockCandidate(source.id), false)
+  source.fullScreen = false
+  macCoordinator.dispose()
+
+  // 8. Closing a non-dragged sibling tab reducing source.tabCount 2 -> 1 (with no peer) cancels tear-off cleanly.
+  const twoTabSource = makeDragWindow(11, 'default', { x: 40, y: 50, width: 1000, height: 700 }, [
+    { id: 601, title: 'Dragged' },
+    { id: 602, title: 'Sibling' },
+  ])
+  windows = [twoTabSource]
+  assert.equal(coordinator.start(twoTabSource.id, { tabId: 601, screenX: 300, screenY: 300 }), true)
+  twoTabSource.tabOrder = twoTabSource.tabOrder.filter((tab) => tab.id !== 602)
+  twoTabSource.tabMetas.delete(602)
+  coordinator.onTabRemoved(twoTabSource.id, 602)
+  assert.equal(ghost.visible, false)
+  assert.equal(coordinator.active, null)
+  assert.equal(coordinator.tornOffTabIdFor(twoTabSource.id), null)
+
+  // 9. onWindowClosed destroys idle ghost window only once all browser windows are closed (allows Windows/Linux quit).
+  const destroysBefore = ghost.destroyWindowCount
+  windows = [peer]
+  coordinator.onWindowClosed(twoTabSource.id)
+  assert.equal(ghost.destroyWindowCount, destroysBefore)
+  windows = []
+  coordinator.onWindowClosed(peer.id)
+  assert.equal(ghost.destroyWindowCount, destroysBefore + 1)
+
+  coordinator.dispose()
   coordinator.dispose()
   assert.equal(ghost.disposeCount, 1)
 })
@@ -452,6 +536,7 @@ void test('createTabDragGhost enforces non-focusable locked own-page security in
   }
   silentGhost.show(sampleState, sampleBounds)
   silentGhost.hide()
+  silentGhost.destroyWindow()
   silentGhost.dispose()
   assert.equal(createdCount, 0)
 
@@ -479,51 +564,58 @@ void test('createTabDragGhost enforces non-focusable locked own-page security in
   const sent: [string, unknown][] = []
   const boundsLog: Rectangle[] = []
 
-  const fakeWin: TabDragGhostBrowserWindow = {
-    webContents: {
+  let createCalls = 0
+  let destroyCalls = 0
+  const makeGhostWin = (): TabDragGhostBrowserWindow => {
+    visible = false
+    destroyed = false
+    return {
+      webContents: {
+        isDestroyed: () => destroyed,
+        on: (_event, listener) => {
+          captured.willNavigate = listener
+        },
+        once: (_event, listener) => {
+          captured.finishLoad = listener
+        },
+        setWindowOpenHandler: (handler) => {
+          captured.windowOpenResult = handler()
+        },
+        loadURL: () => Promise.resolve(),
+        loadFile: (_path, options) => {
+          captured.loadedHash = options?.hash
+          return Promise.resolve()
+        },
+        send: (channel, arg) => {
+          sent.push([channel, arg])
+        },
+      },
       isDestroyed: () => destroyed,
-      on: (_event, listener) => {
-        captured.willNavigate = listener
+      isVisible: () => visible,
+      setIgnoreMouseEvents: (ignore) => {
+        captured.ignoredMouse = ignore
       },
-      once: (_event, listener) => {
-        captured.finishLoad = listener
+      setAlwaysOnTop: (_flag, level) => {
+        captured.alwaysOnTopLevel = level
       },
-      setWindowOpenHandler: (handler) => {
-        captured.windowOpenResult = handler()
+      setBounds: (rect) => {
+        boundsLog.push(rect)
       },
-      loadURL: () => Promise.resolve(),
-      loadFile: (_path, options) => {
-        captured.loadedHash = options?.hash
-        return Promise.resolve()
+      showInactive: () => {
+        visible = true
+        showInactiveCalls++
       },
-      send: (channel, arg) => {
-        sent.push([channel, arg])
+      hide: () => {
+        visible = false
+        hideCalls++
       },
-    },
-    isDestroyed: () => destroyed,
-    isVisible: () => visible,
-    setIgnoreMouseEvents: (ignore) => {
-      captured.ignoredMouse = ignore
-    },
-    setAlwaysOnTop: (_flag, level) => {
-      captured.alwaysOnTopLevel = level
-    },
-    setBounds: (rect) => {
-      boundsLog.push(rect)
-    },
-    showInactive: () => {
-      visible = true
-      showInactiveCalls++
-    },
-    hide: () => {
-      visible = false
-      hideCalls++
-    },
-    destroy: () => {
-      destroyed = true
-      visible = false
-    },
-    once: () => undefined,
+      destroy: () => {
+        destroyed = true
+        visible = false
+        destroyCalls++
+      },
+      once: () => undefined,
+    }
   }
 
   const ghost = createTabDragGhost({
@@ -531,8 +623,9 @@ void test('createTabDragGhost enforces non-focusable locked own-page security in
     preloadPath: '/preload/index.js',
     rendererPagePath: '/renderer/index.html',
     createBrowserWindow: (opts) => {
+      createCalls++
       captured.options = opts
-      return fakeWin
+      return makeGhostWin()
     },
   })
 
@@ -583,8 +676,23 @@ void test('createTabDragGhost enforces non-focusable locked own-page security in
   assert.equal(visible, false)
   assert.deepEqual(sent.at(-1), ['tab-ghost', null])
 
+  // destroyWindow tears down the idle ghost BrowserWindow while allowing on-demand recreation (macOS Dock keep-alive).
+  const firstFinishLoad = captured.finishLoad
+  ghost.destroyWindow()
+  assert.equal(destroyed, true)
+  assert.equal(destroyCalls, 1)
+
+  ghost.show(sampleState, sampleBounds)
+  assert.equal(createCalls, 2)
+  assert.notEqual(captured.finishLoad, firstFinishLoad)
+  captured.finishLoad()
+  assert.equal(showInactiveCalls, 2)
+  assert.equal(visible, true)
+
+  ghost.dispose()
   ghost.dispose()
   assert.equal(destroyed, true)
+  assert.equal(destroyCalls, 2)
 })
 
 void test('shouldTearOffTab enforces TEAR_OFF_Y = 36px threshold, REDOCK_Y = 24px hysteresis, and horizontal edge exit', () => {

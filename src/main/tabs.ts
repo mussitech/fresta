@@ -2022,7 +2022,6 @@ export class Tabs {
     const view = this.#views.get(id)
     if (this.#disposed || !view || this.#window.isDestroyed()) return
     const page = destroyedPage ?? pageOfView(view)
-    this.onTabRemoved(id, page)
     const isOwn = !this.#owners.has(id)
     const isDismissed = this.#dismissed.delete(id)
     // The person goes back to a tab of theirs before one that an agent is using, following visual order.
@@ -2060,6 +2059,7 @@ export class Tabs {
     this.#accounts.delete(id)
     this.adBlock.forget(id)
     this.icons.forget(id)
+    this.onTabRemoved(id, page)
     const heldPrivate = this.#privateHolds.get(id)
     if (heldPrivate !== undefined) {
       this.#privateHolds.delete(id)

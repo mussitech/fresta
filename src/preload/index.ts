@@ -15,6 +15,18 @@ import type { Bookmark } from '../shared/bookmarks.ts'
 import type { DownloadItemInfo } from '../shared/downloads.ts'
 import type { Suggestion, Visit } from '../shared/visits.ts'
 
+let hasTabGhost = false
+let latestTabGhost: TabGhostState | null = null
+const tabGhostListeners = new Set<(ghost: TabGhostState | null) => void>()
+
+ipcRenderer.on('tab-ghost', (_event: unknown, ghost: TabGhostState | null): void => {
+  hasTabGhost = true
+  latestTabGhost = ghost
+  for (const listener of [...tabGhostListeners]) {
+    listener(ghost)
+  }
+})
+
 const api: BrowserApi = {
   getState: () => ipcRenderer.invoke('get-state') as Promise<BrowserState>,
   run: (command) => ipcRenderer.invoke('run', command) as Promise<void>,
@@ -59,11 +71,11 @@ const api: BrowserApi = {
     return () => ipcRenderer.off('bookmark-action', handler)
   },
   onTabGhost: (listener) => {
-    const handler = (_event: unknown, ghost: TabGhostState | null): void => {
-      listener(ghost)
+    tabGhostListeners.add(listener)
+    if (hasTabGhost) listener(latestTabGhost)
+    return () => {
+      tabGhostListeners.delete(listener)
     }
-    ipcRenderer.on('tab-ghost', handler)
-    return () => ipcRenderer.off('tab-ghost', handler)
   },
 }
 

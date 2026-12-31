@@ -199,7 +199,7 @@ export interface BrowserState extends TabsState {
   clockWarning: ClockWarning | null
   /** Live bounds of the agent HUD overlay inside the window, or null when hidden. */
   hudBounds: HudBounds | null
-  /** True when another live, non-closing window of the same profile exists. */
+  /** True when another same-profile window is currently eligible as a tab-docking target. */
   hasOtherProfileWindow: boolean
   /** Insertion slot index in this window's tab strip while another window's tab hovers over it, or null. */
   tabDropIndex: number | null

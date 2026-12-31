@@ -562,6 +562,7 @@ function startApp(): void {
           cancelTabDrag: (sourceWindowId) => {
             tabDrag?.cancel(sourceWindowId)
           },
+          tabDragHasDockCandidate: (windowId) => tabDrag?.hasDockCandidate(windowId) ?? false,
           tabDragDropPreviewFor: (windowId) => tabDrag?.dropPreviewFor(windowId) ?? null,
           tabDragTornOffTabIdFor: (windowId) => tabDrag?.tornOffTabIdFor(windowId) ?? null,
           onTabRemovedForDrag: (windowId, tabId) => {

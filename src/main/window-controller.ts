@@ -104,6 +104,8 @@ function lockToOwnPage(contents: WebContents): void {
 }
 
 const CSV_READ_CHUNK_BYTES = 64 * 1024
+/** Delay (ms) before closing a window triggered by a renderer `run` IPC so its cross-process reply finishes cleanly. */
+const WINDOW_CLOSE_DEFER_MS = 25
 
 /** Reads a regular CSV file via a single handle with a hard byte cap, avoiding TOCTOU races. */
 async function readCsvFile(
@@ -250,6 +252,7 @@ export interface WindowControllerHost {
   readonly moveTabDrag: (sourceWindowId: number, screenX: number, screenY: number) => void
   readonly endTabDrag: (sourceWindowId: number, screenX: number, screenY: number) => void
   readonly cancelTabDrag: (sourceWindowId: number) => void
+  readonly tabDragHasDockCandidate: (windowId: number) => boolean
   readonly tabDragDropPreviewFor: (windowId: number) => TabDropPreview | null
   readonly tabDragTornOffTabIdFor: (windowId: number) => number | null
   readonly onTabRemovedForDrag: (windowId: number, tabId: number) => void
@@ -336,6 +339,7 @@ export class WindowController {
   #menuOpen: OpenMenu | null = null
   #menuNeedsFocus = false
   #closingMain = false
+  #closeTimer: ReturnType<typeof setTimeout> | null = null
   #disposed = false
   #started = false
   #settingsTab: SettingsTab | null = null
@@ -857,12 +861,7 @@ export class WindowController {
       this.#showSettings({ ...this.#settingsTab, active: true })
       return
     }
-    // Defer past the current IPC turn so `ipcMain.handle('run')` replies before `window.close()` destroys the UI.
-    setImmediate(() => {
-      if (!this.isDestroyed() && !this.isClosing() && this.tabs.isEmpty && !this.#settingsTab) {
-        this.window.close()
-      }
-    })
+    this.#scheduleClose(() => this.tabs.isEmpty && !this.#settingsTab)
   }
 
   /** True strictly for this window's own trusted UI screens (never web-page `WebContents`). */
@@ -910,9 +909,7 @@ export class WindowController {
   getState(): BrowserState {
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
-    const hasOtherProfileWindow = this.#host
-      .windowsForProfile(this.profile.id)
-      .some((win) => win.id !== this.id && !win.isDestroyed() && !win.isClosing())
+    const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     return {
       ...this.tabs.state,
       settings: this.profile.settingsWith(this.#appContext.settings),
@@ -1352,12 +1349,7 @@ export class WindowController {
       }
       case 'close-window':
         this.#closeMenu(false)
-        if (!this.window.isDestroyed()) {
-          // Defer past the current IPC turn so `ipcMain.handle('run')` replies before `window.close()` destroys the UI.
-          setImmediate(() => {
-            if (!this.isDestroyed() && !this.isClosing()) this.window.close()
-          })
-        }
+        this.#scheduleClose(() => true)
         return
       case 'move-tab-to-new-window': {
         if (
@@ -1424,16 +1416,19 @@ export class WindowController {
           typeof command.grabOffsetY === 'number' && Number.isFinite(command.grabOffsetY)
             ? command.grabOffsetY
             : undefined
-        this.#dismissToolbarPopovers()
-        this.#dismissSuggestions()
-        this.#closeMainFiller()
-        this.#host.startTabDrag(this.id, {
+        const started = this.#host.startTabDrag(this.id, {
           tabId: command.id,
           screenX: command.screenX,
           screenY: command.screenY,
           ...(grabOffsetX !== undefined ? { grabOffsetX } : {}),
           ...(grabOffsetY !== undefined ? { grabOffsetY } : {}),
         })
+        if (!started) return
+        const dismissedPopovers = this.#dismissToolbarPopovers()
+        const hadSuggestions = this.#suggested !== null
+        this.#dismissSuggestions()
+        this.#closeMainFiller()
+        if (dismissedPopovers || hadSuggestions) this.publish()
         return
       }
       case 'tab-drag-move': {
@@ -2279,6 +2274,10 @@ export class WindowController {
     if (this.#disposed) return
     this.#disposed = true
     this.#closingMain = true
+    if (this.#closeTimer !== null) {
+      clearTimeout(this.#closeTimer)
+      this.#closeTimer = null
+    }
 
     if (!this.window.isDestroyed()) {
       this.window.off('ready-to-show', this.#onReadyToShow)
@@ -2415,6 +2414,18 @@ export class WindowController {
     this.#loadOverlay(list.contents, 'fill')
     this.#popupLists.set(host, list)
     return list
+  }
+
+  #scheduleClose(shouldClose: () => boolean): void {
+    if (this.isDestroyed() || this.isClosing()) return
+    if (this.#closeTimer !== null) clearTimeout(this.#closeTimer)
+    this.#closeTimer = setTimeout(() => {
+      this.#closeTimer = null
+      if (!this.isDestroyed() && !this.isClosing() && shouldClose()) {
+        this.window.close()
+      }
+    }, WINDOW_CLOSE_DEFER_MS)
+    this.#closeTimer.unref()
   }
 
   #dismissSuggestions(): void {

@@ -57,6 +57,11 @@ interface TabDragPresentation {
   targetIndex: number | null
 }
 
+type LocalTearOffOverride =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'torn-off'; readonly tabId: number; readonly token: number }
+  | { readonly kind: 'redocked'; readonly token: number }
+
 interface DragSession {
   tabId: number
   pointerId: number
@@ -459,14 +464,20 @@ export function TabStrip({
     newlyAddedIds.length === 0 ? enteringIds : new Set([...enteringIds, ...newlyAddedIds])
 
   const [drag, setDrag] = useState<DragVisual | null>(null)
-  const [localTornOffId, setLocalTornOffId] = useState<number | null>(null)
+  const [localTearOff, setLocalTearOff] = useState<LocalTearOffOverride>({ kind: 'idle' })
+  const tearOffTokenRef = useRef(0)
   const [settling, setSettling] = useState<SettlingVisual | null>(null)
   const settleTimerRef = useRef(0)
   const sessionRef = useRef<DragSession | null>(null)
   const cancelSessionRef = useRef<((updateState?: boolean) => void) | null>(null)
   const { clearSuppressClick, armSuppressClick, onPointerDownCapture, onClickCapture } =
     useClickSuppress(() => sessionRef.current !== null)
-  const effectiveTornOffId = localTornOffId ?? tornOffTabId
+  const effectiveTornOffId =
+    localTearOff.kind === 'torn-off'
+      ? localTearOff.tabId
+      : localTearOff.kind === 'redocked'
+        ? null
+        : tornOffTabId
 
   const activeSettling =
     settling !== null && settling.beforeOrderKey === structureKey ? settling : null
@@ -556,6 +567,12 @@ export function TabStrip({
     }
   }, [settling, structureKey])
 
+  useEffect(() => {
+    if (tornOffTabId === null) {
+      setLocalTearOff((prev) => (prev.kind === 'redocked' ? { kind: 'idle' } : prev))
+    }
+  }, [tornOffTabId])
+
   useEffect(
     () => () => {
       cancelSessionRef.current?.(false)
@@ -644,15 +661,25 @@ export function TabStrip({
           armSuppressClick(waitForRelease ? current.pointerId : null)
         }
         if (current.tornOff) {
-          if (updateState) setLocalTornOffId(null)
-          if (commit && releasePoint !== undefined) {
-            void window.browser.run({
-              type: 'tab-drag-end',
-              screenX: releasePoint.screenX,
-              screenY: releasePoint.screenY,
-            })
+          const token = ++tearOffTokenRef.current
+          if (updateState) setLocalTearOff({ kind: 'redocked', token })
+          const done =
+            commit && releasePoint !== undefined
+              ? window.browser.run({
+                  type: 'tab-drag-end',
+                  screenX: releasePoint.screenX,
+                  screenY: releasePoint.screenY,
+                })
+              : window.browser.run({ type: 'tab-drag-cancel' })
+          if (updateState) {
+            const clearRedocked = (): void => {
+              setLocalTearOff((prev) =>
+                prev.kind === 'redocked' && prev.token === token ? { kind: 'idle' } : prev,
+              )
+            }
+            void done.then(clearRedocked, clearRedocked)
           } else {
-            void window.browser.run({ type: 'tab-drag-cancel' })
+            void done
           }
         } else if (commit && current.snapshot && current.frame) {
           const liveTabs = tabsRef.current
@@ -683,7 +710,6 @@ export function TabStrip({
         }
       }
       if (updateState) {
-        setLocalTornOffId(null)
         setDrag(null)
       }
     }
@@ -760,16 +786,24 @@ export function TabStrip({
           current.frame = null
           current.lastSentScreenX = roundedX
           current.lastSentScreenY = roundedY
+          const token = ++tearOffTokenRef.current
           setDrag(null)
-          setLocalTornOffId(current.tabId)
-          void window.browser.run({
-            type: 'tab-drag-start',
-            id: current.tabId,
-            screenX: moveEvent.screenX,
-            screenY: moveEvent.screenY,
-            grabOffsetX: current.grabOffsetX,
-            grabOffsetY: current.grabOffsetY,
-          })
+          setLocalTearOff({ kind: 'torn-off', tabId: current.tabId, token })
+          const clearOptimistic = (): void => {
+            setLocalTearOff((prev) =>
+              prev.kind === 'torn-off' && prev.token === token ? { kind: 'idle' } : prev,
+            )
+          }
+          void window.browser
+            .run({
+              type: 'tab-drag-start',
+              id: current.tabId,
+              screenX: moveEvent.screenX,
+              screenY: moveEvent.screenY,
+              grabOffsetX: current.grabOffsetX,
+              grabOffsetY: current.grabOffsetY,
+            })
+            .then(clearOptimistic, clearOptimistic)
         } else if (roundedX !== current.lastSentScreenX || roundedY !== current.lastSentScreenY) {
           current.lastSentScreenX = roundedX
           current.lastSentScreenY = roundedY
@@ -786,8 +820,14 @@ export function TabStrip({
         current.tornOff = false
         current.lastSentScreenX = Number.NaN
         current.lastSentScreenY = Number.NaN
-        setLocalTornOffId(null)
-        void window.browser.run({ type: 'tab-drag-cancel' })
+        const token = ++tearOffTokenRef.current
+        setLocalTearOff({ kind: 'redocked', token })
+        const clearRedocked = (): void => {
+          setLocalTearOff((prev) =>
+            prev.kind === 'redocked' && prev.token === token ? { kind: 'idle' } : prev,
+          )
+        }
+        void window.browser.run({ type: 'tab-drag-cancel' }).then(clearRedocked, clearRedocked)
         if (dragZoneLayoutKey(liveTabs, liveDragged) !== current.snapshotKey) {
           const refreshed = captureTabZoneSnapshot(nav, liveTabs, current.tabId, null)
           if (!refreshed) {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useState, type CSSProperties } from 'react'
 import { LANGUAGES } from '../shared/i18n/languages.ts'
 import type { TabGhostState } from '../shared/types.ts'
 import { MASK, WINDOW } from './icons.tsx'
@@ -12,7 +12,7 @@ export function TabGhost() {
   const [ghost, setGhost] = useState<TabGhostState | null>(null)
   const [failedIcon, setFailedIcon] = useState('')
 
-  useEffect(() => window.browser.onTabGhost(setGhost), [])
+  useLayoutEffect(() => window.browser.onTabGhost(setGhost), [])
 
   const texts = ghost ? LANGUAGES[ghost.language].texts : null
   const locale = texts?.locale
