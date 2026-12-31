@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { parse } from 'node:path'
 import {
+  isDownloadActive,
   sanitizeDownloadUrl,
   type DownloadItemInfo,
   type DownloadsSummary,
@@ -66,12 +67,13 @@ export interface DownloadAgent {
 
 export interface DownloadDeps {
   agentFolder: () => string
+  userDownloadsFolder: () => string
+  askWhereToSave: () => boolean
+  onHumanDownloadStart?: (pageId: number) => void
   openPath: (path: string) => Promise<string>
   showItemInFolder: (path: string) => void
   writeClipboard: (text: string) => Promise<void>
 }
-
-const isActive = (state: DownloadState): boolean => state === 'progressing' || state === 'paused'
 
 const isPersistentPartition = (value: string): boolean => /^persist:[A-Za-z0-9._-]+$/.test(value)
 
@@ -126,7 +128,7 @@ function parseDownloads(value: unknown): StoredDownload[] {
     if (typeof raw.filename !== 'string' || raw.filename.trim() === '') continue
     if (!isDownloadState(raw.state)) continue
     seen.add(raw.id)
-    const state: DownloadState = isActive(raw.state) ? 'interrupted' : raw.state
+    const state: DownloadState = isDownloadActive(raw.state) ? 'interrupted' : raw.state
     const completedAt =
       typeof raw.completedAt === 'number' &&
       Number.isFinite(raw.completedAt) &&
@@ -185,7 +187,7 @@ export class Downloads {
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
   }
 
-  /** Watches a session once; agent downloads save without asking, the person's own still ask. */
+  /** Watches a session once; agent downloads and direct user downloads save without asking. */
   watch(
     session: DownloadSession,
     agentOf: (pageId: number) => DownloadAgent | undefined,
@@ -251,7 +253,7 @@ export class Downloads {
     let total = 0
     let allKnown = true
     for (const item of this.#items) {
-      if (!isActive(item.state)) continue
+      if (!isDownloadActive(item.state)) continue
       active++
       if (item.totalBytes > 0) {
         received += Math.min(item.receivedBytes, item.totalBytes)
@@ -386,7 +388,7 @@ export class Downloads {
   }
 
   #isInFlight(item: StoredDownload): boolean {
-    return this.#live.has(item.id) || isActive(item.state)
+    return this.#live.has(item.id) || isDownloadActive(item.state)
   }
 
   #canRetry(item: StoredDownload): boolean {
@@ -414,13 +416,26 @@ export class Downloads {
     const mimeType = item.getMimeType()
 
     let reservedPath: string | null = null
-    if (agent) {
-      const folder = this.#deps.agentFolder()
-      mkdirSync(folder, { recursive: true })
-      const path = freePath(folder, item.getFilename(), this.#reserved)
-      this.#reserved.add(path)
-      reservedPath = path
-      item.setSavePath(path)
+    let agentSaveFailed = false
+    if (agent || !this.#deps.askWhereToSave()) {
+      let candidate: string | null = null
+      try {
+        const folder = agent ? this.#deps.agentFolder() : this.#deps.userDownloadsFolder()
+        mkdirSync(folder, { recursive: true })
+        candidate = freePath(folder, item.getFilename(), this.#reserved)
+        this.#reserved.add(candidate)
+        item.setSavePath(candidate)
+        reservedPath = candidate
+      } catch (error: unknown) {
+        if (candidate !== null) this.#reserved.delete(candidate)
+        reservedPath = null
+        if (agent) agentSaveFailed = true
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String(error.code)
+            : 'unknown'
+        console.error('Could not prepare download path:', code)
+      }
     }
 
     const initialPath = reservedPath ?? item.getSavePath()
@@ -449,18 +464,23 @@ export class Downloads {
     if (!this.#endedSessions.has(session)) {
       this.#sessions.set(id, new WeakRef(session))
     }
-    this.#trim()
-    this.#scheduleSave()
-    this.#notifyImmediate()
+
+    let notifiedHumanStart = false
+    const notifyHumanStart = (): void => {
+      if (notifiedHumanStart || agent || livePage === null) return
+      notifiedHumanStart = true
+      this.#deps.onHumanDownloadStart?.(livePage.id)
+    }
 
     item.on('updated', (_event, state) => {
+      const nextPath = item.getSavePath()
+      if (nextPath !== '') notifyHumanStart()
       if (!this.#items.includes(entry)) return
       const nextReceived = item.getReceivedBytes()
       const nextTotal = item.getTotalBytes()
       const bytesChanged = nextReceived !== entry.receivedBytes || nextTotal !== entry.totalBytes
       entry.receivedBytes = nextReceived
       entry.totalBytes = nextTotal
-      const nextPath = item.getSavePath()
       let pathChanged = false
       if (nextPath !== '' && nextPath !== entry.savePath) {
         entry.savePath = nextPath
@@ -512,7 +532,24 @@ export class Downloads {
           agent.log('action', texts().log.downloadFailed(item.getFilename()))
         }
       }
+      notifyHumanStart()
     })
+
+    this.#trim()
+    if (agentSaveFailed) {
+      if (this.#live.has(id)) item.cancel()
+      if (this.#live.has(id)) {
+        this.#scheduleSave()
+        this.#notifyImmediate()
+      }
+      return
+    }
+    this.#scheduleSave()
+    this.#notifyImmediate()
+
+    if (reservedPath !== null) {
+      notifyHumanStart()
+    }
   }
 
   #trim(): void {

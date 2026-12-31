@@ -1,6 +1,68 @@
 const HOST = /^[^\s/?#@]+\.[^\s/?#@.]+(:\d+)?([/?#]|$)/
 
+const COMMON_HOST_PREFIXES = new Set([
+  'www',
+  'accounts',
+  'account',
+  'idmsa',
+  'id',
+  'login',
+  'signin',
+  'auth',
+  'sso',
+  'app',
+  'my',
+  'm',
+  'portal',
+  'secure',
+  'mail',
+])
+
+const SECOND_LEVEL_TLDS = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac'])
+
 export type PageSecurity = 'neutral' | 'secure' | 'insecure' | 'bad-cert'
+
+/** Meaningful brand host without port or routine auth/subdomain prefixes. */
+export function brandNameOf(host: string): string {
+  const trimmed = host.trim()
+  if (trimmed === '') return ''
+  const withoutPort = trimmed.startsWith('[')
+    ? trimmed.replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
+    : (trimmed.match(/:/g)?.length ?? 0) === 1
+      ? trimmed.replace(/:\d+$/, '')
+      : trimmed
+  const normalized = withoutPort.endsWith('.') ? withoutPort.slice(0, -1) : withoutPort
+  if (!normalized.includes('.')) return normalized
+  const parts = normalized.split('.').filter((part) => part !== '')
+  if (parts.length === 4 && parts.every((part) => /^\d+$/.test(part))) return normalized
+  let start = 0
+  while (parts.length - start > 2) {
+    const remaining = parts.length - start
+    const current = parts[start]
+    const next = parts[start + 1]
+    const last = parts[start + 2]
+    if (
+      remaining === 3 &&
+      next !== undefined &&
+      last !== undefined &&
+      SECOND_LEVEL_TLDS.has(next.toLowerCase()) &&
+      last.length === 2
+    ) {
+      break
+    }
+    if (current === undefined || !COMMON_HOST_PREFIXES.has(current.toLowerCase())) break
+    start++
+  }
+  return parts.slice(start).join('.')
+}
+
+/** Single uppercase brand initial for site monograms (`accounts.google.com` -> `G`). */
+export function brandInitialOf(host: string): string {
+  const brand = brandNameOf(host)
+  if (brand === '') return ''
+  const match = /[\p{L}\p{N}]/u.exec(brand)
+  return (match?.[0] ?? brand.charAt(0)).toUpperCase()
+}
 
 /**
  * Whether `host` names this computer (`localhost`, `*.localhost`, `127.0.0.1`, `::1`, `[::1]`).

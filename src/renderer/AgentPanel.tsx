@@ -44,12 +44,22 @@ function Preview({ tab }: { tab: TabState }) {
   )
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
 function Feed({ agent }: { agent: AgentState }) {
   const list = useRef<HTMLOListElement>(null)
   const last = agent.entries.at(-1)?.id
   useEffect(() => {
     const element = list.current
-    element?.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+    element?.scrollTo({
+      top: element.scrollHeight,
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    })
   }, [last])
   // What it needs is already at the top of the card.
   const entries = agent.entries.filter(({ id, text }) => id !== last || text !== agent.needs)
@@ -77,8 +87,13 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
   const { common, panel: words } = texts
   const { run } = window.browser
   const latest = tabs.at(-1)
+  const isPaused = agent.paused && agent.needs === null
   return (
-    <section className="agent" style={colorOf(agent)} aria-label={titleOf(agent)}>
+    <section
+      className={isPaused ? 'agent paused' : 'agent'}
+      style={colorOf(agent)}
+      aria-label={titleOf(agent)}
+    >
       <header>
         <AgentIdentity agent={agent} />
         {tabs.length > 0 && (
@@ -148,43 +163,47 @@ export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
   const running = busy.filter((agent) => agent.connected && !agent.paused && agent.needs === null)
   return (
     <aside className="panel" aria-label={common.agents}>
-      <header className="panel-header">
-        <h2>{common.agents}</h2>
-        {running.length > 1 && (
+      <div className="panel-surface">
+        <header className="panel-header">
+          <h2>{common.agents}</h2>
+          {running.length > 1 && (
+            <button
+              className="secondary compact"
+              onClick={() => {
+                for (const { id } of running) void run({ type: 'pause-agent', id, paused: true })
+              }}
+            >
+              {words.pauseAll}
+            </button>
+          )}
           <button
-            className="secondary compact"
-            onClick={() => {
-              for (const { id } of running) void run({ type: 'pause-agent', id, paused: true })
-            }}
+            type="button"
+            className="icon"
+            aria-label={words.manage}
+            title={words.manage}
+            onClick={() => void run({ type: 'open-settings', section: 'agents' })}
           >
-            {words.pauseAll}
+            {SLIDERS}
           </button>
+        </header>
+        {busy.map((agent) => (
+          <AgentCard key={agent.id} agent={agent} tabs={tabsOf(agent)} activeId={activeId} />
+        ))}
+        {ready.length > 0 && (
+          <section aria-labelledby="ready-agents">
+            <h3 className="group-label" id="ready-agents">
+              {words.ready}
+            </h3>
+            <ul className="card">
+              {ready.map((agent) => (
+                <AgentRow key={agent.id} agent={agent} />
+              ))}
+            </ul>
+            {busy.length === 0 && <p className="hint">{words.hint}</p>}
+          </section>
         )}
-        <button
-          className="icon"
-          title={words.manage}
-          onClick={() => void run({ type: 'open-settings', section: 'agents' })}
-        >
-          {SLIDERS}
-        </button>
-      </header>
-      {busy.map((agent) => (
-        <AgentCard key={agent.id} agent={agent} tabs={tabsOf(agent)} activeId={activeId} />
-      ))}
-      {ready.length > 0 && (
-        <section aria-labelledby="ready-agents">
-          <h3 className="group-label" id="ready-agents">
-            {words.ready}
-          </h3>
-          <ul className="card">
-            {ready.map((agent) => (
-              <AgentRow key={agent.id} agent={agent} />
-            ))}
-          </ul>
-          {busy.length === 0 && <p className="hint">{words.hint}</p>}
-        </section>
-      )}
-      {agents.length === 0 && <ConnectAgents />}
+        {agents.length === 0 && <ConnectAgents />}
+      </div>
     </aside>
   )
 }

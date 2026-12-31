@@ -66,8 +66,8 @@ export const CLOCK = icon(
     <path d="M12 7v5l3.5 2" />
   </>,
 )
-export const STAR = icon(
-  <path d="m12 4 2.5 5 5.5.8-4 3.9.95 5.5L12 16.6l-4.95 2.6.95-5.5-4-3.9 5.5-.8z" />,
+export const BOOKMARK = icon(
+  <path d="M6.5 4.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v16l-5.5-3.8-5.5 3.8z" />,
 )
 export const INFO = icon(
   <>
@@ -88,6 +88,22 @@ export const TRASH = icon(
 )
 export const FORWARD = icon(<path d="m9.5 6 6 6-6 6" />)
 export const RELOAD = icon(<path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6L18.5 9.3M18.5 5v4.3h-4.3" />)
+export const REOPEN = icon(<path d="M5.5 12a6.5 6.5 0 1 0 1.9-4.6L5.5 9.3M5.5 5v4.3h4.3" />)
+export const FULLSCREEN = icon(
+  <path d="M4.5 9V5.5A1 1 0 0 1 5.5 4.5H9M15 4.5h3.5a1 1 0 0 1 1 1V9M19.5 15v3.5a1 1 0 0 1-1 1H15M9 19.5H5.5a1 1 0 0 1-1-1V15" />,
+)
+export const PRINTER = icon(
+  <>
+    <path d="M7.5 8.5V4.5h9v4M7.5 16H6a2 2 0 0 1-2-2v-3.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2h-1.5" />
+    <rect x="7.5" y="13.5" width="9" height="6" rx="1" />
+  </>,
+)
+export const POWER = icon(
+  <>
+    <path d="M12 4.5v7" />
+    <path d="M7.8 7.5a6.5 6.5 0 1 0 8.4 0" />
+  </>,
+)
 export const MORE = icon(<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" />)
 export const MASK = icon(
   <>
@@ -149,6 +165,12 @@ export const UPLOAD = icon(
 export const FOLDER = icon(
   <path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
 )
+export const FOLDER_PLUS = icon(
+  <>
+    <path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l1.8 2h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+    <path d="M12 11v5M9.5 13.5h5" />
+  </>,
+)
 export const PAUSE = icon(<path d="M9 6.5v11M15 6.5v11" />)
 export const PLAY = icon(<path d="M8.5 6.5 18 12l-9.5 5.5z" />)
 export const VOLUME = icon(
@@ -163,9 +185,18 @@ export const VOLUME_OFF = icon(
     <path d="m16.5 9.5 5 5M21.5 9.5l-5 5" />
   </>,
 )
+export const PUZZLE = icon(
+  <path d="M9.8 5.5a2.2 2.2 0 1 1 4.4 0H17a1.5 1.5 0 0 1 1.5 1.5v2.8a2.2 2.2 0 1 1 0 4.4V17a1.5 1.5 0 0 1-1.5 1.5h-2.8a2.2 2.2 0 1 0-4.4 0H7A1.5 1.5 0 0 1 5.5 17v-2.8a2.2 2.2 0 1 0 0-4.4V7A1.5 1.5 0 0 1 7 5.5z" />,
+)
 export const WARN = icon(
   <>
     <path d="M10.44 4.7 3.24 17.2a1.8 1.8 0 0 0 1.56 2.7h14.4a1.8 1.8 0 0 0 1.56-2.7L13.56 4.7a1.8 1.8 0 0 0-3.12 0z" />
     <path d="M12 9.5v4.5M12 17v.2" />
+  </>,
+)
+export const MAIL = icon(
+  <>
+    <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />
+    <path d="m4.5 7 7.5 5.5L19.5 7" />
   </>,
 )

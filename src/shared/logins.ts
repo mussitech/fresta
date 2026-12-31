@@ -1,4 +1,4 @@
-import { isLocalHost } from './address.ts'
+import { brandNameOf, isLocalHost } from './address.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -122,4 +122,72 @@ export function siteOf(input: string): string | null {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
   if (!hasScheme && isLocalHost(parsed.hostname)) return new URL(`http://${text}`).origin
   return parsed.origin
+}
+
+/** Whether an account nickname just repeats the site host (e.g. from a browser CSV export). */
+export function isRedundantAccountName(name: string, host: string): boolean {
+  const cleanName = name
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+$/, '')
+    .replace(/^www\./, '')
+  if (cleanName === '') return true
+  const baseName = cleanName.replace(/\s+\d+$/, '')
+  const cleanHost = host
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '')
+  const hostNoPort = cleanHost.replace(/:\d+$/, '')
+  const brand = brandNameOf(host).toLowerCase()
+  const matchesHost = (candidate: string): boolean =>
+    candidate !== '' && (candidate === cleanHost || candidate === hostNoPort || candidate === brand)
+  return matchesHost(cleanName) || matchesHost(baseName)
+}
+
+/**
+ * Primary and optional secondary display labels for an account row.
+ * Avoids repeating the site host or duplicating an identical nickname and username.
+ */
+export function accountDisplayOf(
+  login: Pick<LoginInfo, 'name' | 'username'>,
+  host: string,
+): { primary: string; secondary: string | null } {
+  const name = login.name.trim()
+  const username = login.username.trim()
+  const redundant = isRedundantAccountName(name, host)
+  if (username !== '') {
+    if (redundant || name.toLowerCase() === username.toLowerCase()) {
+      return { primary: username, secondary: null }
+    }
+    return { primary: name, secondary: username }
+  }
+  if (redundant) {
+    return { primary: '', secondary: null }
+  }
+  return { primary: name, secondary: '' }
+}
+
+/** Filters a site's accounts against a search query across site metadata and account fields. */
+export function filterSiteAccounts(
+  site: SiteInfo,
+  accounts: readonly LoginInfo[],
+  rawQuery: string,
+): LoginInfo[] {
+  const needle = rawQuery.trim().toLowerCase()
+  if (needle === '') return [...accounts]
+  const host = URL.canParse(site.origin) ? new URL(site.origin).host : site.origin
+  const siteMatches = [
+    site.origin,
+    host,
+    brandNameOf(host),
+    site.group,
+    site.env,
+    ...site.domains,
+  ].some((field) => field.toLowerCase().includes(needle))
+  if (siteMatches) return [...accounts]
+  return accounts.filter(
+    (login) =>
+      login.name.toLowerCase().includes(needle) || login.username.toLowerCase().includes(needle),
+  )
 }

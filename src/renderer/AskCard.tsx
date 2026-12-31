@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
 import { isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
 import { AskedAccount } from './AskedAccount.tsx'
@@ -8,6 +8,7 @@ import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { PermissionCard } from './PermissionCard.tsx'
 import { SaveCard } from './SaveCard.tsx'
+import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
@@ -63,7 +64,12 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
     </button>
   )
   return (
-    <section className="ask-card" role="alertdialog" aria-labelledby="ask" aria-describedby="why">
+    <section
+      className="overlay-surface ask-card"
+      role="alertdialog"
+      aria-labelledby="ask"
+      aria-describedby="why"
+    >
       <header>
         <span className="ask-key">{prompt.kind === 'files' ? FILE : KEY}</span>
         <div>
@@ -109,43 +115,35 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   )
 }
 
-function fitView(): void {
-  const height = document.getElementById('root')?.offsetHeight ?? 0
-  void window.browser.run({ type: 'ask-size', height })
+function AskShell({ style, children }: { style?: CSSProperties; children: ReactNode }) {
+  const shellRef = useRef<HTMLDivElement>(null)
+  useOverlayFit('ask-size', shellRef)
+  return (
+    <div ref={shellRef} className="overlay-shell ask" style={style}>
+      {children}
+    </div>
+  )
 }
 
 /** What an agent asks about accounts, or a site about this computer, or an offer to save, in a view of its own above the page. */
 export function AskCard({ state }: { state: BrowserState }) {
-  // Only as tall as the card, so it never covers more of the page.
-  useLayoutEffect(fitView)
-  useLayoutEffect(() => {
-    const root = document.getElementById('root')
-    if (!root) return
-    // It also grows by itself, when something arrives later or goes wrong. This alone is not
-    // enough: nothing is observed in a view that is out of sight, as this one is until it has a size.
-    const sizes = new ResizeObserver(fitView)
-    sizes.observe(root)
-    return () => {
-      sizes.disconnect()
-    }
-  }, [])
   const prompt = state.loginPrompt
   if (!prompt || !isAgentPrompt(prompt)) {
     if (!state.prompt && !prompt) return null
     return (
-      <div className="ask">
+      <AskShell>
         {state.prompt ? (
           <PermissionCard key={state.prompt.id} prompt={state.prompt} tabs={state.tabs} />
         ) : (
           prompt && <SaveCard key={prompt.id} prompt={prompt} />
         )}
-      </div>
+      </AskShell>
     )
   }
   const agent = state.agents.find((one) => one.id === prompt.agentId)
   return (
-    <div className="ask" style={agent && colorOf(agent)}>
+    <AskShell style={agent && colorOf(agent)}>
       <Card key={prompt.id} prompt={prompt} agent={agent ? titleOf(agent) : prompt.agent} />
-    </div>
+    </AskShell>
   )
 }

@@ -25,7 +25,12 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
       })
   }
   return (
-    <section className="ask-card" role="dialog" aria-labelledby="ask" aria-describedby="why">
+    <section
+      className="overlay-surface ask-card"
+      role="dialog"
+      aria-labelledby="ask"
+      aria-describedby="why"
+    >
       <header>
         <span className="ask-key">{KEY}</span>
         <h1 id="ask">{isNew ? save.account : save.update}</h1>

@@ -1,138 +1,161 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import type { AgentState } from '../shared/agents.ts'
-import {
-  canReorderTogether,
-  groupTabs,
-  reorderTabIds,
-  type DropPosition,
-} from '../shared/tab-order.ts'
+import { canReorderTogether, groupTabs, tabZoneOf } from '../shared/tab-order.ts'
 import type { SettingsTab, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { CLOSE, MASK, PLUS, SLIDERS, VOLUME, VOLUME_OFF } from './icons.tsx'
+import {
+  computeHorizontalDragFrame,
+  createHorizontalDragSnapshot,
+  dropCommandOf,
+  settledOffsetsOf,
+  type HorizontalDragFrame,
+  type HorizontalDragSnapshot,
+} from './live-drag.ts'
 import { Initials } from './Monogram.tsx'
 import { SiteIcon } from './SiteIcon.tsx'
 import { useText } from './text.ts'
+import { useClickSuppress } from './useClickSuppress.ts'
 
 /** Horizontal pointer travel (px) before a tab press enters drag-to-reorder mode. */
 const DRAG_THRESHOLD = 5
-/** Fallback delay (ms) to clear post-drag click suppression if no click follows pointer release. */
-const CLICK_SUPPRESS_MS = 400
+/** Fallback horizontal gap (px) matching `.tabs` / `.tab-group` when only one tab is in a zone. */
+const TAB_GAP = 4
+/** Upper bound (ms) to hold settled post-drop transforms while waiting for main-process reorder state. */
+const SETTLE_TIMEOUT_MS = 160
+/** Duration (ms) to keep `.tab-entering` on newly added tabs while `--motion-fast` fade-in runs. */
+const TAB_ENTER_DURATION_MS = 180
 
 interface DragVisual {
   draggedId: number
-  targetId: number | null
-  position: DropPosition | null
+  dx: number
+  toIndex: number
+  zoneIds: ReadonlySet<number>
+  neighborOffsets: ReadonlyMap<number, number>
+}
+
+interface SettlingVisual {
+  beforeOrderKey: string
+  offsets: ReadonlyMap<number, number>
+}
+
+interface TabDragPresentation {
+  dragging: boolean
+  sliding: boolean
+  offset: number | null
+  targetIndex: number | null
 }
 
 interface DragSession {
   tabId: number
   pointerId: number
   startX: number
+  startScrollLeft: number
+  snapshotKey: string
   active: boolean
-  targetId: number | null
-  position: DropPosition | null
+  snapshot: HorizontalDragSnapshot<number> | null
+  zoneIds: ReadonlySet<number>
+  frame: HorizontalDragFrame<number> | null
 }
 
-function computeDropTarget(
+function tabsStructureKey(tabs: readonly TabState[]): string {
+  return tabs.map((tab) => `${tab.id}:${tab.pinned ? 1 : 0}:${tab.agentId ?? ''}`).join('|')
+}
+
+/**
+ * Identity key for tabs whose layout affects `dragged`'s horizontal zone:
+ * pinned drags only depend on pinned tabs; agent drags depend on pinned + same agent group;
+ * normal drags depend on all tabs. Prevents unrelated zone updates from cancelling an active drag.
+ */
+function dragZoneLayoutKey(tabs: readonly TabState[], dragged: TabState): string {
+  const draggedZone = tabZoneOf(dragged)
+  return tabs
+    .filter((candidate) => {
+      const zone = tabZoneOf(candidate)
+      if (draggedZone === 'pinned') return zone === 'pinned'
+      if (draggedZone === 'agent') {
+        return zone === 'pinned' || (zone === 'agent' && candidate.agentId === dragged.agentId)
+      }
+      return true
+    })
+    .map(
+      (candidate) =>
+        `${candidate.id}:${candidate.pinned ? 1 : 0}:${candidate.audible || candidate.muted ? 1 : 0}:${candidate.agentId ?? ''}`,
+    )
+    .join('|')
+}
+
+function captureTabZoneSnapshot(
   nav: HTMLElement,
   tabs: readonly TabState[],
   draggedId: number,
-  clientX: number,
-): { targetId: number; position: DropPosition } | null {
+  appliedOffsets: ReadonlyMap<number, number> | null,
+): HorizontalDragSnapshot<number> | null {
   const draggedTab = tabs.find((tab) => tab.id === draggedId)
   if (!draggedTab) return null
   const tabsById = new Map(tabs.map((tab) => [tab.id, tab]))
-  const order = tabs.map((tab) => tab.id)
-
-  const validDrop = (
-    targetId: number,
-    position: DropPosition,
-  ): { targetId: number; position: DropPosition } | null => {
-    if (targetId === draggedId) return null
-    const next = reorderTabIds(order, tabsById, draggedId, targetId, position)
-    const changed = next.some((id, index) => id !== order[index])
-    return changed ? { targetId, position } : null
-  }
-
-  interface TabBox {
-    tab: TabState
-    rect: DOMRect
-    sameZone: boolean
-  }
-
-  const boxes: TabBox[] = []
+  const rawBoxes: { id: number; left: number; right: number; width: number }[] = []
   for (const node of nav.querySelectorAll<HTMLElement>('[data-tab-id]')) {
     const id = Number(node.dataset['tabId'])
-    const tab = tabsById.get(id)
-    if (!tab) continue
-    boxes.push({
-      tab,
-      rect: node.getBoundingClientRect(),
-      sameZone: canReorderTogether(draggedTab, tab),
-    })
+    const candidate = tabsById.get(id)
+    if (!candidate || !canReorderTogether(draggedTab, candidate)) continue
+    const rect = node.getBoundingClientRect()
+    const offset = appliedOffsets?.get(id) ?? 0
+    rawBoxes.push({ id, left: rect.left - offset, right: rect.right - offset, width: rect.width })
   }
-  boxes.sort((a, b) => a.rect.left - b.rect.left)
+  return createHorizontalDragSnapshot(rawBoxes, draggedId, TAB_GAP)
+}
 
-  const hovered = boxes.find(({ rect }) => clientX >= rect.left && clientX <= rect.right)
-  if (hovered) {
-    if (!hovered.sameZone || hovered.tab.id === draggedId) return null
-    const mid = hovered.rect.left + hovered.rect.width / 2
-    return validDrop(hovered.tab.id, clientX < mid ? 'before' : 'after')
+function presentationOfTab(
+  tabId: number,
+  drag: DragVisual | null,
+  settling: SettlingVisual | null,
+): TabDragPresentation {
+  if (drag !== null) {
+    if (drag.draggedId === tabId) {
+      return { dragging: true, sliding: false, offset: drag.dx, targetIndex: drag.toIndex }
+    }
+    if (drag.zoneIds.has(tabId)) {
+      return {
+        dragging: false,
+        sliding: true,
+        offset: drag.neighborOffsets.get(tabId) ?? 0,
+        targetIndex: null,
+      }
+    }
+    return { dragging: false, sliding: false, offset: null, targetIndex: null }
   }
-
-  const sameZoneBoxes = boxes.filter((box) => box.sameZone)
-  const first = sameZoneBoxes[0]
-  const last = sameZoneBoxes.at(-1)
-  if (!first || !last || sameZoneBoxes.length < 2) return null
-
-  if (clientX < first.rect.left) {
-    const blockedByOtherZone = boxes.some(
-      (box) => !box.sameZone && box.rect.left < first.rect.left && clientX <= box.rect.right,
-    )
-    return blockedByOtherZone ? null : validDrop(first.tab.id, 'before')
+  if (settling !== null) {
+    const settled = settling.offsets.get(tabId)
+    if (settled !== undefined) {
+      return { dragging: false, sliding: false, offset: settled, targetIndex: null }
+    }
   }
-
-  if (clientX > last.rect.right) {
-    const blockedByOtherZone = boxes.some(
-      (box) => !box.sameZone && box.rect.right > last.rect.right && clientX >= box.rect.left,
-    )
-    return blockedByOtherZone ? null : validDrop(last.tab.id, 'after')
-  }
-
-  let leftBox: TabBox | undefined
-  let rightBox: TabBox | undefined
-  for (const box of sameZoneBoxes) {
-    if (box.rect.right < clientX) leftBox = box
-    else if (box.rect.left > clientX && rightBox === undefined) rightBox = box
-  }
-  if (rightBox) {
-    const beforeRight = validDrop(rightBox.tab.id, 'before')
-    if (beforeRight) return beforeRight
-  }
-  if (leftBox) return validDrop(leftBox.tab.id, 'after')
-  return null
+  return { dragging: false, sliding: false, offset: null, targetIndex: null }
 }
 
 function Tab({
   tab,
   active,
   busy,
-  dragging,
-  dropPosition,
+  entering,
+  presentation,
   onTabPointerDown,
   onTabContextMenu,
 }: {
   tab: TabState
   active: boolean
   busy: boolean
-  dragging: boolean
-  dropPosition: DropPosition | null
+  entering: boolean
+  presentation: TabDragPresentation
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
   onTabContextMenu: (event: ReactMouseEvent<HTMLDivElement>, tab: TabState) => void
 }) {
@@ -141,24 +164,29 @@ function Tab({
   const showAudio = tab.audible || tab.muted
   const tooltip = tab.account === null ? tab.title : words.tabAs(tab.title, tab.account)
   const audioLabel = tab.muted ? words.unmuteTab(tab.title) : words.muteTab(tab.title)
+  const { dragging, sliding, offset, targetIndex } = presentation
   const className = [
     'tab',
     active ? 'active' : '',
     tab.isPrivate ? 'private' : '',
     tab.pinned ? 'pinned' : '',
     tab.pinned && showAudio ? 'has-audio' : '',
+    entering && !dragging ? 'tab-entering' : '',
     dragging ? 'dragging' : '',
-    dropPosition === 'before' ? 'drop-before' : '',
-    dropPosition === 'after' ? 'drop-after' : '',
+    sliding ? 'tab-sliding' : '',
   ]
     .filter(Boolean)
     .join(' ')
+  const style: CSSProperties | undefined =
+    offset !== null ? { transform: `translateX(${offset}px)` } : undefined
 
   return (
     <div
       className={className}
+      style={style}
       data-tab-id={tab.id}
       data-pinned={tab.pinned ? 'true' : undefined}
+      data-drag-target-index={dragging && targetIndex !== null ? targetIndex : undefined}
       onContextMenu={(event) => {
         onTabContextMenu(event, tab)
       }}
@@ -261,12 +289,16 @@ function TabGroup({
   agent,
   tabs,
   activeId,
+  enteringTabIds,
   drag,
+  settling,
   onTabPointerDown,
   onTabContextMenu,
 }: Omit<Props, 'agents' | 'settings'> & {
   agent: AgentState
+  enteringTabIds: ReadonlySet<number>
   drag: DragVisual | null
+  settling: SettlingVisual | null
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
   onTabContextMenu: (event: ReactMouseEvent<HTMLDivElement>, tab: TabState) => void
 }) {
@@ -294,8 +326,8 @@ function TabGroup({
           tab={tab}
           active={tab.id === activeId}
           busy={working}
-          dragging={drag?.draggedId === tab.id}
-          dropPosition={drag?.targetId === tab.id ? drag.position : null}
+          entering={enteringTabIds.has(tab.id)}
+          presentation={presentationOfTab(tab.id, drag, settling)}
           onTabPointerDown={onTabPointerDown}
           onTabContextMenu={onTabContextMenu}
         />
@@ -356,54 +388,122 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
 
-  const [drag, setDrag] = useState<DragVisual | null>(null)
-  const sessionRef = useRef<DragSession | null>(null)
-  const suppressClickRef = useRef(false)
-  const suppressCleanupRef = useRef<(() => void) | null>(null)
-  const cancelSessionRef = useRef<((updateState?: boolean) => void) | null>(null)
+  const structureKey = tabsStructureKey(tabs)
+  const seenTabIdsRef = useRef<Set<number> | null>(null)
+  if (seenTabIdsRef.current === null) {
+    seenTabIdsRef.current = new Set(tabs.map((tab) => tab.id))
+  }
+  const [enteringIds, setEnteringIds] = useState<ReadonlySet<number>>(() => new Set())
+  const enterTimersRef = useRef<Map<number, number>>(new Map())
+  const seenTabIds = seenTabIdsRef.current
+  const newlyAddedIds = tabs.filter((tab) => !seenTabIds.has(tab.id)).map((tab) => tab.id)
+  const enteringTabIds =
+    newlyAddedIds.length === 0 ? enteringIds : new Set([...enteringIds, ...newlyAddedIds])
 
-  const clearSuppressClick = (): void => {
-    suppressCleanupRef.current?.()
-    suppressCleanupRef.current = null
-    suppressClickRef.current = false
+  const [drag, setDrag] = useState<DragVisual | null>(null)
+  const [settling, setSettling] = useState<SettlingVisual | null>(null)
+  const settleTimerRef = useRef(0)
+  const sessionRef = useRef<DragSession | null>(null)
+  const cancelSessionRef = useRef<((updateState?: boolean) => void) | null>(null)
+  const { clearSuppressClick, armSuppressClick, onPointerDownCapture, onClickCapture } =
+    useClickSuppress(() => sessionRef.current !== null)
+
+  const activeSettling =
+    settling !== null && settling.beforeOrderKey === structureKey ? settling : null
+  const appliedOffsetsRef = useRef<ReadonlyMap<number, number> | null>(null)
+
+  useLayoutEffect(() => {
+    if (drag !== null) {
+      const map = new Map(drag.neighborOffsets)
+      map.set(drag.draggedId, drag.dx)
+      appliedOffsetsRef.current = map
+    } else {
+      appliedOffsetsRef.current = activeSettling?.offsets ?? null
+    }
+  }, [drag, activeSettling])
+
+  const clearSettling = (): void => {
+    window.clearTimeout(settleTimerRef.current)
+    settleTimerRef.current = 0
+    setSettling(null)
   }
 
-  const armSuppressClick = (waitForPointerId: number | null): void => {
-    clearSuppressClick()
-    suppressClickRef.current = true
-    let timer = 0
-    const scheduleReset = (): void => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        clearSuppressClick()
-      }, CLICK_SUPPRESS_MS)
-    }
-    if (waitForPointerId === null) {
-      scheduleReset()
-      suppressCleanupRef.current = () => {
-        window.clearTimeout(timer)
+  useEffect(() => {
+    const currentIds = new Set(tabs.map((tab) => tab.id))
+    const seen = seenTabIdsRef.current
+    if (!seen) return
+    const added: number[] = []
+    for (const id of currentIds) {
+      if (!seen.has(id)) {
+        seen.add(id)
+        added.push(id)
       }
+    }
+    for (const id of [...seen]) {
+      if (!currentIds.has(id)) seen.delete(id)
+    }
+    for (const [id, timer] of enterTimersRef.current) {
+      if (!currentIds.has(id)) {
+        window.clearTimeout(timer)
+        enterTimersRef.current.delete(id)
+      }
+    }
+    if (added.length === 0) {
+      setEnteringIds((prev) => {
+        if (prev.size === 0) return prev
+        let removed = false
+        for (const id of prev) {
+          if (!currentIds.has(id)) {
+            removed = true
+            break
+          }
+        }
+        if (!removed) return prev
+        const next = new Set<number>()
+        for (const id of prev) {
+          if (currentIds.has(id)) next.add(id)
+        }
+        return next
+      })
       return
     }
-    const onRelease = (releaseEvent: PointerEvent): void => {
-      if (releaseEvent.pointerId !== waitForPointerId) return
-      window.removeEventListener('pointerup', onRelease)
-      window.removeEventListener('pointercancel', onRelease)
-      scheduleReset()
+    setEnteringIds((prev) => {
+      const next = new Set(prev)
+      for (const id of added) next.add(id)
+      return next
+    })
+    for (const id of added) {
+      const existing = enterTimersRef.current.get(id)
+      if (existing !== undefined) window.clearTimeout(existing)
+      const timer = window.setTimeout(() => {
+        enterTimersRef.current.delete(id)
+        setEnteringIds((prev) => {
+          if (!prev.has(id)) return prev
+          const next = new Set(prev)
+          next.delete(id)
+          return next
+        })
+      }, TAB_ENTER_DURATION_MS)
+      enterTimersRef.current.set(id, timer)
     }
-    window.addEventListener('pointerup', onRelease)
-    window.addEventListener('pointercancel', onRelease)
-    suppressCleanupRef.current = () => {
-      window.removeEventListener('pointerup', onRelease)
-      window.removeEventListener('pointercancel', onRelease)
-      window.clearTimeout(timer)
+  }, [tabs])
+
+  useEffect(() => {
+    if (settling !== null && settling.beforeOrderKey !== structureKey) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = 0
+      setSettling(null)
     }
-  }
+  }, [settling, structureKey])
 
   useEffect(
     () => () => {
       cancelSessionRef.current?.(false)
-      clearSuppressClick()
+      window.clearTimeout(settleTimerRef.current)
+      for (const timer of enterTimersRef.current.values()) {
+        window.clearTimeout(timer)
+      }
+      enterTimersRef.current.clear()
     },
     [],
   )
@@ -432,17 +532,23 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
       return
     }
     cancelSessionRef.current?.()
+    clearSettling()
     clearSuppressClick()
 
     const session: DragSession = {
       tabId: tab.id,
       pointerId: event.pointerId,
       startX: event.clientX,
+      startScrollLeft: navRef.current?.scrollLeft ?? 0,
+      snapshotKey: '',
       active: false,
-      targetId: null,
-      position: null,
+      snapshot: null,
+      zoneIds: new Set(),
+      frame: null,
     }
     sessionRef.current = session
+
+    const captureTarget = navRef.current
 
     const finish = (commit: boolean, waitForRelease = false, updateState = true): void => {
       removeListeners()
@@ -463,13 +569,32 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
         if (updateState) {
           armSuppressClick(waitForRelease ? current.pointerId : null)
         }
-        if (commit && current.targetId !== null && current.position !== null) {
-          void window.browser.run({
-            type: 'move-tab',
-            id: current.tabId,
-            targetId: current.targetId,
-            position: current.position,
-          })
+        if (commit && current.snapshot && current.frame) {
+          const liveTabs = tabsRef.current
+          const liveDragged = liveTabs.find((candidate) => candidate.id === current.tabId)
+          const layoutStillValid =
+            liveDragged !== undefined &&
+            dragZoneLayoutKey(liveTabs, liveDragged) === current.snapshotKey
+          const drop = layoutStillValid ? dropCommandOf(current.snapshot, current.frame) : null
+          if (drop !== null) {
+            if (updateState) {
+              window.clearTimeout(settleTimerRef.current)
+              setSettling({
+                beforeOrderKey: tabsStructureKey(tabsRef.current),
+                offsets: settledOffsetsOf(current.snapshot, current.frame.toIndex),
+              })
+              settleTimerRef.current = window.setTimeout(() => {
+                settleTimerRef.current = 0
+                setSettling(null)
+              }, SETTLE_TIMEOUT_MS)
+            }
+            void window.browser.run({
+              type: 'move-tab',
+              id: current.tabId,
+              targetId: drop.targetId,
+              position: drop.position,
+            })
+          }
         }
       }
       if (updateState) setDrag(null)
@@ -483,34 +608,57 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
         return
       }
       const liveTabs = tabsRef.current
-      if (!liveTabs.some((candidate) => candidate.id === current.tabId)) {
+      const liveDragged = liveTabs.find((candidate) => candidate.id === current.tabId)
+      if (!liveDragged) {
         finish(false)
         return
       }
+      const nav = navRef.current
+      if (!nav) return
       if (!current.active) {
         if (Math.abs(moveEvent.clientX - current.startX) <= DRAG_THRESHOLD) return
+        const snapshot = captureTabZoneSnapshot(
+          nav,
+          liveTabs,
+          current.tabId,
+          appliedOffsetsRef.current,
+        )
+        if (!snapshot) {
+          finish(false)
+          return
+        }
         current.active = true
+        current.startScrollLeft = nav.scrollLeft
+        current.snapshot = snapshot
+        current.snapshotKey = dragZoneLayoutKey(liveTabs, liveDragged)
+        current.zoneIds = new Set(snapshot.items.map((item) => item.id))
         try {
-          navRef.current?.setPointerCapture(current.pointerId)
+          nav.setPointerCapture(current.pointerId)
         } catch {
           // Synthetic pointers cannot be captured; window listeners still track them.
         }
+      } else if (dragZoneLayoutKey(liveTabs, liveDragged) !== current.snapshotKey) {
+        finish(false)
+        return
       }
-      const nav = navRef.current
-      if (!nav) return
-      const drop = computeDropTarget(nav, liveTabs, current.tabId, moveEvent.clientX)
-      const nextTargetId = drop?.targetId ?? null
-      const nextPosition = drop?.position ?? null
-      if (current.targetId !== nextTargetId || current.position !== nextPosition) {
-        current.targetId = nextTargetId
-        current.position = nextPosition
-      }
+      const snapshot = current.snapshot
+      if (!snapshot) return
+      const rawDx = moveEvent.clientX - current.startX + (nav.scrollLeft - current.startScrollLeft)
+      const frame = computeHorizontalDragFrame(snapshot, rawDx)
+      current.frame = frame
+      const zoneIds = current.zoneIds
       setDrag((prev) =>
-        prev?.draggedId === current.tabId &&
-        prev.targetId === nextTargetId &&
-        prev.position === nextPosition
+        prev?.draggedId === frame.draggedId &&
+        prev.dx === frame.dx &&
+        prev.toIndex === frame.toIndex
           ? prev
-          : { draggedId: current.tabId, targetId: nextTargetId, position: nextPosition },
+          : {
+              draggedId: frame.draggedId,
+              dx: frame.dx,
+              toIndex: frame.toIndex,
+              zoneIds,
+              neighborOffsets: frame.neighborOffsets,
+            },
       )
     }
 
@@ -521,6 +669,13 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
 
     const onPointerCancel = (cancelEvent: PointerEvent): void => {
       if (sessionRef.current?.pointerId !== cancelEvent.pointerId) return
+      finish(false)
+    }
+
+    const onLostPointerCapture = (lostEvent: PointerEvent): void => {
+      if (sessionRef.current?.pointerId !== lostEvent.pointerId || !sessionRef.current.active) {
+        return
+      }
       finish(false)
     }
 
@@ -539,6 +694,7 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
       window.removeEventListener('pointercancel', onPointerCancel)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('blur', onBlur)
+      captureTarget?.removeEventListener('lostpointercapture', onLostPointerCapture)
       cancelSessionRef.current = null
     }
 
@@ -550,6 +706,7 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
     window.addEventListener('pointercancel', onPointerCancel)
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('blur', onBlur)
+    captureTarget?.addEventListener('lostpointercapture', onLostPointerCapture)
   }
 
   return (
@@ -557,14 +714,10 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
       ref={navRef}
       className="tabs"
       aria-label={toolbar.tabs}
-      onPointerDownCapture={(event) => {
-        if (event.button === 0 && sessionRef.current === null) clearSuppressClick()
-      }}
-      onClickCapture={(event) => {
-        if (!suppressClickRef.current || event.detail === 0) return
-        clearSuppressClick()
-        event.stopPropagation()
-        event.preventDefault()
+      onPointerDownCapture={onPointerDownCapture}
+      onClickCapture={onClickCapture}
+      onContextMenu={() => {
+        cancelSessionRef.current?.()
       }}
       onClick={(event) => {
         // A mouse click leaves no focus behind; the keyboard (detail 0) keeps it.
@@ -582,8 +735,8 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
               tab={tab}
               active={tab.id === activeId}
               busy={false}
-              dragging={drag?.draggedId === tab.id}
-              dropPosition={drag?.targetId === tab.id ? drag.position : null}
+              entering={enteringTabIds.has(tab.id)}
+              presentation={presentationOfTab(tab.id, drag, activeSettling)}
               onTabPointerDown={onTabPointerDown}
               onTabContextMenu={onTabContextMenu}
             />
@@ -595,7 +748,9 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
             agent={agent}
             tabs={group}
             activeId={activeId}
+            enteringTabIds={enteringTabIds}
             drag={drag}
+            settling={activeSettling}
             onTabPointerDown={onTabPointerDown}
             onTabContextMenu={onTabContextMenu}
           />

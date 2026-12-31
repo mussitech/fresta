@@ -1,17 +1,21 @@
 import type { CSSProperties } from 'react'
+import { brandInitialOf, brandNameOf } from '../shared/address.ts'
 
 /** Always the same color for the same name. */
 const colorFor = (name: string): CSSProperties =>
   ({
-    '--hue': Array.from(name).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360, 7),
+    '--hue': Array.from(name.toLowerCase()).reduce(
+      (sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360,
+      7,
+    ),
   }) as CSSProperties
 
 /** The initial of a site. */
 export function Monogram({ host }: { host: string }) {
-  const name = host.replace(/^www\./, '')
+  const brand = brandNameOf(host)
   return (
-    <span className="monogram" style={colorFor(name)}>
-      {name.charAt(0)}
+    <span className="monogram" style={colorFor(brand || host)}>
+      {brandInitialOf(host)}
     </span>
   )
 }

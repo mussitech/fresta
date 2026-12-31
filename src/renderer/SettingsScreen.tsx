@@ -1,18 +1,21 @@
 import type { ReactNode } from 'react'
 import type { AgentState } from '../shared/agents.ts'
+import type { BookmarkItem } from '../shared/bookmarks.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
 import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
 import { SETTINGS_SECTIONS, type Settings, type SettingsSection } from '../shared/settings.ts'
 import { BookmarksSection } from './BookmarksSection.tsx'
 import { DownloadsSection } from './DownloadsSection.tsx'
+import { ExtensionsSection } from './ExtensionsSection.tsx'
 import { HistorySection } from './HistorySection.tsx'
 import { Accounts } from './Accounts.tsx'
 import { AgentsSection } from './AgentsSection.tsx'
-import { CLOCK, DOWNLOAD, GLOBE, INFO, KEY, ORBIT, SHIELD, STAR } from './icons.tsx'
+import { BOOKMARK, CLOCK, DOWNLOAD, GLOBE, INFO, KEY, ORBIT, PUZZLE, SHIELD } from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
 import type { SiteRule } from '../shared/permissions.ts'
 import { useText } from './text.ts'
 import type { UpdateState } from '../shared/types.ts'
+import { useExtensions } from './useExtensions.ts'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */
@@ -27,9 +30,10 @@ interface Props {
   draft: LoginForm | null
   agents: AgentState[]
   historyVersion: number
-  bookmarksVersion: number
+  bookmarkItems: BookmarkItem[]
   downloadsVersion: number
   downloadsSummary: DownloadsSummary
+  extensionsVersion: number
   update: UpdateState
 }
 
@@ -56,12 +60,15 @@ export function SettingsScreen({
   draft,
   agents,
   historyVersion,
-  bookmarksVersion,
+  bookmarkItems,
   downloadsVersion,
   downloadsSummary,
+  extensionsVersion,
   update,
 }: Props) {
   const { common, settings: words } = useText()
+  const extensions = useExtensions(extensionsVersion)
+  const enabledExtensions = extensions?.filter((item) => item.enabled).length ?? 0
   const areas: Record<SettingsSection, Area> = {
     accounts: {
       group: 'access',
@@ -80,8 +87,8 @@ export function SettingsScreen({
     bookmarks: {
       group: 'library',
       title: common.bookmarks,
-      icon: STAR,
-      show: () => <BookmarksSection version={bookmarksVersion} />,
+      icon: BOOKMARK,
+      show: () => <BookmarksSection items={bookmarkItems} />,
     },
     history: {
       group: 'library',
@@ -101,6 +108,13 @@ export function SettingsScreen({
       title: words.browsing,
       icon: GLOBE,
       show: () => <Browsing settings={settings} />,
+    },
+    extensions: {
+      group: 'browser',
+      title: common.extensions,
+      icon: PUZZLE,
+      count: enabledExtensions,
+      show: () => <ExtensionsSection extensions={extensions} />,
     },
     privacy: {
       group: 'browser',
@@ -126,7 +140,9 @@ export function SettingsScreen({
               return (
                 <button
                   key={id}
+                  type="button"
                   title={title}
+                  aria-label={title}
                   aria-current={id === section ? 'page' : undefined}
                   onClick={() => void window.browser.run({ type: 'open-settings', section: id })}
                 >

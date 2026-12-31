@@ -41,6 +41,10 @@ export interface Settings {
   hudCorner: HudCorner
   /** Whether the agent HUD starts collapsed to a compact indicator badge. */
   hudCompact: boolean
+  /** Whether the optional bookmarks bar is visible below the address bar. */
+  showBookmarksBar: boolean
+  /** Whether to ask where to save each file instead of saving directly to Downloads. */
+  askWhereToSave: boolean
 }
 
 export const MAX_AD_BLOCK_ALLOW = 500
@@ -132,6 +136,8 @@ export const DEFAULT_SETTINGS: Settings = {
   adBlockAllow: [],
   hudCorner: 'bottom-right',
   hudCompact: false,
+  showBookmarksBar: false,
+  askWhereToSave: false,
 }
 
 const isEngine = (value: unknown): value is SearchEngine =>
@@ -153,6 +159,8 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
     adBlockAllow?: unknown
     hudCorner?: unknown
     hudCompact?: unknown
+    showBookmarksBar?: unknown
+    askWhereToSave?: unknown
   } = typeof value === 'object' && value !== null ? value : {}
   return {
     language:
@@ -172,6 +180,10 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
       : parseAdBlockAllow(fallback.adBlockAllow),
     hudCorner: isHudCorner(raw.hudCorner) ? raw.hudCorner : fallback.hudCorner,
     hudCompact: typeof raw.hudCompact === 'boolean' ? raw.hudCompact : fallback.hudCompact,
+    showBookmarksBar:
+      typeof raw.showBookmarksBar === 'boolean' ? raw.showBookmarksBar : fallback.showBookmarksBar,
+    askWhereToSave:
+      typeof raw.askWhereToSave === 'boolean' ? raw.askWhereToSave : fallback.askWhereToSave,
   }
 }
 
@@ -183,6 +195,7 @@ export const SETTINGS_SECTIONS = [
   'history',
   'downloads',
   'browsing',
+  'extensions',
   'privacy',
   'about',
 ] as const
@@ -199,6 +212,7 @@ export function settingsSectionOf(address: string): SettingsSection | null {
   if (text === 'fresta://history') return 'history'
   if (text === 'fresta://bookmarks') return 'bookmarks'
   if (text === 'fresta://downloads') return 'downloads'
+  if (text === 'fresta://extensions') return 'extensions'
   if (text !== SETTINGS_ADDRESS && !text.startsWith(`${SETTINGS_ADDRESS}/`)) return null
   return SETTINGS_SECTIONS.find((section) => text === settingsAddress(section)) ?? 'accounts'
 }

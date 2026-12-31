@@ -281,8 +281,14 @@ function Card({ agent, tab, watching, showCollapse }: CardProps) {
   const { common, hud: words } = texts
   const { run } = window.browser
   const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
+  const isPaused = agent.paused && agent.needs === null
+  const isLive = agent.doing !== null && agent.connected && !isPaused
   return (
-    <section className="hud-card" style={colorOf(agent)} aria-label={titleOf(agent)}>
+    <section
+      className={isPaused ? 'hud-card paused' : 'hud-card'}
+      style={colorOf(agent)}
+      aria-label={titleOf(agent)}
+    >
       <header>
         <button
           type="button"
@@ -292,7 +298,7 @@ function Card({ agent, tab, watching, showCollapse }: CardProps) {
             void run(tab ? { type: 'select-tab', id: tab.id } : { type: 'toggle-panel' })
           }
         >
-          <span className={agent.doing === null || !agent.connected ? 'beacon' : 'beacon live'} />
+          <span className={isLive ? 'beacon live' : 'beacon'} />
           <strong className="label">{titleOf(agent)}</strong>
           <span key={statusOf(agent, 1, texts)} className="label hud-status" role="status">
             {statusOf(agent, tab ? 1 : 0, texts)}

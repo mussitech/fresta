@@ -55,7 +55,7 @@ function Card({ state, version }: { state: BrowserState; version: string }) {
   }
   return (
     <section
-      className="update-card"
+      className="overlay-surface update-card"
       role="status"
       aria-labelledby="update"
       // It comes by itself, so a click meant for the page must not land on a button.
@@ -99,7 +99,7 @@ function ClockCard({ warning }: { warning: ClockWarning }) {
     warning.offsetMs > 0 ? clock.behind(seconds, warning.host) : clock.ahead(seconds, warning.host)
   return (
     <section
-      className="update-card clock-card"
+      className="overlay-surface update-card clock-card"
       role="status"
       aria-labelledby="clock-warning"
       // It comes by itself, so a click meant for the page must not land on a button.

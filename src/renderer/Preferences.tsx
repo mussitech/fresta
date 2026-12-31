@@ -95,6 +95,42 @@ export function Browsing({ settings }: { settings: Settings }) {
             }}
           />
         </label>
+        <div className="setting" data-bookmarks-bar-setting="">
+          <span>
+            {words.bookmarksBar}
+            <small>{words.bookmarksBarHint}</small>
+          </span>
+          <Segments<'on' | 'off'>
+            label={words.bookmarksBar}
+            name="bookmarks-bar"
+            options={[
+              { value: 'on', text: words.bookmarksBarOn },
+              { value: 'off', text: words.bookmarksBarOff },
+            ]}
+            value={settings.showBookmarksBar ? 'on' : 'off'}
+            onPick={(value) => {
+              void window.browser.run({ type: 'set-bookmarks-bar', show: value === 'on' })
+            }}
+          />
+        </div>
+        <div className="setting">
+          <span>
+            {words.askWhereToSave}
+            <small>{words.askWhereToSaveHint}</small>
+          </span>
+          <Segments<'off' | 'on'>
+            label={words.askWhereToSave}
+            name="ask-where-to-save"
+            options={[
+              { value: 'off', text: words.askWhereToSaveOff },
+              { value: 'on', text: words.askWhereToSaveOn },
+            ]}
+            value={settings.askWhereToSave ? 'on' : 'off'}
+            onPick={(value) => {
+              void window.browser.run({ type: 'set-ask-where-to-save', ask: value === 'on' })
+            }}
+          />
+        </div>
       </section>
     </>
   )

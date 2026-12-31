@@ -1,18 +1,22 @@
-import { useState } from 'react'
-import type { Bookmark } from '../shared/bookmarks.ts'
+import { useRef, useState } from 'react'
+import {
+  MAX_BOOKMARK_FOLDER_NAME,
+  type BookmarkFolder,
+  type BookmarkItem,
+  type BookmarkLink,
+} from '../shared/bookmarks.ts'
 import { plainAddress } from '../shared/visits.ts'
 import { BookmarkIcon } from './BookmarkIcon.tsx'
-import { CLOSE, PENCIL, STAR } from './icons.tsx'
-import { useBookmarks } from './useBookmarks.ts'
+import { BOOKMARK, CLOSE, FOLDER, FOLDER_PLUS, PENCIL, UP } from './icons.tsx'
 import { useText } from './text.ts'
 
-function Row({ bookmark }: { bookmark: Bookmark }) {
+function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) {
   const { bookmarks: words, common } = useText()
   const { run } = window.browser
   const [isNaming, setNaming] = useState(false)
-  const { url } = bookmark
+  const { url } = link
   const address = plainAddress(url)
-  const title = bookmark.title || address
+  const title = link.title || address
   const rename = (name: string): void => {
     setNaming(false)
     if (name !== title) void run({ type: 'rename-bookmark', url, title: name })
@@ -20,7 +24,7 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
   if (isNaming) {
     return (
       <li className="visit naming">
-        <BookmarkIcon bookmark={bookmark} />
+        <BookmarkIcon bookmark={link} />
         <input
           aria-label={words.nameOf(title)}
           autoFocus
@@ -43,17 +47,32 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
   return (
     <li className="visit">
       <button
+        type="button"
         className="visit-page"
         title={url}
         onClick={() => void run({ type: 'navigate', input: url })}
       >
-        <BookmarkIcon bookmark={bookmark} />
+        <BookmarkIcon bookmark={link} />
         <span>
           <strong className="label">{title}</strong>
           <span className="label">{address}</span>
         </span>
       </button>
+      {folderId !== undefined && (
+        <button
+          type="button"
+          className="icon small"
+          aria-label={words.moveToBar}
+          title={words.moveToBar}
+          onClick={() =>
+            void run({ type: 'move-bookmark-item', id: link.id, fromFolderId: folderId })
+          }
+        >
+          {UP}
+        </button>
+      )}
       <button
+        type="button"
         className="icon small"
         aria-label={words.renameNamed(title)}
         title={words.rename}
@@ -64,10 +83,17 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
         {PENCIL}
       </button>
       <button
+        type="button"
         className="icon small"
         aria-label={common.removeNamed(title)}
         title={words.remove}
-        onClick={() => void run({ type: 'remove-bookmark', url })}
+        onClick={() =>
+          void run({
+            type: 'delete-bookmark-item',
+            id: link.id,
+            ...(folderId !== undefined ? { folderId } : {}),
+          })
+        }
       >
         {CLOSE}
       </button>
@@ -75,29 +101,173 @@ function Row({ bookmark }: { bookmark: Bookmark }) {
   )
 }
 
-export function BookmarksSection({ version }: { version: number }) {
+function FolderBlock({ folder }: { folder: BookmarkFolder }) {
   const { bookmarks: words, common } = useText()
-  const bookmarks = useBookmarks(version)
+  const { run } = window.browser
+  const [isRenaming, setRenaming] = useState(false)
+  const doneRef = useRef(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const commitRename = (raw: string): void => {
+    if (doneRef.current) return
+    doneRef.current = true
+    setRenaming(false)
+    const trimmed = raw.trim()
+    if (trimmed !== '' && trimmed !== folder.name) {
+      void run({ type: 'rename-bookmark-folder', id: folder.id, name: trimmed })
+    }
+  }
+  const cancelRename = (): void => {
+    if (doneRef.current) return
+    doneRef.current = true
+    setRenaming(false)
+  }
+  return (
+    <section className="card bookmark-folder-card" data-settings-folder-id={folder.id}>
+      <header className="bookmark-folder-head">
+        <span className="app-icon">{FOLDER}</span>
+        {isRenaming ? (
+          <input
+            ref={inputRef}
+            aria-label={words.renameNamed(folder.name)}
+            maxLength={MAX_BOOKMARK_FOLDER_NAME}
+            autoFocus
+            spellCheck={false}
+            defaultValue={folder.name}
+            onFocus={(event) => {
+              event.target.select()
+            }}
+            onBlur={(event) => {
+              commitRename(event.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') commitRename(event.currentTarget.value)
+              else if (event.key === 'Escape') cancelRename()
+            }}
+          />
+        ) : (
+          <span className="bookmark-folder-meta">
+            <strong className="label">{folder.name}</strong>
+            <small>{words.folderCount(folder.items.length)}</small>
+          </span>
+        )}
+        <button
+          type="button"
+          className="icon small"
+          aria-label={words.renameNamed(folder.name)}
+          title={words.rename}
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
+          onClick={() => {
+            if (isRenaming) {
+              commitRename(inputRef.current?.value ?? folder.name)
+            } else {
+              doneRef.current = false
+              setRenaming(true)
+            }
+          }}
+        >
+          {PENCIL}
+        </button>
+        <button
+          type="button"
+          className="icon small"
+          aria-label={common.removeNamed(folder.name)}
+          title={words.removeFolder}
+          onClick={() => void run({ type: 'delete-bookmark-item', id: folder.id })}
+        >
+          {CLOSE}
+        </button>
+      </header>
+      {folder.items.length > 0 ? (
+        <ul className="bookmark-folder-items">
+          {folder.items.map((link) => (
+            <LinkRow key={link.id} link={link} folderId={folder.id} />
+          ))}
+        </ul>
+      ) : (
+        <p className="bookmark-folder-empty-row">{words.folderEmpty}</p>
+      )}
+    </section>
+  )
+}
+
+export function BookmarksSection({ items }: { items: BookmarkItem[] }) {
+  const { bookmarks: words, common } = useText()
+  const { run } = window.browser
+  const [creatingFolder, setCreatingFolder] = useState(false)
+  const doneRef = useRef(false)
+  const rootLinks = items.filter((item): item is BookmarkLink => item.type === 'link')
+  const folders = items.filter((item): item is BookmarkFolder => item.type === 'folder')
+
+  const commitNewFolder = (raw: string): void => {
+    if (doneRef.current) return
+    doneRef.current = true
+    setCreatingFolder(false)
+    const trimmed = raw.trim()
+    if (trimmed !== '') void run({ type: 'create-bookmark-folder', name: trimmed })
+  }
+  const cancelNewFolder = (): void => {
+    if (doneRef.current) return
+    doneRef.current = true
+    setCreatingFolder(false)
+  }
+
   return (
     <>
       <header>
         <h1>{common.bookmarks}</h1>
         <p>{words.intro}</p>
+        <button
+          type="button"
+          className="secondary import-button"
+          onClick={() => {
+            doneRef.current = false
+            setCreatingFolder(true)
+          }}
+        >
+          {FOLDER_PLUS}
+          <span>{words.newFolder}</span>
+        </button>
       </header>
-      {bookmarks?.length === 0 && (
+      {creatingFolder && (
+        <section className="card">
+          <div className="visit naming">
+            <span className="app-icon">{FOLDER}</span>
+            <input
+              aria-label={words.newFolder}
+              placeholder={words.folderNamePlaceholder}
+              maxLength={MAX_BOOKMARK_FOLDER_NAME}
+              autoFocus
+              spellCheck={false}
+              onBlur={(event) => {
+                commitNewFolder(event.target.value)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commitNewFolder(event.currentTarget.value)
+                else if (event.key === 'Escape') cancelNewFolder()
+              }}
+            />
+          </div>
+        </section>
+      )}
+      {items.length === 0 && !creatingFolder && (
         <div className="card empty">
-          {STAR}
+          {BOOKMARK}
           <h2>{words.empty}</h2>
           <p>{words.emptyHint}</p>
         </div>
       )}
-      {bookmarks !== null && bookmarks.length > 0 && (
+      {rootLinks.length > 0 && (
         <ul className="card">
-          {bookmarks.map((bookmark) => (
-            <Row key={bookmark.url} bookmark={bookmark} />
+          {rootLinks.map((link) => (
+            <LinkRow key={link.id} link={link} />
           ))}
         </ul>
       )}
+      {folders.map((folder) => (
+        <FolderBlock key={folder.id} folder={folder} />
+      ))}
     </>
   )
 }

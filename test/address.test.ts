@@ -7,8 +7,21 @@ import {
   SiteCertStore,
   toSiteCertificate,
 } from '../src/main/certificates.ts'
-import { isLocalHost, resolveAddress as resolve, securityOf } from '../src/shared/address.ts'
-import { siteOf } from '../src/shared/logins.ts'
+import {
+  brandInitialOf,
+  brandNameOf,
+  isLocalHost,
+  resolveAddress as resolve,
+  securityOf,
+} from '../src/shared/address.ts'
+import {
+  accountDisplayOf,
+  filterSiteAccounts,
+  isRedundantAccountName,
+  siteOf,
+  type LoginInfo,
+  type SiteInfo,
+} from '../src/shared/logins.ts'
 import { askedBy } from '../src/shared/permissions.ts'
 import {
   DEFAULT_SETTINGS,
@@ -277,4 +290,110 @@ test('wss URLs normalize to their https origin for certificate allowlist lookups
   assert.equal(allowlist.hasOrigin(own, certOriginOf('wss://badcert.test:8443/ws')), true)
   assert.equal(allowlist.hasOrigin(own, certOriginOf('ws://badcert.test:8443/ws')), false)
   assert.equal(allowlist.hasOrigin(own, certOriginOf('http://badcert.test:8443/page')), false)
+})
+
+test('extracts meaningful brand names and monogram initials without over-stripping short domains', () => {
+  const cases: [string, string, string][] = [
+    ['accounts.google.com', 'google.com', 'G'],
+    ['www.amazon.ae', 'amazon.ae', 'A'],
+    ['idmsa.apple.com', 'apple.com', 'A'],
+    ['codemagic.io', 'codemagic.io', 'C'],
+    ['www.auth.github.com', 'github.com', 'G'],
+    ['login.microsoftonline.com', 'microsoftonline.com', 'M'],
+    ['signin.aws.amazon.com', 'aws.amazon.com', 'A'],
+    ['sso.acme.co.uk', 'acme.co.uk', 'A'],
+    ['portal.itau.com.br', 'itau.com.br', 'I'],
+    ['secure.chase.com', 'chase.com', 'C'],
+    ['account.adobe.com', 'adobe.com', 'A'],
+    ['id.atlassian.com', 'atlassian.com', 'A'],
+    ['my.1password.com', '1password.com', '1'],
+    ['m.facebook.com', 'facebook.com', 'F'],
+    ['mail.proton.me', 'proton.me', 'P'],
+    ['app.linear.app', 'linear.app', 'L'],
+    // Short 2-label domains and 2-level ccTLDs keep their meaningful brand segment.
+    ['app.io', 'app.io', 'A'],
+    ['id.me', 'id.me', 'I'],
+    ['mail.com.br', 'mail.com.br', 'M'],
+    ['www.app.io', 'app.io', 'A'],
+    // Local hosts, ports, IPs, and non-host labels (e.g. agent names).
+    ['localhost:3000', 'localhost', 'L'],
+    ['127.0.0.1:8080', '127.0.0.1', '1'],
+    ['[::1]:5173', '::1', '1'],
+    ['::1', '::1', '1'],
+    ['2001:db8::1', '2001:db8::1', '2'],
+    ['Claude', 'Claude', 'C'],
+    ['', '', ''],
+  ]
+  for (const [host, expectedBrand, expectedInitial] of cases) {
+    assert.equal(brandNameOf(host), expectedBrand, host)
+    assert.equal(brandInitialOf(host), expectedInitial, host)
+  }
+})
+
+test('avoids duplicate host labels in accounts and filters across site and account fields', () => {
+  assert.equal(isRedundantAccountName('accounts.google.com', 'accounts.google.com'), true)
+  assert.equal(isRedundantAccountName('accounts.google.com 2', 'accounts.google.com'), true)
+  assert.equal(isRedundantAccountName('google.com', 'accounts.google.com'), true)
+  assert.equal(isRedundantAccountName('www.amazon.ae', 'amazon.ae'), true)
+  assert.equal(isRedundantAccountName('', 'example.com'), true)
+  assert.equal(isRedundantAccountName('admin', 'localhost:9451'), false)
+  assert.equal(isRedundantAccountName('admin 2', 'shop.test'), false)
+
+  assert.deepEqual(
+    accountDisplayOf(
+      { name: 'accounts.google.com', username: 'user@gmail.com' },
+      'accounts.google.com',
+    ),
+    { primary: 'user@gmail.com', secondary: null },
+  )
+  assert.deepEqual(
+    accountDisplayOf({ name: 'user@gmail.com', username: 'user@gmail.com' }, 'accounts.google.com'),
+    { primary: 'user@gmail.com', secondary: null },
+  )
+  assert.deepEqual(
+    accountDisplayOf({ name: 'Work', username: 'work@company.com' }, 'accounts.google.com'),
+    { primary: 'Work', secondary: 'work@company.com' },
+  )
+  assert.deepEqual(accountDisplayOf({ name: 'router', username: '' }, 'localhost:9451'), {
+    primary: 'router',
+    secondary: '',
+  })
+  assert.deepEqual(
+    accountDisplayOf({ name: 'accounts.google.com', username: '' }, 'accounts.google.com'),
+    { primary: '', secondary: null },
+  )
+
+  const site: SiteInfo = {
+    origin: 'https://accounts.google.com',
+    group: 'Personal',
+    env: 'Production',
+    domains: ['https://mail.google.com'],
+  }
+  const makeLogin = (id: string, name: string, username: string): LoginInfo => ({
+    id,
+    origin: site.origin,
+    name,
+    username,
+    kind: 'password',
+    hasCode: false,
+    byAgent: false,
+    isChanging: false,
+    allowed: [],
+  })
+  const list = [
+    makeLogin('1', 'Work', 'alice@work.test'),
+    makeLogin('2', 'accounts.google.com', 'bob@gmail.com'),
+  ]
+  // Site/group/domain match keeps all accounts on that site; account match narrows to matching rows.
+  assert.equal(filterSiteAccounts(site, list, 'personal').length, 2)
+  assert.equal(filterSiteAccounts(site, list, 'mail.google').length, 2)
+  assert.deepEqual(
+    filterSiteAccounts(site, list, 'bob@').map((item) => item.id),
+    ['2'],
+  )
+  assert.deepEqual(
+    filterSiteAccounts(site, list, 'work').map((item) => item.id),
+    ['1'],
+  )
+  assert.equal(filterSiteAccounts(site, list, 'nomatch').length, 0)
 })

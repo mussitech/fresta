@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
 import {
@@ -12,8 +20,19 @@ import {
   type DownloadSession,
   type LiveDownload,
 } from '../src/main/downloads.ts'
-import { sanitizeDownloadUrl } from '../src/shared/downloads.ts'
-import { settingsSectionOf } from '../src/shared/settings.ts'
+import {
+  DOWNLOADS_POPOVER_EDGE,
+  DOWNLOADS_POPOVER_GAP,
+  DOWNLOADS_POPOVER_GUTTER,
+  DOWNLOADS_POPOVER_MAX_HEIGHT,
+  DOWNLOADS_POPOVER_TOP_GUTTER,
+  DOWNLOADS_POPOVER_WIDTH,
+  downloadsPopoverBounds,
+  sanitizeDownloadUrl,
+} from '../src/shared/downloads.ts'
+import { readSettings, writeSettings } from '../src/main/settings-file.ts'
+import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
+import { BOOKMARKS_BAR_HEIGHT, TOOLBAR_HEIGHT, toolbarHeightOf } from '../src/shared/types.ts'
 
 class FakeDownload implements LiveDownload {
   filename: string
@@ -173,21 +192,37 @@ class FakeSession implements DownloadSession {
   }
 }
 
-function makeDeps(agentFolder: string): {
+function makeDeps(
+  agentFolder: string,
+  options?: {
+    userDownloadsFolder?: string
+    askWhereToSave?: boolean
+  },
+): {
   deps: DownloadDeps
   opened: string[]
   shown: string[]
   copied: string[]
+  humanStarted: number[]
 } {
   const opened: string[] = []
   const shown: string[] = []
   const copied: string[] = []
+  const humanStarted: number[] = []
+  const userDownloadsFolder = options?.userDownloadsFolder ?? join(agentFolder, '..')
+  const ask = options?.askWhereToSave ?? false
   return {
     opened,
     shown,
     copied,
+    humanStarted,
     deps: {
       agentFolder: () => agentFolder,
+      userDownloadsFolder: () => userDownloadsFolder,
+      askWhereToSave: () => ask,
+      onHumanDownloadStart: (pageId) => {
+        humanStarted.push(pageId)
+      },
       openPath: (path) => {
         opened.push(path)
         return Promise.resolve('')
@@ -218,7 +253,7 @@ void test('sanitizeDownloadUrl and fresta://downloads address', () => {
   assert.equal(settingsSectionOf('fresta://settings/downloads'), 'downloads')
 })
 
-void test('freePath deduplicates against existing files and reserved in-flight paths', (t) => {
+void test('freePath sanitizes filenames and avoids disk, symlink, and case-insensitive collisions', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'fresta-free-'))
   t.after(() => {
     rmSync(folder, { recursive: true, force: true })
@@ -233,8 +268,39 @@ void test('freePath deduplicates against existing files and reserved in-flight p
   reserved.delete(second)
   const third = freePath(folder, 'report.pdf', reserved)
   assert.equal(third, join(folder, 'report 3.pdf'))
+
+  // Path traversal, control chars, hidden dotfiles, and empty names are neutralized.
   assert.equal(freePath(folder, '../../escape.txt', reserved), join(folder, 'escape.txt'))
+  assert.equal(freePath(folder, '..\\..\\win-escape.txt', reserved), join(folder, 'win-escape.txt'))
+  assert.equal(freePath(folder, 'a\0.pdf', reserved), join(folder, 'a.pdf'))
+  assert.equal(freePath(folder, 'a\x01\x1f\x7fb.txt', reserved), join(folder, 'ab.txt'))
+  assert.equal(freePath(folder, '..', reserved), join(folder, 'download'))
+  assert.equal(freePath(folder, '.', reserved), join(folder, 'download'))
+  assert.equal(freePath(folder, '/', reserved), join(folder, 'download'))
+  assert.equal(freePath(folder, '.env', reserved), join(folder, 'env'))
+  assert.equal(freePath(folder, 'notes. . . ', reserved), join(folder, 'notes'))
   assert.equal(freePath(folder, '', reserved), join(folder, 'download'))
+
+  // Overlong (>255 byte) ASCII and multi-byte names stay <= 200 UTF-8 bytes and keep extension.
+  const longAscii = freePath(folder, `${'a'.repeat(260)}.pdf`, reserved)
+  assert.ok(Buffer.byteLength(basename(longAscii), 'utf8') <= 200)
+  assert.ok(longAscii.endsWith('.pdf'))
+  reserved.add(longAscii)
+  const longAsciiSecond = freePath(folder, `${'a'.repeat(260)}.pdf`, reserved)
+  assert.ok(Buffer.byteLength(basename(longAsciiSecond), 'utf8') <= 200)
+  assert.ok(longAsciiSecond.endsWith(' 2.pdf'))
+
+  const longUnicode = freePath(folder, `${'é'.repeat(150)}.pdf`, reserved)
+  assert.ok(Buffer.byteLength(basename(longUnicode), 'utf8') <= 200)
+  assert.ok(longUnicode.endsWith('.pdf'))
+
+  // Case-insensitive reservation prevents APFS/NTFS races.
+  const caseReserved = new Set<string>([join(folder, 'Invoice.pdf')])
+  assert.equal(freePath(folder, 'invoice.pdf', caseReserved), join(folder, 'invoice 2.pdf'))
+
+  // Dangling symlinks count as occupied so downloads never clobber or follow them.
+  symlinkSync(join(folder, 'missing-target'), join(folder, 'dangling.pdf'))
+  assert.equal(freePath(folder, 'dangling.pdf', new Set()), join(folder, 'dangling 2.pdf'))
 })
 
 void test('persists 0o600, marks stale active interrupted, and recovers damaged JSON', (t) => {
@@ -315,7 +381,9 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
     rmSync(folder, { recursive: true, force: true })
   })
   const storePath = join(folder, 'downloads.json')
-  const { deps, opened, shown, copied } = makeDeps(join(folder, 'agent'))
+  const { deps, opened, shown, copied } = makeDeps(join(folder, 'agent'), {
+    askWhereToSave: true,
+  })
   const session = new FakeSession()
   const downloads = new Downloads(storePath, () => undefined, deps)
   downloads.watch(session, () => undefined)
@@ -659,4 +727,302 @@ void test('flush persists receivedBytes updates even after save timer already wr
   item.emitUpdated('progressing')
   downloads.flush()
   assert.equal(new Downloads(storePath, () => undefined, deps).list()[0]?.receivedBytes, 650)
+})
+
+void test('human downloads auto-save via freePath when askWhereToSave is false and prompt when true', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-dl-direct-'))
+  t.after(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+  const userDir = join(folder, 'Downloads')
+  const agentDir = join(userDir, 'Fresta')
+  const session = new FakeSession(true)
+  const humanStarted: number[] = []
+  let ask = false
+  const deps: DownloadDeps = {
+    agentFolder: () => agentDir,
+    userDownloadsFolder: () => userDir,
+    askWhereToSave: () => ask,
+    onHumanDownloadStart: (pageId) => {
+      humanStarted.push(pageId)
+    },
+    openPath: () => Promise.resolve(''),
+    showItemInFolder: () => undefined,
+    writeClipboard: () => Promise.resolve(),
+  }
+  const agent: DownloadAgent = {
+    title: 'Claude',
+    log: () => undefined,
+    addDownload: () => undefined,
+  }
+  const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
+  downloads.watch(session, (pageId) => (pageId === 99 ? agent : undefined), 'persist:default')
+
+  const humanPage: DownloadPage = {
+    id: 12,
+    isDestroyed: () => false,
+    getURL: () => 'https://releases.test',
+  }
+  const destroyedPage: DownloadPage = {
+    id: 13,
+    isDestroyed: () => true,
+    getURL: () => 'https://releases.test',
+  }
+  const agentPage: DownloadPage = {
+    id: 99,
+    isDestroyed: () => false,
+    getURL: () => 'https://releases.test',
+  }
+
+  // Default (askWhereToSave: false): saves directly into userDownloadsFolder without overwriting.
+  const first = new FakeDownload({ filename: 'app.dmg', url: 'https://releases.test/app.dmg' })
+  const second = new FakeDownload({ filename: 'app.dmg', url: 'https://releases.test/app.dmg' })
+  session.emit(first, humanPage)
+  session.emit(second, destroyedPage)
+  assert.deepEqual(first.setSavePathCalls, [join(userDir, 'app.dmg')])
+  assert.deepEqual(second.setSavePathCalls, [join(userDir, 'app 2.dmg')])
+  assert.deepEqual(humanStarted, [12])
+
+  // Existing file on disk is never overwritten after reservation releases; cancelled slot is freed.
+  writeFileSync(first.savePath, 'dmg-bytes')
+  first.finish('completed')
+  second.finish('cancelled')
+  const third = new FakeDownload({ filename: 'app.dmg', url: 'https://releases.test/app.dmg' })
+  session.emit(third, null)
+  assert.deepEqual(third.setSavePathCalls, [join(userDir, 'app 2.dmg')])
+  third.finish('completed')
+
+  // askWhereToSave: true skips setSavePath and defers onHumanDownloadStart until savePath or done.
+  ask = true
+  const prompted = new FakeDownload({
+    filename: 'manual.zip',
+    url: 'https://releases.test/manual.zip',
+  })
+  session.emit(prompted, humanPage)
+  assert.deepEqual(prompted.setSavePathCalls, [])
+  assert.deepEqual(humanStarted, [12])
+  prompted.emitUpdated('progressing')
+  assert.deepEqual(humanStarted, [12])
+  prompted.savePath = join(userDir, 'chosen.zip')
+  prompted.emitUpdated('progressing')
+  assert.deepEqual(humanStarted, [12, 12])
+  prompted.finish('completed')
+  assert.deepEqual(humanStarted, [12, 12])
+
+  // Cancelled Save As (no savePath ever chosen) still notifies once on done.
+  const cancelledPrompt = new FakeDownload({
+    filename: 'aborted.zip',
+    url: 'https://releases.test/aborted.zip',
+  })
+  session.emit(cancelledPrompt, humanPage)
+  assert.deepEqual(humanStarted, [12, 12])
+  cancelledPrompt.finish('cancelled')
+  assert.deepEqual(humanStarted, [12, 12, 12])
+
+  const agentDl = new FakeDownload({
+    filename: 'agent.csv',
+    url: 'https://releases.test/agent.csv',
+  })
+  session.emit(agentDl, agentPage)
+  assert.deepEqual(agentDl.setSavePathCalls, [join(agentDir, 'agent.csv')])
+  assert.deepEqual(humanStarted, [12, 12, 12])
+  agentDl.finish('cancelled')
+
+  // Unwritable userDownloadsFolder falls back without throwing out of will-download.
+  ask = false
+  const blockedFile = join(folder, 'not-a-directory')
+  writeFileSync(blockedFile, 'occupied')
+  const blockedSession = new FakeSession(true)
+  const blockedStarted: number[] = []
+  const blockedDownloads = new Downloads(join(folder, 'blocked.json'), () => undefined, {
+    ...deps,
+    userDownloadsFolder: () => blockedFile,
+    askWhereToSave: () => false,
+    onHumanDownloadStart: (pageId) => {
+      blockedStarted.push(pageId)
+    },
+  })
+  blockedDownloads.watch(blockedSession, () => undefined, 'persist:default')
+  const fallbackItem = new FakeDownload({
+    filename: 'fallback.dmg',
+    url: 'https://releases.test/fallback.dmg',
+  })
+  blockedSession.emit(fallbackItem, humanPage)
+  assert.deepEqual(fallbackItem.setSavePathCalls, [])
+  assert.deepEqual(blockedStarted, [])
+  fallbackItem.finish('cancelled')
+  assert.deepEqual(blockedStarted, [12])
+  blockedDownloads.flush()
+
+  // Unwritable agentFolder cancels the download immediately instead of falling back to Save As.
+  const blockedAgentSession = new FakeSession(true)
+  const blockedAgentLogs: string[] = []
+  const blockedAgentAdded: string[] = []
+  const blockedAgent: DownloadAgent = {
+    title: 'Claude',
+    log: (_kind, text) => {
+      blockedAgentLogs.push(text)
+    },
+    addDownload: (path) => {
+      blockedAgentAdded.push(path)
+    },
+  }
+  const blockedAgentDownloads = new Downloads(join(folder, 'blocked-agent.json'), () => undefined, {
+    ...deps,
+    agentFolder: () => blockedFile,
+    askWhereToSave: () => false,
+  })
+  blockedAgentDownloads.watch(
+    blockedAgentSession,
+    (pageId) => (pageId === 99 ? blockedAgent : undefined),
+    'persist:default',
+  )
+  const failedAgentItem = new FakeDownload({
+    filename: 'secret.csv',
+    url: 'https://releases.test/secret.csv',
+  })
+  blockedAgentSession.emit(failedAgentItem, agentPage)
+  assert.deepEqual(failedAgentItem.setSavePathCalls, [])
+  assert.equal(failedAgentItem.getState(), 'cancelled')
+  assert.deepEqual(blockedAgentAdded, [])
+  assert.equal(blockedAgentLogs.length, 1)
+  assert.match(blockedAgentLogs[0] ?? '', /secret\.csv/)
+  assert.equal(blockedAgentDownloads.list()[0]?.state, 'cancelled')
+  assert.deepEqual(blockedAgentDownloads.summary(), { active: 0, progress: null, count: 1 })
+  blockedAgentDownloads.flush()
+
+  // Synchronous cancel inside onChange releases #reserved because listeners attach first.
+  const syncSession = new FakeSession(true)
+  let cancelNext = true
+  const syncDownloads = new Downloads(
+    join(folder, 'sync.json'),
+    () => {
+      if (!cancelNext) return
+      const latest = syncDownloads.list()[0]
+      if (latest) {
+        cancelNext = false
+        syncDownloads.cancel(latest.id)
+      }
+    },
+    deps,
+  )
+  syncDownloads.watch(syncSession, () => undefined, 'persist:default')
+  const syncFirst = new FakeDownload({
+    filename: 'slot.bin',
+    url: 'https://releases.test/slot.bin',
+  })
+  syncSession.emit(syncFirst, null)
+  assert.equal(syncFirst.getState(), 'cancelled')
+  const syncSecond = new FakeDownload({
+    filename: 'slot.bin',
+    url: 'https://releases.test/slot.bin',
+  })
+  syncSession.emit(syncSecond, null)
+  assert.deepEqual(syncSecond.setSavePathCalls, [join(userDir, 'slot.bin')])
+  syncSecond.finish('cancelled')
+  syncDownloads.flush()
+
+  downloads.flush()
+})
+
+void test('parseSettings validates and persists askWhereToSave with false default', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-dl-settings-'))
+  t.after(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+  assert.equal(DEFAULT_SETTINGS.askWhereToSave, false)
+  assert.equal(parseSettings({}).askWhereToSave, false)
+  assert.equal(parseSettings({ askWhereToSave: true }).askWhereToSave, true)
+  const fallback = parseSettings({ askWhereToSave: true })
+  assert.equal(parseSettings({ askWhereToSave: 'yes' }, fallback).askWhereToSave, true)
+  assert.equal(parseSettings({ askWhereToSave: 1 }).askWhereToSave, false)
+
+  const file = join(folder, 'settings.json')
+  writeSettings(file, parseSettings({ askWhereToSave: true }))
+  assert.equal(readSettings(file).askWhereToSave, true)
+})
+
+void test('downloadsPopoverBounds right-aligns the visible card to dock anchor and clamps cleanly inside small windows', () => {
+  const overhang = DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_EDGE
+  const toolbarY = TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
+
+  // Normal 1360x880 window anchored to dock button: visible card right aligns to anchor right and top sits 4px below toolbar.
+  const anchored = downloadsPopoverBounds({ width: 1360, height: 880 }, 260, TOOLBAR_HEIGHT, {
+    x: 1220,
+    y: 50,
+    width: 28,
+    height: 28,
+  })
+  assert.deepEqual(anchored, {
+    x: 1220 + 28 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH,
+    y: toolbarY,
+    width: DOWNLOADS_POPOVER_WIDTH,
+    height: 260,
+  })
+  assert.equal(anchored.x + anchored.width - DOWNLOADS_POPOVER_GUTTER, 1220 + 28)
+  assert.equal(anchored.y + DOWNLOADS_POPOVER_TOP_GUTTER, TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP)
+
+  // Missing or non-finite anchor defaults to right window edge below toolbar.
+  const fallback = downloadsPopoverBounds({ width: 1360, height: 880 }, 600, TOOLBAR_HEIGHT, {
+    x: Number.NaN,
+    y: Number.POSITIVE_INFINITY,
+  })
+  assert.deepEqual(fallback, {
+    x: 1360 - DOWNLOADS_POPOVER_WIDTH + overhang,
+    y: toolbarY,
+    width: DOWNLOADS_POPOVER_WIDTH,
+    height: DOWNLOADS_POPOVER_MAX_HEIGHT,
+  })
+  assert.equal(
+    fallback.x + fallback.width - DOWNLOADS_POPOVER_GUTTER,
+    1360 - DOWNLOADS_POPOVER_EDGE,
+  )
+
+  // Minimum window 640x480 clamps height to window bottom while keeping visible card inside edges.
+  const small = downloadsPopoverBounds({ width: 640, height: 480 }, 500, TOOLBAR_HEIGHT, {
+    x: 560,
+    y: 50,
+    width: 28,
+    height: 28,
+  })
+  assert.equal(small.x, 560 + 28 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH)
+  assert.ok(small.x + DOWNLOADS_POPOVER_GUTTER >= DOWNLOADS_POPOVER_EDGE)
+  assert.ok(small.x + small.width - DOWNLOADS_POPOVER_GUTTER <= 640 - DOWNLOADS_POPOVER_EDGE)
+  assert.equal(small.y, toolbarY)
+  assert.equal(small.height, 480 - toolbarY)
+  assert.equal(small.y + small.height, 480)
+
+  // Extreme left/right anchors keep visible card strictly within window margins (allowing shadow overhang).
+  const farLeft = downloadsPopoverBounds({ width: 640, height: 480 }, 200, TOOLBAR_HEIGHT, {
+    x: 4,
+    y: 50,
+    width: 20,
+    height: 28,
+  })
+  assert.equal(farLeft.x, -overhang)
+  assert.equal(farLeft.x + DOWNLOADS_POPOVER_GUTTER, DOWNLOADS_POPOVER_EDGE)
+
+  const farRight = downloadsPopoverBounds({ width: 640, height: 480 }, 200, TOOLBAR_HEIGHT, {
+    x: 900,
+    y: 50,
+    width: 28,
+    height: 28,
+  })
+  assert.equal(farRight.x, 640 - DOWNLOADS_POPOVER_WIDTH + overhang)
+  assert.equal(farRight.x + farRight.width - DOWNLOADS_POPOVER_GUTTER, 640 - DOWNLOADS_POPOVER_EDGE)
+
+  // Expanded chrome (bookmarks bar visible) pushes popover below the bar and clamps maxHeight.
+  const expandedTop = toolbarHeightOf(true)
+  const expectedExpandedY = expandedTop + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
+  assert.equal(expandedTop, TOOLBAR_HEIGHT + BOOKMARKS_BAR_HEIGHT)
+  const belowBar = downloadsPopoverBounds({ width: 640, height: 480 }, 500, expandedTop, {
+    x: 560,
+    y: 50,
+    width: 28,
+    height: 28,
+  })
+  assert.equal(belowBar.y, expectedExpandedY)
+  assert.equal(belowBar.y + DOWNLOADS_POPOVER_TOP_GUTTER, expandedTop + DOWNLOADS_POPOVER_GAP)
+  assert.equal(belowBar.height, 480 - expectedExpandedY)
+  assert.equal(belowBar.y + belowBar.height, 480)
 })

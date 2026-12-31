@@ -1,4 +1,5 @@
 import { WebContentsView, type BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { downloadsPopoverBounds, type PopoverAnchor } from '../shared/downloads.ts'
 import {
   clampHudPosition,
   HUD_WIDTH,
@@ -7,6 +8,7 @@ import {
   updateOverlayBounds,
   type HudArea,
 } from '../shared/hud.ts'
+import { menuBounds } from '../shared/menu.ts'
 import type { HudCorner } from '../shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../shared/types.ts'
 
@@ -28,10 +30,10 @@ const defaultArea = (window: { width: number; height: number }): HudArea => ({
 
 /** The visible page region where the HUD may float or dock. */
 export const hudArea =
-  (panelWidth: () => number) =>
+  (panelWidth: () => number, topHeight: () => number = () => TOOLBAR_HEIGHT) =>
   (window: { width: number; height: number }): HudArea => ({
     left: 0,
-    top: TOOLBAR_HEIGHT,
+    top: topHeight(),
     right: Math.max(0, window.width - panelWidth()),
     bottom: window.height,
   })
@@ -39,69 +41,91 @@ export const hudArea =
 const FIND_WIDTH = 372
 /** The cards in a corner that show what agents are doing, staying clear of Find in page. */
 export const hudPlace =
-  (corner: () => HudCorner, panelWidth: () => number, findHeight: () => number = () => 0): Place =>
+  (
+    corner: () => HudCorner,
+    panelWidth: () => number,
+    findHeight: () => number = () => 0,
+    topHeight: () => number = () => TOOLBAR_HEIGHT,
+  ): Place =>
   (window, height, width) => {
     const obstacleHeight = findHeight()
     return hudBoundsForCorner(
       corner(),
       width ?? HUD_WIDTH,
       height,
-      hudArea(panelWidth)(window),
+      hudArea(panelWidth, topHeight)(window),
       obstacleHeight > 0 ? { width: FIND_WIDTH, height: obstacleHeight } : null,
     )
   }
 
 const ASK_WIDTH = 480
-/** A question: over the lower part of the toolbar, where no page can draw. An offer stays aside. */
+/** A question: over the lower part of the toolbar, or below the bookmarks bar when visible. */
 export const askPlace =
-  (isOffer: () => boolean, panelWidth: () => number): Place =>
-  (window, height) => ({
-    x: isOffer()
-      ? Math.max(0, window.width - panelWidth() - ASK_WIDTH)
-      : Math.round((window.width - ASK_WIDTH) / 2),
-    y: 72,
-    width: ASK_WIDTH,
-    height,
-  })
+  (
+    isOffer: () => boolean,
+    panelWidth: () => number,
+    topHeight: () => number = () => TOOLBAR_HEIGHT,
+  ): Place =>
+  (window, height) => {
+    const top = topHeight()
+    const y = top > TOOLBAR_HEIGHT ? top : 72
+    const maxHeight = Math.max(0, window.height - y)
+    return {
+      x: isOffer()
+        ? Math.max(0, window.width - panelWidth() - ASK_WIDTH)
+        : Math.round((window.width - ASK_WIDTH) / 2),
+      y,
+      width: ASK_WIDTH,
+      height: Math.min(height, maxHeight),
+    }
+  }
 
 const UPDATE_WIDTH = 396
 /** A new version or clock warning: bottom-left, stacked above the HUD when they would collide. */
 export const updatePlace =
-  (hudRect: (window: { width: number; height: number }) => Rectangle | null): Place =>
+  (
+    hudRect: (window: { width: number; height: number }) => Rectangle | null,
+    topHeight: () => number = () => TOOLBAR_HEIGHT,
+  ): Place =>
   (window, height) =>
-    updateOverlayBounds(window, UPDATE_WIDTH, height, TOOLBAR_HEIGHT, hudRect(window))
+    updateOverlayBounds(window, UPDATE_WIDTH, height, topHeight(), hudRect(window))
 
 /** Finding text: in the corner of the page, beside the agents' panel when it is open. */
 export const findPlace =
-  (panelWidth: () => number): Place =>
+  (panelWidth: () => number, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
   (window, height) => ({
     x: window.width - panelWidth() - FIND_WIDTH,
-    y: TOOLBAR_HEIGHT,
+    y: topHeight(),
     width: FIND_WIDTH,
     height,
   })
 
-const SECURITY_WIDTH = 340
-const SECURITY_GAP = 6
+const SECURITY_WIDTH = 364
+const SECURITY_GUTTER = 16
+const SECURITY_TOP_GUTTER = 12
+const SECURITY_GAP = 4
 const SECURITY_EDGE = 8
 /** Site security popover anchored below the address bar button, clamped to the window area. */
 export const securityPlace =
-  (anchor: () => Rectangle | null): Place =>
+  (anchor: () => Rectangle | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
   (window, height) => {
     const width = Math.min(SECURITY_WIDTH, Math.max(1, window.width - 2 * SECURITY_EDGE))
     const box = anchor()
-    const rawX = box ? box.x : SECURITY_EDGE
-    const rawY = box ? box.y + box.height + SECURITY_GAP : TOOLBAR_HEIGHT + SECURITY_GAP
-    const x = Math.round(
-      Math.max(SECURITY_EDGE, Math.min(rawX, window.width - width - SECURITY_EDGE)),
+    const top = topHeight()
+    const overhang = SECURITY_GUTTER - SECURITY_EDGE
+    const hasFullWidth = window.width >= SECURITY_WIDTH
+    const minX = hasFullWidth ? -overhang : SECURITY_EDGE
+    const maxX = Math.max(
+      minX,
+      hasFullWidth ? window.width - width + overhang : window.width - width - SECURITY_EDGE,
     )
-    const y = Math.round(
-      Math.max(
-        SECURITY_EDGE,
-        Math.min(rawY, Math.max(SECURITY_EDGE, window.height - SECURITY_EDGE - 1)),
-      ),
-    )
-    const maxHeight = Math.max(1, window.height - y - SECURITY_EDGE)
+    const rawX = box ? box.x - SECURITY_GUTTER : minX
+    const minCardTop = top + SECURITY_GAP
+    const rawCardTop = box ? Math.max(box.y + box.height + SECURITY_GAP, minCardTop) : minCardTop
+    const rawY = Math.max(0, rawCardTop - SECURITY_TOP_GUTTER)
+    const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
+    const y = Math.round(Math.min(rawY, Math.max(0, window.height - SECURITY_EDGE - 1)))
+    const maxHeight = Math.max(1, window.height - y)
     return {
       x,
       y,
@@ -109,6 +133,55 @@ export const securityPlace =
       height: Math.min(height, maxHeight),
     }
   }
+
+const BOOKMARKS_FOLDER_WIDTH = 284
+const BOOKMARKS_FOLDER_GUTTER = 16
+const BOOKMARKS_FOLDER_TOP_GUTTER = 12
+const BOOKMARKS_FOLDER_GAP = 4
+const BOOKMARKS_FOLDER_EDGE = 8
+/** Bookmark folder dropdown anchored below its pill in the bookmarks bar, clamped to the window. */
+export const bookmarksFolderPlace =
+  (
+    anchor: () => { x: number; width: number } | null,
+    topHeight: () => number = () => TOOLBAR_HEIGHT,
+  ): Place =>
+  (window, height) => {
+    const width = Math.min(
+      BOOKMARKS_FOLDER_WIDTH,
+      Math.max(1, window.width - 2 * BOOKMARKS_FOLDER_EDGE),
+    )
+    const box = anchor()
+    const overhang = BOOKMARKS_FOLDER_GUTTER - BOOKMARKS_FOLDER_EDGE
+    const hasFullWidth = window.width >= BOOKMARKS_FOLDER_WIDTH
+    const minX = hasFullWidth ? -overhang : BOOKMARKS_FOLDER_EDGE
+    const maxX = Math.max(
+      minX,
+      hasFullWidth ? window.width - width + overhang : window.width - width - BOOKMARKS_FOLDER_EDGE,
+    )
+    const rawX = box ? box.x - BOOKMARKS_FOLDER_GUTTER : minX
+    const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
+    const rawY = Math.max(0, topHeight() + BOOKMARKS_FOLDER_GAP - BOOKMARKS_FOLDER_TOP_GUTTER)
+    const y = Math.round(Math.min(rawY, Math.max(0, window.height - BOOKMARKS_FOLDER_EDGE - 1)))
+    const maxHeight = Math.max(1, window.height - y)
+    return {
+      x,
+      y,
+      width,
+      height: Math.min(height, maxHeight),
+    }
+  }
+
+/** Quick-access downloads popover right-aligned below the dock button, clamped to the window area. */
+export const downloadsPlace =
+  (anchor: () => PopoverAnchor | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
+  (window, height) =>
+    downloadsPopoverBounds(window, height, topHeight(), anchor())
+
+/** Flat browser menu popover anchored below the toolbar on the right edge of the window. */
+export const menuPlace =
+  (anchorRight: () => number | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
+  (window, height) =>
+    menuBounds(window, height, anchorRight(), topHeight())
 
 /** Cards on top of any page. */
 export class Cards {

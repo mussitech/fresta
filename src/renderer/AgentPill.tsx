@@ -47,21 +47,26 @@ export function AgentPill({ agents, tabs, open }: Props) {
       agent.doing !== null || agent.needs !== null || tabs.some((tab) => tab.agentId === agent.id),
   )
   const isWorking = (agent: AgentState): boolean => agent.doing !== null && !agent.paused
+  const isBusy = present.some(isWorking)
   const needy = present.find((agent) => agent.needs !== null)
+  const isPaused = !needy && present.some((agent) => agent.paused && agent.needs === null)
   const hidden = present.length - SHOWN
   const summary = connected
     .map((agent) => `${titleOf(agent)} (${placeOf(agent)}): ${statusOf(agent, 0, texts)}`)
     .join('\n')
+  const tone = needy ? 'needy' : isPaused ? 'paused' : isBusy ? 'busy' : ''
+  const className = ['pill', 'agents-button', tone].filter(Boolean).join(' ')
   return (
     <button
-      className={needy ? 'pill needy' : 'pill'}
+      type="button"
+      className={className}
       aria-label={texts.common.agents}
       aria-expanded={open}
       title={summary || texts.common.agents}
       style={needy && colorOf(needy)}
       onClick={() => void window.browser.run({ type: 'toggle-panel' })}
     >
-      <OrbitMark agents={connected} live={present.some(isWorking)} />
+      <OrbitMark agents={connected} live={isBusy} />
       {present.length > 0 && (
         <span className="faces">
           {present.slice(0, SHOWN).map((agent) => (
@@ -75,7 +80,7 @@ export function AgentPill({ agents, tabs, open }: Props) {
           ))}
         </span>
       )}
-      {hidden > 0 && <span>+{hidden}</span>}
+      {hidden > 0 && <span className="agents-more">+{hidden}</span>}
       {needy && <strong className="label">{texts.status.agentNeedsYou(titleOf(needy))}</strong>}
     </button>
   )

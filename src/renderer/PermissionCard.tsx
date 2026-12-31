@@ -48,8 +48,14 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
       {label}
     </button>
   )
+  const hasDescription = isSharing || prompt.canKeep
   return (
-    <section className="ask-card" role="alertdialog" aria-labelledby="ask" aria-describedby="why">
+    <section
+      className="overlay-surface ask-card"
+      role="alertdialog"
+      aria-labelledby="ask"
+      aria-describedby={hasDescription ? 'why' : undefined}
+    >
       <header>
         <span className="ask-key">{first && ICONS[first]}</span>
         <h1 id="ask">{questionOf(prompt.permissions, texts)}</h1>
@@ -61,7 +67,7 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
           {prompt.app && <span className="label">{prompt.app}</span>}
         </div>
       </div>
-      {prompt.canKeep && <p id="why">{words.why}</p>}
+      {!isSharing && prompt.canKeep && <p id="why">{words.why}</p>}
       {isSharing && (
         <ShareChoices id={prompt.id} tabs={tabs} isReady={isReady} onError={setError} />
       )}

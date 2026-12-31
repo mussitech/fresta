@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AgentApp, BrowserApi, BrowserState, ImportPasswordsResult } from '../shared/types.ts'
+import type {
+  AgentApp,
+  BookmarkUiAction,
+  BrowserApi,
+  BrowserState,
+  ExtensionInfo,
+  ImportPasswordsResult,
+  InstallExtensionResult,
+} from '../shared/types.ts'
 import type { SeenPassword } from '../shared/logins.ts'
 import type { ShareSource } from '../shared/permissions.ts'
 import type { Bookmark } from '../shared/bookmarks.ts'
@@ -14,6 +22,11 @@ const api: BrowserApi = {
   history: (text, by) => ipcRenderer.invoke('history', text, by) as Promise<Visit[]>,
   bookmarks: () => ipcRenderer.invoke('bookmarks') as Promise<Bookmark[]>,
   downloads: () => ipcRenderer.invoke('downloads') as Promise<DownloadItemInfo[]>,
+  extensions: () => ipcRenderer.invoke('extensions') as Promise<ExtensionInfo[]>,
+  installExtension: (input) =>
+    ipcRenderer.invoke('install-extension', input) as Promise<InstallExtensionResult>,
+  loadUnpackedExtension: (dir) =>
+    ipcRenderer.invoke('load-unpacked-extension', dir) as Promise<InstallExtensionResult | null>,
   suggest: (text) => ipcRenderer.invoke('suggest', text) as Promise<Suggestion[]>,
   shareSources: () => ipcRenderer.invoke('share-sources') as Promise<ShareSource[] | null>,
   agentApps: () => ipcRenderer.invoke('agent-apps') as Promise<AgentApp[]>,
@@ -35,6 +48,13 @@ const api: BrowserApi = {
     }
     ipcRenderer.on('focus-address', handler)
     return () => ipcRenderer.off('focus-address', handler)
+  },
+  onBookmarkAction: (listener) => {
+    const handler = (_event: unknown, action: BookmarkUiAction): void => {
+      listener(action)
+    }
+    ipcRenderer.on('bookmark-action', handler)
+    return () => ipcRenderer.off('bookmark-action', handler)
   },
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { plainAddress, type Visit, type VisitedBy } from '../shared/visits.ts'
 import { CLOSE, CLOCK } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
+import { SearchField } from './SearchField.tsx'
 import { Segments } from './Segments.tsx'
 import type { Texts } from '../shared/i18n/en.ts'
 import { TIME } from './time.ts'
@@ -63,9 +64,12 @@ export function HistorySection({ version }: { version: number }) {
   const [isSure, setSure] = useState(false)
   useEffect(() => {
     let isCurrent = true
-    void window.browser.history(text, by).then((found) => {
-      if (isCurrent) setVisits(found)
-    })
+    void window.browser
+      .history(text, by)
+      .then((found) => {
+        if (isCurrent) setVisits(found)
+      })
+      .catch(() => undefined)
     return () => {
       isCurrent = false
     }
@@ -90,15 +94,11 @@ export function HistorySection({ version }: { version: number }) {
         </button>
       </header>
       <div className="history-filter">
-        <input
-          type="search"
-          aria-label={words.search}
-          placeholder={words.search}
-          spellCheck={false}
+        <SearchField
           value={text}
-          onChange={(event) => {
-            setText(event.target.value)
-          }}
+          label={words.search}
+          placeholder={words.search}
+          onChange={setText}
         />
         <Segments
           label={words.openedBy}

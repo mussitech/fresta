@@ -84,11 +84,19 @@ function startBrowser(): void {
   const env = { ...process.env }
   delete env['ELECTRON_RUN_AS_NODE']
   const args = ['--started-by-agent', ...browserArgs]
+  if (!args.includes('--quiet')) delete env['FRESTA_TEST_DOWNLOADS_DIR']
   const bundle = /^(.*?\.app)\/Contents\/MacOS\//.exec(process.execPath)?.[1]
+  const testDownloads = args.includes('--quiet')
+    ? env['FRESTA_TEST_DOWNLOADS_DIR']?.trim()
+    : undefined
+  const openEnv =
+    testDownloads !== undefined && testDownloads !== ''
+      ? ['--env', `FRESTA_TEST_DOWNLOADS_DIR=${testDownloads}`]
+      : []
   // `open -g` is what keeps macOS from bringing the new window to the front.
   const child =
     process.platform === 'darwin' && bundle
-      ? spawn('/usr/bin/open', ['-g', '-n', '-a', bundle, '--args', ...args], {
+      ? spawn('/usr/bin/open', ['-g', '-n', ...openEnv, '-a', bundle, '--args', ...args], {
           env,
           stdio: 'ignore',
         })

@@ -9,11 +9,7 @@ interface MenuActions {
   run: (command: BrowserCommand) => void
   closeTab: () => void
   focusAddress: () => void
-}
-
-/** The same menus, as a list that opens at a point of the window. */
-export function openMenu(window: BrowserWindow, x: number, y: number): void {
-  Menu.getApplicationMenu()?.popup({ window, x: Math.round(x), y: Math.round(y) })
+  showBookmarksBar: boolean
 }
 
 /** What the button for a new tab can open. */
@@ -107,7 +103,79 @@ export function openTabContextMenu(
   })
 }
 
-export function installMenu({ run, closeTab, focusAddress }: MenuActions): void {
+export interface BookmarkContextMenuHandlers {
+  kind: 'bar' | 'link' | 'folder' | 'folder-link'
+  onOpenInNewTab?: () => void
+  onMoveToBar?: () => void
+  onRenameFolder?: () => void
+  onNewFolder?: () => void
+  onDelete?: () => void
+}
+
+/** Native context menu for bookmarks bar items, folders, folder links, and empty bar space. */
+export function openBookmarkContextMenu(
+  window: BrowserWindow,
+  coords: { x: number; y: number },
+  handlers: BookmarkContextMenuHandlers,
+): void {
+  if (window.isDestroyed() || ![coords.x, coords.y].every(Number.isFinite)) return
+  const [width = 0, height = 0] = window.getContentSize()
+  const x = Math.min(Math.max(0, Math.round(coords.x)), Math.max(0, width - 1))
+  const y = Math.min(Math.max(0, Math.round(coords.y)), Math.max(0, height - 1))
+  const { menu } = texts()
+  const template: MenuItemConstructorOptions[] = []
+  if ((handlers.kind === 'link' || handlers.kind === 'folder-link') && handlers.onOpenInNewTab) {
+    const openInNewTab = handlers.onOpenInNewTab
+    template.push({
+      label: menu.openInNewTab,
+      click: () => {
+        openInNewTab()
+      },
+    })
+  }
+  if (handlers.kind === 'folder-link' && handlers.onMoveToBar) {
+    const moveToBar = handlers.onMoveToBar
+    template.push({
+      label: menu.moveToBookmarksBar,
+      click: () => {
+        moveToBar()
+      },
+    })
+  }
+  if (handlers.kind === 'folder' && handlers.onRenameFolder) {
+    const renameFolder = handlers.onRenameFolder
+    template.push({
+      label: menu.renameFolder,
+      click: () => {
+        renameFolder()
+      },
+    })
+  }
+  if (handlers.kind !== 'folder-link' && handlers.onNewFolder) {
+    if (template.length > 0 && handlers.kind === 'link') template.push({ type: 'separator' })
+    const newFolder = handlers.onNewFolder
+    template.push({
+      label: menu.newFolder,
+      click: () => {
+        newFolder()
+      },
+    })
+  }
+  if (handlers.kind !== 'bar' && handlers.onDelete) {
+    if (template.length > 0) template.push({ type: 'separator' })
+    const remove = handlers.onDelete
+    template.push({
+      label: handlers.kind === 'folder' ? menu.deleteFolder : menu.deleteBookmark,
+      click: () => {
+        remove()
+      },
+    })
+  }
+  if (template.length === 0 || window.isDestroyed()) return
+  Menu.buildFromTemplate(template).popup({ window, x, y })
+}
+
+export function installMenu({ run, closeTab, focusAddress, showBookmarksBar }: MenuActions): void {
   const { common, menu, toolbar } = texts()
   const item = (label: string, accelerator: string, click: () => void) => ({
     label,
@@ -200,6 +268,15 @@ export function installMenu({ run, closeTab, focusAddress }: MenuActions): void 
           command(toolbar.forward, 'CmdOrCtrl+]', { type: 'forward' }),
           { type: 'separator' },
           command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'toggle-bookmark' }),
+          {
+            label: menu.showBookmarksBar,
+            type: 'checkbox',
+            checked: showBookmarksBar,
+            accelerator: 'CmdOrCtrl+Shift+B',
+            click: (menuItem) => {
+              run({ type: 'set-bookmarks-bar', show: menuItem.checked })
+            },
+          },
           { type: 'separator' },
           command(menu.zoomIn, 'CmdOrCtrl+=', { type: 'zoom', step: 1 }),
           command(menu.zoomOut, 'CmdOrCtrl+-', { type: 'zoom', step: -1 }),

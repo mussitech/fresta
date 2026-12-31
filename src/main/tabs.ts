@@ -16,6 +16,7 @@ import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
 import { isLocalHost, securityOf, type PageSecurity } from '../shared/address.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
+import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, zoomPercentOf } from '../shared/menu.ts'
 import { normalizeAdBlockHost, siteHostOf } from '../shared/settings.ts'
 import {
   isDropPosition,
@@ -87,6 +88,8 @@ const isBlank = (page: WebContents): boolean => ['', 'about:blank'].includes(pag
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url) || url === 'about:blank'
 const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
   value === undefined || typeof value === 'boolean'
+const isZoomStep = (value: unknown): value is -1 | 0 | 1 =>
+  value === -1 || value === 0 || value === 1
 
 interface PendingCertificate extends CertificateProblem {
   origin: string
@@ -139,8 +142,12 @@ export class Tabs {
   #activeId: number | null = null
   /** The tabs that the person is closing, unlike those that an agent or a page closes. */
   readonly #dismissed = new Set<number>()
+  readonly #pendingWake = new Set<number>()
+  /** Blank tabs opened via `target="_blank"` mapped to their human opener until a real page commits. */
+  readonly #spawnedFrom = new Map<number, number>()
   #covered = false
   #panelWidth = 0
+  #topHeight = TOOLBAR_HEIGHT
   #front: WebContentsView | null = null
   /** The tab that gets the keyboard once its page is there. */
   #awaited: number | null = null
@@ -170,6 +177,15 @@ export class Tabs {
   onSessionEnd: (session: Session) => void = () => undefined
   /** Called when a human tab (or another pop-up) opens a real pop-up window. */
   onPopup: (popup: Electron.BrowserWindow) => void = () => undefined
+  /** Called when a tab's WebContents is added to the window. */
+  onTabAdded: (page: WebContents, window: Electron.BrowserWindow, isActive: boolean) => void = () =>
+    undefined
+  /** Called when a tab becomes the active tab. */
+  onTabSelected: (page: WebContents) => void = () => undefined
+  /** Called when a tab is closed and removed from the window. */
+  onTabRemoved: (page: WebContents) => void = () => undefined
+  /** Optional async gate awaited before the first non-blank load in a session. */
+  beforeFirstLoad: (session: Session) => Promise<void> | undefined = () => undefined
 
   constructor(
     window: Electron.BrowserWindow,
@@ -539,7 +555,10 @@ export class Tabs {
 
   /** Opens a tab for an agent, without changing the one the person is looking at. */
   async openFor(agentId: string, account?: TabAccount): Promise<number> {
-    const id = this.#add(this.#viewFor(AGENT_PREFERENCES, account), { owner: agentId, account })
+    const view = this.#viewFor(AGENT_PREFERENCES, account)
+    const id = this.#add(view, { owner: agentId, account })
+    const wait = this.beforeFirstLoad(view.webContents.session)
+    if (wait) await wait
     // Until something loads there is no page to drive.
     await this.contentsOf(id)?.loadURL('about:blank')
     return id
@@ -547,6 +566,56 @@ export class Tabs {
 
   close(id: number): void {
     this.contentsOf(id)?.close()
+  }
+
+  /**
+   * Closes an empty tab spawned by `target="_blank"` when it immediately starts a download,
+   * restoring focus cleanly to the opener tab without losing its state.
+   */
+  closeBlankDownloadTab(pageId: number): boolean {
+    const openerId = this.#spawnedFrom.get(pageId)
+    if (openerId === undefined) return false
+    const page = this.#canCloseBlankDownloadTab(pageId, openerId)
+    if (!page) return false
+    this.#spawnedFrom.delete(pageId)
+    if (this.#activeId === pageId) {
+      if (this.#covered) this.#activeId = openerId
+      else this.#select(openerId)
+    }
+    setImmediate(() => {
+      if (!this.#canCloseBlankDownloadTab(pageId, openerId, page)) return
+      this.close(pageId)
+    })
+    return true
+  }
+
+  #hasOtherPrivateHolder(pageId: number, account: TabAccount): boolean {
+    for (const [id, open] of this.#accounts) {
+      if (id !== pageId && open.id === account.id) return true
+    }
+    for (const { account: open } of this.#popups.values()) {
+      if (open?.id === account.id) return true
+    }
+    return false
+  }
+
+  #canCloseBlankDownloadTab(
+    pageId: number,
+    openerId: number,
+    expectedPage?: WebContents,
+  ): WebContents | null {
+    if (this.#window.isDestroyed()) return null
+    if (!this.#views.has(pageId) || !this.#views.has(openerId)) return null
+    if (this.#views.size <= 1) return null
+    if (this.#errors.has(pageId) || this.#certErrors.has(pageId)) return null
+    if (this.#pinned.has(pageId) || this.#owners.has(pageId)) return null
+    const account = this.#accounts.get(pageId)
+    if (account?.isPrivate && !this.#hasOtherPrivateHolder(pageId, account)) return null
+    const page = this.contentsOf(pageId)
+    if (!page || page.isDestroyed()) return null
+    if (expectedPage !== undefined && page !== expectedPage) return null
+    if (!isBlank(page) || page.navigationHistory.canGoBack()) return null
+    return page
   }
 
   #dismiss(id: number): void {
@@ -568,6 +637,10 @@ export class Tabs {
     if (page) page.setBackgroundThrottling(true)
     this.#normalizeOrder()
     this.#refresh()
+  }
+
+  isPinned(id: number): boolean {
+    return this.#pinned.has(id)
   }
 
   /** Pins or unpins a human tab; agent tabs are never pinned. */
@@ -644,6 +717,12 @@ export class Tabs {
 
   setPanelWidth(width: number): void {
     this.#panelWidth = width
+    this.#layout()
+  }
+
+  setTopHeight(height: number): void {
+    if (!Number.isFinite(height) || height < 0 || height === this.#topHeight) return
+    this.#topHeight = height
     this.#layout()
   }
 
@@ -765,14 +844,32 @@ export class Tabs {
     return new WebContentsView({ webPreferences: { ...preferences, partition } })
   }
 
-  open(url = 'about:blank', account?: TabAccount): void {
+  open(url = 'about:blank', account?: TabAccount, openerId?: number): number {
     const id = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account })
+    if (openerId !== undefined && this.#views.has(openerId)) {
+      this.#spawnedFrom.set(id, openerId)
+    }
     const page = this.contentsOf(id)
     if (page && url === 'about:blank') this.#load(page, url)
     else {
       this.#head(id, url)
     }
     this.#select(id)
+    return id
+  }
+
+  /** Opens a tab in the specified profile/account session for an extension API call. */
+  openInPartition(url: string, account: TabAccount | undefined, activate: boolean): WebContents {
+    const view = this.#viewFor(PAGE_PREFERENCES, account)
+    const id = this.#add(view, { account })
+    const page = view.webContents
+    if (url === 'about:blank') this.#load(page, url)
+    else {
+      this.#head(id, url)
+      if (!activate) this.#wake(id)
+    }
+    if (activate) this.#select(id)
+    return page
   }
 
   #bumpNavGen(id: number): void {
@@ -782,6 +879,7 @@ export class Tabs {
   /** From now on the tab says where it is going, not where it was. */
   #head(id: number, url: string): void {
     this.#bumpNavGen(id)
+    this.#pendingWake.delete(id)
     if (url === 'about:blank') {
       this.#asleep.set(id, { url: 'about:blank', title: '', isRestored: false, trail: null })
       this.#errors.delete(id)
@@ -847,6 +945,7 @@ export class Tabs {
       pinned: this.#pinned.has(id),
       audible: this.#audible.has(id),
       muted: !page.isDestroyed() && page.isAudioMuted(),
+      zoomPercent: !page.isDestroyed() ? zoomPercentOf(page.getZoomFactor()) : 100,
     }
   }
 
@@ -1023,6 +1122,7 @@ export class Tabs {
       else this.#audible.delete(id)
       changed()
     })
+    page.on('zoom-changed', changed)
     this.icons.watch(id, page)
     installContextMenu(page, (link) => {
       this.open(link, account)
@@ -1037,6 +1137,7 @@ export class Tabs {
     page.on('did-navigate', (_event, url, status) => {
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
+        this.#spawnedFrom.delete(id)
         const staged = this.#stagedCerts.get(id)
         const pendingOtherCert = staged !== undefined && !sameOrigin(staged.url, url)
         this.#asleep.delete(id)
@@ -1065,6 +1166,7 @@ export class Tabs {
       this.#forget(id)
     })
     this.#guard(page, account, id)
+    this.onTabAdded(page, this.#window, id === this.#activeId)
     this.#refresh()
     return id
   }
@@ -1075,7 +1177,9 @@ export class Tabs {
       case 'new-tab': {
         // Each has its own session, so several accounts of a site fit side by side.
         const alone = { id: randomUUID(), name: '', isTemporary: true, isPrivate: true }
-        this.open(undefined, command.isPrivate ? alone : undefined)
+        const target =
+          typeof command.url === 'string' ? (keptAddress(command.url) ?? undefined) : undefined
+        this.open(target, command.isPrivate ? alone : undefined)
         return
       }
       case 'reopen-tab': {
@@ -1113,6 +1217,7 @@ export class Tabs {
       }
       case 'navigate': {
         if (!page) return
+        this.#spawnedFrom.delete(page.id)
         const url = this.#resolve(command.input)
         if (this.blockAgentCertificate(page.id, url)) return
         this.#head(page.id, url)
@@ -1169,8 +1274,15 @@ export class Tabs {
         return page?.stop()
       case 'devtools':
         return page?.toggleDevTools()
-      case 'zoom':
-        return page?.setZoomLevel(command.step === 0 ? 0 : page.getZoomLevel() + command.step * 0.5)
+      case 'zoom': {
+        if (!isZoomStep(command.step) || !page || page.isDestroyed()) return
+        const current = page.getZoomLevel()
+        const next =
+          command.step === 0 ? 0 : (Number.isFinite(current) ? current : 0) + command.step * 0.5
+        page.setZoomLevel(Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, next)))
+        this.#refresh()
+        return
+      }
       case 'allow-certificate':
         this.allowCertificate(command.tabId)
         return
@@ -1232,6 +1344,18 @@ export class Tabs {
 
   #load(page: WebContents, url: string): void {
     if (this.blockAgentCertificate(page.id, url)) return
+    const wait = url === 'about:blank' ? undefined : this.beforeFirstLoad(page.session)
+    if (wait) {
+      const gen = this.#navGen.get(page.id) ?? 0
+      void wait.finally(() => {
+        if (page.isDestroyed() || (this.#navGen.get(page.id) ?? 0) !== gen) return
+        if (this.blockAgentCertificate(page.id, url)) return
+        page.loadURL(url).catch(() => {
+          // did-fail-load already recorded why.
+        })
+      })
+      return
+    }
     page.loadURL(url).catch(() => {
       // did-fail-load already recorded why.
     })
@@ -1281,7 +1405,7 @@ export class Tabs {
           },
         }
       }
-      this.open(url, account)
+      this.open(url, account, url === 'about:blank' ? undefined : tab)
       return { action: 'deny' }
     })
 
@@ -1324,6 +1448,8 @@ export class Tabs {
     if (!this.#views.has(id)) return
     if (id !== this.#activeId) {
       this.#activeId = id
+      const selected = this.contentsOf(id)
+      if (selected) this.onTabSelected(selected)
       this.#refresh()
     }
     this.focusActive()
@@ -1356,15 +1482,28 @@ export class Tabs {
   #wake(id: number): void {
     const page = this.contentsOf(id)
     const asleep = this.#asleep.get(id)
-    if (!page || !asleep || page.isLoading()) return
+    if (!page || !asleep || page.isLoading() || this.#pendingWake.has(id)) return
     const { url, title, trail } = asleep
     // Only a page that never opened anything can be given a past.
     asleep.trail = null
     if (trail && trail.back.length + trail.forward.length > 0) {
       const entries = [...trail.back, { url, title }, ...trail.forward]
-      page.navigationHistory.restore({ entries, index: trail.back.length }).catch(() => {
-        // did-fail-load already recorded why.
-      })
+      const wait = this.beforeFirstLoad(page.session)
+      if (wait) {
+        const gen = this.#navGen.get(id) ?? 0
+        this.#pendingWake.add(id)
+        void wait.finally(() => {
+          if (page.isDestroyed() || (this.#navGen.get(id) ?? 0) !== gen) return
+          this.#pendingWake.delete(id)
+          page.navigationHistory.restore({ entries, index: trail.back.length }).catch(() => {
+            // did-fail-load already recorded why.
+          })
+        })
+      } else {
+        page.navigationHistory.restore({ entries, index: trail.back.length }).catch(() => {
+          // did-fail-load already recorded why.
+        })
+      }
     } else this.#load(page, url)
     this.#awaited = id
   }
@@ -1378,6 +1517,7 @@ export class Tabs {
   #forget(id: number): void {
     const view = this.#views.get(id)
     if (!view || this.#window.isDestroyed()) return
+    this.onTabRemoved(view.webContents)
     const isOwn = !this.#owners.has(id)
     const isDismissed = this.#dismissed.delete(id)
     // The person goes back to a tab of theirs before one that an agent is using, following visual order.
@@ -1396,10 +1536,15 @@ export class Tabs {
       this.#closed = [...this.#closed, { url, account }].slice(-KEPT_CLOSED)
     }
     this.#order = this.#order.filter((other) => other !== id)
+    this.#spawnedFrom.delete(id)
+    for (const [child, opener] of this.#spawnedFrom) {
+      if (opener === id) this.#spawnedFrom.delete(child)
+    }
     this.#pinned.delete(id)
     this.#audible.delete(id)
     this.#addresses.delete(id)
     this.#asleep.delete(id)
+    this.#pendingWake.delete(id)
     this.#views.delete(id)
     this.#errors.delete(id)
     this.#certErrors.delete(id)
@@ -1462,12 +1607,12 @@ export class Tabs {
       const frame = this.#owners.has(id) ? AGENT_FRAME : 0
       const size = {
         width: Math.max(0, width - this.#panelWidth - 2 * frame),
-        height: Math.max(0, height - TOOLBAR_HEIGHT - 2 * frame),
+        height: Math.max(0, height - this.#topHeight - 2 * frame),
       }
       // One pixel inside the window is enough for Chromium to keep an agent's page drawn.
       view.setBounds(
         shown
-          ? { x: frame, y: TOOLBAR_HEIGHT + frame, ...size }
+          ? { x: frame, y: this.#topHeight + frame, ...size }
           : { x: width - 1, y: height - 1, ...size },
       )
       view.setVisible(shown || this.#owners.has(id))

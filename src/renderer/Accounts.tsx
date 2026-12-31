@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ENVIRONMENTS, type LoginForm, type LoginInfo, type SiteInfo } from '../shared/logins.ts'
+import {
+  accountDisplayOf,
+  ENVIRONMENTS,
+  filterSiteAccounts,
+  type LoginForm,
+  type LoginInfo,
+  type SiteInfo,
+} from '../shared/logins.ts'
 import type { ImportPasswordsResult } from '../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
 import { Breadcrumb } from './Breadcrumb.tsx'
@@ -12,18 +19,28 @@ import {
   EYE_OFF,
   INFO,
   KEY,
+  MAIL,
   PENCIL,
   PLUS,
+  SEARCH,
+  SLIDERS,
   TRASH,
   UPLOAD,
   WARN,
 } from './icons.tsx'
 import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
+import { SearchField } from './SearchField.tsx'
 import { Segments } from './Segments.tsx'
 import { SiteForm } from './SiteForm.tsx'
 import { useText } from './text.ts'
 import { usePassword } from './usePassword.ts'
+
+const UNGROUPED = '\0ungrouped'
+
+function hostOf(origin: string): string {
+  return URL.canParse(origin) ? new URL(origin).host : origin
+}
 
 const EMPTY: LoginForm = {
   origin: '',
@@ -36,11 +53,12 @@ const EMPTY: LoginForm = {
 
 interface AccountProps {
   login: LoginInfo
+  host: string
   onEdit: () => void
 }
 
 /** Where the password is, seen or not: the row keeps its shape when it shows. */
-function Password({ login }: { login: LoginInfo }) {
+function Password({ login, label }: { login: LoginInfo; label: string }) {
   const { accounts: words } = useText()
   const { seen, isCopied, error, toggle, copy } = usePassword(login.id)
   return (
@@ -50,8 +68,9 @@ function Password({ login }: { login: LoginInfo }) {
           {seen ? seen.password : '••••••••••'}
         </span>
         <button
+          type="button"
           className="icon small"
-          aria-label={words.passwordOf(login.name)}
+          aria-label={words.passwordOf(label)}
           aria-pressed={seen !== null}
           title={seen ? words.hidePassword : words.showPassword}
           onClick={toggle}
@@ -59,14 +78,18 @@ function Password({ login }: { login: LoginInfo }) {
           {seen ? EYE_OFF : EYE}
         </button>
         <button
+          type="button"
           className="icon small"
-          aria-label={words.copyPasswordOf(login.name)}
+          aria-label={words.copyPasswordOf(label)}
           title={isCopied ? words.copied : words.copyPassword}
           onClick={copy}
         >
           {isCopied ? CHECK : COPY}
         </button>
       </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {isCopied ? words.copied : ''}
+      </span>
       {seen?.next && (
         <p>
           <span className="seen-password">{seen.next}</span>
@@ -78,37 +101,53 @@ function Password({ login }: { login: LoginInfo }) {
   )
 }
 
-function Account({ login, onEdit }: AccountProps) {
+function Account({ login, host, onEdit }: AccountProps) {
   const { accounts: words, common } = useText()
+  const { primary, secondary } = accountDisplayOf(login, host)
+  const hasPrimary = primary !== ''
+  const label = primary || login.name || host
   return (
     <li className="account">
       <div className="who">
         <p className="account-name">
-          <strong className="label">{login.name}</strong>
-          {login.hasCode && <span className="chip">2FA</span>}
+          <strong className={hasPrimary ? 'label' : 'label account-muted'}>
+            {hasPrimary ? primary : words.noUsername}
+          </strong>
+          {login.hasCode && <span className="chip badge-2fa">2FA</span>}
         </p>
-        <p className="label">{login.username || words.noUsername}</p>
+        {secondary !== null && <p className="label account-sub">{secondary || words.noUsername}</p>}
       </div>
       {login.kind === 'password' ? (
-        <Password login={login} />
+        <Password login={login} label={label} />
       ) : (
-        <p className="password">{words.emailCode}</p>
+        <div className="password">
+          <div className="credential-pill">
+            <span className="credential-pill-icon" aria-hidden="true">
+              {MAIL}
+            </span>
+            <span className="label">{words.emailCode}</span>
+          </div>
+        </div>
       )}
-      <button
-        className="secondary compact"
-        title={words.openHint}
-        onClick={() => void window.browser.run({ type: 'open-login', id: login.id })}
-      >
-        {common.open}
-      </button>
-      <button
-        className="icon"
-        aria-label={words.editNamed(login.name)}
-        title={common.edit}
-        onClick={onEdit}
-      >
-        {PENCIL}
-      </button>
+      <div className="account-actions">
+        <button
+          type="button"
+          className="secondary compact"
+          title={words.openHint}
+          onClick={() => void window.browser.run({ type: 'open-login', id: login.id })}
+        >
+          {common.open}
+        </button>
+        <button
+          type="button"
+          className="icon small account-edit"
+          aria-label={words.editNamed(label)}
+          title={common.edit}
+          onClick={onEdit}
+        >
+          {PENCIL}
+        </button>
+      </div>
     </li>
   )
 }
@@ -120,6 +159,7 @@ function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemoved: () =
   return (
     <>
       <button
+        type="button"
         className="remove-account"
         aria-label={common.removeNamed(login.name)}
         onClick={() => {
@@ -140,7 +180,7 @@ function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemoved: () =
             setAsking(false)
           }}
         >
-          {words.removeText(new URL(login.origin).host)}
+          {words.removeText(hostOf(login.origin))}
         </ConfirmDialog>
       )}
     </>
@@ -237,46 +277,49 @@ interface SiteProps {
 function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
   const { accounts: words } = useText()
   const { origin, env, domains } = site
-  const { host } = new URL(origin)
+  const host = hostOf(origin)
   return (
-    <section className="card">
+    <section className="card site-card">
       <div className="site">
         <Monogram host={host} />
-        <div>
+        <div className="site-meta">
           <h2>
             <span className="label">{host}</span>
             {env && <span className="chip env">{env}</span>}
           </h2>
           {domains.length > 0 && (
-            <p className="label">
-              {words.also(domains.map((domain) => new URL(domain).host).join(', '))}
-            </p>
+            <p className="label">{words.also(domains.map(hostOf).join(', '))}</p>
           )}
         </div>
-        <button
-          className="icon"
-          aria-label={words.editSite(host)}
-          title={words.editSiteHint}
-          onClick={onConfigure}
-        >
-          {PENCIL}
-        </button>
-        <button
-          className="icon"
-          aria-label={words.addAnotherFor(host)}
-          title={words.addAnother}
-          onClick={() => {
-            onEdit({ ...EMPTY, origin })
-          }}
-        >
-          {PLUS}
-        </button>
+        <div className="site-actions">
+          <button
+            type="button"
+            className="icon small site-action"
+            aria-label={words.editSite(host)}
+            title={words.editSiteHint}
+            onClick={onConfigure}
+          >
+            {SLIDERS}
+          </button>
+          <button
+            type="button"
+            className="icon small site-action"
+            aria-label={words.addAnotherFor(host)}
+            title={words.addAnother}
+            onClick={() => {
+              onEdit({ ...EMPTY, origin })
+            }}
+          >
+            {PLUS}
+          </button>
+        </div>
       </div>
-      <ul>
+      <ul className="account-list">
         {accounts.map((login) => (
           <Account
             key={login.id}
             login={login}
+            host={host}
             onEdit={() => {
               const { id, name, username, kind } = login
               onEdit({ ...EMPTY, id, origin, name, username, kind })
@@ -300,6 +343,8 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
   const { accounts: words, common, siteForm } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
+  const [query, setQuery] = useState('')
+  const [selectedGroup, setSelectedGroup] = useState('')
   const [filter, setFilter] = useState('')
   const [isImporting, setImporting] = useState(false)
   const [importResult, setImportResult] = useState<ImportPasswordsResult | null>(null)
@@ -330,11 +375,31 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
       },
     )
   }
-  const groups = namesOf(sites.map(({ group }) => group))
+  const accounts = Map.groupBy(logins, (login) => login.origin)
+  const allSites = [...accounts.keys()].map(
+    (origin) =>
+      sites.find((site) => site.origin === origin) ?? { origin, group: '', env: '', domains: [] },
+  )
+  const groups = namesOf(allSites.map(({ group }) => group))
+  const hasUngrouped = allSites.some((site) => site.group === '')
   const envs = namesOf(
-    sites.map(({ env }) => env),
+    allSites.map(({ env }) => env),
     ENVIRONMENTS,
   )
+  // Chosen filters fall back cleanly if their group or environment was removed.
+  const env = envs.includes(filter) ? filter : ''
+  const activeGroup =
+    selectedGroup === UNGROUPED
+      ? groups.length > 0 && hasUngrouped
+        ? UNGROUPED
+        : ''
+      : groups.includes(selectedGroup)
+        ? selectedGroup
+        : ''
+  useEffect(() => {
+    if (selectedGroup !== activeGroup) setSelectedGroup(activeGroup)
+    if (filter !== env) setFilter(env)
+  }, [selectedGroup, activeGroup, filter, env])
   const form = draft ?? chosen
   if (form) {
     const isNew = form.id === undefined
@@ -347,7 +412,7 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
       <>
         <Breadcrumb
           parent={common.accounts}
-          path={isNew ? [words.add] : [new URL(form.origin).host, form.name]}
+          path={isNew ? [words.add] : [hostOf(form.origin), form.name]}
           onBack={close}
         />
         <header>
@@ -367,34 +432,48 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
     )
   }
   if (configured) {
+    const configuredHost = hostOf(configured.origin)
     const close = (): void => {
       setConfigured(null)
     }
     return (
       <>
-        <Breadcrumb
-          parent={common.accounts}
-          path={[new URL(configured.origin).host]}
-          onBack={close}
-        />
+        <Breadcrumb parent={common.accounts} path={[configuredHost]} onBack={close} />
         <header>
-          <h1>{new URL(configured.origin).host}</h1>
+          <h1>{configuredHost}</h1>
           <p>{words.siteIntro}</p>
         </header>
         <SiteForm start={configured} sites={sites} onClose={close} />
       </>
     )
   }
-  const accounts = Map.groupBy(logins, (login) => login.origin)
-  // The chosen environment may be gone since.
-  const env = envs.includes(filter) ? filter : ''
-  const shown = [...accounts.keys()]
-    .map(
-      (origin) =>
-        sites.find((site) => site.origin === origin) ?? { origin, group: '', env: '', domains: [] },
-    )
+  const matchedEntries = allSites
     .filter((site) => env === '' || site.env === env)
     .sort((one, other) => envs.indexOf(one.env) - envs.indexOf(other.env))
+    .map((site) => ({
+      site,
+      accounts: filterSiteAccounts(site, accounts.get(site.origin) ?? [], query),
+    }))
+    .filter((entry) => entry.accounts.length > 0)
+  const countByGroup = new Map<string, number>()
+  let totalMatched = 0
+  for (const entry of matchedEntries) {
+    const count = entry.accounts.length
+    totalMatched += count
+    countByGroup.set(entry.site.group, (countByGroup.get(entry.site.group) ?? 0) + count)
+  }
+  const groupTargets =
+    groups.length === 0
+      ? ['']
+      : activeGroup === ''
+        ? [...groups, '']
+        : [activeGroup === UNGROUPED ? '' : activeGroup]
+  const visibleSections = groupTargets
+    .map((group) => ({
+      group,
+      entries: matchedEntries.filter((entry) => entry.site.group === group),
+    }))
+    .filter((section) => section.entries.length > 0)
   return (
     <>
       <header className="accounts-header">
@@ -438,38 +517,100 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
       ) : (
         logins.length === 0 && <NoAccounts isImporting={isImporting} onImport={importCsv} />
       )}
-      {envs.length > 0 && (
-        <Segments
-          label={siteForm.environment}
-          name="env"
-          options={['', ...envs].map((name) => ({
-            value: name,
-            text: name || words.allEnvironments,
-          }))}
-          value={env}
-          onPick={setFilter}
-        />
-      )}
-      {[...groups, ''].map((group) => {
-        const members = shown.filter((site) => site.group === group)
-        if (members.length === 0) return null
-        return (
-          <section key={group} className="account-group">
-            {groups.length > 0 && <h2>{group || words.noGroup}</h2>}
-            {members.map((site) => (
-              <Site
-                key={site.origin}
-                site={site}
-                accounts={accounts.get(site.origin) ?? []}
-                onEdit={setChosen}
-                onConfigure={() => {
-                  setConfigured(site)
-                }}
+      {isOpen && logins.length > 0 && (
+        <div className="accounts-toolbar">
+          <div className="accounts-filter">
+            <SearchField
+              value={query}
+              label={words.search}
+              placeholder={words.search}
+              onChange={setQuery}
+            />
+            {envs.length > 0 && (
+              <Segments
+                label={siteForm.environment}
+                name="env"
+                options={['', ...envs].map((name) => ({
+                  value: name,
+                  text: name || words.allEnvironments,
+                }))}
+                value={env}
+                onPick={setFilter}
               />
-            ))}
-          </section>
-        )
-      })}
+            )}
+          </div>
+          {groups.length > 0 && (
+            <div className="accounts-groups" role="group" aria-label={siteForm.group}>
+              <button
+                type="button"
+                className="group-chip"
+                aria-pressed={activeGroup === ''}
+                onClick={() => {
+                  setSelectedGroup('')
+                }}
+              >
+                <span>{words.allGroups}</span>{' '}
+                <span className="group-chip-count">{totalMatched}</span>
+              </button>
+              {groups.map((group) => {
+                const count = countByGroup.get(group) ?? 0
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    className="group-chip"
+                    data-empty={count === 0 ? 'true' : undefined}
+                    aria-pressed={activeGroup === group}
+                    onClick={() => {
+                      setSelectedGroup(activeGroup === group ? '' : group)
+                    }}
+                  >
+                    <span className="label">{group}</span>{' '}
+                    <span className="group-chip-count">{count}</span>
+                  </button>
+                )
+              })}
+              {hasUngrouped && (
+                <button
+                  type="button"
+                  className="group-chip"
+                  data-empty={(countByGroup.get('') ?? 0) === 0 ? 'true' : undefined}
+                  aria-pressed={activeGroup === UNGROUPED}
+                  onClick={() => {
+                    setSelectedGroup(activeGroup === UNGROUPED ? '' : UNGROUPED)
+                  }}
+                >
+                  <span>{words.otherGroup}</span>{' '}
+                  <span className="group-chip-count">{countByGroup.get('') ?? 0}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {isOpen && logins.length > 0 && visibleSections.length === 0 && (
+        <div className="card empty">
+          {SEARCH}
+          <h2>{words.notFound}</h2>
+          <p>{words.notFoundHint}</p>
+        </div>
+      )}
+      {visibleSections.map(({ group, entries }) => (
+        <section key={group || 'ungrouped'} className="account-group">
+          {groups.length > 0 && activeGroup === '' && <h2>{group || words.otherGroup}</h2>}
+          {entries.map(({ site, accounts: siteAccounts }) => (
+            <Site
+              key={site.origin}
+              site={site}
+              accounts={siteAccounts}
+              onEdit={setChosen}
+              onConfigure={() => {
+                setConfigured(site)
+              }}
+            />
+          ))}
+        </section>
+      ))}
     </>
   )
 }

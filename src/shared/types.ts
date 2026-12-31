@@ -7,8 +7,9 @@ import type {
   SiteRule,
 } from './permissions.ts'
 import type { AgentState } from './agents.ts'
-import type { Bookmark } from './bookmarks.ts'
+import type { Bookmark, BookmarkDropPosition, BookmarkFolder, BookmarkItem } from './bookmarks.ts'
 import type { DownloadItemInfo, DownloadsSummary } from './downloads.ts'
+import type { ExtensionActionItem, ExtensionInfo, InstallExtensionResult } from './extensions.ts'
 import type { HudBounds } from './hud.ts'
 import type { Language } from './i18n/languages.ts'
 import type {
@@ -22,6 +23,8 @@ import type {
 } from './logins.ts'
 import type { Settings, SettingsSection } from './settings.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
+
+export type { ExtensionActionItem, ExtensionInfo, InstallExtensionResult }
 
 /** Details of an invalid certificate blocking a tab, without raw key material or fingerprints. */
 export interface CertificateProblem {
@@ -83,6 +86,8 @@ export interface TabState {
   audible: boolean
   /** Whether the tab's audio is muted. */
   muted: boolean
+  /** Current page zoom level as a percentage (default 100). */
+  zoomPercent: number
 }
 
 export interface TabsState {
@@ -140,10 +145,19 @@ export interface BrowserState extends TabsState {
   find: FindState | null
   /** Connection security popover details, while it is open. */
   siteInfo: SiteInfoState | null
+  /** Whether the flat browser menu popover (`#menu`) is currently open. */
+  menuOpen: boolean
   historyVersion: number
   bookmarksVersion: number
+  bookmarkItems: BookmarkItem[]
+  /** The bookmark folder currently open in its dropdown overlay, or null when closed. */
+  openBookmarkFolder: BookmarkFolder | null
   downloadsVersion: number
   downloadsSummary: DownloadsSummary
+  /** Whether the quick-access downloads popover is open below the toolbar. */
+  downloadsOpen: boolean
+  extensionsVersion: number
+  extensionActions: ExtensionActionItem[]
   panelOpen: boolean
   isFullScreen: boolean
   update: UpdateState
@@ -162,7 +176,7 @@ export interface AgentApp {
 }
 
 export type TabCommand =
-  | { type: 'new-tab'; isPrivate?: boolean }
+  | { type: 'new-tab'; isPrivate?: boolean; url?: string }
   | { type: 'reopen-tab' }
   /** As they stand on the strip; -1 is the last one. */
   | { type: 'select-place'; place: number }
@@ -209,6 +223,21 @@ export type BrowserCommand =
   | { type: 'toggle-bookmark' }
   | { type: 'rename-bookmark'; url: string; title: string }
   | { type: 'remove-bookmark'; url: string }
+  | { type: 'set-bookmarks-bar'; show: boolean }
+  | { type: 'create-bookmark-folder'; name: string }
+  | { type: 'rename-bookmark-folder'; id: string; name: string }
+  | { type: 'delete-bookmark-item'; id: string; folderId?: string }
+  | {
+      type: 'move-bookmark-item'
+      id: string
+      fromFolderId?: string
+      toFolderId?: string
+      targetId?: string
+      position?: BookmarkDropPosition
+    }
+  | { type: 'open-bookmark-folder'; id: string; x: number; width: number }
+  | { type: 'close-bookmark-folder' }
+  | { type: 'open-bookmark-menu'; id?: string; folderId?: string; x: number; y: number }
   | { type: 'pause-download'; id: number }
   | { type: 'resume-download'; id: number }
   | { type: 'cancel-download'; id: number }
@@ -218,7 +247,24 @@ export type BrowserCommand =
   | { type: 'retry-download'; id: number }
   | { type: 'remove-download'; id: number }
   | { type: 'clear-downloads' }
+  | { type: 'open-downloads-popover'; x?: number; y?: number; width?: number; height?: number }
+  | { type: 'close-downloads-popover'; restoreFocus?: boolean }
+  | { type: 'downloads-popover-size'; height: number }
+  | { type: 'toggle-extension'; id: string; enabled: boolean }
+  | { type: 'remove-extension'; id: string }
+  | { type: 'open-extension-options'; id: string }
+  | {
+      type: 'activate-extension'
+      id: string
+      x: number
+      y: number
+      width: number
+      height: number
+      button: 'left' | 'right'
+    }
+  | { type: 'open-web-store' }
   | { type: 'save-settings'; settings: Settings }
+  | { type: 'set-ask-where-to-save'; ask: boolean }
   | { type: 'toggle-ad-block-site'; host: string }
   | { type: 'remove-ad-block-allow'; host: string }
   | { type: 'clear-data' }
@@ -226,8 +272,12 @@ export type BrowserCommand =
   | { type: 'share'; id: number; choice: ShareChoice }
   | { type: 'forget-permission'; rule: SiteRule }
   | { type: 'toggle-panel' }
-  /** The menus, where the system has no bar for them. */
-  | { type: 'open-menu'; x: number; y: number }
+  /** Flat browser popover menu, anchored to the toolbar button when bounds are given. */
+  | { type: 'open-menu'; x?: number; y?: number; width?: number; height?: number }
+  | { type: 'close-menu'; restoreFocus?: boolean }
+  | { type: 'toggle-full-screen' }
+  | { type: 'close-window' }
+  | { type: 'quit' }
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }
   /** Context menu for a tab in the strip. */
@@ -243,7 +293,13 @@ export type BrowserCommand =
   | { type: 'hud-drop'; instant?: boolean }
   | { type: 'hud-drag-cancel'; instant?: boolean }
   | {
-      type: 'ask-size' | 'find-size' | 'update-size' | 'security-size'
+      type:
+        | 'ask-size'
+        | 'find-size'
+        | 'update-size'
+        | 'security-size'
+        | 'bookmarks-folder-size'
+        | 'menu-size'
       height: number
     }
   | { type: 'write-to-support' }
@@ -271,6 +327,9 @@ export interface ImportPasswordsResult {
   error?: ImportPasswordsError
 }
 
+/** Inline UI action requested from a native bookmark context menu. */
+export type BookmarkUiAction = { type: 'new-folder' } | { type: 'rename-folder'; id: string }
+
 export interface BrowserApi {
   getState: () => Promise<BrowserState>
   run: (command: BrowserCommand) => Promise<void>
@@ -281,6 +340,9 @@ export interface BrowserApi {
   history: (text: string, by: VisitedBy) => Promise<Visit[]>
   bookmarks: () => Promise<Bookmark[]>
   downloads: () => Promise<DownloadItemInfo[]>
+  extensions: () => Promise<ExtensionInfo[]>
+  installExtension: (input: string) => Promise<InstallExtensionResult>
+  loadUnpackedExtension: (dir?: string) => Promise<InstallExtensionResult | null>
   suggest: (text: string) => Promise<Suggestion[]>
   /** The screens and windows to share; null when the system has to be asked first. */
   shareSources: () => Promise<ShareSource[] | null>
@@ -293,10 +355,16 @@ export interface BrowserApi {
   importPasswords: () => Promise<ImportPasswordsResult | null>
   onState: (listener: (state: BrowserState) => void) => () => void
   onFocusAddress: (listener: () => void) => () => void
+  onBookmarkAction: (listener: (action: BookmarkUiAction) => void) => () => void
 }
 
 /** Height of the browser's own toolbar; the page is laid out below it. */
 export const TOOLBAR_HEIGHT = 88
+/** Height of the optional bookmarks bar below the address bar. */
+export const BOOKMARKS_BAR_HEIGHT = 32
+/** Total chrome height at the top of the window, including the bookmarks bar when shown. */
+export const toolbarHeightOf = (showBookmarksBar: boolean): number =>
+  TOOLBAR_HEIGHT + (showBookmarksBar ? BOOKMARKS_BAR_HEIGHT : 0)
 /** Its upper row, with the tabs and the buttons of the window. */
 export const TAB_ROW_HEIGHT = 42
 export const PANEL_WIDTH = 320

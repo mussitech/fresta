@@ -1,14 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { colorOf } from './agent-status.ts'
 import { AgentPanel } from './AgentPanel.tsx'
 import { AddressBar } from './AddressBar.tsx'
+import { BookmarksBar } from './BookmarksBar.tsx'
 import { WARN } from './icons.tsx'
 import { NewTab } from './NewTab.tsx'
 import { PrivateTab } from './PrivateTab.tsx'
 import { SettingsScreen } from './SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
-import type { BrowserState, CertificateProblem } from '../shared/types.ts'
+import { toolbarHeightOf, type BrowserState, type CertificateProblem } from '../shared/types.ts'
 import { useText } from './text.ts'
 
 function CertificateInterstitial({
@@ -63,6 +64,13 @@ export function App({ state }: { state: BrowserState }) {
   const active = state.tabs.find((tab) => tab.id === activeId)
   const watched = state.agents.find((agent) => agent.id === active?.agentId)
   const hasSiteInfo = state.siteInfo !== null
+  const hasBookmarkFolder = state.openBookmarkFolder !== null
+  const hasDownloadsPopover = state.downloadsOpen
+  const hasMenu = state.menuOpen
+  const toolbarHeight = toolbarHeightOf(state.settings.showBookmarksBar)
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--toolbar-height', `${toolbarHeight}px`)
+  }, [toolbarHeight])
   useEffect(() => {
     if (!hasSiteInfo) return
     const onPointerDown = (event: PointerEvent): void => {
@@ -76,6 +84,48 @@ export function App({ state }: { state: BrowserState }) {
       window.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [hasSiteInfo])
+  useEffect(() => {
+    if (!hasBookmarkFolder) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-bookmark-folder-trigger]')
+      ) {
+        return
+      }
+      void window.browser.run({ type: 'close-bookmark-folder' })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasBookmarkFolder])
+  useEffect(() => {
+    if (!hasDownloadsPopover) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Element && event.target.closest('[data-downloads-trigger]')) {
+        return
+      }
+      void window.browser.run({ type: 'close-downloads-popover', restoreFocus: false })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasDownloadsPopover])
+  useEffect(() => {
+    if (!hasMenu) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Element && event.target.closest('[data-menu-trigger]')) {
+        return
+      }
+      void window.browser.run({ type: 'close-menu', restoreFocus: false })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasMenu])
   return (
     <div className={state.panelOpen ? 'with-panel' : ''}>
       <header className={state.isFullScreen ? 'toolbar full-screen' : 'toolbar'}>
@@ -92,11 +142,20 @@ export function App({ state }: { state: BrowserState }) {
           agents={state.agents}
           panelOpen={state.panelOpen}
           siteInfoOpen={state.siteInfo !== null && state.siteInfo.tabId === active?.id}
+          downloadsOpen={state.downloadsOpen}
+          menuOpen={state.menuOpen}
           settings={settingsTab?.active ? settingsTab.section : null}
           bookmarksVersion={state.bookmarksVersion}
           downloadsSummary={state.downloadsSummary}
+          extensionActions={state.extensionActions}
           adBlockEnabled={state.settings.adBlock}
         />
+        {state.settings.showBookmarksBar && (
+          <BookmarksBar
+            items={state.bookmarkItems}
+            openFolderId={state.openBookmarkFolder?.id ?? null}
+          />
+        )}
       </header>
       {watched && (
         <div
@@ -115,9 +174,10 @@ export function App({ state }: { state: BrowserState }) {
           logins={state.logins}
           draft={state.loginDraft}
           historyVersion={state.historyVersion}
-          bookmarksVersion={state.bookmarksVersion}
+          bookmarkItems={state.bookmarkItems}
           downloadsVersion={state.downloadsVersion}
           downloadsSummary={state.downloadsSummary}
+          extensionsVersion={state.extensionsVersion}
           agents={state.agents}
           update={state.update}
         />
