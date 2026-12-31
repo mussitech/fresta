@@ -868,7 +868,7 @@ export class ToolRunner {
     },
     ask_human: (agent, { request, tab }) => {
       const id = this.#tabs.ownedBy(agent.id).length > 0 ? this.#tabOf(agent, tab) : null
-      agent.ask(request)
+      agent.ask(request, id)
       this.#notify(agent, request, id)
       return this.#waitForHuman(agent, HUMAN_WAIT)
     },

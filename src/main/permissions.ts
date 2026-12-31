@@ -65,6 +65,20 @@ interface Asked {
   /** Empty for the tabs that share what is kept; of its own for one that leaves nothing behind. */
   scope: string
 }
+export interface PendingPermissionEntry<P> {
+  readonly id: number
+  readonly page: P
+  readonly origin: string
+  readonly permissions: Permission[]
+  readonly app: string
+  readonly canKeep: boolean
+}
+
+export interface PermissionAgentRef {
+  readonly id: string
+  readonly title: string
+}
+
 interface Pending<P> extends Asked {
   id: number
   page: P
@@ -213,12 +227,35 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     }
   }
 
+  /** Pending permission prompts across all tabs (including background tabs). */
+  pendingEntries(): readonly PendingPermissionEntry<P>[] {
+    return this.#pending.map(({ id, page, origin, permissions, app, scope }) => ({
+      id,
+      page,
+      origin,
+      permissions: [...permissions],
+      app,
+      canKeep: scope === '' && !isShare(permissions),
+    }))
+  }
+
   /** The question of the page in front of the person within a single window. */
-  promptFor(ownsPage: (page: P) => boolean): PermissionPrompt | null {
+  promptFor(
+    ownsPage: (page: P) => boolean,
+    agentOf?: (page: P) => PermissionAgentRef | undefined,
+  ): PermissionPrompt | null {
     const asked = this.#pending.find(({ page }) => ownsPage(page) && !this.#isBehind(page))
     if (!asked) return null
-    const { id, origin, permissions, app, scope } = asked
-    return { id, origin, permissions, app, canKeep: scope === '' && !isShare(permissions) }
+    const { id, origin, permissions, app, scope, page } = asked
+    const agent = agentOf?.(page)
+    return {
+      id,
+      origin,
+      permissions,
+      app,
+      canKeep: scope === '' && !isShare(permissions),
+      ...(agent !== undefined ? { agentId: agent.id, agentName: agent.title } : {}),
+    }
   }
 
   /** The question of the page in front of the person. */

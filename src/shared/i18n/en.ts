@@ -239,6 +239,20 @@ export const en = {
       ask: 'An agent waits for your OK the first time it uses each one',
       allow: 'Every connected agent can sign in with all of them',
     },
+    attention: 'When an agent needs you',
+    attentionModes: {
+      quiet: 'Quiet',
+      alert: 'Alert',
+      focus: 'Bring to front',
+    },
+    attentionMeaning: {
+      quiet: 'Shows a calm indicator inside Fresta with no alerts or sounds.',
+      alert: 'Pulses in Fresta and notifies you when you are in another tab or app.',
+      focus: 'Alerts you and brings the waiting tab to the front automatically.',
+    },
+    alertSound: 'Play a soft chime',
+    alertSoundHint: 'Plays a gentle sound once when an agent needs your input.',
+    alertSoundQuietHint: 'Turned off while Quiet mode is selected.',
   },
   bookmarks: {
     intro: 'Pages to find again. The first ones are also on every new tab.',

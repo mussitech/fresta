@@ -63,6 +63,13 @@ const api: BrowserApi = {
     ipcRenderer.on('focus-address', handler)
     return () => ipcRenderer.off('focus-address', handler)
   },
+  onAgentChime: (listener) => {
+    const handler = (): void => {
+      listener()
+    }
+    ipcRenderer.on('agent-chime', handler)
+    return () => ipcRenderer.off('agent-chime', handler)
+  },
   onBookmarkAction: (listener) => {
     const handler = (_event: unknown, action: BookmarkUiAction): void => {
       listener(action)

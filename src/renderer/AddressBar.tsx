@@ -9,7 +9,12 @@ import {
   type ExtensionActionItem,
 } from '../shared/extensions.ts'
 import type { ProfileSummary } from '../shared/profiles.ts'
-import { settingsAddress, siteHostOf, type SettingsSection } from '../shared/settings.ts'
+import {
+  settingsAddress,
+  siteHostOf,
+  type AgentAttentionMode,
+  type SettingsSection,
+} from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
 import {
   BACK,
@@ -42,6 +47,7 @@ interface Props {
   tab: TabState | undefined
   tabs: TabState[]
   agents: AgentState[]
+  agentAttention: AgentAttentionMode
   panelOpen: boolean
   siteInfoOpen: boolean
   bookmarkEditorOpen: boolean
@@ -62,6 +68,7 @@ export function AddressBar({
   tab,
   tabs,
   agents,
+  agentAttention,
   panelOpen,
   siteInfoOpen,
   bookmarkEditorOpen,
@@ -302,7 +309,7 @@ export function AddressBar({
         </span>
       )}
       <div className="dock">
-        <AgentPill tabs={tabs} agents={agents} open={panelOpen} />
+        <AgentPill tabs={tabs} agents={agents} agentAttention={agentAttention} open={panelOpen} />
         {showExtensionActions && (
           <>
             <span className="divider" />

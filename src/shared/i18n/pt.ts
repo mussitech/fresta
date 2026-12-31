@@ -201,6 +201,20 @@ export const pt: Texts = {
       ask: 'O agente espera seu OK na primeira vez que usa cada uma',
       allow: 'Todo agente conectado pode entrar com qualquer uma',
     },
+    attention: 'Quando um agente precisar de você',
+    attentionModes: {
+      quiet: 'Silencioso',
+      alert: 'Alerta',
+      focus: 'Trazer para frente',
+    },
+    attentionMeaning: {
+      quiet: 'Mostra um indicador discreto no Fresta, sem alertas nem som.',
+      alert: 'Destaca no Fresta e envia uma notificação quando você estiver em outra aba ou app.',
+      focus: 'Envia o alerta e traz automaticamente para frente a aba que espera por você.',
+    },
+    alertSound: 'Tocar um som suave',
+    alertSoundHint: 'Toca um aviso suave uma vez quando um agente precisar da sua ação.',
+    alertSoundQuietHint: 'Desativado enquanto o modo Silencioso estiver selecionado.',
   },
   bookmarks: {
     intro: 'Páginas para achar de novo. As primeiras também aparecem em cada nova aba.',

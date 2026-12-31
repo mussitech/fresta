@@ -4,7 +4,6 @@ import {
   app,
   BrowserWindow,
   dialog,
-  Notification,
   session,
   type BrowserWindowConstructorOptions,
   type Event as ElectronEvent,
@@ -963,9 +962,20 @@ export class WindowController {
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
+    const appSettings = this.#appContext.settings
+    const permWaitingAgents = new Set<string>()
+    for (const pending of permissions.pendingEntries()) {
+      const owner = this.#host.byPageId(pending.page.id)
+      if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
+        const agentId = owner.tabs.ownerOf(pending.page.id)
+        if (agentId !== undefined) permWaitingAgents.add(agentId)
+      }
+    }
     return {
       ...this.tabs.state,
-      settings: this.profile.settingsWith(this.#appContext.settings),
+      settings: this.profile.settingsWith(appSettings),
+      agentAttention: appSettings.agentAttention,
+      agentAlertSound: appSettings.agentAlertSound,
       language: this.#appContext.language,
       settingsTab: this.#settingsTab,
       prompt: this.#permissionPrompt(),
@@ -976,7 +986,9 @@ export class WindowController {
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) =>
-        desk.isWaiting(agent.id) ? { ...agent, doing: texts().status.waitingForOk } : agent,
+        desk.isWaiting(agent.id) || permWaitingAgents.has(agent.id)
+          ? { ...agent, doing: texts().status.waitingForOk, waitingPrompt: true }
+          : agent,
       ),
       suggestions: this.#suggested,
       fill: this.filler.offer,
@@ -1202,25 +1214,32 @@ export class WindowController {
     this.publish()
   }
 
-  notify(agent: { title: string }, request: string, onClick: () => void): void {
-    if (QUIET || HIDDEN || this.isDestroyed()) return
-    const notification = new Notification({
-      title: texts().status.agentNeedsYou(agent.title),
-      body: request,
-    })
-    notification.on('click', () => {
-      if (!HIDDEN && !this.window.isDestroyed()) this.window.show()
-      onClick()
-    })
-    notification.show()
+  /** True when this window is focused and actively displaying `tabId` (not Settings). */
+  isViewingTarget(tabId: number | null): boolean {
+    if (this.isDestroyed() || !this.window.isFocused()) return false
+    if (this.#settingsTab?.active === true) return false
+    return tabId === null || this.tabs.activeId === tabId
   }
 
-  /** Asks for attention without stealing focus from another window. */
-  callPerson(agent: { title: string }, request: string): void {
-    if (QUIET || HIDDEN || this.isDestroyed() || this.window.isFocused()) return
-    this.notify(agent, request, () => undefined)
-    if (process.platform === 'darwin') app.dock?.bounce('informational')
-    else this.window.flashFrame(true)
+  /** Switches this window cleanly to `tabId`, closing blocking menus/popovers and Settings. */
+  focusTabForAttention(tabId: number | null): void {
+    if (this.isDestroyed() || this.isClosing()) return
+    const closedMenu = this.#menuOpen !== null
+    const closedOthers = this.#dismissToolbarPopovers('menu')
+    this.#closeMenu(false)
+    this.filler.close()
+    if (tabId !== null && this.tabs.contentsOf(tabId) !== undefined) {
+      this.#leaveSettings()
+      this.tabs.run({ type: 'select-tab', id: tabId })
+      return
+    }
+    if (closedMenu || closedOthers) this.publish()
+  }
+
+  /** Plays a gentle in-app attention chime once in this window's chrome renderer. */
+  playAgentChime(): void {
+    if (QUIET || HIDDEN || this.isDestroyed() || this.#ui.isDestroyed()) return
+    this.#ui.send('agent-chime')
   }
 
   /** Filtered open tabs for session persistence (excluding agent tabs and leaked passwords). */
@@ -2050,7 +2069,10 @@ export class WindowController {
         const prevApp = this.#appContext.settings
         const nextApp = parseAppSettings(command.settings, prevApp)
         const appChanged =
-          nextApp.language !== prevApp.language || nextApp.updates !== prevApp.updates
+          nextApp.language !== prevApp.language ||
+          nextApp.updates !== prevApp.updates ||
+          nextApp.agentAttention !== prevApp.agentAttention ||
+          nextApp.agentAlertSound !== prevApp.agentAlertSound
         let appSaved = false
         try {
           if (appChanged) {
@@ -2072,6 +2094,18 @@ export class WindowController {
           this.#host.refreshMenu()
           if (appChanged) this.#host.publishAll()
           else this.#host.publishProfile(this.profile.id)
+        }
+        return
+      }
+      case 'set-agent-attention': {
+        if (this.#appContext.setAgentAttention(command.mode).changed) {
+          this.#host.publishAll()
+        }
+        return
+      }
+      case 'set-agent-alert-sound': {
+        if (this.#appContext.setAgentAlertSound(command.enabled).changed) {
+          this.#host.publishAll()
         }
         return
       }
@@ -2336,6 +2370,29 @@ export class WindowController {
         agent?.resolveNeed()
         return
       }
+      case 'focus-waiting-agent': {
+        const target = this.#findWaitingAgentTarget(command.agentId)
+        if (!target) {
+          this.showPanel(!this.#panelOpen)
+          return
+        }
+        const alreadyViewing =
+          target.window.id === this.id &&
+          !this.#settingsTab?.active &&
+          (target.tabId === null || this.tabs.activeId === target.tabId)
+        if (alreadyViewing) {
+          this.showPanel(!this.#panelOpen)
+          return
+        }
+        if (target.window.id !== this.id) {
+          this.#host.focusWindow(target.window)
+        }
+        target.window.focusTabForAttention(target.tabId)
+        if (target.tabId === null && target.openPanel) {
+          target.window.showPanel(true)
+        }
+        return
+      }
       case 'open-profiles': {
         if (this.#profilesOpen) {
           this.#closeProfilesPopover()
@@ -2544,7 +2601,79 @@ export class WindowController {
 
   #permissionPrompt(): PermissionPrompt | null {
     if (this.isDestroyed() || this.isClosing()) return null
-    return this.profile.permissions.promptFor((page) => this.tabs.ownsPage(page))
+    return this.profile.permissions.promptFor(
+      (page) => this.tabs.ownsPage(page),
+      (page) => this.#agentOf(page.id),
+    )
+  }
+
+  #findWaitingAgentTarget(
+    preferredAgentId?: string,
+  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
+    const { agents, desk, permissions } = this.profile
+    const resolveTabForAgent = (
+      agentId: string,
+      preferredTabId: number | null,
+    ): { window: WindowController; tabId: number | null } => {
+      if (preferredTabId !== null) {
+        const owner = this.#host.byPageId(preferredTabId)
+        if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
+          return { window: owner, tabId: preferredTabId }
+        }
+      }
+      for (const win of this.#host.windowsForProfile(this.profile.id)) {
+        if (win.isDestroyed() || win.isClosing()) continue
+        const owned = win.tabs.ownedBy(agentId)
+        const last = owned.at(-1)
+        if (last !== undefined) return { window: win, tabId: last }
+      }
+      return { window: this, tabId: null }
+    }
+
+    const needing = agents
+      .all()
+      .find(
+        (agent) =>
+          agent.connected &&
+          agent.needs !== null &&
+          (preferredAgentId === undefined || agent.id === preferredAgentId),
+      )
+    if (needing) {
+      const target = resolveTabForAgent(needing.id, needing.needTabId)
+      return { ...target, openPanel: target.tabId === null }
+    }
+
+    const loginEntry = desk
+      .pendingAgentPrompts()
+      .find((entry) => preferredAgentId === undefined || entry.agentId === preferredAgentId)
+    if (loginEntry) {
+      const resolved = resolveTabForAgent(loginEntry.agentId, loginEntry.tabId)
+      const explicitWin =
+        loginEntry.windowId !== null
+          ? (this.#host
+              .windowsForProfile(this.profile.id)
+              .find((win) => win.id === loginEntry.windowId && !win.isClosing()) ?? null)
+          : null
+      const win = explicitWin ?? resolved.window
+      const tabId =
+        loginEntry.tabId !== null && win.tabs.contentsOf(loginEntry.tabId) !== undefined
+          ? loginEntry.tabId
+          : resolved.window.id === win.id
+            ? resolved.tabId
+            : null
+      return { window: win, tabId, openPanel: false }
+    }
+
+    for (const entry of permissions.pendingEntries()) {
+      const owner = this.#host.byPageId(entry.page.id)
+      if (!owner || owner.profile.id !== this.profile.id || owner.isClosing()) continue
+      const ownerAgentId = owner.tabs.ownerOf(entry.page.id)
+      if (ownerAgentId === undefined) continue
+      if (preferredAgentId !== undefined && ownerAgentId !== preferredAgentId) continue
+      return { window: owner, tabId: entry.page.id, openPanel: false }
+    }
+
+    return null
   }
 
   #loginPrompt(): LoginPrompt | null {
@@ -3066,6 +3195,9 @@ export class WindowController {
 
   readonly #onFocus = (): void => {
     if (this.#disposed) return
+    if (process.platform !== 'darwin' && !HIDDEN && !QUIET && !this.window.isDestroyed()) {
+      this.window.flashFrame(false)
+    }
     this.#host.onFocus(this)
     if (this.isViewingDownloads()) this.profile.downloads.markAllSeen()
   }

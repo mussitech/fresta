@@ -27,6 +27,8 @@ export class Agent {
   #paused = false
   #session: string | null = null
   #needs: string | null = null
+  #needId = 0
+  #needTabId: number | null = null
   #doing: string | null = null
   #quiet: NodeJS.Timeout | undefined
 
@@ -87,6 +89,16 @@ export class Agent {
     return this.#needs
   }
 
+  /** Monotonic sequence number for the current `ask_human` request, or 0 while idle. */
+  get needId(): number {
+    return this.#needs === null ? 0 : this.#needId
+  }
+
+  /** Tab ID associated with the active `ask_human` request, if any. */
+  get needTabId(): number | null {
+    return this.#needs === null ? null : this.#needTabId
+  }
+
   log(kind: AgentEntry['kind'], text: string): void {
     this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now() })
     if (this.#entries.length > KEPT_ENTRIES) this.#entries.shift()
@@ -123,13 +135,16 @@ export class Agent {
     this.#changed()
   }
 
-  ask(reason: string): void {
+  ask(reason: string, tabId: number | null = null): void {
     this.#needs = reason
+    this.#needId++
+    this.#needTabId = tabId
     this.log('message', reason)
   }
 
   resolveNeed(): void {
     this.#needs = null
+    this.#needTabId = null
     this.#changed()
   }
 
@@ -173,6 +188,7 @@ export class Agent {
     if (!this.#connected) return
     this.#connected = false
     this.#needs = null
+    this.#needTabId = null
     this.#paused = false
     this.#changed()
     this.#show(texts().status.finished, FAREWELL)
@@ -181,6 +197,7 @@ export class Agent {
   dispose(): void {
     this.#connected = false
     this.#needs = null
+    this.#needTabId = null
     this.#paused = false
     this.#doing = null
     clearTimeout(this.#quiet)
@@ -221,6 +238,10 @@ export class Agents {
 
   get state(): AgentState[] {
     return [...this.#agents.values()].map((agent) => agent.state)
+  }
+
+  all(): readonly Agent[] {
+    return [...this.#agents.values()]
   }
 
   get(id: string | null): Agent | undefined {

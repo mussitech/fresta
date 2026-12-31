@@ -8,6 +8,7 @@ import {
 } from 'react'
 import type { AgentEntry, AgentState } from '../shared/agents.ts'
 import { HUD_COMPACT_SIZE, HUD_DRAG_THRESHOLD, HUD_WIDTH } from '../shared/hud.ts'
+import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { MINUS } from './icons.tsx'
@@ -274,28 +275,43 @@ interface CardProps {
   tab: TabState | undefined
   watching: boolean
   showCollapse: boolean
+  agentAttention: AgentAttentionMode
 }
 
-function Card({ agent, tab, watching, showCollapse }: CardProps) {
+const isWaitingAgent = (agent: AgentState): boolean =>
+  agent.needs !== null || agent.waitingPrompt === true
+
+function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps) {
   const texts = useText()
   const { common, hud: words } = texts
   const { run } = window.browser
   const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
-  const isPaused = agent.paused && agent.needs === null
-  const isLive = agent.doing !== null && agent.connected && !isPaused
+  const isWaiting = isWaitingAgent(agent)
+  const isPaused = agent.paused && !isWaiting
+  const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
+  const alertPulse = isWaiting && agentAttention !== 'quiet'
+  const cardClass = [
+    'hud-card',
+    isWaiting ? 'waiting' : isPaused ? 'paused' : '',
+    alertPulse ? 'alert-pulse' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
-    <section
-      className={isPaused ? 'hud-card paused' : 'hud-card'}
-      style={colorOf(agent)}
-      aria-label={titleOf(agent)}
-    >
+    <section className={cardClass} style={colorOf(agent)} aria-label={titleOf(agent)}>
       <header>
         <button
           type="button"
           className="hud-who"
           title={tab ? words.watch : words.openPanel}
           onClick={() =>
-            void run(tab ? { type: 'select-tab', id: tab.id } : { type: 'toggle-panel' })
+            void run(
+              tab
+                ? { type: 'select-tab', id: tab.id }
+                : isWaiting
+                  ? { type: 'focus-waiting-agent', agentId: agent.id }
+                  : { type: 'toggle-panel' },
+            )
           }
         >
           <span className={isLive ? 'beacon live' : 'beacon'} />
@@ -351,21 +367,25 @@ interface CompactPillProps {
   lead: AgentState
   tab: TabState | undefined
   count: number
+  agentAttention: AgentAttentionMode
   dragging: boolean
   dragProps: ReturnType<typeof useHudDrag>['dragProps']
 }
 
-function CompactPill({ lead, tab, count, dragging, dragProps }: CompactPillProps) {
+function CompactPill({ lead, tab, count, agentAttention, dragging, dragProps }: CompactPillProps) {
   const texts = useText()
   const { hud: words } = texts
   const status = statusOf(lead, tab ? 1 : 0, texts)
   const hint = words.pillHint(titleOf(lead), status, count)
-  const isPaused = lead.paused && lead.needs === null
-  const isLive = lead.connected && (lead.doing !== null || lead.needs !== null) && !isPaused
+  const isWaiting = isWaitingAgent(lead)
+  const isPaused = lead.paused && !isWaiting
+  const isLive = lead.connected && (lead.doing !== null || isWaiting) && !isPaused
+  const alertPulse = isWaiting && agentAttention !== 'quiet'
   const classes = [
     'hud-pill',
     isPaused ? 'paused' : '',
-    lead.needs !== null ? 'needs' : '',
+    isWaiting ? 'needs waiting' : '',
+    alertPulse ? 'alert-pulse' : '',
     dragging ? 'hud-dragging' : '',
   ]
     .filter(Boolean)
@@ -397,8 +417,8 @@ export function Hud({ state }: { state: BrowserState }) {
   const tabOf = (agent: AgentState): TabState | undefined =>
     state.tabs.filter((tab) => tab.agentId === agent.id).at(-1)
   const allBusy = state.agents
-    .filter((agent) => agent.needs !== null || agent.doing !== null || agent.paused)
-    .sort((a, b) => Number(a.needs !== null) - Number(b.needs !== null) || latest(a) - latest(b))
+    .filter((agent) => isWaitingAgent(agent) || agent.doing !== null || agent.paused)
+    .sort((a, b) => Number(isWaitingAgent(a)) - Number(isWaitingAgent(b)) || latest(a) - latest(b))
   const totalBusyCount = allBusy.length
   const busy = allBusy.slice(-MAX_CARDS)
   const isCompact = totalBusyCount > 0 && state.settings.hudCompact
@@ -431,6 +451,7 @@ export function Hud({ state }: { state: BrowserState }) {
         lead={lead}
         tab={tabOf(lead)}
         count={totalBusyCount}
+        agentAttention={state.agentAttention}
         dragging={dragging}
         dragProps={dragProps}
       />
@@ -451,6 +472,7 @@ export function Hud({ state }: { state: BrowserState }) {
           tab={tabOf(agent)}
           watching={active?.agentId === agent.id}
           showCollapse={index === 0}
+          agentAttention={state.agentAttention}
         />
       ))}
     </div>

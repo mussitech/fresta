@@ -28,10 +28,11 @@ import type {
   SeenPassword,
 } from './logins.ts'
 import type { ProfileColor, ProfileSummary } from './profiles.ts'
-import type { Settings, SettingsSection } from './settings.ts'
+import type { AgentAttentionMode, Settings, SettingsSection } from './settings.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
 export type {
+  AgentAttentionMode,
   ExtensionActionItem,
   ExtensionInfo,
   InstallExtensionResult,
@@ -162,6 +163,10 @@ export interface TabGhostState {
 
 export interface BrowserState extends TabsState {
   settings: Settings
+  /** Global agent attention preference (`app.json`). */
+  agentAttention: AgentAttentionMode
+  /** Whether a soft alert sound plays when an agent needs the person (`app.json`). */
+  agentAlertSound: boolean
   /** The one in use, also when the settings leave it to the system. */
   language: Language
   /** The browser's own tab, if it is open; `active` when it is the one on screen. */
@@ -329,6 +334,8 @@ export type BrowserCommand =
     }
   | { type: 'open-web-store' }
   | { type: 'save-settings'; settings: Settings }
+  | { type: 'set-agent-attention'; mode: AgentAttentionMode }
+  | { type: 'set-agent-alert-sound'; enabled: boolean }
   | { type: 'set-ask-where-to-save'; ask: boolean }
   | { type: 'toggle-ad-block-site'; host: string }
   | { type: 'remove-ad-block-allow'; host: string }
@@ -388,6 +395,7 @@ export type BrowserCommand =
   | { type: 'dismiss-clock-warning' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
+  | { type: 'focus-waiting-agent'; agentId?: string }
   | { type: 'release-tabs'; agentId: string }
   | { type: 'answer-login'; id: number; answer: LoginAnswer }
   | { type: 'save-login'; form: LoginForm; allowAgent: boolean }
@@ -452,6 +460,7 @@ export interface BrowserApi {
   importPasswords: () => Promise<ImportPasswordsResult | null>
   onState: (listener: (state: BrowserState) => void) => () => void
   onFocusAddress: (listener: () => void) => () => void
+  onAgentChime: (listener: () => void) => () => void
   onBookmarkAction: (listener: (action: BookmarkUiAction) => void) => () => void
   onTabGhost: (listener: (ghost: TabGhostState | null) => void) => () => void
 }

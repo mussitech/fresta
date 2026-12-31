@@ -1,12 +1,71 @@
 import type { AgentState } from '../shared/agents.ts'
-import type { AgentAccounts, Settings } from '../shared/settings.ts'
+import {
+  AGENT_ATTENTION_MODES,
+  type AgentAccounts,
+  type AgentAttentionMode,
+  type Settings,
+} from '../shared/settings.ts'
 import { AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
-import { KEY } from './icons.tsx'
+import { BELL, KEY, VOLUME, VOLUME_OFF } from './icons.tsx'
 import { Segments } from './Segments.tsx'
 import { useText } from './text.ts'
 
 const ACCESS: readonly AgentAccounts[] = ['ask', 'allow']
+const ATTENTION_MODES: readonly AgentAttentionMode[] = AGENT_ATTENTION_MODES
+
+/** How Fresta gets the person's attention when an agent needs input or approval. */
+function Attention({ settings }: { settings: Settings }) {
+  const { agents: words } = useText()
+  const { agentAttention, agentAlertSound } = settings
+  const isQuiet = agentAttention === 'quiet'
+  return (
+    <section className="card" data-agent-attention-settings="">
+      <div className="setting setting-attention">
+        <span className="app-icon">{BELL}</span>
+        <span>
+          {words.attention}
+          <small>{words.attentionMeaning[agentAttention]}</small>
+        </span>
+        <Segments
+          label={words.attention}
+          name="agent-attention"
+          options={ATTENTION_MODES.map((value) => ({
+            value,
+            text: words.attentionModes[value],
+          }))}
+          value={agentAttention}
+          onPick={(mode) => {
+            void window.browser.run({ type: 'set-agent-attention', mode })
+          }}
+        />
+      </div>
+      <div className={isQuiet ? 'setting setting-disabled' : 'setting'}>
+        <span className="app-icon">{isQuiet || !agentAlertSound ? VOLUME_OFF : VOLUME}</span>
+        <span>
+          {words.alertSound}
+          <small>{isQuiet ? words.alertSoundQuietHint : words.alertSoundHint}</small>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          className="setting-switch"
+          aria-checked={isQuiet ? false : agentAlertSound}
+          aria-label={words.alertSound}
+          disabled={isQuiet}
+          onClick={() => {
+            void window.browser.run({
+              type: 'set-agent-alert-sound',
+              enabled: !agentAlertSound,
+            })
+          }}
+        >
+          <span className="setting-switch-thumb" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+  )
+}
 
 /** Whether agents stop to ask; the only way for one that works with nobody around. */
 function Access({ settings }: { settings: Settings }) {
@@ -53,6 +112,7 @@ export function AgentsSection({ agents, settings }: { agents: AgentState[]; sett
           ))}
         </ul>
       )}
+      <Attention settings={settings} />
       <Access settings={settings} />
       <ConnectAgents />
     </>

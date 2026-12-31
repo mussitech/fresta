@@ -988,6 +988,42 @@ form[data-draft] .address-trailing {
   font-size: 12px;
   font-weight: 600;
 }
+.group-alert-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 82%, transparent);
+}
+.tab-group.waiting.alert-pulse {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  box-shadow:
+    inset 0 -2px var(--warning),
+    inset 0 0 0 1px color-mix(in srgb, var(--warning) 52%, transparent);
+  animation: alert-tab-breathe 2.4s ease-in-out infinite;
+}
+.tab-group.waiting.alert-pulse .tab.waiting {
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.tab-group.waiting.alert-pulse .group-alert-dot {
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--bg) 82%, transparent),
+    0 0 6px color-mix(in srgb, var(--warning) 70%, transparent);
+}
+@keyframes alert-tab-breathe {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 -2px var(--warning),
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 44%, transparent);
+  }
+  50% {
+    box-shadow:
+      inset 0 -2px var(--warning),
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 82%, transparent);
+  }
+}
 .count {
   opacity: 0.65;
 }
@@ -1275,6 +1311,28 @@ form[data-draft] .address-trailing {
 }
 .agents-button.needy .orbit-ring {
   stroke: var(--warning);
+}
+.agents-button.needy.alert-pulse {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--warning) 76%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--warning) 24%, transparent),
+    0 0 10px color-mix(in srgb, var(--warning) 28%, transparent);
+  animation: alert-pill-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-pill-breathe {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 62%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--warning) 18%, transparent),
+      0 0 8px color-mix(in srgb, var(--warning) 20%, transparent);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 92%, transparent),
+      0 0 0 2px color-mix(in srgb, var(--warning) 34%, transparent),
+      0 0 14px color-mix(in srgb, var(--warning) 40%, transparent);
+  }
 }
 .agents-more {
   color: var(--muted);
@@ -1881,6 +1939,46 @@ html.hud.compact-hud #root {
 .hud-card.paused .hud-status {
   color: var(--warning);
 }
+.hud-card.waiting {
+  border-color: color-mix(in srgb, var(--warning) 58%, #2a2a33);
+}
+.hud-card.waiting .beacon,
+.hud-card.waiting .beacon.live::after {
+  background: var(--warning);
+}
+.hud-card.waiting .hud-status {
+  color: var(--warning);
+}
+.hud-card.waiting:not(.alert-pulse) .beacon.live::after {
+  display: none;
+}
+.hud-card.waiting.alert-pulse {
+  border-color: color-mix(in srgb, var(--warning) 80%, #2a2a33);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--warning) 36%, transparent),
+    0 0 10px color-mix(in srgb, var(--warning) 26%, transparent),
+    var(--shadow-overlay);
+  animation:
+    rise var(--motion-base) var(--ease-out),
+    alert-hud-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-hud-breathe {
+  0%,
+  100% {
+    border-color: color-mix(in srgb, var(--warning) 66%, #2a2a33);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--warning) 26%, transparent),
+      0 0 8px color-mix(in srgb, var(--warning) 18%, transparent),
+      var(--shadow-overlay);
+  }
+  50% {
+    border-color: color-mix(in srgb, var(--warning) 94%, #2a2a33);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--warning) 36%, transparent),
+      0 0 12px color-mix(in srgb, var(--warning) 36%, transparent),
+      var(--shadow-overlay);
+  }
+}
 @keyframes rise {
   from {
     opacity: 0;
@@ -1989,6 +2087,50 @@ html.hud.compact-hud #root {
 }
 .hud-pill.needs {
   border-color: color-mix(in srgb, var(--agent) 85%, #ffffff30);
+}
+.hud-pill.waiting {
+  border-color: color-mix(in srgb, var(--warning) 64%, #2a2a33);
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--warning) 20%, transparent),
+      transparent 70%
+    )
+    var(--surface-overlay);
+}
+.hud-pill.waiting .beacon,
+.hud-pill.waiting .beacon.live::after {
+  background: var(--warning);
+}
+.hud-pill.waiting:not(.alert-pulse) .beacon.live::after {
+  display: none;
+}
+.hud-pill.waiting.alert-pulse {
+  border-color: color-mix(in srgb, var(--warning) 86%, #2a2a33);
+  box-shadow:
+    0 1px 3px #000000aa,
+    0 0 0 2px color-mix(in srgb, var(--warning) 34%, transparent),
+    0 0 5px color-mix(in srgb, var(--warning) 34%, transparent),
+    inset 0 1px 0 #ffffff1c;
+  animation:
+    hud-pop var(--motion-base) var(--ease-out),
+    alert-hud-pill-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-hud-pill-breathe {
+  0%,
+  100% {
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent),
+      0 0 4px color-mix(in srgb, var(--warning) 22%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
+  50% {
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 2px color-mix(in srgb, var(--warning) 44%, transparent),
+      0 0 5px color-mix(in srgb, var(--warning) 44%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
 }
 .hud-count {
   position: absolute;
@@ -2731,6 +2873,29 @@ html.hud.compact-hud #root {
   .downloads-done-ring {
     display: none;
   }
+  .agents-button.needy.alert-pulse {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 88%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent);
+  }
+  .hud-card.waiting.alert-pulse {
+    border-color: color-mix(in srgb, var(--warning) 88%, #2a2a33);
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 44%, transparent),
+      var(--shadow-overlay);
+  }
+  .hud-pill.waiting.alert-pulse {
+    border-color: color-mix(in srgb, var(--warning) 90%, #2a2a33);
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 2px color-mix(in srgb, var(--warning) 42%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
+  .tab-group.waiting.alert-pulse {
+    box-shadow:
+      inset 0 -2px var(--warning),
+      inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 74%, transparent);
+  }
 }
 .signed-as {
   display: flex;
@@ -3075,6 +3240,54 @@ h3.group-label {
 }
 .setting > .segments {
   flex: 0 0 240px;
+}
+.setting.setting-attention {
+  flex-wrap: wrap;
+}
+.setting.setting-attention > .segments {
+  flex: 0 1 auto;
+  grid-auto-columns: auto;
+}
+.setting.setting-disabled > .app-icon,
+.setting.setting-disabled > span {
+  opacity: 0.52;
+}
+.setting-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #ffffff22;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.setting-switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.setting-switch:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+.setting-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.setting-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.setting-switch[aria-checked='true'] .setting-switch-thumb {
+  transform: translateX(16px);
+  background: var(--bg);
 }
 .setting button {
   flex: none;

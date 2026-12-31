@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import type { AgentState } from '../shared/agents.ts'
+import type { AgentAttentionMode } from '../shared/settings.ts'
 import { canReorderTogether, groupTabs, tabZoneOf } from '../shared/tab-order.ts'
 import { TAB_ROW_HEIGHT, type SettingsTab, type TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
@@ -176,6 +177,8 @@ function Tab({
   tab,
   active,
   busy,
+  waiting = false,
+  alertPulse = false,
   entering,
   presentation,
   onTabPointerDown,
@@ -184,6 +187,8 @@ function Tab({
   tab: TabState
   active: boolean
   busy: boolean
+  waiting?: boolean
+  alertPulse?: boolean
   entering: boolean
   presentation: TabDragPresentation
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
@@ -198,6 +203,8 @@ function Tab({
   const className = [
     'tab',
     active ? 'active' : '',
+    waiting ? 'waiting' : '',
+    alertPulse ? 'alert-pulse' : '',
     tab.isPrivate ? 'private' : '',
     tab.pinned ? 'pinned' : '',
     tab.pinned && showAudio ? 'has-audio' : '',
@@ -312,6 +319,7 @@ function Settings({ active }: { active: boolean }) {
 interface Props {
   tabs: TabState[]
   agents: AgentState[]
+  agentAttention: AgentAttentionMode
   activeId: number | null
   settings: SettingsTab | null
   hasOtherProfileWindow: boolean
@@ -324,6 +332,7 @@ function TabGroup({
   agent,
   tabs,
   activeId,
+  agentAttention,
   enteringTabIds,
   drag,
   settling,
@@ -332,7 +341,7 @@ function TabGroup({
   tabDropIndex,
   onTabPointerDown,
   onTabContextMenu,
-}: Pick<Props, 'tabs' | 'activeId' | 'tabDropIndex'> & {
+}: Pick<Props, 'tabs' | 'activeId' | 'agentAttention' | 'tabDropIndex'> & {
   agent: AgentState
   enteringTabIds: ReadonlySet<number>
   drag: DragVisual | null
@@ -346,13 +355,24 @@ function TabGroup({
   const [folded, setFolded] = useState(false)
   const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
   const working = agent.connected && agent.doing !== null
+  const isWaiting = agent.connected && (agent.needs !== null || agent.waitingPrompt === true)
+  const activeInGroup = tabs.some((tab) => tab.id === activeId)
+  const backgroundWaiting = isWaiting && !activeInGroup
+  const alertPulse = backgroundWaiting && agentAttention !== 'quiet'
+  const groupClass = [
+    'tab-group',
+    backgroundWaiting ? 'waiting' : '',
+    alertPulse ? 'alert-pulse' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   const foldedHasInteriorDrop =
     folded &&
     tabDropIndex !== null &&
     tabDropIndex > groupStartIndex &&
     tabDropIndex < groupStartIndex + tabs.length
   return (
-    <div className="tab-group" role="group" aria-label={titleOf(agent)} style={colorOf(agent)}>
+    <div className={groupClass} role="group" aria-label={titleOf(agent)} style={colorOf(agent)}>
       <button
         type="button"
         className="group-name"
@@ -362,11 +382,13 @@ function TabGroup({
           setFolded(!folded)
         }}
       >
+        {backgroundWaiting && <span className="group-alert-dot" aria-hidden="true" />}
         <span className="label">{titleOf(agent)}</span>
         {folded && <span className="count">{tabs.length}</span>}
       </button>
       {shown.map((tab, offset) => {
         const slotIndex = groupStartIndex + offset
+        const isTabActive = tab.id === activeId
         return (
           <Fragment key={tab.id}>
             {!folded && offset > 0 && tabDropIndex === slotIndex && (
@@ -374,8 +396,10 @@ function TabGroup({
             )}
             <Tab
               tab={tab}
-              active={tab.id === activeId}
+              active={isTabActive}
               busy={working}
+              waiting={backgroundWaiting && !isTabActive}
+              alertPulse={alertPulse && !isTabActive}
               entering={enteringTabIds.has(tab.id)}
               presentation={presentationOfTab(tab.id, drag, settling, tornOffId)}
               onTabPointerDown={onTabPointerDown}
@@ -438,6 +462,7 @@ function NewTabButton() {
 export function TabStrip({
   tabs,
   agents,
+  agentAttention,
   activeId,
   settings,
   hasOtherProfileWindow,
@@ -962,6 +987,7 @@ export function TabStrip({
               agent={agent}
               tabs={group}
               activeId={activeId}
+              agentAttention={agentAttention}
               enteringTabIds={enteringTabIds}
               drag={drag}
               settling={activeSettling}

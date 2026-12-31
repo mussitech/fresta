@@ -40,7 +40,11 @@ export function readAppSettings(appPath: string, legacySettingsPath?: string): L
   if (legacySettingsPath !== undefined && existsSync(legacySettingsPath)) {
     const legacy = readJson(legacySettingsPath)
     if (typeof legacy === 'object' && legacy !== null && !Array.isArray(legacy)) {
-      const migratedFromLegacy = 'language' in legacy || 'updates' in legacy
+      const migratedFromLegacy =
+        'language' in legacy ||
+        'updates' in legacy ||
+        'agentAttention' in legacy ||
+        'agentAlertSound' in legacy
       return {
         settings: parseAppSettings(legacy, DEFAULT_APP_SETTINGS),
         migratedFromLegacy,

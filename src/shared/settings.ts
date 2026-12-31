@@ -20,6 +20,10 @@ export type AgentAccounts = 'ask' | 'allow'
 /** Whether the browser looks for new versions by itself. */
 export type UpdateCheck = 'auto' | 'manual'
 
+/** How Fresta gets the person's attention when an agent needs them. */
+export const AGENT_ATTENTION_MODES = ['quiet', 'alert', 'focus'] as const
+export type AgentAttentionMode = (typeof AGENT_ATTENTION_MODES)[number]
+
 /** Corners of the visible page area where the agent HUD can dock. */
 export const HUD_CORNERS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const
 export type HudCorner = (typeof HUD_CORNERS)[number]
@@ -34,6 +38,10 @@ export interface Settings {
   homePage: string
   agentAccounts: AgentAccounts
   updates: UpdateCheck
+  /** How Fresta calls for attention when an agent needs the person. */
+  agentAttention: AgentAttentionMode
+  /** Whether to play a soft alert sound when an agent needs the person. */
+  agentAlertSound: boolean
   /** Blocks common ad networks and trackers while browsing. */
   adBlock: boolean
   /** Normalized hostnames where the ad blocker is paused. */
@@ -127,14 +135,22 @@ export function siteHostOf(url: string): string | null {
 }
 
 /** Settings shared across the whole browser (stored in global `app.json`). */
-export type AppSettings = Pick<Settings, 'language' | 'updates'>
+export type AppSettings = Pick<
+  Settings,
+  'language' | 'updates' | 'agentAttention' | 'agentAlertSound'
+>
 
 /** Settings scoped to a single browser profile (stored in that profile's `settings.json`). */
-export type ProfileSettings = Omit<Settings, 'language' | 'updates'>
+export type ProfileSettings = Omit<
+  Settings,
+  'language' | 'updates' | 'agentAttention' | 'agentAlertSound'
+>
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   language: 'system',
   updates: 'auto',
+  agentAttention: 'alert',
+  agentAlertSound: true,
 }
 
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
@@ -161,17 +177,29 @@ const isEngine = (value: unknown): value is SearchEngine =>
 const isHudCorner = (value: unknown): value is HudCorner =>
   HUD_CORNERS.some((corner) => corner === value)
 
-/** Reads global app settings (`language`, `updates`) from an untrusted value, falling back field by field. */
+export const isAgentAttentionMode = (value: unknown): value is AgentAttentionMode =>
+  AGENT_ATTENTION_MODES.some((mode) => mode === value)
+
+/** Reads global app settings from an untrusted value, falling back field by field. */
 export function parseAppSettings(
   value: unknown,
   fallback: AppSettings = DEFAULT_APP_SETTINGS,
 ): AppSettings {
-  const raw: { language?: unknown; updates?: unknown } =
-    typeof value === 'object' && value !== null ? value : {}
+  const raw: {
+    language?: unknown
+    updates?: unknown
+    agentAttention?: unknown
+    agentAlertSound?: unknown
+  } = typeof value === 'object' && value !== null ? value : {}
   return {
     language:
       raw.language === 'system' || isLanguage(raw.language) ? raw.language : fallback.language,
     updates: raw.updates === 'auto' || raw.updates === 'manual' ? raw.updates : fallback.updates,
+    agentAttention: isAgentAttentionMode(raw.agentAttention)
+      ? raw.agentAttention
+      : fallback.agentAttention,
+    agentAlertSound:
+      typeof raw.agentAlertSound === 'boolean' ? raw.agentAlertSound : fallback.agentAlertSound,
   }
 }
 
@@ -220,6 +248,8 @@ export function mergeSettings(profile: ProfileSettings, app: AppSettings): Setti
     ...profile,
     language: app.language,
     updates: app.updates,
+    agentAttention: app.agentAttention,
+    agentAlertSound: app.agentAlertSound,
   }
 }
 

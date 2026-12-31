@@ -902,7 +902,12 @@ void test('AppContext app.json legacy settings.json fallback still works after P
     appCtx.dispose()
   })
 
-  assert.deepEqual(appCtx.settings, { language: 'pt', updates: 'manual' })
+  assert.deepEqual(appCtx.settings, {
+    language: 'pt',
+    updates: 'manual',
+    agentAttention: 'alert',
+    agentAlertSound: true,
+  })
   assert.equal(appCtx.language, 'pt')
   assert.equal(existsSync(join(root, 'app.json')), true)
 

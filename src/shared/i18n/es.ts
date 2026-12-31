@@ -202,6 +202,20 @@ export const es: Texts = {
       ask: 'El agente espera tu OK la primera vez que usa cada una',
       allow: 'Todo agente conectado puede entrar con cualquiera',
     },
+    attention: 'Cuando un agente te necesite',
+    attentionModes: {
+      quiet: 'Silencioso',
+      alert: 'Alerta',
+      focus: 'Traer al frente',
+    },
+    attentionMeaning: {
+      quiet: 'Muestra un indicador discreto en Fresta, sin alertas ni sonido.',
+      alert: 'Destaca en Fresta y te avisa cuando estás en otra pestaña o aplicación.',
+      focus: 'Te avisa y trae al frente automáticamente la pestaña que te espera.',
+    },
+    alertSound: 'Reproducir un sonido suave',
+    alertSoundHint: 'Reproduce un aviso suave una vez cuando un agente necesite tu ayuda.',
+    alertSoundQuietHint: 'Desactivado mientras el modo Silencioso esté seleccionado.',
   },
   bookmarks: {
     intro: 'Páginas para volver a encontrar. Las primeras también están en cada nueva pestaña.',

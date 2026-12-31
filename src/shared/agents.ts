@@ -19,6 +19,8 @@ export interface AgentState {
   doing: string | null
   /** What the agent is waiting for the person to do, if anything. */
   needs: string | null
+  /** True while the agent is blocked on a consent or site permission prompt. */
+  waitingPrompt?: boolean
   entries: AgentEntry[]
 }
 

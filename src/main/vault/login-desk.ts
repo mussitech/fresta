@@ -1,6 +1,7 @@
 import {
   isAgentPrompt,
   nicknameOf,
+  type AgentPrompt,
   type LoginAnswer,
   type LoginForm,
   type LoginInfo,
@@ -26,6 +27,35 @@ type Agent = Asker & { readonly id: string; readonly title: string }
 export interface LoginPromptTarget {
   readonly tabId?: number | undefined
   readonly windowId?: number | undefined
+}
+
+/** Pending agent-initiated login/file prompt metadata for attention routing and cross-window jump. */
+export interface PendingAgentLoginPrompt {
+  readonly id: number
+  readonly agentId: string
+  readonly agentName: string
+  readonly body: string
+  readonly tabId: number | null
+  readonly windowId: number | null
+}
+
+function hostOfOrigin(origin: string): string {
+  return URL.canParse(origin) ? new URL(origin).host : origin
+}
+
+function bodyOfAgentPrompt(prompt: AgentPrompt): string {
+  switch (prompt.kind) {
+    case 'use':
+      return texts().ask.notifyUse(prompt.name)
+    case 'files':
+      return texts().ask.notifyFiles(hostOfOrigin(prompt.origin))
+    case 'add':
+      return texts().ask.notifyAdd(prompt.name)
+    case 'new':
+      return texts().ask.notifyNew(hostOfOrigin(prompt.origin))
+    case 'change':
+      return texts().ask.notifyChange(prompt.name)
+  }
 }
 
 /** Resolves a targeted prompt/draft to its owning window ID, or null if that target is gone. */
@@ -228,6 +258,25 @@ export class LoginDesk {
   /** True when `agentId` currently has any pending consent question open. */
   isWaiting(agentId: string): boolean {
     return this.#pending.some(({ prompt }) => isAgentPrompt(prompt) && prompt.agentId === agentId)
+  }
+
+  /** All pending agent-initiated prompts with their primary tab/window targets. */
+  pendingAgentPrompts(): readonly PendingAgentLoginPrompt[] {
+    const result: PendingAgentLoginPrompt[] = []
+    for (const { prompt, targets } of this.#pending) {
+      if (!isAgentPrompt(prompt)) continue
+      const tabId = targets.tabIds.values().next().value ?? null
+      const windowId = targets.windowIds.values().next().value ?? null
+      result.push({
+        id: prompt.id,
+        agentId: prompt.agentId,
+        agentName: prompt.agent,
+        body: bodyOfAgentPrompt(prompt),
+        tabId,
+        windowId,
+      })
+    }
+    return result
   }
 
   /** The form the person agreed to fill in for an agent. */

@@ -165,7 +165,12 @@ void test('app.json migrates legacy settings.json once, syncs global language, a
   t.after(() => {
     appCtx.dispose()
   })
-  assert.deepEqual(appCtx.settings, { language: 'pt', updates: 'manual' })
+  assert.deepEqual(appCtx.settings, {
+    language: 'pt',
+    updates: 'manual',
+    agentAttention: 'alert',
+    agentAlertSound: true,
+  })
   assert.equal(appCtx.language, 'pt')
   assert.equal(language(), 'pt')
   assert.equal(texts().common.settings, 'Configurações')
@@ -188,7 +193,12 @@ void test('app.json migrates legacy settings.json once, syncs global language, a
   assert.equal('updates' in rawDefaultSettings, false)
 
   workProfile.savePreferences({ language: 'es', updates: 'auto', searchEngine: 'google' })
-  assert.deepEqual(appCtx.settings, { language: 'pt', updates: 'manual' })
+  assert.deepEqual(appCtx.settings, {
+    language: 'pt',
+    updates: 'manual',
+    agentAttention: 'alert',
+    agentAlertSound: true,
+  })
   assert.equal(language(), 'pt')
   assert.equal(defaultProfile.settingsWith(appCtx.settings).searchEngine, 'brave')
   assert.equal(defaultProfile.settingsWith(appCtx.settings).language, 'pt')
@@ -220,7 +230,12 @@ void test('app.json migrates legacy settings.json once, syncs global language, a
   t.after(() => {
     restarted.dispose()
   })
-  assert.deepEqual(restarted.settings, { language: 'system', updates: 'auto' })
+  assert.deepEqual(restarted.settings, {
+    language: 'system',
+    updates: 'auto',
+    agentAttention: 'alert',
+    agentAlertSound: true,
+  })
   assert.equal(language(), 'es')
   restarted.dispose()
   assert.equal(language(), 'en')

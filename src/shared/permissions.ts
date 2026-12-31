@@ -14,6 +14,10 @@ export interface PermissionPrompt {
   app: string
   /** Whether the answer can be kept: nothing of a private tab is. */
   canKeep: boolean
+  /** Owning agent ID when the requesting page belongs to an agent tab. */
+  agentId?: string
+  /** Owning agent display name when the requesting page belongs to an agent tab. */
+  agentName?: string
 }
 
 /** A screen or a window, with a small picture of it as a data URL. */

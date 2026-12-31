@@ -2,7 +2,12 @@ import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { DEFAULT_PROFILE_ID, isValidProfileId } from '../shared/profiles.ts'
-import { parseAppSettings, type AppSettings } from '../shared/settings.ts'
+import {
+  isAgentAttentionMode,
+  parseAppSettings,
+  type AgentAttentionMode,
+  type AppSettings,
+} from '../shared/settings.ts'
 import type { ToolResult } from '../shared/tools.ts'
 import type { UpdateState } from '../shared/types.ts'
 import { socketPathFor } from './agents/address.ts'
@@ -154,13 +159,16 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       : this.#settings.language
   }
 
-  /** Updates global `language` and `updates` in `app.json`. */
+  /** Updates global app settings (`language`, `updates`, `agentAttention`, `agentAlertSound`) in `app.json`. */
   saveSettings(raw: unknown): SavedAppSettingsResult {
     if (this.#disposed) throw new Error('AppContext is disposed')
     const prevLanguage = this.language
     const next = parseAppSettings(raw, this.#settings)
     const changed =
-      next.language !== this.#settings.language || next.updates !== this.#settings.updates
+      next.language !== this.#settings.language ||
+      next.updates !== this.#settings.updates ||
+      next.agentAttention !== this.#settings.agentAttention ||
+      next.agentAlertSound !== this.#settings.agentAlertSound
     if (changed) {
       writeAppSettings(this.appSettingsPath, next)
     }
@@ -170,6 +178,22 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       changed,
       languageChanged: this.language !== prevLanguage,
     }
+  }
+
+  /** Updates global `agentAttention` mode in `app.json`, ignoring invalid values. */
+  setAgentAttention(mode: AgentAttentionMode): SavedAppSettingsResult {
+    if (!isAgentAttentionMode(mode)) {
+      return { settings: this.settings, changed: false, languageChanged: false }
+    }
+    return this.saveSettings({ ...this.#settings, agentAttention: mode })
+  }
+
+  /** Updates global `agentAlertSound` toggle in `app.json`, ignoring non-boolean values. */
+  setAgentAlertSound(enabled: boolean): SavedAppSettingsResult {
+    if (typeof enabled !== 'boolean') {
+      return { settings: this.settings, changed: false, languageChanged: false }
+    }
+    return this.saveSettings({ ...this.#settings, agentAlertSound: enabled })
   }
 
   registerProfile(profile: P): void {

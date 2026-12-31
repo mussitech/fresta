@@ -3,6 +3,7 @@ import { colorOf } from './agent-status.ts'
 import { AgentPanel } from './AgentPanel.tsx'
 import { AddressBar } from './AddressBar.tsx'
 import { BookmarksBar } from './BookmarksBar.tsx'
+import { playSoftChime } from './chime.ts'
 import { WARN } from './icons.tsx'
 import { NewTab } from './NewTab.tsx'
 import { PrivateTab } from './PrivateTab.tsx'
@@ -73,6 +74,13 @@ export function App({ state }: { state: BrowserState }) {
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--toolbar-height', `${toolbarHeight}px`)
   }, [toolbarHeight])
+  useEffect(
+    () =>
+      window.browser.onAgentChime(() => {
+        playSoftChime()
+      }),
+    [],
+  )
   useEffect(() => {
     if (!hasSiteInfo) return
     const onPointerDown = (event: PointerEvent): void => {
@@ -160,6 +168,7 @@ export function App({ state }: { state: BrowserState }) {
         <TabStrip
           tabs={state.tabs}
           agents={state.agents}
+          agentAttention={state.agentAttention}
           activeId={activeId}
           settings={settingsTab}
           hasOtherProfileWindow={state.hasOtherProfileWindow}
@@ -171,6 +180,7 @@ export function App({ state }: { state: BrowserState }) {
           tab={active}
           tabs={state.tabs}
           agents={state.agents}
+          agentAttention={state.agentAttention}
           panelOpen={state.panelOpen}
           siteInfoOpen={state.siteInfo !== null && state.siteInfo.tabId === active?.id}
           bookmarkEditorOpen={
