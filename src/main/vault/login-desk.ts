@@ -50,12 +50,18 @@ interface PendingTargets {
   readonly windowIds: Set<number>
 }
 
+interface AnswerContext {
+  readonly windowId: number | undefined
+  readonly isActive: () => boolean
+  rollback?: (() => void) | undefined
+}
+
 interface Pending {
   prompt: LoginPrompt
   key: string
   targets: PendingTargets
   cancelled: boolean
-  answer: (answer: LoginAnswer, windowId?: number) => Promise<void>
+  answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   /** Resolves once the person decided. */
   done: Promise<void>
   finish: () => void
@@ -239,10 +245,16 @@ export class LoginDesk {
     const asked = this.#pending.find((pending) => pending.prompt.id === id)
     if (!asked) return false
     if (!canAnswerTargets(asked.targets, options)) return false
+    const isActive = (): boolean =>
+      !this.#isDisposed() && !asked.cancelled && this.#pending.includes(asked)
+    const context: AnswerContext = { windowId: options?.windowId, isActive }
     if (answer.type === 'no') this.#refused.set(asked.key, Date.now() + NO_LASTS)
     // Saving can fail: the question stays until it worked.
-    else await asked.answer(answer, options?.windowId)
-    if (this.#isDisposed() || asked.cancelled || !this.#pending.includes(asked)) return false
+    else await asked.answer(answer, context)
+    if (!isActive()) {
+      context.rollback?.()
+      return false
+    }
     this.#close(asked)
     return true
   }
@@ -461,10 +473,10 @@ export class LoginDesk {
         username: form.username,
         origin: form.origin,
       },
-      answer: async (answer, windowId) => {
-        if (this.#isDisposed()) return
+      answer: async (answer, context) => {
+        if (this.#isDisposed() || !context.isActive()) return
         if (answer.type !== 'fill') {
-          const draftWindowId = windowId ?? target?.windowId ?? 0
+          const draftWindowId = context.windowId ?? target?.windowId ?? 0
           const previous = this.#drafts.get(draftWindowId)
           if (previous) {
             this.#drafts.delete(draftWindowId)
@@ -472,7 +484,7 @@ export class LoginDesk {
             previous.wake()
           }
           const { promise, resolve } = Promise.withResolvers<undefined>()
-          this.#drafts.set(draftWindowId, {
+          const draft: DraftEntry = {
             form,
             agent,
             key,
@@ -483,12 +495,16 @@ export class LoginDesk {
             wake: () => {
               resolve(undefined)
             },
-          })
+          }
+          this.#drafts.set(draftWindowId, draft)
+          context.rollback = () => {
+            if (this.#drafts.get(draftWindowId) === draft) this.#cancelDraft(draftWindowId)
+          }
           return
         }
         const { username, password } = answer
         const login = await this.#vault.save({ ...form, username, password })
-        if (this.#isDisposed()) return
+        if (this.#isDisposed() || !context.isActive()) return
         await this.#vault.allow(login.id, agent)
       },
       notify: () => {
@@ -501,20 +517,19 @@ export class LoginDesk {
     form: LoginForm,
     allowAgent: boolean,
     options?: { readonly consumeDraft?: boolean; readonly windowId?: number },
-  ): Promise<void> {
-    if (this.#isDisposed()) return
+  ): Promise<boolean> {
+    if (this.#isDisposed()) return false
     const consumeDraft = options?.consumeDraft !== false
-    const draft =
-      consumeDraft && options?.windowId !== undefined
-        ? (this.#drafts.get(options.windowId) ?? null)
-        : null
+    const draft = consumeDraft ? (this.#drafts.get(options?.windowId ?? 0) ?? null) : null
     const before = this.#vault.list().find(({ id }) => id === form.id)
     const login = await this.#vault.save(form)
-    if (this.#isDisposed()) return
+    if (this.#isDisposed()) return false
     // With another username it is another account, for which nobody has said yes.
     if (before && before.username !== login.username) this.#endNow(login.id)
+    let consumed = false
     if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
       this.#drafts.delete(draft.windowId)
+      consumed = true
       if (allowAgent && login.origin === draft.form.origin) {
         try {
           await this.#vault.allow(login.id, draft.agent)
@@ -524,13 +539,14 @@ export class LoginDesk {
           this.#onChange()
           throw error
         }
-        if (this.#isDisposed()) return
+        if (this.#isDisposed()) return false
       } else {
         draft.dropped = true
       }
       draft.wake()
     }
     this.#onChange()
+    return consumed
   }
 
   dropDraft(options?: { readonly windowId?: number }): void {
@@ -756,7 +772,7 @@ export class LoginDesk {
   #add(
     key: string,
     prompt: Question,
-    answer: (answer: LoginAnswer, windowId?: number) => Promise<void>,
+    answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>,
     target?: LoginPromptTarget,
   ): Pending {
     const { promise, resolve } = Promise.withResolvers<undefined>()
@@ -809,7 +825,7 @@ export class LoginDesk {
 
 interface Ask {
   prompt: Question
-  answer: (answer: LoginAnswer, windowId?: number) => Promise<void>
+  answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   notify: () => void
   target?: LoginPromptTarget | undefined
 }

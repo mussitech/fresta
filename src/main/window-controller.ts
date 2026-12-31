@@ -1214,7 +1214,7 @@ export class WindowController {
         if (!this.window.isDestroyed()) {
           // Defer past the current IPC turn so `ipcMain.handle('run')` replies before `window.close()` destroys the UI.
           setImmediate(() => {
-            if (!this.isDestroyed()) this.window.close()
+            if (!this.isDestroyed() && !this.isClosing()) this.window.close()
           })
         }
         return
@@ -1938,11 +1938,13 @@ export class WindowController {
       case 'save-login':
         // The form came up by itself for an agent, so it also goes away by itself.
         if (this.#loginDraft() !== null) {
-          await desk.save(command.form, command.allowAgent, {
+          const consumed = await desk.save(command.form, command.allowAgent, {
             consumeDraft: true,
             windowId: this.id,
           })
-          if (!this.isDestroyed() && !this.isClosing()) this.#showSettings(this.#beforeDraft)
+          if (consumed && !this.isDestroyed() && !this.isClosing() && this.#loginDraft() === null) {
+            this.#showSettings(this.#beforeDraft)
+          }
         } else {
           await desk.save(command.form, false, { consumeDraft: false, windowId: this.id })
         }

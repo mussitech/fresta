@@ -255,7 +255,7 @@ void test('LoginDesk.save blocks cross-window TOCTOU, keeps concurrent drafts is
 
   // Completing Window 1's save grants ONLY Agent A and preserves Window 2's draft for Agent B.
   gate.resolve(undefined)
-  await saveWin1
+  assert.equal(await saveWin1, true)
   const savedA = vault.list('https://crm.test')[0]
   assert.ok(savedA)
   assert.equal(vault.isAllowed(savedA.id, agentA), true)
@@ -265,12 +265,22 @@ void test('LoginDesk.save blocks cross-window TOCTOU, keeps concurrent drafts is
   assert.equal(desk.draftFor(2)?.name, 'billing')
 
   // Saving Window 2's draft with allowAgent=false settles Agent B immediately as 'no'.
-  await desk.save(formB, false, { consumeDraft: true, windowId: 2 })
+  assert.equal(await desk.save(formB, false, { consumeDraft: true, windowId: 2 }), true)
   assert.equal(desk.draftFor(2), null)
   assert.equal(await reqB, 'no')
   const savedB = vault.list('https://pay.test')[0]
   assert.ok(savedB)
   assert.equal(vault.isAllowed(savedB.id, agentB), false)
+
+  // Direct callers omitting windowId fall back to windowId = 0 consistently between answer() and save().
+  const formZero = form('https://zero.test', 'zero', 'z@zero.test', 'pass-z')
+  const reqZero = desk.request(agentA, { ...formZero, password: '' }, 60_000)
+  const pZero = desk.prompt
+  assert.ok(pZero)
+  assert.equal(await desk.answer(pZero.id, { type: 'now' }), true)
+  assert.equal(await desk.save(formZero, true), true)
+  assert.equal(desk.draftFor(0), null)
+  assert.equal(await reqZero, 'yes')
 })
 
 void test('LoginDesk preserves colliding targets on tab close, handles answer-cancel race, and guards forget/dropDraft per window', async (t) => {
@@ -305,6 +315,37 @@ void test('LoginDesk preserves colliding targets on tab close, handles answer-ca
   gate.resolve(undefined)
   assert.equal(await answering, false)
   assert.equal(await raceP, 'no')
+
+  // Cancelling request() mid-answer drops any newly created draft without refusing, and skips vault.allow on fill.
+  const moreReq = desk.request(agentB, form('https://more.test', 'ops', 'o@m.test'), 60_000, {
+    tabId: 20,
+  })
+  const morePrompt = desk.promptFor(2, resolveOwner, 1)
+  assert.ok(morePrompt)
+  const moreAnswering = desk.answer(morePrompt.id, { type: 'now' }, answerOpt(2))
+  desk.dropForTab(20)
+  assert.equal(await moreAnswering, false)
+  assert.equal(await moreReq, 'no')
+  assert.equal(desk.draftFor(2), null)
+
+  const fillReq = desk.request(agentB, form('https://more.test', 'ops', 'o@m.test'), 60_000, {
+    tabId: 20,
+  })
+  const fillPrompt = desk.promptFor(2, resolveOwner, 1)
+  assert.ok(fillPrompt)
+  const fillGate = pauseNextSave()
+  const fillAnswering = desk.answer(
+    fillPrompt.id,
+    { type: 'fill', username: 'o@m.test', password: 'pw' },
+    answerOpt(2),
+  )
+  desk.dropForTab(20)
+  fillGate.resolve(undefined)
+  assert.equal(await fillAnswering, false)
+  assert.equal(await fillReq, 'no')
+  const savedFill = vault.list('https://more.test')[0]
+  assert.ok(savedFill)
+  assert.equal(vault.isAllowed(savedFill.id, agentB), false)
 
   // dropDraft({ windowId }) only drops its window; forget(agentId) cancels active agent drafts.
   const reqA = desk.request(agentA, form('https://a.test', 'acc-a', 'a@a.test'), 60_000, {
