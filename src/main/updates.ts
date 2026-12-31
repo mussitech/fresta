@@ -17,6 +17,12 @@ const FEED = join(process.resourcesPath, 'app-update.yml')
 export class Updates {
   state: UpdateState
   readonly #publish: () => void
+  readonly #onError = (error: Error): void => {
+    console.error('Update:', error.message)
+  }
+  #firstTimer: NodeJS.Timeout | undefined
+  #intervalTimer: NodeJS.Timeout | undefined
+  #disposed = false
 
   constructor(publish: () => void) {
     this.#publish = publish
@@ -27,18 +33,29 @@ export class Updates {
     autoUpdater.autoInstallOnAppQuit = !(autoUpdater instanceof DebUpdater)
     // The library would send a number that is always the same for this computer.
     autoUpdater.requestHeaders = { 'x-user-staging-id': '0' }
-    autoUpdater.on('error', (error) => {
-      console.error('Update:', error.message)
-    })
+    autoUpdater.on('error', this.#onError)
   }
 
   /** Checks by itself from now on, for as long as `isWanted` says so. */
   watch(isWanted: () => boolean): void {
+    if (this.#disposed) return
+    clearTimeout(this.#firstTimer)
+    clearInterval(this.#intervalTimer)
     const check = (): void => {
-      if (isWanted()) void this.check()
+      if (!this.#disposed && isWanted()) void this.check()
     }
-    setTimeout(check, FIRST_CHECK)
-    setInterval(check, EVERY)
+    this.#firstTimer = setTimeout(check, FIRST_CHECK)
+    this.#intervalTimer = setInterval(check, EVERY)
+  }
+
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    clearTimeout(this.#firstTimer)
+    clearInterval(this.#intervalTimer)
+    this.#firstTimer = undefined
+    this.#intervalTimer = undefined
+    autoUpdater.off('error', this.#onError)
   }
 
   async check(): Promise<void> {
@@ -92,6 +109,7 @@ export class Updates {
   }
 
   #set(state: UpdateState): void {
+    if (this.#disposed) return
     this.state = state
     this.#publish()
   }

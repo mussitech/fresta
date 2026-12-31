@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { systemPreferences, webContents, type Session, type WebContents } from 'electron'
+import type { WebContents } from 'electron'
 import {
   askedBy,
   isPermission,
@@ -10,9 +10,49 @@ import {
   type PermissionPrompt,
   type SiteRule,
 } from '../shared/permissions.ts'
-import { HIDDEN } from './hidden.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
+
+export interface PermissionPageLike {
+  readonly session: object
+  isDestroyed(): boolean
+  send(channel: string): void
+  once(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
+  off(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
+}
+
+export interface PermissionSessionLike<P extends PermissionPageLike = PermissionPageLike> {
+  isPersistent(): boolean
+  setPermissionCheckHandler(
+    handler:
+      | ((
+          webContents: P | null,
+          permission: string,
+          requestingOrigin: string,
+          details: { readonly mediaType?: string },
+        ) => boolean)
+      | null,
+  ): void
+  setPermissionRequestHandler(
+    handler:
+      | ((
+          webContents: P,
+          permission: string,
+          callback: (permissionGranted: boolean) => void,
+          details: {
+            readonly requestingUrl: string
+            readonly mediaTypes?: readonly string[]
+            readonly externalURL?: string
+          },
+        ) => void)
+      | null,
+  ): void
+}
+
+export interface PermissionsRuntime<P extends PermissionPageLike = WebContents> {
+  readonly getAllPages: () => readonly P[]
+  readonly systemAllows: (permission: Permission) => Promise<boolean>
+}
 
 interface Asked {
   origin: string
@@ -21,9 +61,9 @@ interface Asked {
   /** Empty for the tabs that share what is kept; of its own for one that leaves nothing behind. */
   scope: string
 }
-interface Pending extends Asked {
+interface Pending<P> extends Asked {
   id: number
-  page: WebContents
+  page: P
   settle: (allowed: boolean) => void
 }
 
@@ -44,36 +84,41 @@ function parse(value: unknown): SiteRule[] {
   })
 }
 
-/** The system has its own question, and its own no, for the whole browser. */
-async function systemAllows(permission: Permission): Promise<boolean> {
-  if (process.platform !== 'darwin' || HIDDEN) return true
-  if (permission !== 'camera' && permission !== 'microphone') return true
-  return systemPreferences.askForMediaAccess(permission)
-}
+const defaultRuntime = <P extends PermissionPageLike>(): PermissionsRuntime<P> => ({
+  getAllPages: () => [],
+  systemAllows: () => Promise.resolve(true),
+})
 
 /** Decides what sites may use. Questions wait in a card and never block the window. */
-export class Permissions {
+export class Permissions<P extends PermissionPageLike = WebContents> {
   readonly #path: string
   readonly #onChange: () => void
-  readonly #isBehind: (page: WebContents) => boolean
+  readonly #isBehind: (page: P) => boolean
+  readonly #runtime: PermissionsRuntime<P>
   readonly #rules = new Map<string, SiteRule>()
   /** The answers of the tabs that leave nothing behind. */
   readonly #passing = new Map<string, SiteRule>()
   /** The scope of each session that asks here. */
-  readonly #scopes = new Map<Session, string>()
-  #pending: Pending[] = []
+  readonly #scopes = new Map<object, string>()
+  #pending: Pending<P>[] = []
   #nextId = 1
 
   /** `isBehind` tells the tabs that the person is not looking at: their questions wait. */
-  constructor(path: string, isBehind: (page: WebContents) => boolean, onChange: () => void) {
+  constructor(
+    path: string,
+    isBehind: (page: P) => boolean,
+    onChange: () => void,
+    runtime: PermissionsRuntime<P> = defaultRuntime<P>(),
+  ) {
     this.#path = path
     this.#isBehind = isBehind
     this.#onChange = onChange
+    this.#runtime = runtime
     for (const rule of parse(readJson(path))) this.#rules.set(keyOf(rule), rule)
   }
 
   /** What a page is told about a permission; null for what the person is never asked. */
-  handlePagePermission(page: WebContents, origin: string, name: unknown): PermissionState | null {
+  handlePagePermission(page: P, origin: string, name: unknown): PermissionState | null {
     const scope = this.#scopes.get(page.session)
     if (scope === undefined || typeof name !== 'string' || !isPermission(name)) return null
     const known = this.#known({ origin, permissions: [name], app: '', scope })
@@ -83,14 +128,14 @@ export class Permissions {
 
   /** Pages may be showing what they were told before. */
   #changed(): void {
-    for (const page of webContents.getAllWebContents()) {
-      if (this.#scopes.has(page.session)) page.send('permissions-changed')
+    for (const page of this.#runtime.getAllPages()) {
+      if (!page.isDestroyed() && this.#scopes.has(page.session)) page.send('permissions-changed')
     }
     this.#onChange()
   }
 
   /** Decides for the sites of this session too. */
-  watch(session: Session): void {
+  watch(session: PermissionSessionLike<P>): void {
     // What was allowed in a tab that leaves nothing behind is only for that tab, and the reverse.
     const scope = session.isPersistent() ? '' : randomUUID()
     this.#scopes.set(session, scope)
@@ -100,16 +145,27 @@ export class Permissions {
       return this.#known({ origin: originOf(url), permissions, app: '', scope }) === true
     })
     session.setPermissionRequestHandler((page, name, settle, details) => {
-      const permissions = askedBy(name, 'mediaTypes' in details ? details.mediaTypes : [])
+      const permissions = askedBy(name, details.mediaTypes ?? [])
       const origin = originOf(details.requestingUrl)
       if (typeof permissions === 'string' || origin === 'null') {
         settle(permissions === 'allow')
         return
       }
       // One answer per app: letting a site open one does not let it open the others.
-      const app = 'externalURL' in details ? schemeOf(details.externalURL) : ''
+      const app = details.externalURL !== undefined ? schemeOf(details.externalURL) : ''
       this.#ask({ origin, permissions, app, scope }, page, settle)
     })
+  }
+
+  /** Drops an ended ephemeral session so its scope and temporary rules do not linger. */
+  forgetSession(session: object): void {
+    const scope = this.#scopes.get(session)
+    this.#scopes.delete(session)
+    if (scope === undefined || scope === '') return
+    const prefix = `${scope} `
+    for (const key of [...this.#passing.keys()]) {
+      if (key.startsWith(prefix)) this.#passing.delete(key)
+    }
   }
 
   /** The question of the page in front of the person. */
@@ -134,7 +190,7 @@ export class Permissions {
     }
     if (answer !== 'no') {
       for (const permission of permissions) {
-        if (!(await systemAllows(permission))) {
+        if (!(await this.#runtime.systemAllows(permission))) {
           throw new Error(texts().permission.systemBlocks(texts().permission.names[permission]))
         }
       }
@@ -151,7 +207,7 @@ export class Permissions {
   }
 
   /** The page that waits to be shown something. */
-  sharingWith(id: number): WebContents | undefined {
+  sharingWith(id: number): P | undefined {
     return this.#pending.find((pending) => pending.id === id && isShare(pending.permissions))?.page
   }
 
@@ -187,6 +243,14 @@ export class Permissions {
     this.#changed()
   }
 
+  dispose(): void {
+    const pending = this.#pending
+    this.#pending = []
+    this.#scopes.clear()
+    this.#passing.clear()
+    for (const item of pending) item.settle(false)
+  }
+
   #save(): void {
     writeJson(
       this.#path,
@@ -206,8 +270,8 @@ export class Permissions {
   }
 
   /** Ends the questions that have an answer. */
-  #settle(answerOf: (pending: Pending) => boolean | undefined): void {
-    const waiting: Pending[] = []
+  #settle(answerOf: (pending: Pending<P>) => boolean | undefined): void {
+    const waiting: Pending<P>[] = []
     for (const pending of this.#pending) {
       const allowed = answerOf(pending)
       if (allowed === undefined) waiting.push(pending)
@@ -217,7 +281,7 @@ export class Permissions {
     this.#onChange()
   }
 
-  #ask(asked: Asked, page: WebContents, settle: (allowed: boolean) => void): void {
+  #ask(asked: Asked, page: P, settle: (allowed: boolean) => void): void {
     const known = this.#known(asked)
     if (known !== undefined) {
       settle(known)

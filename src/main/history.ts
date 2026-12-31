@@ -121,6 +121,10 @@ export class History {
     writeJson(this.#path, this.#visits)
   }
 
+  dispose(): void {
+    this.save()
+  }
+
   #changed(): void {
     this.version++
     this.#timer ??= setTimeout(() => {

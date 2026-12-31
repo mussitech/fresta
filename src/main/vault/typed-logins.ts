@@ -124,6 +124,10 @@ export class TypedLogins {
     }
   }
 
+  dispose(): void {
+    this.#typed.clear()
+  }
+
   #watchPage(sender: TypedLoginSender): void {
     if (this.#watched.has(sender)) return
     this.#watched.add(sender)

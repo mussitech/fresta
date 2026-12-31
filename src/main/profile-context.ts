@@ -1,0 +1,470 @@
+import { join } from 'node:path'
+import type { BrowserWindow, WebContents } from 'electron'
+import { isLocalHost } from '../shared/address.ts'
+import {
+  mergeSettings,
+  normalizeAdBlockHost,
+  parseAdBlockAllow,
+  parseProfileSettings,
+  type AppSettings,
+  type HudCorner,
+  type ProfileSettings,
+  type Settings,
+} from '../shared/settings.ts'
+import { AdBlocker, SessionAllowlist } from './ad-block.ts'
+import { Agents } from './agents/agents.ts'
+import type { ToolRunner } from './agents/run-tool.ts'
+import { Bookmarks } from './bookmarks.ts'
+import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
+import { Downloads, type DownloadDeps, type DownloadSession } from './downloads.ts'
+import { History } from './history.ts'
+import { Permissions, type PermissionPageLike, type PermissionsRuntime } from './permissions.ts'
+import { SavedTabs, type SavedSession } from './saved-tabs.ts'
+import { readProfileSettings, writeProfileSettings } from './settings-file.ts'
+import { SiteIcons } from './site-icons.ts'
+import { LoginDesk, type TypedLogin } from './vault/login-desk.ts'
+import type { LoginFiller } from './vault/login-filler.ts'
+import { PasswordViewer, type ClipboardLike } from './vault/password-viewer.ts'
+import { TypedLogins } from './vault/typed-logins.ts'
+import { Vault, type Cipher } from './vault/vault.ts'
+
+/** How many closed tabs can be opened again per profile. */
+const KEPT_CLOSED = 25
+
+/** An account whose pages keep their own sign-in, apart from every other tab. */
+export interface TabAccount {
+  id: string
+  name: string
+  /** Not a saved account: a sign-in apart that is gone when the browser closes. */
+  isTemporary?: boolean
+  /** A private tab of the person, with those opened from it. */
+  isPrivate?: boolean
+}
+
+export interface ClosedTabEntry {
+  url: string
+  account: TabAccount | undefined
+}
+
+/** Bounded LIFO stack of recently closed human non-private tabs, scoped to one profile. */
+export class ClosedTabHistory {
+  readonly #limit: number
+  #entries: ClosedTabEntry[] = []
+
+  constructor(limit = KEPT_CLOSED) {
+    this.#limit = Math.max(1, Math.floor(limit))
+  }
+
+  get size(): number {
+    return this.#entries.length
+  }
+
+  push(entry: ClosedTabEntry): void {
+    this.#entries = [...this.#entries, entry].slice(-this.#limit)
+  }
+
+  pop(): ClosedTabEntry | undefined {
+    return this.#entries.pop()
+  }
+
+  removeAccount(accountId: string): void {
+    this.#entries = this.#entries.filter(({ account }) => account?.id !== accountId)
+  }
+
+  forgetUrl(url?: string): void {
+    if (url === undefined) {
+      this.#entries = []
+      return
+    }
+    this.#entries = this.#entries.filter((tab) => tab.url !== url)
+  }
+
+  clear(): void {
+    this.#entries = []
+  }
+}
+
+/** Per-profile stores shared across all windows (`Tabs` instances) of the same profile. */
+export interface TabProfileServices {
+  readonly icons: SiteIcons
+  readonly certificates: CertificateAllowlist
+  readonly siteCerts: SiteCertStore
+  readonly adBlock: AdBlocker
+  readonly privateAdBlock: SessionAllowlist
+  readonly closedHistory: ClosedTabHistory
+}
+
+/** Window-layer callbacks wired onto a `ProfileContext` by its hosting controller or manager. */
+export interface ProfileContextHost<Page extends PermissionPageLike = WebContents> {
+  onChange: () => void
+  getSavedSession: () => SavedSession
+  isPageBehind: (page: Page) => boolean
+  isViewingDownloads: () => boolean
+  onHumanDownloadStart: (pageId: number) => void
+  callPerson: (agent: { title: string }, request: string) => void
+  isPersonTyping: (pageId: number) => boolean
+  onTypedLogin: (login: TypedLogin, pageId: number) => void
+}
+
+export interface ProfileContextOptions<
+  PromptTarget = BrowserWindow,
+  Page extends PermissionPageLike = WebContents,
+> {
+  readonly id: string
+  readonly dataDir: string
+  readonly cipher: Cipher
+  readonly clipboard: ClipboardLike
+  readonly isOwner: (account: string, target?: PromptTarget) => Promise<boolean>
+  readonly downloadDeps: Omit<
+    DownloadDeps,
+    'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart'
+  >
+  readonly permissionsRuntime?: PermissionsRuntime<Page>
+  readonly host?: Partial<ProfileContextHost<Page>>
+}
+
+const emptySession = (): SavedSession => ({ tabs: [], active: 0 })
+
+/**
+ * Owns every per-profile store, security boundary, and service so two profiles never share
+ * vault data, password unlock grace timers, permissions, allowlists, tabs history, or agents.
+ */
+export class ProfileContext<
+  PromptTarget = BrowserWindow,
+  Page extends PermissionPageLike = WebContents,
+  Filler extends { dispose(): void } = LoginFiller,
+  Tools extends { dispose(): void } = ToolRunner,
+> {
+  readonly id: string
+  readonly dataDir: string
+  readonly settingsPath: string
+  readonly vault: Vault
+  readonly passwords: PasswordViewer<PromptTarget>
+  readonly typedLogins: TypedLogins
+  readonly desk: LoginDesk
+  readonly permissions: Permissions<Page>
+  readonly history: History
+  readonly bookmarks: Bookmarks
+  readonly downloads: Downloads
+  readonly savedTabs: SavedTabs
+  readonly closedHistory: ClosedTabHistory
+  readonly certificates: CertificateAllowlist
+  readonly siteCerts: SiteCertStore
+  readonly privateAdBlock: SessionAllowlist
+  readonly adBlock: AdBlocker
+  readonly icons: SiteIcons
+  readonly agents: Agents
+  readonly #host: ProfileContextHost<Page>
+  #settings: ProfileSettings
+  #adBlockAllowSet: Set<string>
+  #filler: Filler | null = null
+  #tools: Tools | null = null
+  #disposed = false
+
+  constructor(options: ProfileContextOptions<PromptTarget, Page>) {
+    this.id = options.id
+    this.dataDir = options.dataDir
+    this.settingsPath = join(options.dataDir, 'settings.json')
+    this.#settings = readProfileSettings(this.settingsPath)
+    this.#adBlockAllowSet = new Set(this.#settings.adBlockAllow)
+    this.#host = {
+      onChange: options.host?.onChange ?? (() => undefined),
+      getSavedSession: options.host?.getSavedSession ?? emptySession,
+      isPageBehind: options.host?.isPageBehind ?? (() => false),
+      isViewingDownloads: options.host?.isViewingDownloads ?? (() => false),
+      onHumanDownloadStart: options.host?.onHumanDownloadStart ?? (() => undefined),
+      callPerson: options.host?.callPerson ?? (() => undefined),
+      isPersonTyping: options.host?.isPersonTyping ?? (() => false),
+      onTypedLogin: options.host?.onTypedLogin ?? (() => undefined),
+    }
+
+    const notify = (): void => {
+      if (!this.#disposed) this.#host.onChange()
+    }
+
+    this.vault = new Vault(join(options.dataDir, 'accounts'), options.cipher)
+    this.passwords = new PasswordViewer(this.vault, options.clipboard, options.isOwner)
+    this.permissions = new Permissions<Page>(
+      join(options.dataDir, 'permissions.json'),
+      (page) => this.#host.isPageBehind(page),
+      notify,
+      options.permissionsRuntime,
+    )
+    this.history = new History(join(options.dataDir, 'history.json'), notify)
+    this.bookmarks = new Bookmarks(join(options.dataDir, 'bookmarks.json'), notify)
+    this.downloads = new Downloads(join(options.dataDir, 'downloads.json'), notify, {
+      ...options.downloadDeps,
+      askWhereToSave: () => this.#settings.askWhereToSave,
+      isViewingDownloads: () => this.#host.isViewingDownloads(),
+      onHumanDownloadStart: (pageId) => {
+        this.#host.onHumanDownloadStart(pageId)
+      },
+    })
+    this.savedTabs = new SavedTabs(join(options.dataDir, 'tabs.json'), () =>
+      this.#host.getSavedSession(),
+    )
+    this.closedHistory = new ClosedTabHistory()
+    this.certificates = new CertificateAllowlist()
+    this.siteCerts = new SiteCertStore()
+    this.privateAdBlock = new SessionAllowlist()
+    this.adBlock = new AdBlocker(notify)
+    this.icons = new SiteIcons(notify)
+    this.agents = new Agents(notify)
+    this.desk = new LoginDesk(
+      this.vault,
+      notify,
+      (agent, request) => {
+        this.#host.callPerson(agent, request)
+      },
+      () => this.#settings.agentAccounts === 'allow',
+      this.permissions,
+    )
+    this.typedLogins = new TypedLogins(
+      (pageId) => this.#host.isPersonTyping(pageId),
+      (login, pageId) => {
+        this.#host.onTypedLogin(login, pageId)
+      },
+    )
+  }
+
+  get disposed(): boolean {
+    return this.#disposed
+  }
+
+  get settings(): ProfileSettings {
+    return {
+      ...this.#settings,
+      adBlockAllow: [...this.#settings.adBlockAllow],
+    }
+  }
+
+  /** Merges this profile's settings with `AppContext`'s global `language`/`updates` for the UI. */
+  settingsWith(appSettings: AppSettings): Settings {
+    return mergeSettings(this.settings, appSettings)
+  }
+
+  get adBlockAllowlist(): ReadonlySet<string> {
+    return this.#adBlockAllowSet
+  }
+
+  isAdBlockAllowlisted(host: string): boolean {
+    return this.#adBlockAllowSet.has(host)
+  }
+
+  get tabServices(): TabProfileServices {
+    return {
+      icons: this.icons,
+      certificates: this.certificates,
+      siteCerts: this.siteCerts,
+      adBlock: this.adBlock,
+      privateAdBlock: this.privateAdBlock,
+      closedHistory: this.closedHistory,
+    }
+  }
+
+  get filler(): Filler | null {
+    return this.#filler
+  }
+
+  get tools(): Tools | null {
+    return this.#tools
+  }
+
+  get hasCopiedPasswords(): boolean {
+    return this.passwords.hasCopied
+  }
+
+  clearCopiedPasswords(): Promise<void> {
+    return this.passwords.clear()
+  }
+
+  /** Wires live window-layer delegates onto this profile (used by window controllers / managers). */
+  bindHost(partial: Partial<ProfileContextHost<Page>>): void {
+    Object.assign(this.#host, partial)
+  }
+
+  attachFiller(filler: Filler): void {
+    if (this.#disposed) {
+      filler.dispose()
+      return
+    }
+    if (this.#filler !== null && this.#filler !== filler) this.#filler.dispose()
+    this.#filler = filler
+  }
+
+  attachTools(tools: Tools): void {
+    if (this.#disposed) {
+      tools.dispose()
+      return
+    }
+    if (this.#tools !== null && this.#tools !== tools) this.#tools.dispose()
+    this.#tools = tools
+  }
+
+  /**
+   * Saves per-profile preferences from Settings > Preferences, preserving main-authoritative
+   * allowlist/HUD/bookmarks-bar/download-prompt state and strictly excluding global settings.
+   */
+  savePreferences(raw: unknown): ProfileSettings {
+    const incoming = typeof raw === 'object' && raw !== null ? raw : {}
+    const parsed = parseProfileSettings(
+      {
+        ...incoming,
+        hudCorner: this.#settings.hudCorner,
+        hudCompact: this.#settings.hudCompact,
+        showBookmarksBar: this.#settings.showBookmarksBar,
+        askWhereToSave: this.#settings.askWhereToSave,
+      },
+      this.#settings,
+    )
+    const next: ProfileSettings = { ...parsed, adBlockAllow: [...this.#settings.adBlockAllow] }
+    writeProfileSettings(this.settingsPath, next)
+    this.#settings = next
+    this.desk.settle()
+    return this.settings
+  }
+
+  setBookmarksBar(show: boolean): boolean {
+    const next = parseProfileSettings({ ...this.#settings, showBookmarksBar: show }, this.#settings)
+    if (next.showBookmarksBar === this.#settings.showBookmarksBar) return false
+    this.#settings = next
+    try {
+      writeProfileSettings(this.settingsPath, this.#settings)
+    } catch (error: unknown) {
+      console.error('Could not save bookmarks bar setting:', error)
+    }
+    return true
+  }
+
+  setAskWhereToSave(ask: boolean): boolean {
+    const next = parseProfileSettings({ ...this.#settings, askWhereToSave: ask }, this.#settings)
+    if (next.askWhereToSave === this.#settings.askWhereToSave) return false
+    this.#settings = next
+    try {
+      writeProfileSettings(this.settingsPath, this.#settings)
+    } catch (error: unknown) {
+      console.error('Could not save download prompt setting:', error)
+    }
+    return true
+  }
+
+  setHudCompact(compact: boolean): boolean {
+    const next = parseProfileSettings({ ...this.#settings, hudCompact: compact }, this.#settings)
+    if (next.hudCompact === this.#settings.hudCompact) return false
+    this.#settings = next
+    try {
+      writeProfileSettings(this.settingsPath, this.#settings)
+    } catch (error: unknown) {
+      console.error('Could not save HUD mode:', error)
+    }
+    return true
+  }
+
+  setHudCorner(corner: HudCorner): boolean {
+    const next = parseProfileSettings({ ...this.#settings, hudCorner: corner }, this.#settings)
+    if (next.hudCorner === this.#settings.hudCorner) return false
+    this.#settings = next
+    try {
+      writeProfileSettings(this.settingsPath, this.#settings)
+    } catch (error: unknown) {
+      console.error('Could not save HUD corner:', error)
+    }
+    return true
+  }
+
+  /** Toggles `rawHost` in this profile's persistent ad-block allowlist. */
+  toggleAdBlockHost(rawHost: string): boolean {
+    const host = normalizeAdBlockHost(rawHost)
+    if (host === '' || isLocalHost(host)) return false
+    const nextAllow = this.#adBlockAllowSet.has(host)
+      ? this.#settings.adBlockAllow.filter((item) => item !== host)
+      : parseAdBlockAllow([...this.#settings.adBlockAllow, host])
+    const next: ProfileSettings = { ...this.#settings, adBlockAllow: nextAllow }
+    writeProfileSettings(this.settingsPath, next)
+    this.#settings = next
+    this.#adBlockAllowSet = new Set(nextAllow)
+    return true
+  }
+
+  /** Removes `rawHost` from this profile's persistent ad-block allowlist if present. */
+  removeAdBlockHost(rawHost: string): boolean {
+    const host = normalizeAdBlockHost(rawHost)
+    if (host === '' || !this.#adBlockAllowSet.has(host)) return false
+    const nextAllow = this.#settings.adBlockAllow.filter((item) => item !== host)
+    const next: ProfileSettings = { ...this.#settings, adBlockAllow: nextAllow }
+    writeProfileSettings(this.settingsPath, next)
+    this.#settings = next
+    this.#adBlockAllowSet = new Set(nextAllow)
+    return true
+  }
+
+  /** Forgets an ended ephemeral session across all per-profile session-keyed stores. */
+  forgetSession(session: DownloadSession): void {
+    this.downloads.forgetSession(session)
+    this.permissions.forgetSession(session)
+    this.certificates.forgetSession(session)
+    this.siteCerts.forgetSession(session)
+    this.privateAdBlock.forgetSession(session)
+  }
+
+  /** Flushes persisted profile state before windows tear down their tabs. */
+  flush(): void {
+    this.history.save()
+    this.downloads.flush()
+    this.savedTabs.finish()
+  }
+
+  /** Idempotently closes and cleans all per-profile timers, watchers, and in-memory state. */
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    const run = (label: string, fn: () => void): void => {
+      try {
+        fn()
+      } catch (error: unknown) {
+        console.error(`Could not dispose ${label} for profile "${this.id}":`, error)
+      }
+    }
+    run('tools', () => {
+      this.#tools?.dispose()
+      this.#tools = null
+    })
+    run('filler', () => {
+      this.#filler?.dispose()
+      this.#filler = null
+    })
+    run('agents', () => {
+      this.agents.dispose()
+    })
+    run('typedLogins', () => {
+      this.typedLogins.dispose()
+    })
+    run('desk', () => {
+      this.desk.dispose()
+    })
+    run('passwords', () => {
+      this.passwords.dispose()
+    })
+    run('permissions', () => {
+      this.permissions.dispose()
+    })
+    run('adBlock', () => {
+      this.adBlock.dispose()
+    })
+    run('icons', () => {
+      this.icons.dispose()
+    })
+    run('closedHistory', () => {
+      this.closedHistory.clear()
+    })
+    run('history', () => {
+      this.history.dispose()
+    })
+    run('downloads', () => {
+      this.downloads.dispose()
+    })
+    run('savedTabs', () => {
+      this.savedTabs.finish()
+    })
+  }
+}

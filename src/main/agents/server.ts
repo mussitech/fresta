@@ -17,18 +17,27 @@ export function listenForAgents(
   call: (agent: Agent, tool: string, input: unknown) => Promise<ToolResult>,
   onArrive: (agent: Agent) => void,
   onLeave: (agent: Agent) => void,
-): void {
+): () => void {
+  const sockets = new Set<Socket>()
+  let disposed = false
   const serve = (socket: Socket): void => {
+    if (disposed) {
+      socket.destroy()
+      return
+    }
+    sockets.add(socket)
     let agent: Agent | null = null
     socket.on('error', () => {
       // `close` always follows and does the cleaning.
     })
     socket.on('close', () => {
-      if (!agent) return
+      sockets.delete(socket)
+      if (!agent || disposed) return
       agent.disconnect()
       onLeave(agent)
     })
     onMessages(socket, (raw) => {
+      if (disposed) return
       const message = raw as ToBrowser
       if (message.type === 'hello') {
         if (agent) return
@@ -44,7 +53,7 @@ export function listenForAgents(
       const { id } = message
       void call(agent, message.tool, message.input).then((result) => {
         const answer: FromBrowser = { id, result }
-        if (!socket.destroyed) socket.write(`${JSON.stringify(answer)}\n`)
+        if (!disposed && !socket.destroyed) socket.write(`${JSON.stringify(answer)}\n`)
       })
     })
   }
@@ -53,11 +62,22 @@ export function listenForAgents(
   server.on('error', (error) => {
     console.error('Agents cannot connect:', error)
   })
-  // Nothing left behind for another program to answer on.
-  process.once('exit', () => {
+  const cleanup = (): void => {
     rmSync(path, { force: true })
-  })
+  }
+  // Nothing left behind for another program to answer on.
+  process.once('exit', cleanup)
   server.listen(newAddress(path), () => {
-    if (!isWindows) chmodSync(path, 0o600)
+    if (!isWindows && !disposed) chmodSync(path, 0o600)
   })
+
+  return () => {
+    if (disposed) return
+    disposed = true
+    process.off('exit', cleanup)
+    for (const socket of sockets) socket.destroy()
+    sockets.clear()
+    server.close()
+    cleanup()
+  }
 }

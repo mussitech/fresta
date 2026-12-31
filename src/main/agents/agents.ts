@@ -177,6 +177,18 @@ export class Agent {
     this.#show(texts().status.finished, FAREWELL)
   }
 
+  dispose(): void {
+    this.#connected = false
+    this.#needs = null
+    this.#paused = false
+    this.#doing = null
+    clearTimeout(this.#quiet)
+    this.#quiet = undefined
+    const waiters = this.#waiters
+    this.#waiters = []
+    for (const wake of waiters) wake()
+  }
+
   #show(doing: string, forMs?: number): void {
     clearTimeout(this.#quiet)
     this.#doing = doing
@@ -247,5 +259,10 @@ export class Agents {
     for (const [id, agent] of this.#agents) {
       if (!agent.connected && agent.doing === null && !hasTabs(id)) this.#agents.delete(id)
     }
+  }
+
+  dispose(): void {
+    for (const agent of this.#agents.values()) agent.dispose()
+    this.#agents.clear()
   }
 }

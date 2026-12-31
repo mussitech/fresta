@@ -12,6 +12,7 @@ import {
 } from './certificates.ts'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
+import { ClosedTabHistory, type TabAccount, type TabProfileServices } from './profile-context.ts'
 import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
 import { isLocalHost, securityOf, type PageSecurity } from '../shared/address.ts'
@@ -39,22 +40,13 @@ import {
 } from '../shared/types.ts'
 import { texts } from './language.ts'
 
+export type { TabAccount }
+
 export const PROFILE = 'persist:default'
 
 /** Chromium's code for a load that was replaced by another one, such as a redirect. */
 const ERR_ABORTED = -3
 
-/** An account whose pages keep their own sign-in, apart from every other tab. */
-export interface TabAccount {
-  id: string
-  name: string
-  /** Not a saved account: a sign-in apart that is gone when the browser closes. */
-  isTemporary?: boolean
-  /** A private tab of the person, with those opened from it. */
-  isPrivate?: boolean
-}
-/** How many closed tabs can be opened again. */
-const KEPT_CLOSED = 25
 export const partitionOf = (accountId: string): string => `persist:account-${accountId}`
 /** Electron keeps on disk only what starts with `persist:`. */
 const partitionFor = (account: TabAccount | undefined): string => {
@@ -138,7 +130,7 @@ export class Tabs {
     number,
     { url: string; title: string; isRestored: boolean; trail: Trail | null }
   >()
-  #closed: { url: string; account: TabAccount | undefined }[] = []
+  readonly #closedHistory: ClosedTabHistory
   #activeId: number | null = null
   /** The tabs that the person is closing, unlike those that an agent or a page closes. */
   readonly #dismissed = new Set<number>()
@@ -151,15 +143,11 @@ export class Tabs {
   #front: WebContentsView | null = null
   /** The tab that gets the keyboard once its page is there. */
   #awaited: number | null = null
-  readonly icons = new SiteIcons(() => {
-    this.#onChange()
-  })
-  readonly certificates = new CertificateAllowlist()
-  readonly siteCerts = new SiteCertStore()
-  readonly adBlock = new AdBlocker(() => {
-    this.#refresh()
-  })
-  readonly privateAdBlock = new SessionAllowlist()
+  readonly icons: SiteIcons
+  readonly certificates: CertificateAllowlist
+  readonly siteCerts: SiteCertStore
+  readonly adBlock: AdBlocker
+  readonly privateAdBlock: SessionAllowlist
   /** Checks whether a normalized host is in the persistent global ad-block allowlist. */
   isAdBlockAllowlisted: (host: string) => boolean = () => false
   /** Views that stay above every page, the last one on top. */
@@ -191,10 +179,25 @@ export class Tabs {
     window: Electron.BrowserWindow,
     resolve: (input: string) => string,
     onChange: () => void,
+    services?: TabProfileServices,
   ) {
     this.#resolve = resolve
     this.#window = window
     this.#onChange = onChange
+    this.icons =
+      services?.icons ??
+      new SiteIcons(() => {
+        this.#onChange()
+      })
+    this.certificates = services?.certificates ?? new CertificateAllowlist()
+    this.siteCerts = services?.siteCerts ?? new SiteCertStore()
+    this.adBlock =
+      services?.adBlock ??
+      new AdBlocker(() => {
+        this.#refresh()
+      })
+    this.privateAdBlock = services?.privateAdBlock ?? new SessionAllowlist()
+    this.#closedHistory = services?.closedHistory ?? new ClosedTabHistory()
     window.on('resize', () => {
       this.#layout()
     })
@@ -790,7 +793,7 @@ export class Tabs {
 
   /** Closes what is open as that account, which no longer exists. */
   closeAccount(accountId: string): void {
-    this.#closed = this.#closed.filter(({ account }) => account?.id !== accountId)
+    this.#closedHistory.removeAccount(accountId)
     for (const [id, account] of this.#accounts) if (account.id === accountId) this.close(id)
     for (const { page, account } of this.#popups.values()) {
       if (account?.id === accountId && !page.isDestroyed()) page.close()
@@ -800,7 +803,7 @@ export class Tabs {
   /** Forgets where the tabs have been, or only one page of it. Each stays where it is. */
   forgetPast(url?: string): void {
     const isGone = (page: { url: string }): boolean => url === undefined || page.url === url
-    this.#closed = this.#closed.filter((tab) => !isGone(tab))
+    this.#closedHistory.forgetUrl(url)
     for (const { trail } of this.#asleep.values()) {
       if (!trail) continue
       trail.back = trail.back.filter((page) => !isGone(page))
@@ -1183,7 +1186,7 @@ export class Tabs {
         return
       }
       case 'reopen-tab': {
-        const last = this.#closed.pop()
+        const last = this.#closedHistory.pop()
         if (last) this.open(last.url, last.account)
         return
       }
@@ -1533,7 +1536,7 @@ export class Tabs {
       isOwn &&
       !account?.isPrivate
     ) {
-      this.#closed = [...this.#closed, { url, account }].slice(-KEPT_CLOSED)
+      this.#closedHistory.push({ url, account })
     }
     this.#order = this.#order.filter((other) => other !== id)
     this.#spawnedFrom.delete(id)

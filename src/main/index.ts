@@ -11,6 +11,8 @@ import {
   Notification,
   session,
   shell,
+  systemPreferences,
+  webContents,
   type BrowserWindowConstructorOptions,
   type Event as ElectronEvent,
   type Input,
@@ -26,17 +28,13 @@ import {
   EXTENSIONS_DISABLED_ERROR,
   EXTENSIONS_ENABLED,
 } from '../shared/extensions.ts'
-import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { isAgentPrompt } from '../shared/logins.ts'
 import {
   activeSettingsSection,
   normalizeAdBlockHost,
-  parseAdBlockAllow,
-  parseSettings,
   SEARCH_ENGINES,
   settingsSectionOf,
   siteHostOf,
-  type Settings,
 } from '../shared/settings.ts'
 import {
   PANEL_WIDTH,
@@ -51,16 +49,13 @@ import {
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
 import { decideBeforeRequest } from './ad-block.ts'
-import { Agents, type Agent } from './agents/agents.ts'
-import { AgentApps } from './agents/apps.ts'
+import type { Agent } from './agents/agents.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { socketPathFor } from './agents/address.ts'
-import { listenForAgents } from './agents/server.ts'
-import { Bookmarks } from './bookmarks.ts'
+import { AppContext, DEFAULT_PROFILE_ID } from './app-context.ts'
 import { toSiteCertificate } from './certificates.ts'
-import { Downloads, isViewingDownloads as checkViewingDownloads } from './downloads.ts'
+import { isViewingDownloads as checkViewingDownloads } from './downloads.ts'
 import { ExtensionManager, isEscapeInputEvent } from './extensions.ts'
-import { History } from './history.ts'
 import {
   askPlace,
   bookmarkEditorPlace,
@@ -77,24 +72,19 @@ import {
 import { DropList, heightOf } from './drop-list.ts'
 import { Finder } from './finder.ts'
 import { registerIpc } from './ipc.ts'
-import { language, setLanguage, texts } from './language.ts'
+import { texts } from './language.ts'
 import { installMenu, openBookmarkContextMenu, openTabContextMenu, openTabMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
-import { Permissions } from './permissions.ts'
+import { ProfileContext } from './profile-context.ts'
 import { give, listSources, streamsOf } from './screen-share.ts'
-import { SavedTabs, type PastPage } from './saved-tabs.ts'
-import { readSettings, writeSettings } from './settings-file.ts'
+import type { PastPage } from './saved-tabs.ts'
 import { watchForErrors, writeToSupport } from './support.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
 import { Updates } from './updates.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
-import { LoginDesk } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
-import { PasswordViewer } from './vault/password-viewer.ts'
 import { isOwner } from './vault/person-check.ts'
 import { systemCipher } from './vault/system-cipher.ts'
-import { TypedLogins } from './vault/typed-logins.ts'
-import { Vault } from './vault/vault.ts'
 import { HIDDEN, QUIET, STARTED_BY_AGENT } from './hidden.ts'
 
 /** The browser's own screens never go anywhere else. */
@@ -148,15 +138,11 @@ async function readCsvFile(
 }
 
 /** Also those of accounts, even while the accounts themselves cannot be read. */
-async function savedPartitions(): Promise<string[]> {
-  const folder = join(app.getPath('userData'), 'Partitions')
+async function savedPartitions(dataDir: string): Promise<string[]> {
+  const folder = join(dataDir, 'Partitions')
   const names = await readdir(folder).catch(() => [])
   return [...new Set([PROFILE, ...names.map((name) => `persist:${name}`)])]
 }
-
-/** `getLocale` is the language of the system, or the one of `--lang`, as in any Chromium. */
-const languageOf = ({ language: chosen }: Settings): Language =>
-  chosen === 'system' ? languageFrom(app.getLocale()) : chosen
 
 const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'new-tab',
@@ -221,7 +207,11 @@ interface OpenMenu {
   settingsActive: boolean
 }
 
-function createWindow(): void {
+function createWindow(
+  appContext: AppContext,
+  profile: ProfileContext,
+  updates: Updates,
+): { publish: () => void; disposeIpc: () => void } {
   const preload = join(__dirname, '../preload/index.js')
   const window = new BrowserWindow({
     show: !HIDDEN && !STARTED_BY_AGENT,
@@ -247,13 +237,21 @@ function createWindow(): void {
     })
   }
   const ui = window.webContents
-  const settingsPath = join(app.getPath('userData'), 'settings.json')
-  let settings = readSettings(settingsPath)
-  let adBlockAllowSet = new Set(settings.adBlockAllow)
-  setLanguage(languageOf(settings))
+  const {
+    agents,
+    bookmarks,
+    desk,
+    downloads,
+    history,
+    passwords,
+    permissions,
+    savedTabs,
+    typedLogins,
+    vault,
+  } = profile
   let panelOpen = false
   const panelWidth = (): number => (panelOpen ? PANEL_WIDTH : 0)
-  const topHeight = (): number => toolbarHeightOf(settings.showBookmarksBar)
+  const topHeight = (): number => toolbarHeightOf(profile.settings.showBookmarksBar)
   let hudCard: Cards | null = null
   let findCard: Cards | null = null
   const news = new Cards(
@@ -265,7 +263,7 @@ function createWindow(): void {
     window,
     preload,
     hudPlace(
-      () => settings.hudCorner,
+      () => profile.settings.hudCorner,
       panelWidth,
       () => findCard?.visibleHeight ?? 0,
       topHeight,
@@ -370,11 +368,11 @@ function createWindow(): void {
   let clockWarning: ClockWarning | null = null
 
   const resolve = (input: string): string =>
-    resolveAddress(input, SEARCH_ENGINES[settings.searchEngine].url)
+    resolveAddress(input, SEARCH_ENGINES[profile.settings.searchEngine].url)
   const state = (): BrowserState => ({
     ...tabs.state,
-    settings,
-    language: language(),
+    settings: profile.settingsWith(appContext.settings),
+    language: appContext.language,
     settingsTab,
     prompt: permissions.prompt,
     siteRules: permissions.rules,
@@ -446,7 +444,7 @@ function createWindow(): void {
     }
     if (
       bookmarkFolderOpen &&
-      (!settings.showBookmarksBar ||
+      (!profile.settings.showBookmarksBar ||
         bookmarks.findFolder(bookmarkFolderOpen.id) === null ||
         bookmarkFolderOpen.tabId !== tabs.activeId ||
         bookmarkFolderOpen.tabUrl !==
@@ -511,11 +509,7 @@ function createWindow(): void {
     clockWarning = warning
     publish()
   }
-  const agents = new Agents(publish)
-  const updates = new Updates(publish)
-  // A test or an agent's own browser never changes what is installed by itself.
-  if (!HIDDEN && !QUIET) updates.watch(() => settings.updates === 'auto')
-  const tabs = new Tabs(window, resolve, publish)
+  const tabs = new Tabs(window, resolve, publish, profile.tabServices)
   const syncChromeHeight = (): void => {
     tabs.setTopHeight(topHeight())
     hud.layout()
@@ -529,7 +523,7 @@ function createWindow(): void {
     menuCard.layout()
   }
   syncChromeHeight()
-  tabs.isAdBlockAllowlisted = (host) => adBlockAllowSet.has(host)
+  tabs.isAdBlockAllowlisted = (host) => profile.isAdBlockAllowlisted(host)
   window.on('closed', () => {
     hud.dispose()
     bookmarksFolderCard.dispose()
@@ -538,24 +532,6 @@ function createWindow(): void {
     menuCard.dispose()
     dismissToolbarPopovers()
     extensions?.dispose()
-    tabs.adBlock.dispose()
-  })
-  const savedTabs = new SavedTabs(join(app.getPath('userData'), 'tabs.json'), () => {
-    const { tabs: open, active } = tabs.session
-    const holdsGiven = ({ url, title }: PastPage): boolean => tools.holdsGiven(`${url} ${title}`)
-    // Turned off, nothing is kept. Some sites repeat the password in the address.
-    const kept = open.filter((tab) => settings.startWith === 'tabs' && !holdsGiven(tab))
-    return {
-      tabs: kept.map((tab) => ({
-        ...tab,
-        back: tab.back.filter((page) => !holdsGiven(page)),
-        forward: tab.forward.filter((page) => !holdsGiven(page)),
-      })),
-      active: Math.max(
-        0,
-        kept.findIndex((tab) => tab === open[active]),
-      ),
-    }
   })
   tabs.overlays = [
     news.view,
@@ -568,12 +544,6 @@ function createWindow(): void {
     downloadsCard.view,
     menuCard.view,
   ]
-  const permissions = new Permissions(
-    join(app.getPath('userData'), 'permissions.json'),
-    (page) => tabs.contentsOf(page.id) !== undefined && !tabs.isOnScreen(page.id),
-    publish,
-  )
-  const vault = new Vault(join(app.getPath('userData'), 'accounts'), systemCipher)
   const listFor = (page: WebContents): DropList | null => {
     if (closingMain || window.isDestroyed() || page.isDestroyed()) return null
     const host = tabs.windowOf(page.id)
@@ -606,6 +576,7 @@ function createWindow(): void {
     publish,
     setClockWarning,
   )
+  profile.attachFiller(filler)
   const finder = new Finder(window, find, publish)
   const isPlainEscape = (input: Input): boolean =>
     (input.type === 'keyDown' || input.type === 'rawKeyDown') &&
@@ -845,7 +816,7 @@ function createWindow(): void {
     publish()
   }
   const openBookmarkFolder = (id: string, anchor: { x: number; width: number }): void => {
-    if (window.isDestroyed() || !settings.showBookmarksBar) return
+    if (window.isDestroyed() || !profile.settings.showBookmarksBar) return
     if (!bookmarks.findFolder(id)) {
       closeBookmarkFolder()
       return
@@ -1049,16 +1020,9 @@ function createWindow(): void {
     })
   }
   void vault.ready.then(() => {
-    tabs.nameAccounts(vault.list())
+    if (!window.isDestroyed()) tabs.nameAccounts(vault.list())
   })
 
-  const history = new History(join(app.getPath('userData'), 'history.json'), publish)
-  const bookmarks = new Bookmarks(join(app.getPath('userData'), 'bookmarks.json'), publish)
-  const downloadsRoot = (): string => {
-    const override = QUIET ? process.env['FRESTA_TEST_DOWNLOADS_DIR']?.trim() : undefined
-    if (override !== undefined && override !== '' && isAbsolute(override)) return override
-    return app.getPath('downloads')
-  }
   const isViewingDownloads = (): boolean =>
     checkViewingDownloads({
       hidden: HIDDEN,
@@ -1066,22 +1030,8 @@ function createWindow(): void {
       downloadsOpen,
       settingsDownloadsActive: settingsTab?.active === true && settingsTab.section === 'downloads',
     })
-  const downloads = new Downloads(join(app.getPath('userData'), 'downloads.json'), publish, {
-    agentFolder: () => join(downloadsRoot(), 'Fresta'),
-    userDownloadsFolder: () => downloadsRoot(),
-    askWhereToSave: () => settings.askWhereToSave,
-    isViewingDownloads,
-    onHumanDownloadStart: (pageId) => {
-      tabs.closeBlankDownloadTab(pageId)
-    },
-    openPath: (path) => shell.openPath(path),
-    showItemInFolder: (path) => {
-      shell.showItemInFolder(path)
-    },
-    writeClipboard: (text) => clipboard.writeText(text),
-  })
   const extensions = EXTENSIONS_ENABLED
-    ? new ExtensionManager(window, app.getPath('userData'), publish, {
+    ? new ExtensionManager(window, profile.dataDir, publish, {
         createTab: (url, partition, activate) => {
           if (activate && settingsTab?.active) leaveSettings()
           const accountId = partition.startsWith('persist:account-')
@@ -1130,9 +1080,7 @@ function createWindow(): void {
       screens.delete(list.contents)
       list.dispose()
     }
-    history.save()
-    downloads.flush()
-    savedTabs.finish()
+    profile.flush()
   })
   tabs.onVisit = (tab, url, title) => {
     if (tabs.isPrivate(tab)) return
@@ -1173,20 +1121,13 @@ function createWindow(): void {
     if (process.platform === 'darwin') app.dock?.bounce('informational')
     else window.flashFrame(true)
   }
-  const desk = new LoginDesk(
-    vault,
-    publish,
-    callPerson,
-    () => settings.agentAccounts === 'allow',
-    permissions,
-  )
   const tools = new ToolRunner(
     tabs,
     {
       vault,
       desk,
       onClockSkew: setClockWarning,
-      isAdBlockEnabled: () => settings.adBlock,
+      isAdBlockEnabled: () => profile.settings.adBlock,
     },
     (agent, request, tab) => {
       notify(agent, request, () => {
@@ -1195,16 +1136,41 @@ function createWindow(): void {
       })
     },
   )
-  const typedLogins = new TypedLogins(
-    (page) => tabs.hasPage(page) && tools.isPersonTyping(page),
-    (login, page) => {
+  profile.attachTools(tools)
+  profile.bindHost({
+    onChange: publish,
+    getSavedSession: () => {
+      const { tabs: open, active } = tabs.session
+      const holdsGiven = ({ url, title }: PastPage): boolean => tools.holdsGiven(`${url} ${title}`)
+      // Turned off, nothing is kept. Some sites repeat the password in the address.
+      const kept = open.filter((tab) => profile.settings.startWith === 'tabs' && !holdsGiven(tab))
+      return {
+        tabs: kept.map((tab) => ({
+          ...tab,
+          back: tab.back.filter((page) => !holdsGiven(page)),
+          forward: tab.forward.filter((page) => !holdsGiven(page)),
+        })),
+        active: Math.max(
+          0,
+          kept.findIndex((tab) => tab === open[active]),
+        ),
+      }
+    },
+    isPageBehind: (page) => tabs.contentsOf(page.id) !== undefined && !tabs.isOnScreen(page.id),
+    isViewingDownloads,
+    onHumanDownloadStart: (pageId) => {
+      tabs.closeBlankDownloadTab(pageId)
+    },
+    callPerson,
+    isPersonTyping: (page) => tabs.hasPage(page) && tools.isPersonTyping(page),
+    onTypedLogin: (login, page) => {
       tools.learn(login)
       if (tabs.isPrivate(page)) return
       void vault.ready.then(() => {
         desk.offer(login)
       })
     },
-  )
+  })
   tabs.onAgentTabInput = (tab) => {
     const agent = agentOf(tab)
     if (!agent || tools.isActing(tab)) return
@@ -1271,8 +1237,10 @@ function createWindow(): void {
             initiatorOrigin: details.initiatorOrigin,
             referrer: details.referrer,
             isAgentCertBlocked: (id, targetUrl) => tabs.isAgentCertBlocked(id, targetUrl),
-            adBlockEnabled: settings.adBlock,
-            adBlockAllowlist: isPrivate ? tabs.privateAdBlock.allowlistOf(own) : adBlockAllowSet,
+            adBlockEnabled: profile.settings.adBlock,
+            adBlockAllowlist: isPrivate
+              ? profile.privateAdBlock.allowlistOf(own)
+              : profile.adBlockAllowlist,
           })
           if (decision.action === 'block-agent-cert') {
             cancel = true
@@ -1286,7 +1254,7 @@ function createWindow(): void {
               trackedPage !== undefined &&
               !trackedPage.isDestroyed()
             ) {
-              tabs.adBlock.record(decision.creditTabId)
+              profile.adBlock.record(decision.creditTabId)
             }
           }
         } catch {
@@ -1299,7 +1267,7 @@ function createWindow(): void {
     own.setCertificateVerifyProc((request, callback) => {
       try {
         if (request.errorCode === 0) {
-          tabs.siteCerts.record(own, request.hostname, toSiteCertificate(request.certificate))
+          profile.siteCerts.record(own, request.hostname, toSiteCertificate(request.certificate))
         }
       } finally {
         callback(-3)
@@ -1307,31 +1275,18 @@ function createWindow(): void {
     })
   }
   tabs.onSessionEnd = (own) => {
-    downloads.forgetSession(own)
-    tabs.certificates.forgetSession(own)
-    tabs.siteCerts.forgetSession(own)
-    tabs.privateAdBlock.forgetSession(own)
+    profile.forgetSession(own)
   }
-  const socketPath = socketPathFor(app.getPath('userData'))
-  listenForAgents(
-    socketPath,
-    agents,
-    (agent, tool, input) => tools.run(agent, tool, input),
-    (agent) => {
+  appContext.bindAgentSocket(profile, {
+    call: (agent, tool, input) => tools.run(agent, tool, input),
+    onArrive: (agent) => {
       tools.arrive(agent)
     },
-    (agent) => {
+    onLeave: (agent) => {
       if (window.isDestroyed()) return
       tools.leave(agent)
       desk.forget(agent.id)
     },
-  )
-  const agentApps = new AgentApps(
-    [process.execPath, join(__dirname, 'connector.js'), socketPath],
-    SKILL,
-  )
-  agentApps.refresh().catch((error: unknown) => {
-    console.error('The skill was not updated:', error)
   })
 
   const showSettings = (next: SettingsTab | null): void => {
@@ -1603,15 +1558,9 @@ function createWindow(): void {
         return
       case 'set-bookmarks-bar': {
         if (typeof command.show !== 'boolean') return
-        if (settings.showBookmarksBar === command.show) return
+        if (!profile.setBookmarksBar(command.show)) return
         if (!command.show) detachBookmarkFolder()
         dismissSuggestions()
-        settings = parseSettings({ ...settings, showBookmarksBar: command.show }, settings)
-        try {
-          writeSettings(settingsPath, settings)
-        } catch (error) {
-          console.error('Could not save bookmarks bar setting:', error)
-        }
         closeMainFiller()
         syncChromeHeight()
         showMenu()
@@ -1896,39 +1845,20 @@ function createWindow(): void {
         else showSettings(null)
         return
       case 'save-settings': {
-        const parsed = parseSettings(
-          {
-            ...command.settings,
-            hudCorner: settings.hudCorner,
-            hudCompact: settings.hudCompact,
-            showBookmarksBar: settings.showBookmarksBar,
-            askWhereToSave: settings.askWhereToSave,
-          },
-          settings,
-        )
-        // Preserve main's authoritative allowlist, HUD state, bookmarks bar toggle, and download prompt setting so Preferences edits cannot clobber them.
-        settings = { ...parsed, adBlockAllow: settings.adBlockAllow }
-        writeSettings(settingsPath, settings)
-        setLanguage(languageOf(settings))
+        appContext.saveSettings(command.settings)
+        profile.savePreferences(command.settings)
         syncChromeHeight()
         showMenu()
-        desk.settle()
         publish()
         return
       }
       case 'set-ask-where-to-save': {
-        if (typeof command.ask !== 'boolean' || settings.askWhereToSave === command.ask) return
-        settings = parseSettings({ ...settings, askWhereToSave: command.ask }, settings)
-        try {
-          writeSettings(settingsPath, settings)
-        } catch (error) {
-          console.error('Could not save download prompt setting:', error)
-        }
+        if (typeof command.ask !== 'boolean' || !profile.setAskWhereToSave(command.ask)) return
         publish()
         return
       }
       case 'toggle-ad-block-site': {
-        if (!settings.adBlock || settingsTab?.active) return
+        if (!profile.settings.adBlock || settingsTab?.active) return
         const host = normalizeAdBlockHost(command.host)
         if (host === '' || isLocalHost(host)) return
         const activeId = tabs.activeId
@@ -1946,15 +1876,10 @@ function createWindow(): void {
           return
         }
         if (tabs.isPrivate(activeId)) {
-          if (tabs.privateAdBlock.toggle(page.session, host) === null) return
+          if (profile.privateAdBlock.toggle(page.session, host) === null) return
           publish()
         } else {
-          const nextAllow = adBlockAllowSet.has(host)
-            ? settings.adBlockAllow.filter((item) => item !== host)
-            : parseAdBlockAllow([...settings.adBlockAllow, host])
-          settings = { ...settings, adBlockAllow: nextAllow }
-          adBlockAllowSet = new Set(settings.adBlockAllow)
-          writeSettings(settingsPath, settings)
+          if (!profile.toggleAdBlockHost(host)) return
           publish()
         }
         const agent = agentOf(activeId)
@@ -1965,22 +1890,15 @@ function createWindow(): void {
         return
       }
       case 'remove-ad-block-allow': {
-        const host = normalizeAdBlockHost(command.host)
-        if (host === '' || !adBlockAllowSet.has(host)) return
-        settings = {
-          ...settings,
-          adBlockAllow: settings.adBlockAllow.filter((item) => item !== host),
-        }
-        adBlockAllowSet = new Set(settings.adBlockAllow)
-        writeSettings(settingsPath, settings)
+        if (!profile.removeAdBlockHost(command.host)) return
         publish()
         return
       }
       case 'clear-data':
         await Promise.all(
-          (await savedPartitions()).map(async (partition) => {
+          (await savedPartitions(profile.dataDir)).map(async (partition) => {
             const own = session.fromPartition(partition)
-            tabs.siteCerts.forgetSession(own)
+            profile.siteCerts.forgetSession(own)
             await own.clearData()
             await tabs.revokeSessionCertificates(own)
           }),
@@ -2016,13 +1934,7 @@ function createWindow(): void {
         hud.setSize(command.height, command.width)
         return
       case 'hud-compact':
-        if (settings.hudCompact === command.compact) return
-        settings = parseSettings({ ...settings, hudCompact: command.compact }, settings)
-        try {
-          writeSettings(settingsPath, settings)
-        } catch (error) {
-          console.error('Could not save HUD mode:', error)
-        }
+        if (!profile.setHudCompact(command.compact)) return
         publish()
         return
       case 'hud-drag':
@@ -2030,13 +1942,7 @@ function createWindow(): void {
         return
       case 'hud-drop':
         hud.dropToCorner((corner) => {
-          if (settings.hudCorner === corner) return
-          settings = parseSettings({ ...settings, hudCorner: corner }, settings)
-          try {
-            writeSettings(settingsPath, settings)
-          } catch (error) {
-            console.error('Could not save HUD corner:', error)
-          }
+          profile.setHudCorner(corner)
         }, command.instant === true)
         return
       case 'hud-drag-cancel':
@@ -2103,8 +2009,8 @@ function createWindow(): void {
         await vault.remove(command.id)
         tabs.closeAccount(command.id)
         const own = session.fromPartition(partitionOf(command.id))
-        tabs.siteCerts.forgetSession(own)
-        tabs.certificates.forgetSession(own)
+        profile.siteCerts.forgetSession(own)
+        profile.certificates.forgetSession(own)
         extensions?.forgetSession(own)
         await own.clearData()
         publish()
@@ -2172,11 +2078,10 @@ function createWindow(): void {
         ui.focus()
         ui.send('focus-address')
       },
-      showBookmarksBar: settings.showBookmarksBar,
+      showBookmarksBar: profile.settings.showBookmarksBar,
     })
   }
 
-  const passwords = new PasswordViewer(vault, clipboard, (account) => isOwner(window, account))
   let pickingExtension = false
   let importingPasswords = false
   const disposeIpc = registerIpc(
@@ -2189,7 +2094,7 @@ function createWindow(): void {
         const small = picture.resize({ width: 592, quality: 'good' })
         return `data:image/jpeg;base64,${small.toJPEG(70).toString('base64')}`
       },
-      icon: (_sender, tab) => tabs.icons.imageOf(tab),
+      icon: (_sender, tab) => profile.icons.imageOf(tab),
       history: (_sender, text, by) => history.list(text, by),
       suggest: (_sender, text) => history.suggest(text, bookmarks.list),
       bookmarks: () => bookmarks.list,
@@ -2228,12 +2133,12 @@ function createWindow(): void {
         }
       },
       shareSources: () => listSources(),
-      agentApps: () => agentApps.list(),
+      agentApps: () => appContext.agentApps?.list() ?? [],
       connectAgentApp: async (_sender, id) => {
-        await agentApps.connect(id)
+        await appContext.agentApps?.connect(id)
       },
-      seePassword: (_sender, id) => passwords.see(id),
-      copyPassword: (_sender, id) => passwords.copy(id),
+      seePassword: (_sender, id) => passwords.see(id, window),
+      copyPassword: (_sender, id) => passwords.copy(id, window),
       importPasswords: async (): Promise<ImportPasswordsResult | null> => {
         if (window.isDestroyed() || importingPasswords) return null
         importingPasswords = true
@@ -2301,12 +2206,11 @@ function createWindow(): void {
       handleCertificateError: (webContents, url, error, certificate, isMainFrame) =>
         !window.isDestroyed() &&
         tabs.handleCertificateError(webContents, url, error, certificate, isMainFrame),
-      hasCopiedPasswords: () => passwords.hasCopied,
-      clearCopiedPasswords: () => passwords.clear(),
+      hasCopiedPasswords: () => appContext.hasCopiedPasswords(),
+      clearCopiedPasswords: () => appContext.clearCopiedPasswords(),
     },
     { ipcMain, app },
   )
-  app.once('quit', disposeIpc)
 
   showMenu()
 
@@ -2316,16 +2220,78 @@ function createWindow(): void {
   }
   const startUrl = process.env['FRESTA_START_URL']
   const saved = savedTabs.read()
-  if (startUrl === undefined && settings.startWith === 'tabs' && saved.tabs.length > 0) {
+  if (startUrl === undefined && profile.settings.startWith === 'tabs' && saved.tabs.length > 0) {
     tabs.restore(saved)
-  } else tabs.open(startUrl ?? resolve(settings.homePage))
+  } else tabs.open(startUrl ?? resolve(profile.settings.homePage))
+
+  return { publish, disposeIpc }
+}
+
+function startApp(): void {
+  const userDataDir = app.getPath('userData')
+  let publishAll = (): void => undefined
+  const updates = new Updates(() => {
+    publishAll()
+  })
+  const appContext = new AppContext({
+    userDataDir,
+    getLocale: () => app.getLocale(),
+    updates,
+    connector: [process.execPath, join(__dirname, 'connector.js'), socketPathFor(userDataDir)],
+    skill: SKILL,
+    autoWatchUpdates: !HIDDEN && !QUIET,
+  })
+  appContext.agentApps?.refresh().catch((error: unknown) => {
+    console.error('The skill was not updated:', error)
+  })
+
+  const downloadsRoot = (): string => {
+    const override = QUIET ? process.env['FRESTA_TEST_DOWNLOADS_DIR']?.trim() : undefined
+    if (override !== undefined && override !== '' && isAbsolute(override)) return override
+    return app.getPath('downloads')
+  }
+  const profile = new ProfileContext({
+    id: DEFAULT_PROFILE_ID,
+    dataDir: userDataDir,
+    cipher: systemCipher,
+    clipboard,
+    isOwner: (account, targetWindow) => {
+      if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
+      return isOwner(targetWindow, account)
+    },
+    downloadDeps: {
+      agentFolder: () => join(downloadsRoot(), 'Fresta'),
+      userDownloadsFolder: () => downloadsRoot(),
+      openPath: (path) => shell.openPath(path),
+      showItemInFolder: (path) => {
+        shell.showItemInFolder(path)
+      },
+      writeClipboard: (text) => clipboard.writeText(text),
+    },
+    permissionsRuntime: {
+      getAllPages: () => webContents.getAllWebContents(),
+      systemAllows: async (permission) => {
+        if (process.platform !== 'darwin' || HIDDEN) return true
+        if (permission !== 'camera' && permission !== 'microphone') return true
+        return systemPreferences.askForMediaAccess(permission)
+      },
+    },
+  })
+  appContext.registerProfile(profile)
+
+  const { publish, disposeIpc } = createWindow(appContext, profile, updates)
+  publishAll = publish
+  app.once('quit', () => {
+    disposeIpc()
+    appContext.dispose()
+  })
 }
 
 watchForErrors()
 
 if (app.requestSingleInstanceLock()) {
   if (HIDDEN) app.dock?.hide()
-  void app.whenReady().then(createWindow)
+  void app.whenReady().then(startApp)
   // shortcut: one window per run, until multi-window needs its own state per window.
   app.on('window-all-closed', () => {
     app.quit()

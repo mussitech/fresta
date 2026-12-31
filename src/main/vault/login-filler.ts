@@ -293,6 +293,10 @@ export class LoginFiller {
     else this.#syncNavWatch()
   }
 
+  dispose(): void {
+    this.close()
+  }
+
   /** Closes the active offer, pending offer, or pending fill only when `match(page)` holds. */
   closeWhere(match: (page: WebContents) => boolean): void {
     if (this.#pendingOffer && match(this.#pendingOffer.page)) this.#cancelPendingOffer()

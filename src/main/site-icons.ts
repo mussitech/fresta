@@ -26,6 +26,7 @@ export class SiteIcons {
   readonly #onChange: () => void
   readonly #icons = new Map<number, { version: number; origin: string; image: string }>()
   #version = 0
+  #disposed = false
 
   constructor(onChange: () => void) {
     this.#onChange = onChange
@@ -48,18 +49,27 @@ export class SiteIcons {
 
   /** The picture from last time, until the page is there. */
   restore(tab: number, url: string, image: string): void {
-    if (image === '') return
+    if (this.#disposed || image === '') return
     this.#icons.set(tab, { version: ++this.#version, origin: new URL(url).origin, image })
   }
 
   watch(tab: number, page: WebContents): void {
+    if (this.#disposed) return
     page.on('page-favicon-updated', (_event, urls) => {
+      if (this.#disposed) return
       const url = urls.find((one) => /^(https?|data):/i.test(one))
       if (url === undefined) return
       const { origin } = page.mainFrame
       readImage(page, url)
         .then((image) => {
-          if (image === null || page.isDestroyed() || page.mainFrame.origin !== origin) return
+          if (
+            this.#disposed ||
+            image === null ||
+            page.isDestroyed() ||
+            page.mainFrame.origin !== origin
+          ) {
+            return
+          }
           this.#icons.set(tab, { version: ++this.#version, origin, image })
           this.#onChange()
         })
@@ -71,5 +81,10 @@ export class SiteIcons {
       if (this.#icons.get(tab)?.origin !== page.mainFrame.origin) this.#icons.delete(tab)
     })
     page.on('destroyed', () => this.#icons.delete(tab))
+  }
+
+  dispose(): void {
+    this.#disposed = true
+    this.#icons.clear()
   }
 }

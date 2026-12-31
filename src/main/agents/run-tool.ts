@@ -213,6 +213,15 @@ export class ToolRunner {
     this.#tabs.release(id)
   }
 
+  dispose(): void {
+    for (const timer of this.#leaving.values()) clearTimeout(timer)
+    this.#leaving.clear()
+    this.#pages.clear()
+    this.#lastTab.clear()
+    this.#kept.clear()
+    this.#taken.clear()
+  }
+
   #rest(id: number): void {
     this.#pages
       .get(id)

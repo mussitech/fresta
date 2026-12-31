@@ -438,6 +438,13 @@ export class Downloads {
     this.#save()
   }
 
+  dispose(): void {
+    this.flush()
+    this.#live.clear()
+    this.#sessions.clear()
+    this.#reserved.clear()
+  }
+
   #sessionOf(id: number): DownloadSession | undefined {
     const ref = this.#sessions.get(id)
     if (!ref) return undefined

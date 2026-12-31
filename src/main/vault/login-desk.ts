@@ -361,6 +361,17 @@ export class LoginDesk {
     }
   }
 
+  dispose(): void {
+    const pending = this.#pending
+    this.#pending = []
+    this.#draft = null
+    this.#now.clear()
+    this.#addsAlways.clear()
+    this.#unproven.clear()
+    this.#refused.clear()
+    for (const item of pending) item.finish()
+  }
+
   #freeName(origin: string, base: string): string {
     const taken = this.#vault.list(origin).map((login) => login.name)
     let name = base

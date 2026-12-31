@@ -65,9 +65,11 @@ function askSystem(window: BrowserWindow, account: string): Promise<Answer> {
 
 /** Whether whoever is at the computer is its owner, as far as the system can tell. */
 export async function isOwner(window: BrowserWindow, account: string): Promise<boolean> {
+  if (window.isDestroyed()) return false
   if (HAS_TEST_KEYCHAIN) return true
   const answer = await askSystem(window, account)
   if (answer !== 'unknown') return answer === 'confirmed'
+  if (window.isDestroyed()) return false
   const words = texts().personCheck
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',

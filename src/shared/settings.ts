@@ -126,13 +126,22 @@ export function siteHostOf(url: string): string | null {
   return host === '' ? null : host
 }
 
-export const DEFAULT_SETTINGS: Settings = {
+/** Settings shared across the whole browser (stored in global `app.json`). */
+export type AppSettings = Pick<Settings, 'language' | 'updates'>
+
+/** Settings scoped to a single browser profile (stored in that profile's `settings.json`). */
+export type ProfileSettings = Omit<Settings, 'language' | 'updates'>
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
   language: 'system',
+  updates: 'auto',
+}
+
+export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   searchEngine: 'duckduckgo',
   startWith: 'tabs',
   homePage: '',
   agentAccounts: 'ask',
-  updates: 'auto',
   adBlock: true,
   adBlockAllow: [],
   hudCorner: 'bottom-right',
@@ -141,21 +150,41 @@ export const DEFAULT_SETTINGS: Settings = {
   askWhereToSave: false,
 }
 
+export const DEFAULT_SETTINGS: Settings = {
+  ...DEFAULT_APP_SETTINGS,
+  ...DEFAULT_PROFILE_SETTINGS,
+}
+
 const isEngine = (value: unknown): value is SearchEngine =>
   typeof value === 'string' && Object.hasOwn(SEARCH_ENGINES, value)
 
 const isHudCorner = (value: unknown): value is HudCorner =>
   HUD_CORNERS.some((corner) => corner === value)
 
-/** Reads settings from an untrusted value, falling back field by field. */
-export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
+/** Reads global app settings (`language`, `updates`) from an untrusted value, falling back field by field. */
+export function parseAppSettings(
+  value: unknown,
+  fallback: AppSettings = DEFAULT_APP_SETTINGS,
+): AppSettings {
+  const raw: { language?: unknown; updates?: unknown } =
+    typeof value === 'object' && value !== null ? value : {}
+  return {
+    language:
+      raw.language === 'system' || isLanguage(raw.language) ? raw.language : fallback.language,
+    updates: raw.updates === 'auto' || raw.updates === 'manual' ? raw.updates : fallback.updates,
+  }
+}
+
+/** Reads per-profile settings from an untrusted value, excluding global `language` and `updates`. */
+export function parseProfileSettings(
+  value: unknown,
+  fallback: ProfileSettings = DEFAULT_PROFILE_SETTINGS,
+): ProfileSettings {
   const raw: {
-    language?: unknown
     searchEngine?: unknown
     startWith?: unknown
     homePage?: unknown
     agentAccounts?: unknown
-    updates?: unknown
     adBlock?: unknown
     adBlockAllow?: unknown
     hudCorner?: unknown
@@ -164,8 +193,6 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
     askWhereToSave?: unknown
   } = typeof value === 'object' && value !== null ? value : {}
   return {
-    language:
-      raw.language === 'system' || isLanguage(raw.language) ? raw.language : fallback.language,
     searchEngine: isEngine(raw.searchEngine) ? raw.searchEngine : fallback.searchEngine,
     startWith:
       raw.startWith === 'tabs' || raw.startWith === 'home' ? raw.startWith : fallback.startWith,
@@ -174,7 +201,6 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
       raw.agentAccounts === 'ask' || raw.agentAccounts === 'allow'
         ? raw.agentAccounts
         : fallback.agentAccounts,
-    updates: raw.updates === 'auto' || raw.updates === 'manual' ? raw.updates : fallback.updates,
     adBlock: typeof raw.adBlock === 'boolean' ? raw.adBlock : fallback.adBlock,
     adBlockAllow: Array.isArray(raw.adBlockAllow)
       ? parseAdBlockAllow(raw.adBlockAllow)
@@ -186,6 +212,20 @@ export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTI
     askWhereToSave:
       typeof raw.askWhereToSave === 'boolean' ? raw.askWhereToSave : fallback.askWhereToSave,
   }
+}
+
+/** Combines a profile's settings with the browser's global settings for the UI state. */
+export function mergeSettings(profile: ProfileSettings, app: AppSettings): Settings {
+  return {
+    ...profile,
+    language: app.language,
+    updates: app.updates,
+  }
+}
+
+/** Reads settings from an untrusted value, falling back field by field. */
+export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
+  return mergeSettings(parseProfileSettings(value, fallback), parseAppSettings(value, fallback))
 }
 
 /** The areas of the settings tab, in the order of its menu. */
