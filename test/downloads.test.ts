@@ -340,7 +340,9 @@ void test('persists 0o600, marks stale active interrupted, and recovers damaged 
   session.emit(paused, { id: 2, isDestroyed: () => true, getURL: () => 'https://never.test' })
   downloads.flush()
 
-  assert.equal(statSync(storePath).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(storePath).mode & 0o777, 0o600)
+  }
   assert.doesNotMatch(readFileSync(storePath, 'utf8'), /pass/)
   assert.doesNotMatch(readFileSync(storePath, 'utf8'), /blob:/)
 

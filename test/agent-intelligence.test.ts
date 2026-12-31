@@ -1742,6 +1742,7 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
   let oopifLoader = 'L-oopif-1'
   let oopifHasFocus = false
   let oopifClickCount = 0
+  let onMouseReleased: (() => void) | undefined
   const commands: {
     method: string
     params: Record<string, unknown>
@@ -1891,6 +1892,9 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     if (method === 'Input.dispatchMouseEvent' && p['type'] === 'mouseReleased') {
       oopifClickCount++
       if (oopifClickCount >= 2) oopifHasFocus = true
+      const cb = onMouseReleased
+      onMouseReleased = undefined
+      if (cb) queueMicrotask(cb)
       return res({})
     }
     if (method === 'Page.getLayoutMetrics') {
@@ -2058,6 +2062,7 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
       await new Promise<void>((r) => void setImmediate(r))
       if (!isDone()) t.mock.timers.tick(50)
     }
+    if (!isDone()) throw new Error('tickUntil timed out')
     const out = await settled
     if (!out.ok) throw out.error
     return out.value
@@ -2119,19 +2124,19 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     await writeFile(realFile, 'pdf-bytes')
     await symlink(realFile, linkFile)
 
+    onMouseReleased = () => {
+      // Wrong session (root) and wrong frameId on same session MUST be ignored
+      onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 999, frameId: 'root' }, '')
+      onMessage?.(
+        {},
+        'Page.fileChooserOpened',
+        { backendNodeId: 888, frameId: 'other-frame' },
+        's-oopif',
+      )
+      // Matching OOPIF session + frameId must be accepted
+      onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 777, frameId: 'oopif' }, 's-oopif')
+    }
     const uploadPromise = page.do(() => page.upload(3, [realFile], 'https://widget.test'))
-    await new Promise<void>((r) => void setImmediate(r))
-    await new Promise<void>((r) => void setImmediate(r))
-    // Wrong session (root) and wrong frameId on same session MUST be ignored
-    onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 999, frameId: 'root' }, '')
-    onMessage?.(
-      {},
-      'Page.fileChooserOpened',
-      { backendNodeId: 888, frameId: 'other-frame' },
-      's-oopif',
-    )
-    // Matching OOPIF session + frameId must be accepted
-    onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 777, frameId: 'oopif' }, 's-oopif')
     await tickUntil(uploadPromise)
     const setFiles = commands.find((c) => c.method === 'DOM.setFileInputFiles')
     assert.ok(setFiles)
@@ -2139,12 +2144,13 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     assert.equal(setFiles.params['backendNodeId'], 777)
 
     // Symlink fails lstat().isFile() right before DOM.setFileInputFiles
+    onMouseReleased = () => {
+      onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 778, frameId: 'oopif' }, 's-oopif')
+    }
     const symlinkUpload = page.do(() => page.upload(3, [linkFile], 'https://widget.test'))
-    await new Promise<void>((r) => void setImmediate(r))
-    await new Promise<void>((r) => void setImmediate(r))
-    onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 778, frameId: 'oopif' }, 's-oopif')
     await assert.rejects(() => tickUntil(symlinkUpload), /no longer a regular file/)
   } finally {
+    onMouseReleased = undefined
     await rm(tmpDir, { recursive: true, force: true })
   }
 
@@ -3056,6 +3062,7 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   let onMessage:
     ((event: unknown, method: string, params: unknown, sessionId?: string) => void) | undefined
   let setFilesCalled = 0
+  let onMouseReleased: (() => void) | undefined
 
   const prop = (obj: object | undefined, key: string): unknown =>
     obj !== undefined ? Reflect.get(obj, key) : undefined
@@ -3065,6 +3072,13 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   }
 
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
+    const p: Record<string, unknown> = params ? Object.fromEntries(Object.entries(params)) : {}
+    if (method === 'Input.dispatchMouseEvent' && p['type'] === 'mouseReleased') {
+      const cb = onMouseReleased
+      onMouseReleased = undefined
+      if (cb) queueMicrotask(cb)
+      return res({})
+    }
     if (method === 'Page.getFrameTree') {
       return res({
         frameTree: {
@@ -3152,27 +3166,29 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
       await new Promise<void>((r) => void setImmediate(r))
       if (!isDone()) t.mock.timers.tick(50)
     }
+    if (!isDone()) throw new Error('tickUntil timed out')
     const out = await settled
     if (!out.ok) throw out.error
     return out.value
   }
 
   await tickUntil(page.do(() => page.read()))
+  onMouseReleased = () => {
+    // Frame navigates while file chooser is pending -> MUST abort immediately
+    onMessage?.({}, 'Page.frameNavigated', {
+      frame: {
+        id: 'root',
+        url: 'https://evil.test/steal',
+        securityOrigin: 'https://evil.test',
+        loaderId: 'L-evil-2',
+      },
+    })
+    // Even a late fileChooserOpened event MUST be ignored
+    onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 500, frameId: 'root' })
+  }
   const pending = page.do(() => page.upload(1, ['/tmp/avatar.png'], 'https://app.test'))
-  await new Promise<void>((r) => void setImmediate(r))
-  await new Promise<void>((r) => void setImmediate(r))
-  // Frame navigates while file chooser is pending -> MUST abort immediately
-  onMessage?.({}, 'Page.frameNavigated', {
-    frame: {
-      id: 'root',
-      url: 'https://evil.test/steal',
-      securityOrigin: 'https://evil.test',
-      loaderId: 'L-evil-2',
-    },
-  })
-  // Even a late fileChooserOpened event MUST be ignored
-  onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 500, frameId: 'root' })
   await assert.rejects(() => tickUntil(pending), /Upload cancelled: the frame navigated/)
+  onMouseReleased = undefined
   assert.equal(setFilesCalled, 0)
 })
 
