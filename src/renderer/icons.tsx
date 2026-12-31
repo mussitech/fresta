@@ -201,3 +201,11 @@ export const MAIL = icon(
     <path d="m4.5 7 7.5 5.5L19.5 7" />
   </>,
 )
+export const USERS = icon(
+  <>
+    <circle cx="9.5" cy="8.5" r="3.2" />
+    <path d="M3.5 19c.4-3.3 2.8-5.2 6-5.2s5.6 1.9 6 5.2" />
+    <circle cx="16.5" cy="9.5" r="2.3" />
+    <path d="M16.5 14.3c2.2.2 3.7 1.6 4 4.2" />
+  </>,
+)

@@ -235,6 +235,7 @@ export const SETTINGS_SECTIONS = [
   'bookmarks',
   'history',
   'downloads',
+  'profiles',
   'browsing',
   'extensions',
   'privacy',
@@ -273,6 +274,7 @@ export function settingsSectionOf(
   if (text === 'fresta://history') return 'history'
   if (text === 'fresta://bookmarks') return 'bookmarks'
   if (text === 'fresta://downloads') return 'downloads'
+  if (text === 'fresta://profiles') return 'profiles'
   if (text === 'fresta://extensions') return activeSettingsSection('extensions', extensionsEnabled)
   if (text !== SETTINGS_ADDRESS && !text.startsWith(`${SETTINGS_ADDRESS}/`)) return null
   const matched =

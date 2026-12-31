@@ -380,6 +380,7 @@ export type BrowserCommand =
         | 'bookmarks-folder-size'
         | 'bookmark-editor-size'
         | 'menu-size'
+        | 'profiles-size'
       height: number
     }
   | { type: 'write-to-support' }

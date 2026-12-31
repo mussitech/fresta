@@ -10,6 +10,7 @@ import {
   type HudArea,
 } from '../shared/hud.ts'
 import { menuBounds } from '../shared/menu.ts'
+import { profilesPopoverBounds, type ProfilesPopoverAnchor } from '../shared/profiles.ts'
 import type { HudCorner } from '../shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../shared/types.ts'
 
@@ -189,6 +190,12 @@ export const menuPlace =
   (anchorRight: () => number | null, anchorBottom: () => number | null = () => null): Place =>
   (window, height) =>
     menuBounds(window, height, anchorRight(), anchorBottom())
+
+/** Profile switcher popover right-aligned directly below the dock profile pill, clamped to the window area. */
+export const profilesPlace =
+  (anchor: () => ProfilesPopoverAnchor | null): Place =>
+  (window, height) =>
+    profilesPopoverBounds(window, height, anchor())
 
 /** Cards on top of any page. */
 export class Cards {

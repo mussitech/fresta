@@ -40,7 +40,17 @@ import {
   partitionDirName,
   partitionOfAccount,
   partitionOfProfile,
+  PROFILES_POPOVER_DOCK_INSET,
+  PROFILES_POPOVER_EDGE,
+  PROFILES_POPOVER_GAP,
+  PROFILES_POPOVER_GUTTER,
+  PROFILES_POPOVER_TOP_GUTTER,
+  PROFILES_POPOVER_WIDTH,
+  profileInitials,
+  profilesPopoverBounds,
 } from '../src/shared/profiles.ts'
+import { settingsSectionOf, VISIBLE_SETTINGS_SECTIONS } from '../src/shared/settings.ts'
+import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const cipher: Cipher = {
   problem: () => Promise.resolve(null),
@@ -920,4 +930,48 @@ void test('AppContext app.json legacy settings.json fallback still works after P
   assert.equal(defaultCtx.settings.searchEngine, 'brave')
   assert.deepEqual(defaultCtx.settingsWith(appCtx.settings).language, 'pt')
   assert.deepEqual(defaultCtx.settingsWith(appCtx.settings).updates, 'manual')
+})
+
+void test('profileInitials, profilesPopoverBounds, and fresta://profiles settings route work across edge cases', () => {
+  assert.equal(profileInitials('Default'), 'D')
+  assert.equal(profileInitials('Work Team'), 'WT')
+  assert.equal(profileInitials('  ana clara silva  '), 'AC')
+  assert.equal(profileInitials('Érico'), 'É')
+  assert.equal(profileInitials('🚀'), '🚀')
+  assert.equal(profileInitials('   '), '?')
+
+  assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('profiles'), true)
+  assert.equal(settingsSectionOf('fresta://profiles'), 'profiles')
+  assert.equal(settingsSectionOf('fresta://settings/profiles'), 'profiles')
+
+  const wide = { width: 1360, height: 880 }
+  const anchored = profilesPopoverBounds(wide, 280, { x: 1210, y: 49, width: 30, height: 32 })
+  assert.equal(anchored.width, PROFILES_POPOVER_WIDTH)
+  assert.equal(anchored.x + anchored.width - PROFILES_POPOVER_GUTTER, 1240)
+  assert.equal(anchored.y, 49 + 32 + PROFILES_POPOVER_GAP - PROFILES_POPOVER_TOP_GUTTER)
+  assert.ok(anchored.y >= 81)
+  assert.equal(anchored.height, 280)
+
+  // Fractional anchor bottom clamps strictly below the dock pill via Math.ceil.
+  const fractional = profilesPopoverBounds(wide, 260, { x: 1210, y: 49.5, width: 30, height: 32 })
+  assert.ok(fractional.y >= 81.5)
+
+  // Fallback anchor when omitted or non-finite right-aligns to dock inset below toolbar.
+  const fallback = profilesPopoverBounds(wide, 300, null)
+  assert.equal(
+    fallback.x + fallback.width - PROFILES_POPOVER_GUTTER,
+    wide.width - PROFILES_POPOVER_DOCK_INSET,
+  )
+  assert.equal(fallback.y, TOOLBAR_HEIGHT + PROFILES_POPOVER_GAP - PROFILES_POPOVER_TOP_GUTTER)
+
+  // Narrow viewport clamps cleanly within window margins and height.
+  const narrow = profilesPopoverBounds({ width: 300, height: 240 }, 500, {
+    x: 260,
+    y: 49,
+    width: 30,
+    height: 32,
+  })
+  assert.equal(narrow.x, PROFILES_POPOVER_EDGE)
+  assert.equal(narrow.width, 300 - 2 * PROFILES_POPOVER_EDGE)
+  assert.equal(narrow.y + narrow.height, 240)
 })

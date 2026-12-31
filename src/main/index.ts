@@ -456,7 +456,9 @@ function startApp(): void {
     const primary = entries.at(-1)?.controller ?? null
     if (primary) {
       if (options?.userInitiated === true) focusWindow(primary)
-      if (menuWindowId === null || primary.isFocused()) refreshMenu(primary)
+      if (menuWindowId === null || primary.isFocused() || options?.userInitiated === true) {
+        refreshMenu(primary)
+      }
     }
     windowManager.publishAll()
     return primary
@@ -510,8 +512,10 @@ function startApp(): void {
     const targetProfile = ensureProfileContext(created.id)
     if (targetProfile) {
       lastFocusedProfileId = created.id
-      openFreshWindow(targetProfile, { userInitiated: true })
+      const opened = openFreshWindow(targetProfile, { userInitiated: true })
+      refreshMenu(opened)
     } else {
+      refreshMenu()
       windowManager.publishAll()
     }
   }
@@ -523,7 +527,10 @@ function startApp(): void {
     if (quitting || appContext.disposed || windowManager.disposed) return
     if (!isValidProfileId(profileId) || deletingProfiles.has(profileId)) return
     const updated = profileManager.update(profileId, patch)
-    if (updated !== null) windowManager.publishAll()
+    if (updated !== null) {
+      refreshMenu()
+      windowManager.publishAll()
+    }
   }
 
   const deleteProfile = async (profileId: string): Promise<void> => {
@@ -655,6 +662,8 @@ function startApp(): void {
           showBookmarksBar: profile.settings.showBookmarksBar,
           hasWindow: false,
           canReopenTab: profile.closedHistory.size > 0,
+          profiles: listProfiles(),
+          activeProfileId: null,
         })
       }
       return

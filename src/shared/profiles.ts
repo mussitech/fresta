@@ -1,5 +1,29 @@
+import { TOOLBAR_HEIGHT } from './types.ts'
+
 export const DEFAULT_PROFILE_ID = 'default'
 export const DEFAULT_PROFILE_NAME = 'Default'
+
+export const PROFILES_POPOVER_WIDTH = 344
+export const PROFILES_POPOVER_MAX_HEIGHT = 560
+export const PROFILES_POPOVER_GUTTER = 16
+export const PROFILES_POPOVER_TOP_GUTTER = 4
+export const PROFILES_POPOVER_GAP = 4
+export const PROFILES_POPOVER_EDGE = 8
+export const PROFILES_POPOVER_DOCK_INSET = 12
+
+export interface ProfilesPopoverAnchor {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+}
+
+export interface ProfilesPopoverBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 export const PROFILE_COLORS = [
   'indigo',
@@ -256,4 +280,90 @@ export function isDeletablePartitionDir(dirName: string, expectedProfileId?: str
   if (owner === null || owner.profileId === DEFAULT_PROFILE_ID) return false
   if (expectedProfileId !== undefined && owner.profileId !== expectedProfileId) return false
   return true
+}
+
+/** Extracts crisp 1-2 character Unicode-safe initials from a profile display name. */
+export function profileInitials(name: string): string {
+  const trimmed = name.trim()
+  if (trimmed === '') return '?'
+  const words = trimmed.match(/[\p{L}\p{N}]+/gu)
+  if (words !== null && words.length >= 2) {
+    const first = Array.from(words[0])[0] ?? ''
+    const second = Array.from(words[1] ?? '')[0] ?? ''
+    return `${first}${second}`.toUpperCase()
+  }
+  const source = words !== null ? words[0] : trimmed
+  return (Array.from(source)[0] ?? '?').toUpperCase()
+}
+
+/** Computes right-aligned bounds for `#profiles` directly below the dock profile pill, clamped to the window. */
+export function profilesPopoverBounds(
+  window: { width: number; height: number },
+  height: number,
+  anchor?: ProfilesPopoverAnchor | null,
+): ProfilesPopoverBounds {
+  const winW = Number.isFinite(window.width)
+    ? Math.max(1, Math.floor(window.width))
+    : PROFILES_POPOVER_WIDTH + 2 * PROFILES_POPOVER_EDGE
+  const winH = Number.isFinite(window.height)
+    ? Math.max(1, Math.floor(window.height))
+    : TOOLBAR_HEIGHT + 2 * PROFILES_POPOVER_EDGE + 1
+  const width = Math.min(PROFILES_POPOVER_WIDTH, Math.max(1, winW - 2 * PROFILES_POPOVER_EDGE))
+  const safeHeight = Number.isFinite(height) ? Math.max(0, Math.ceil(height)) : 0
+  const anchorX =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.x === 'number' &&
+    Number.isFinite(anchor.x)
+      ? anchor.x
+      : null
+  const anchorY =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.y === 'number' &&
+    Number.isFinite(anchor.y)
+      ? anchor.y
+      : null
+  const anchorWidth =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.width === 'number' &&
+    Number.isFinite(anchor.width)
+      ? Math.max(0, anchor.width)
+      : 0
+  const anchorHeight =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.height === 'number' &&
+    Number.isFinite(anchor.height) &&
+    anchor.height >= 0
+      ? anchor.height
+      : null
+  const anchorRight = anchorX !== null ? anchorX + anchorWidth : winW - PROFILES_POPOVER_DOCK_INSET
+  const overhang = PROFILES_POPOVER_GUTTER - PROFILES_POPOVER_EDGE
+  const hasFullWidth = winW >= PROFILES_POPOVER_WIDTH
+  const rawX = anchorRight + PROFILES_POPOVER_GUTTER - width
+  const minX = hasFullWidth
+    ? -overhang
+    : winW >= width + 2 * PROFILES_POPOVER_EDGE
+      ? PROFILES_POPOVER_EDGE
+      : 0
+  const maxX = Math.max(
+    minX,
+    hasFullWidth ? winW - width + overhang : winW - width - PROFILES_POPOVER_EDGE,
+  )
+  const rawCardTop =
+    anchorY !== null && anchorHeight !== null
+      ? Math.max(0, anchorY + anchorHeight) + PROFILES_POPOVER_GAP
+      : TOOLBAR_HEIGHT + PROFILES_POPOVER_GAP
+  const rawY = Math.max(0, rawCardTop - PROFILES_POPOVER_TOP_GUTTER)
+  const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
+  const y = Math.ceil(Math.min(rawY, Math.max(0, winH - PROFILES_POPOVER_EDGE - 1)))
+  const maxHeight = Math.max(1, Math.min(PROFILES_POPOVER_MAX_HEIGHT, winH - y))
+  return {
+    x,
+    y,
+    width,
+    height: Math.min(safeHeight, maxHeight),
+  }
 }

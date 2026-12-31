@@ -8,6 +8,7 @@ import {
   isSafePngDataUrl,
   type ExtensionActionItem,
 } from '../shared/extensions.ts'
+import type { ProfileSummary } from '../shared/profiles.ts'
 import { settingsAddress, siteHostOf, type SettingsSection } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
 import {
@@ -28,6 +29,7 @@ import {
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
+import { ProfileAvatar } from './ProfileAvatar.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { useText } from './text.ts'
@@ -45,6 +47,9 @@ interface Props {
   bookmarkEditorOpen: boolean
   downloadsOpen: boolean
   menuOpen: boolean
+  profile: ProfileSummary
+  profiles: ProfileSummary[]
+  profilesOpen: boolean
   /** The area of the settings on screen, if they are. */
   settings: SettingsSection | null
   bookmarksVersion: number
@@ -62,6 +67,9 @@ export function AddressBar({
   bookmarkEditorOpen,
   downloadsOpen,
   menuOpen,
+  profile,
+  profiles,
+  profilesOpen,
   settings,
   bookmarksVersion,
   downloadsSummary,
@@ -201,6 +209,8 @@ export function AddressBar({
 
   const downloadsTitle =
     downloadsSummary.unseen > 0 ? words.downloadsNew(downloadsSummary.unseen) : words.downloads
+  const showProfileLabel = profiles.length > 1 || !profile.isDefault
+  const profileLabel = words.profile(profile.name)
   const showExtensionActions =
     EXTENSIONS_ENABLED &&
     settings === null &&
@@ -444,6 +454,45 @@ export function AddressBar({
           onClick={() => void run({ type: 'devtools' })}
         >
           {CODE}
+        </button>
+        <button
+          type="button"
+          className={[
+            'profile-pill',
+            showProfileLabel ? 'expanded' : 'compact',
+            settings === 'profiles' ? 'on-page' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          data-profiles-trigger=""
+          data-testid="profiles-button"
+          data-profile-id={profile.id}
+          data-profile-color={profile.color}
+          aria-label={profileLabel}
+          aria-expanded={profilesOpen}
+          aria-haspopup="dialog"
+          title={profileLabel}
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
+          onClick={({ currentTarget }) => {
+            if (profilesOpen) {
+              void run({ type: 'close-profiles', restoreFocus: true })
+              return
+            }
+            const rect = currentTarget.getBoundingClientRect()
+            const dock = currentTarget.closest('.dock')?.getBoundingClientRect()
+            void run({
+              type: 'open-profiles',
+              x: rect.x,
+              y: dock?.y ?? rect.y,
+              width: rect.width,
+              height: dock?.height ?? rect.height,
+            })
+          }}
+        >
+          <ProfileAvatar profile={profile} size="sm" />
+          {showProfileLabel && <span className="profile-pill-name">{profile.name}</span>}
         </button>
         <button
           type="button"

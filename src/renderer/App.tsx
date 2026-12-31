@@ -68,6 +68,7 @@ export function App({ state }: { state: BrowserState }) {
   const hasBookmarkEditor = state.bookmarkEditor !== null
   const hasDownloadsPopover = state.downloadsOpen
   const hasMenu = state.menuOpen
+  const hasProfilesPopover = state.profilesOpen
   const toolbarHeight = toolbarHeightOf(state.settings.showBookmarksBar)
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--toolbar-height', `${toolbarHeight}px`)
@@ -140,6 +141,19 @@ export function App({ state }: { state: BrowserState }) {
       window.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [hasMenu])
+  useEffect(() => {
+    if (!hasProfilesPopover) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Element && event.target.closest('[data-profiles-trigger]')) {
+        return
+      }
+      void window.browser.run({ type: 'close-profiles', restoreFocus: false })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasProfilesPopover])
   return (
     <div className={state.panelOpen ? 'with-panel' : ''}>
       <header className={state.isFullScreen ? 'toolbar full-screen' : 'toolbar'}>
@@ -164,6 +178,9 @@ export function App({ state }: { state: BrowserState }) {
           }
           downloadsOpen={state.downloadsOpen}
           menuOpen={state.menuOpen}
+          profile={state.profile}
+          profiles={state.profiles}
+          profilesOpen={state.profilesOpen}
           settings={settingsTab?.active ? settingsTab.section : null}
           bookmarksVersion={state.bookmarksVersion}
           downloadsSummary={state.downloadsSummary}
@@ -199,6 +216,8 @@ export function App({ state }: { state: BrowserState }) {
           downloadsSummary={state.downloadsSummary}
           extensionsVersion={state.extensionsVersion}
           agents={state.agents}
+          profile={state.profile}
+          profiles={state.profiles}
           update={state.update}
         />
       )}

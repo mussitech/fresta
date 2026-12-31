@@ -11,6 +11,7 @@ import { DownloadsPopover } from './DownloadsPopover.tsx'
 import { FillList } from './FillList.tsx'
 import { FindBar } from './FindBar.tsx'
 import { Hud } from './Hud.tsx'
+import { ProfilesPopover } from './ProfilesPopover.tsx'
 import { SecurityCard } from './SecurityCard.tsx'
 import { Suggestions } from './Suggestions.tsx'
 import { TabGhost } from './TabGhost.tsx'
@@ -32,6 +33,7 @@ const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> =
   '#find': FindBar,
   '#hud': Hud,
   '#menu': AppMenu,
+  '#profiles': ProfilesPopover,
   '#security': SecurityCard,
   '#suggestions': Suggestions,
   '#update': UpdateCard,
@@ -48,6 +50,8 @@ function Root() {
   const texts = state && LANGUAGES[state.language].texts
   const locale = texts?.locale
   const dismissSiblingMenu = Screen !== App && Screen !== AppMenu && state?.menuOpen === true
+  const dismissSiblingProfiles =
+    Screen !== App && Screen !== ProfilesPopover && state?.profilesOpen === true
   useLayoutEffect(() => {
     if (locale) document.documentElement.lang = locale
   }, [locale])
@@ -69,6 +73,24 @@ function Root() {
       window.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [dismissSiblingMenu])
+  useLayoutEffect(() => {
+    if (!dismissSiblingProfiles) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.altKey || event.ctrlKey || event.metaKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      void window.browser.run({ type: 'close-profiles', restoreFocus: false })
+    }
+    const onPointerDown = (): void => {
+      void window.browser.run({ type: 'close-profiles', restoreFocus: false })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [dismissSiblingProfiles])
   if (!texts) return null
   return (
     <TextContext value={texts}>

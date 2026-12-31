@@ -4,6 +4,7 @@ import type { BookmarkItem } from '../shared/bookmarks.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
 import { EXTENSIONS_ENABLED } from '../shared/extensions.ts'
 import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
+import type { ProfileSummary } from '../shared/profiles.ts'
 import {
   activeSettingsSection,
   VISIBLE_SETTINGS_SECTIONS,
@@ -16,8 +17,20 @@ import { ExtensionsSection } from './ExtensionsSection.tsx'
 import { HistorySection } from './HistorySection.tsx'
 import { Accounts } from './Accounts.tsx'
 import { AgentsSection } from './AgentsSection.tsx'
-import { BOOKMARK, CLOCK, DOWNLOAD, GLOBE, INFO, KEY, ORBIT, PUZZLE, SHIELD } from './icons.tsx'
+import {
+  BOOKMARK,
+  CLOCK,
+  DOWNLOAD,
+  GLOBE,
+  INFO,
+  KEY,
+  ORBIT,
+  PUZZLE,
+  SHIELD,
+  USERS,
+} from './icons.tsx'
 import { About, Browsing, Privacy } from './Preferences.tsx'
+import { ProfilesSection } from './ProfilesSection.tsx'
 import type { SiteRule } from '../shared/permissions.ts'
 import { useText } from './text.ts'
 import type { UpdateState } from '../shared/types.ts'
@@ -40,6 +53,8 @@ interface Props {
   downloadsVersion: number
   downloadsSummary: DownloadsSummary
   extensionsVersion: number
+  profile: ProfileSummary
+  profiles: ProfileSummary[]
   update: UpdateState
 }
 
@@ -70,6 +85,8 @@ export function SettingsScreen({
   downloadsVersion,
   downloadsSummary,
   extensionsVersion,
+  profile,
+  profiles,
   update,
 }: Props) {
   const { common, settings: words } = useText()
@@ -111,6 +128,13 @@ export function SettingsScreen({
       show: () => (
         <DownloadsSection version={downloadsVersion} summary={downloadsSummary} active={!hidden} />
       ),
+    },
+    profiles: {
+      group: 'browser',
+      title: common.profiles,
+      icon: USERS,
+      count: profiles.length,
+      show: () => <ProfilesSection currentProfile={profile} profiles={profiles} />,
     },
     browsing: {
       group: 'browser',

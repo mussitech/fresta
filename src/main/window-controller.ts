@@ -34,6 +34,7 @@ import {
   partitionOfAccount,
   partitionOfProfile,
   type ProfileColor,
+  type ProfilesPopoverAnchor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
 import {
@@ -70,6 +71,7 @@ import {
   hudArea,
   hudPlace,
   menuPlace,
+  profilesPlace,
   securityPlace,
   updatePlace,
 } from './cards.ts'
@@ -326,11 +328,13 @@ export class WindowController {
   readonly #bookmarkEditorCard: Cards
   readonly #downloadsCard: Cards
   readonly #menuCard: Cards
+  readonly #profilesCard: Cards
   readonly #allCards: readonly Cards[]
   readonly #suggestions: DropList
   readonly #accounts: DropList
   readonly #overPage: Record<string, WebContents>
   readonly #menuDismissOverlays: readonly WebContents[]
+  readonly #profilesDismissOverlays: readonly WebContents[]
   readonly #screens: Set<WebContents>
   readonly #popupLists = new Map<Electron.BrowserWindow, DropList>()
   readonly #finder: Finder
@@ -352,6 +356,12 @@ export class WindowController {
   #menuOpen: OpenMenu | null = null
   #menuNeedsFocus = false
   #profilesOpen = false
+  #profilesAnchor: ProfilesPopoverAnchor | null = null
+  #profilesOpenedTabId: number | null = null
+  #profilesOpenedUrl: string | null = null
+  #profilesOpenedSettings = false
+  #profilesAttachedPage: WebContents | null = null
+  #profilesNeedsFocus = false
   #closingMain = false
   #closeTimer: ReturnType<typeof setTimeout> | null = null
   #disposed = false
@@ -395,7 +405,7 @@ export class WindowController {
       },
     })
     // Fixed per-window overlays (Cards, DropLists, Tabs, popover dismiss, extensions) listen on window events.
-    window.setMaxListeners(28)
+    window.setMaxListeners(30)
     if (background && !HIDDEN) {
       window.once('ready-to-show', this.#onReadyToShow)
     }
@@ -474,6 +484,12 @@ export class WindowController {
       ),
     )
     this.#menuCard.setAllowed(false)
+    this.#profilesCard = new Cards(
+      window,
+      this.#preloadPath,
+      profilesPlace(() => this.#profilesAnchor),
+    )
+    this.#profilesCard.setAllowed(false)
     this.#allCards = [
       this.#news,
       this.#hud,
@@ -484,6 +500,7 @@ export class WindowController {
       this.#bookmarkEditorCard,
       this.#downloadsCard,
       this.#menuCard,
+      this.#profilesCard,
     ]
     this.#suggestions = new DropList(window, this.#preloadPath)
     this.#accounts = new DropList(window, this.#preloadPath)
@@ -499,6 +516,7 @@ export class WindowController {
       'bookmark-editor': this.#bookmarkEditorCard.contents,
       downloads: this.#downloadsCard.contents,
       menu: this.#menuCard.contents,
+      profiles: this.#profilesCard.contents,
       suggestions: this.#suggestions.contents,
       fill: this.#accounts.contents,
     }
@@ -525,6 +543,7 @@ export class WindowController {
       this.#bookmarkEditorCard.view,
       this.#downloadsCard.view,
       this.#menuCard.view,
+      this.#profilesCard.view,
     ]
 
     this.filler = new LoginFiller(
@@ -557,6 +576,20 @@ export class WindowController {
       this.#bookmarksFolderCard.contents,
       this.#bookmarkEditorCard.contents,
       this.#downloadsCard.contents,
+      this.#profilesCard.contents,
+      this.#suggestions.contents,
+      this.#accounts.contents,
+    ]
+    this.#profilesDismissOverlays = [
+      this.#hud.contents,
+      this.#news.contents,
+      this.#ask.contents,
+      this.#find.contents,
+      this.#securityCard.contents,
+      this.#bookmarksFolderCard.contents,
+      this.#bookmarkEditorCard.contents,
+      this.#downloadsCard.contents,
+      this.#menuCard.contents,
       this.#suggestions.contents,
       this.#accounts.contents,
     ]
@@ -569,9 +602,14 @@ export class WindowController {
     this.#ui.on('before-input-event', this.#onBookmarkEditorKey)
     this.#ui.on('before-input-event', this.#onDownloadsKey)
     this.#ui.on('before-input-event', this.#onMenuKey)
+    this.#ui.on('before-input-event', this.#onProfilesKey)
     for (const overlay of this.#menuDismissOverlays) {
       overlay.on('before-input-event', this.#onMenuOverlayKey)
       overlay.on('before-mouse-event', this.#onMenuOverlayMouse)
+    }
+    for (const overlay of this.#profilesDismissOverlays) {
+      overlay.on('before-input-event', this.#onProfilesOverlayKey)
+      overlay.on('before-mouse-event', this.#onProfilesOverlayMouse)
     }
     this.#ui.on('focus', this.#closeMainFiller)
 
@@ -1077,6 +1115,25 @@ export class WindowController {
     ) {
       this.#detachMenu()
     }
+    if (this.#profilesOpen) {
+      const currentSettings = this.#settingsTab?.active === true
+      const activeId = this.tabs.activeId
+      const activePage = activeId !== null ? this.tabs.contentsOf(activeId) : undefined
+      const activeUrl = activeId !== null ? (this.tabs.stateOf(activeId)?.url ?? null) : null
+      if (
+        currentSettings !== this.#profilesOpenedSettings ||
+        (!this.#profilesOpenedSettings &&
+          (activeId !== this.#profilesOpenedTabId ||
+            activeUrl !== this.#profilesOpenedUrl ||
+            (this.#profilesAttachedPage !== null &&
+              (this.#profilesAttachedPage.isDestroyed() ||
+                activePage !== this.#profilesAttachedPage ||
+                (this.tabs.onScreen !== undefined &&
+                  this.tabs.onScreen !== this.#profilesAttachedPage)))))
+      ) {
+        this.#detachProfilesPopover()
+      }
+    }
     savedTabs.touch()
     const snapshot = this.getState()
     for (const screen of this.#screens) {
@@ -1112,6 +1169,8 @@ export class WindowController {
         this.focusAddress()
       },
       showBookmarksBar: this.profile.settings.showBookmarksBar,
+      profiles: this.#host.listProfiles(),
+      activeProfileId: this.profile.id,
     })
   }
 
@@ -2279,30 +2338,28 @@ export class WindowController {
       }
       case 'open-profiles': {
         if (this.#profilesOpen) {
-          this.#profilesOpen = false
-          this.publish()
+          this.#closeProfilesPopover()
           return
         }
-        this.#dismissToolbarPopovers('profiles')
-        this.#dismissSuggestions()
-        this.#closeMainFiller()
-        this.#profilesOpen = true
-        this.publish()
-        return
-      }
-      case 'close-profiles': {
-        if (!this.#profilesOpen) return
-        this.#profilesOpen = false
-        this.publish()
-        if (
-          command.restoreFocus !== false &&
-          !this.window.isDestroyed() &&
-          (this.window.isFocused() || HIDDEN)
-        ) {
-          this.tabs.focusActive()
+        const anchor: ProfilesPopoverAnchor = {}
+        if (typeof command.x === 'number' && Number.isFinite(command.x)) anchor.x = command.x
+        if (typeof command.y === 'number' && Number.isFinite(command.y)) anchor.y = command.y
+        if (typeof command.width === 'number' && Number.isFinite(command.width)) {
+          anchor.width = Math.max(0, command.width)
         }
+        if (typeof command.height === 'number' && Number.isFinite(command.height)) {
+          anchor.height = Math.max(0, command.height)
+        }
+        this.#openProfilesPopover(Object.keys(anchor).length > 0 ? anchor : null)
         return
       }
+      case 'close-profiles':
+        this.#closeProfilesPopover(command.restoreFocus !== false)
+        return
+      case 'profiles-size':
+        this.#profilesCard.setHeight(command.height)
+        this.#focusProfilesIfReady()
+        return
       case 'switch-profile': {
         if (!isValidProfileId(command.profileId)) return
         if (this.#dismissToolbarPopovers()) this.publish()
@@ -2406,6 +2463,7 @@ export class WindowController {
       this.#ui.off('before-input-event', this.#onBookmarkEditorKey)
       this.#ui.off('before-input-event', this.#onDownloadsKey)
       this.#ui.off('before-input-event', this.#onMenuKey)
+      this.#ui.off('before-input-event', this.#onProfilesKey)
       this.#ui.off('focus', this.#closeMainFiller)
     }
     if (!this.#securityCard.contents.isDestroyed()) {
@@ -2415,6 +2473,12 @@ export class WindowController {
       if (!overlay.isDestroyed()) {
         overlay.off('before-input-event', this.#onMenuOverlayKey)
         overlay.off('before-mouse-event', this.#onMenuOverlayMouse)
+      }
+    }
+    for (const overlay of this.#profilesDismissOverlays) {
+      if (!overlay.isDestroyed()) {
+        overlay.off('before-input-event', this.#onProfilesOverlayKey)
+        overlay.off('before-mouse-event', this.#onProfilesOverlayMouse)
       }
     }
 
@@ -2724,13 +2788,56 @@ export class WindowController {
     if (this.#menuOpen && (this.#menuOpen.activeTabId === tabId || this.#menuOpen.page === page)) {
       this.#detachMenu()
     }
+    if (
+      this.#profilesOpen &&
+      (this.#profilesOpenedTabId === tabId || this.#profilesAttachedPage === page)
+    ) {
+      this.#detachProfilesPopover()
+    }
     if (this.tabs.activeId === tabId) this.#extensions?.closePopup()
   }
 
   #detachProfilesPopover(): boolean {
     if (!this.#profilesOpen) return false
     this.#profilesOpen = false
+    this.#profilesAnchor = null
+    this.#profilesOpenedTabId = null
+    this.#profilesOpenedUrl = null
+    this.#profilesOpenedSettings = false
+    this.#profilesNeedsFocus = false
+    const attached = this.#profilesAttachedPage
+    this.#profilesAttachedPage = null
+    if (attached && !attached.isDestroyed()) {
+      attached.off('did-navigate', this.#onProfilesPageNavigate)
+      attached.off('did-navigate-in-page', this.#onProfilesInPageNavigate)
+      attached.off('focus', this.#onProfilesPageFocus)
+      attached.off('before-mouse-event', this.#onProfilesPageMouse)
+      attached.off('before-input-event', this.#onProfilesKey)
+    }
+    this.#profilesCard.setAllowed(false)
     return true
+  }
+
+  #closeProfilesPopover(restoreFocus = true): void {
+    if (!this.#detachProfilesPopover()) return
+    this.publish()
+    if (restoreFocus && !this.window.isDestroyed() && (this.window.isFocused() || HIDDEN)) {
+      this.tabs.focusActive()
+    }
+  }
+
+  #focusProfilesIfReady(): void {
+    if (!this.#profilesOpen || !this.#profilesNeedsFocus || this.#profilesCard.visibleHeight <= 0) {
+      return
+    }
+    this.#profilesNeedsFocus = false
+    if (
+      !this.window.isDestroyed() &&
+      this.window.isFocused() &&
+      !this.#profilesCard.contents.isDestroyed()
+    ) {
+      this.#profilesCard.contents.focus()
+    }
   }
 
   #dismissToolbarPopovers(
@@ -2884,6 +2991,39 @@ export class WindowController {
     this.#menuCard.setAllowed(true)
     this.publish()
     this.#focusMenuIfReady()
+  }
+
+  #openProfilesPopover(anchor: ProfilesPopoverAnchor | null): void {
+    if (this.window.isDestroyed()) return
+    this.#dismissToolbarPopovers()
+    this.#dismissSuggestions()
+    this.#closeMainFiller()
+    this.#profilesOpen = true
+    this.#profilesAnchor = anchor
+    const activeId = this.tabs.activeId
+    this.#profilesOpenedTabId = activeId
+    this.#profilesOpenedSettings = this.#settingsTab?.active === true
+    this.#profilesOpenedUrl =
+      !this.#profilesOpenedSettings && activeId !== null
+        ? (this.tabs.stateOf(activeId)?.url ?? null)
+        : null
+    this.#profilesNeedsFocus = true
+    const page = !this.#profilesOpenedSettings
+      ? (this.tabs.onScreen ?? (activeId !== null ? this.tabs.contentsOf(activeId) : undefined))
+      : undefined
+    if (page && !page.isDestroyed()) {
+      this.#profilesAttachedPage = page
+      page.on('did-navigate', this.#onProfilesPageNavigate)
+      page.on('did-navigate-in-page', this.#onProfilesInPageNavigate)
+      page.on('focus', this.#onProfilesPageFocus)
+      page.on('before-mouse-event', this.#onProfilesPageMouse)
+      page.on('before-input-event', this.#onProfilesKey)
+    }
+    this.window.contentView.addChildView(this.#profilesCard.view)
+    this.#profilesCard.setAllowed(true)
+    this.#profilesCard.layout()
+    this.publish()
+    this.#focusProfilesIfReady()
   }
 
   #closePopovers(restoreFocus = false): void {
@@ -3088,5 +3228,41 @@ export class WindowController {
     isMainFrame: boolean,
   ): void => {
     if (isMainFrame) this.#closeMenu()
+  }
+
+  readonly #onProfilesKey = (event: { preventDefault: () => void }, input: Input): void => {
+    if (!this.#profilesOpen || !isPlainEscape(input)) return
+    event.preventDefault()
+    this.#closeProfilesPopover()
+  }
+
+  readonly #onProfilesOverlayKey = (event: { preventDefault: () => void }, input: Input): void => {
+    if (!this.#profilesOpen || !isPlainEscape(input)) return
+    event.preventDefault()
+    this.#closeProfilesPopover(false)
+  }
+
+  readonly #onProfilesOverlayMouse = (_event: ElectronEvent, { type }: MouseInputEvent): void => {
+    if (this.#profilesOpen && type === 'mouseDown') this.#closeProfilesPopover(false)
+  }
+
+  readonly #onProfilesPageMouse = (_event: ElectronEvent, { type }: MouseInputEvent): void => {
+    if (this.#profilesOpen && type === 'mouseDown') this.#closeProfilesPopover(false)
+  }
+
+  readonly #onProfilesPageFocus = (): void => {
+    this.#closeProfilesPopover(false)
+  }
+
+  readonly #onProfilesPageNavigate = (): void => {
+    this.#closeProfilesPopover()
+  }
+
+  readonly #onProfilesInPageNavigate = (
+    _event: ElectronEvent,
+    _url: string,
+    isMainFrame: boolean,
+  ): void => {
+    if (isMainFrame) this.#closeProfilesPopover()
   }
 }

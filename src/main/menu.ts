@@ -1,4 +1,5 @@
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
+import type { ProfileSummary } from '../shared/profiles.ts'
 import type { BrowserCommand, TabState } from '../shared/types.ts'
 import { texts } from './language.ts'
 
@@ -14,6 +15,36 @@ export interface MenuActions {
   showBookmarksBar: boolean
   hasWindow?: boolean
   canReopenTab?: boolean
+  profiles?: readonly ProfileSummary[]
+  activeProfileId?: string | null
+}
+
+const menuSafeLabel = (name: string): string =>
+  process.platform === 'darwin' ? name : name.replaceAll('&', '&&')
+
+/** Builds the `Profiles` submenu items: checkbox per profile + separator + Manage Profiles. */
+export function buildProfilesSubmenu(
+  profiles: readonly ProfileSummary[],
+  activeProfileId: string | null,
+  manageLabel: string,
+  run: (command: BrowserCommand) => void,
+): MenuItemConstructorOptions[] {
+  const items: MenuItemConstructorOptions[] = profiles.map((profile) => ({
+    label: menuSafeLabel(profile.name),
+    type: 'checkbox',
+    checked: activeProfileId !== null && profile.id === activeProfileId,
+    click: () => {
+      run({ type: 'switch-profile', profileId: profile.id })
+    },
+  }))
+  if (items.length > 0) items.push({ type: 'separator' })
+  items.push({
+    label: manageLabel,
+    click: () => {
+      run({ type: 'open-settings', section: 'profiles' })
+    },
+  })
+  return items
 }
 
 /** What the button for a new tab can open. */
@@ -206,6 +237,8 @@ export function installMenu({
   showBookmarksBar,
   hasWindow = true,
   canReopenTab = hasWindow,
+  profiles = [],
+  activeProfileId = null,
 }: MenuActions): void {
   const { common, menu, toolbar } = texts()
   const item = (
@@ -366,6 +399,10 @@ export function installMenu({
           ),
           command(menu.lastTab, 'CmdOrCtrl+9', { type: 'select-place', place: -1 }, hasWindow),
         ],
+      },
+      {
+        label: menu.profiles,
+        submenu: buildProfilesSubmenu(profiles, activeProfileId, menu.manageProfiles, run),
       },
       {
         role: 'windowMenu',

@@ -6,6 +6,7 @@ export type OverlaySizeCommand =
   | 'bookmarks-folder-size'
   | 'bookmark-editor-size'
   | 'downloads-popover-size'
+  | 'profiles-size'
 
 function parsePx(value: string): number {
   if (!value.endsWith('px')) return 0
