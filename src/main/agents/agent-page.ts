@@ -16,19 +16,22 @@ import {
 } from './click-screenshot.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
 import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
-import { parseKey } from './keys.ts'
+import { keyStepsForText, parseKey, type KeyPress, type KeyStep } from './keys.ts'
 import {
   isBlankOrSrcdocUrl,
   mapPointInBox,
   PageFrames,
   type Frame,
   type FramePolicyConfig,
+  type OwnerInfo,
 } from './page-frames.ts'
 import type {
   ActionContext,
+  FocusedTarget,
   FrameReadLine,
   FrameReadOptions,
   FrameReadResult,
+  InputMode,
   LocateScroll,
   NewPasswordView,
   PageTools,
@@ -145,6 +148,38 @@ interface ResolvedRef {
   entry: RefEntry
   frame: Frame
   policy: Extract<FramePolicy, { action: 'allow' }>
+}
+
+interface FocusedChainStep {
+  frame: Frame
+  effectiveOrigin: string
+  owner?: { src: string; sandboxed: boolean }
+}
+
+interface ResolvedFocusedTarget {
+  frame: Frame
+  chain: FocusedChainStep[]
+  effectiveOrigin: string
+  owner?: { src: string; sandboxed: boolean }
+  label: string
+  inputMode: InputMode
+  selectBeforeKeys: boolean
+  targetToken: number
+  isSpinbutton: boolean
+}
+
+function isVisibleFrameOwner(owner: OwnerInfo | null): owner is OwnerInfo {
+  return (
+    owner !== null &&
+    owner.visible &&
+    !owner.displayHidden &&
+    !owner.opacityHidden &&
+    !owner.inertOrHidden &&
+    !owner.clippedOut &&
+    !owner.isOffscreenTracker &&
+    owner.width >= 24 &&
+    owner.height >= 24
+  )
 }
 
 interface LayoutMetrics {
@@ -848,52 +883,78 @@ export class AgentPage {
     }
   }
 
-  async type(ref: number, text: string, { submit = false } = {}): Promise<TypeResult> {
+  async type(ref: number | undefined, text: string, { submit = false } = {}): Promise<TypeResult> {
+    if (ref === undefined) {
+      return this.#typeFocused(text, { submit })
+    }
     const { target, resolved } = await this.#locateTarget(ref)
     if (target.kind === 'select') throw new AgentError('This is a list: use select_option.')
     if (target.kind === 'file') throw new AgentError('This is a file field: use upload_files.')
+    const inputMode: InputMode = target.inputMode ?? 'insert'
+    const selectBeforeKeys = target.selectBeforeKeys === true
+    const shouldSelect = inputMode === 'insert' || selectBeforeKeys
+    const keySteps = inputMode === 'keys' && text !== '' ? keyStepsForText(text) : null
     const before = await this.#actionContext(resolved)
     await this.clickAt(target.x, target.y, { settleMs: 30 })
     if (resolved.frame.parent !== null) {
-      await this.#frames
-        .call(resolved.frame, 'selectText', resolved.entry.localRef)
-        .catch(() => false)
+      let selected = false
+      if (shouldSelect) {
+        selected = await this.#frames
+          .call(resolved.frame, 'selectText', resolved.entry.localRef)
+          .catch(() => false)
+      }
       let focused = await this.#frames
         .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
         .catch(() => false)
       if (!focused) {
         await this.clickAt(target.x, target.y, { settleMs: 30 })
-        await this.#frames
-          .call(resolved.frame, 'selectText', resolved.entry.localRef)
-          .catch(() => false)
+        if (shouldSelect) {
+          selected = await this.#frames
+            .call(resolved.frame, 'selectText', resolved.entry.localRef)
+            .catch(() => false)
+        } else {
+          await this.#frames
+            .call(resolved.frame, 'focusElement', resolved.entry.localRef)
+            .catch(() => false)
+        }
         focused = await this.#frames
           .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
           .catch(() => false)
       }
-      if (!focused) {
+      if (!focused || (shouldSelect && !selected)) {
         throw new AgentError(
           `Could not focus "${target.label}" inside its frame: call read_page again.`,
         )
       }
+    } else if (shouldSelect) {
+      const selected = await this.#frames
+        .call(resolved.frame, 'selectText', resolved.entry.localRef)
+        .catch(() => false)
+      if (!selected) {
+        throw new AgentError(`Could not focus "${target.label}": call read_page again.`)
+      }
     } else {
-      await this.#frames.call(resolved.frame, 'selectText', resolved.entry.localRef)
-    }
-    if (text === '') await this.press('Backspace')
-    else {
-      const useSteps =
-        this.#isWatched() && text.length <= 120 && !text.includes('\n') && !text.includes('\r')
-      let typed = ''
-      for (const now of useSteps ? typedSteps(text) : [text]) {
-        if (typed !== '') await sleep(TYPING_PAUSE)
-        this.#mustDrive()
-        await this.#send('Input.insertText', { text: now.slice(typed.length) })
-        typed = now
+      let focused = await this.#frames
+        .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
+        .catch(() => false)
+      if (!focused) {
+        focused = await this.#frames
+          .call(resolved.frame, 'focusElement', resolved.entry.localRef)
+          .catch(() => false)
+      }
+      if (!focused) {
+        throw new AgentError(`Could not focus "${target.label}": call read_page again.`)
       }
     }
+    this.#mustDrive()
+    if (text === '') await this.press('Backspace')
+    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps)
+    else await this.#insertText(text)
     let valueMismatch: { actualLength: number; expectedLength: number } | undefined
     if (submit) {
+      this.#mustDrive()
       await this.press('Enter')
-    } else {
+    } else if (inputMode === 'insert') {
       if (text !== '') await this.settle(50)
       const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
       const readFieldValue = async (): Promise<string | null> => {
@@ -907,11 +968,9 @@ export class AgentPage {
       let actual = await readFieldValue()
       if (actual !== null && normalize(actual) !== expected) {
         this.#mustDrive()
-        const selected = await this.#frames.call(
-          resolved.frame,
-          'selectText',
-          resolved.entry.localRef,
-        )
+        const selected = await this.#frames
+          .call(resolved.frame, 'selectText', resolved.entry.localRef)
+          .catch(() => false)
         const stillFocused =
           selected &&
           (resolved.frame.parent === null ||
@@ -922,6 +981,7 @@ export class AgentPage {
           if (text === '') {
             await this.press('Backspace')
           } else {
+            this.#mustDrive()
             await this.#send('Input.insertText', { text })
             await this.settle(50)
           }
@@ -937,6 +997,8 @@ export class AgentPage {
           }
         }
       }
+    } else if (text !== '') {
+      await this.settle(50)
     }
     const after = await this.#actionContext(resolved)
     const feedback = formatActionFeedback(before, after, submit ? 'type-submit' : 'type')
@@ -947,9 +1009,22 @@ export class AgentPage {
     }
   }
 
-  async press(key: string): Promise<void> {
-    const press = parseKey(key)
-    if (!press) throw new AgentError(`Unknown key "${key}". Examples: Enter, Escape, Control+A.`)
+  async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {
+    const useSteps =
+      this.#isWatched() && text.length <= 120 && !text.includes('\n') && !text.includes('\r')
+    let typed = ''
+    for (const now of useSteps ? typedSteps(text) : [text]) {
+      if (typed !== '') {
+        await sleep(TYPING_PAUSE)
+        if (onStep) await onStep()
+      }
+      this.#mustDrive()
+      await this.#send('Input.insertText', { text: now.slice(typed.length) })
+      typed = now
+    }
+  }
+
+  async #dispatchKeyPress(press: KeyPress): Promise<void> {
     await this.#send('Input.dispatchKeyEvent', {
       type: press.text ? 'keyDown' : 'rawKeyDown',
       ...press,
@@ -961,6 +1036,451 @@ export class AgentPage {
       modifiers: press.modifiers,
       windowsVirtualKeyCode: press.windowsVirtualKeyCode,
     })
+  }
+
+  async #dispatchKeySequence(
+    steps: readonly KeyStep[],
+    onStep?: () => Promise<void>,
+  ): Promise<void> {
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index]
+      if (!step) continue
+      if (onStep && index > 0) await onStep()
+      this.#mustDrive()
+      if (step.kind === 'key') {
+        await this.#dispatchKeyPress(step.press)
+      } else {
+        await this.#send('Input.insertText', { text: step.text })
+      }
+    }
+  }
+
+  async #callFocusedFrame<Name extends keyof PageTools>(
+    frame: Frame,
+    name: Name,
+    ...args: Parameters<PageTools[Name]>
+  ): Promise<ReturnType<PageTools[Name]> | null> {
+    const pending = this.#frames.call(frame, name, ...args)
+    if (frame.parent !== null) {
+      return withTimeout(pending, FRAME_READ_TIMEOUT)
+    }
+    return pending.catch(() => null)
+  }
+
+  #throwBlockedFocused(focused: Extract<FocusedTarget, { status: 'blocked' }>): never {
+    switch (focused.reason) {
+      case 'sensitive':
+        throw new AgentError(
+          'Refused to type into a sensitive field without ref (password, code or payment field). Use login, set_password or ask_human.',
+        )
+      case 'select':
+        throw new AgentError('This is a list: use select_option.')
+      case 'file':
+        throw new AgentError('This is a file field: use upload_files.')
+      case 'covered':
+        throw new AgentError(
+          `"${focused.label ?? 'control'}" cannot be typed into: covered by ${focused.coveredBy ?? 'overlay'}.`,
+        )
+      case 'offscreen':
+        throw new AgentError(
+          `"${focused.label ?? 'control'}" is outside the viewport: scroll to it or pass ref from read_page.`,
+        )
+      case 'disabled':
+        throw new AgentError(`"${focused.label ?? 'control'}" is disabled.`)
+      case 'hidden':
+        throw new AgentError('The focused control is not visible: pass ref from read_page.')
+      case 'frame':
+        throw new AgentError('Cannot type into a blocked or unrecognized frame.')
+    }
+  }
+
+  async #assertNotClosedShadow(frame: Frame): Promise<void> {
+    let closedShadow: boolean | null
+    try {
+      closedShadow =
+        frame.parent !== null
+          ? await withTimeout(this.#frames.hasClosedShadowFocus(frame), FRAME_READ_TIMEOUT)
+          : await this.#frames.hasClosedShadowFocus(frame)
+    } catch {
+      throw new AgentError('Could not inspect the focused control: pass ref from read_page.')
+    }
+    if (closedShadow === null) {
+      throw new AgentError('Could not inspect the focused control: pass ref from read_page.')
+    }
+    if (closedShadow) {
+      throw new AgentError(
+        'Refused to type into a closed shadow root without ref: pass ref from read_page or use ask_human.',
+      )
+    }
+  }
+
+  async #verifyFocusedFrameChain(frame: Frame, point: Point, label: string): Promise<void> {
+    if (frame.parent === null) return
+    let ptForHit = point
+    for (let inner = frame; inner.parent !== null; inner = inner.parent) {
+      const isSessionRoot =
+        inner.parent.parent === null || inner.parent.parent.session !== inner.parent.session
+      const isChildParent = inner.parent.parent !== null
+      const box = isChildParent
+        ? await withTimeout(
+            this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot),
+            FRAME_READ_TIMEOUT,
+          )
+        : await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot).catch(() => null)
+      if (!box) {
+        throw new AgentError('The focused frame is not visible: pass ref from read_page.')
+      }
+      const ptInParent = mapPointInBox(box, ptForHit)
+      const hit = isChildParent
+        ? await withTimeout(
+            this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent),
+            FRAME_READ_TIMEOUT,
+          )
+        : await this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent).catch(() => null)
+      if (!hit || hit.hidden) {
+        throw new AgentError('The focused frame is not visible: pass ref from read_page.')
+      }
+      if (!hit.ok) {
+        throw new AgentError(
+          `"${label}" cannot be typed into: covered by ${hit.coveredBy ?? 'overlay'}.`,
+        )
+      }
+      ptForHit = ptInParent
+    }
+  }
+
+  async #resolveFocusedTarget(): Promise<ResolvedFocusedTarget> {
+    const allFrames = await this.#frames.all()
+    const root = allFrames.find((frame) => frame.parent === null)
+    if (!root) {
+      throw new AgentError(
+        'No editable or focusable control is focused: pass ref from read_page, or click the control first.',
+      )
+    }
+    const rootPolicy = this.#frames.classify(root)
+    if (rootPolicy.action === 'captcha') {
+      throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+    }
+    if (rootPolicy.action !== 'allow') {
+      throw new AgentError('Cannot type into this page.')
+    }
+
+    const childrenByParent = new Map<string, Frame[]>()
+    for (const frame of allFrames) {
+      if (!frame.parent) continue
+      const list = childrenByParent.get(frame.parent.id)
+      if (list) list.push(frame)
+      else childrenByParent.set(frame.parent.id, [frame])
+    }
+
+    let current = root
+    let parentOrigin = rootPolicy.effectiveOrigin
+    let currentOwner: { src: string; sandboxed: boolean } | undefined
+    const chain: FocusedChainStep[] = [{ frame: root, effectiveOrigin: rootPolicy.effectiveOrigin }]
+    const visited = new Set<string>([root.id])
+
+    for (let depth = 0; depth <= MAX_FRAME_DEPTH; depth++) {
+      const directChildren = childrenByParent.get(current.id) ?? []
+      if (directChildren.length > 0) {
+        const tagPromise = this.#frames.tagFrameOwners(
+          current,
+          directChildren.map((child) => child.id),
+        )
+        if (depth > 0) {
+          await withTimeout(tagPromise, FRAME_READ_TIMEOUT)
+        } else {
+          await tagPromise.catch(() => undefined)
+        }
+      }
+
+      const focused = await this.#callFocusedFrame(current, 'focusedTarget', depth > 0)
+      if (!focused) {
+        throw new AgentError('Could not inspect the focused frame: pass ref from read_page.')
+      }
+
+      if (focused.status === 'none') {
+        throw new AgentError(
+          'No editable or focusable control is focused: pass ref from read_page, or click the control first.',
+        )
+      }
+      if (focused.status === 'blocked') {
+        this.#throwBlockedFocused(focused)
+      }
+      if (focused.status === 'frame') {
+        if (depth >= MAX_FRAME_DEPTH || visited.has(focused.frameId)) {
+          throw new AgentError('Cannot type into a blocked or unrecognized frame.')
+        }
+        const child = directChildren.find((candidate) => candidate.id === focused.frameId)
+        if (!child) {
+          throw new AgentError('Cannot type into a blocked or unrecognized frame.')
+        }
+        const owner =
+          depth > 0
+            ? await withTimeout(this.#frames.ownerInfoIn(current, child.id), FRAME_READ_TIMEOUT)
+            : await this.#frames.ownerInfoIn(current, child.id).catch(() => null)
+        if (!isVisibleFrameOwner(owner)) {
+          throw new AgentError('The focused frame is not visible: pass ref from read_page.')
+        }
+        const childPolicy = this.#frames.classify(child, {
+          ownerSrc: owner.src,
+          ownerSandboxed: owner.sandboxed,
+          parentOrigin,
+          parentAllowed: true,
+        })
+        if (childPolicy.action === 'captcha') {
+          throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+        }
+        if (childPolicy.action !== 'allow') {
+          throw new AgentError('Cannot type into a blocked frame.')
+        }
+        visited.add(child.id)
+        current = child
+        parentOrigin = childPolicy.effectiveOrigin
+        currentOwner = { src: owner.src, sandboxed: owner.sandboxed }
+        chain.push({
+          frame: child,
+          effectiveOrigin: childPolicy.effectiveOrigin,
+          owner: currentOwner,
+        })
+        continue
+      }
+
+      await this.#assertNotClosedShadow(current)
+      await this.#verifyFocusedFrameChain(current, { x: focused.x, y: focused.y }, focused.label)
+
+      return {
+        frame: current,
+        chain,
+        effectiveOrigin: parentOrigin,
+        ...(currentOwner !== undefined ? { owner: currentOwner } : {}),
+        label: focused.label,
+        inputMode: focused.inputMode,
+        selectBeforeKeys: focused.selectBeforeKeys,
+        targetToken: focused.targetToken,
+        isSpinbutton: focused.isSpinbutton === true,
+      }
+    }
+
+    throw new AgentError('Cannot type into a blocked or unrecognized frame.')
+  }
+
+  #focusedFrameMatches(expected: ResolvedFocusedTarget): boolean {
+    for (const step of expected.chain) {
+      if (
+        !this.#frames.matchesFrame(
+          step.frame.id,
+          step.frame.session,
+          step.effectiveOrigin,
+          step.frame.loaderId,
+          step.owner,
+          step.frame.url,
+        )
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
+  async #reverifyFocusedOwners(expected: ResolvedFocusedTarget): Promise<void> {
+    if (expected.chain.length <= 1) return
+    const rootStep = expected.chain[0]
+    if (!rootStep) return
+    const liveRoot = this.#frames.knownFrame(rootStep.frame.id)
+    if (!liveRoot) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+    const rootPolicy = this.#frames.classify(liveRoot)
+    if (rootPolicy.action === 'captcha') {
+      throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+    }
+    if (rootPolicy.action !== 'allow' || rootPolicy.effectiveOrigin !== rootStep.effectiveOrigin) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+    let parentOrigin = rootPolicy.effectiveOrigin
+    for (let index = 1; index < expected.chain.length; index++) {
+      const parentStep = expected.chain[index - 1]
+      const childStep = expected.chain[index]
+      if (!parentStep || !childStep) continue
+      const liveChild = this.#frames.knownFrame(childStep.frame.id)
+      if (!liveChild) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      const owner =
+        index > 1
+          ? await withTimeout(
+              this.#frames.ownerInfoIn(parentStep.frame, childStep.frame.id),
+              FRAME_READ_TIMEOUT,
+            )
+          : await this.#frames.ownerInfoIn(parentStep.frame, childStep.frame.id).catch(() => null)
+      if (!isVisibleFrameOwner(owner)) {
+        throw new AgentError('The focused frame is not visible: pass ref from read_page.')
+      }
+      const childPolicy = this.#frames.classify(liveChild, {
+        ownerSrc: owner.src,
+        ownerSandboxed: owner.sandboxed,
+        parentOrigin,
+        parentAllowed: true,
+      })
+      if (childPolicy.action === 'captcha') {
+        throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+      }
+      if (childPolicy.action !== 'allow') {
+        throw new AgentError('Cannot type into a blocked frame.')
+      }
+      if (childPolicy.effectiveOrigin !== childStep.effectiveOrigin) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      parentOrigin = childPolicy.effectiveOrigin
+    }
+  }
+
+  async #reverifyFocusedTarget(
+    expected: ResolvedFocusedTarget,
+    { requireSameInputMode = true, allowSpinbuttonAdvance = false } = {},
+  ): Promise<void> {
+    if (!this.#focusedFrameMatches(expected)) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+    await this.#reverifyFocusedOwners(expected)
+    const isChild = expected.frame.parent !== null
+    const focused = await this.#callFocusedFrame(expected.frame, 'focusedTarget', isChild)
+    if (!focused) {
+      throw new AgentError('Could not inspect the focused frame: pass ref from read_page.')
+    }
+    if (focused.status === 'none') {
+      throw new AgentError(
+        'Focus left the target control before typing: pass ref from read_page, or click the control first.',
+      )
+    }
+    if (focused.status === 'blocked') {
+      this.#throwBlockedFocused(focused)
+    }
+    if (focused.status === 'frame') {
+      throw new AgentError(
+        'Focus shifted into another frame before typing: pass ref from read_page.',
+      )
+    }
+    const tokenMatches =
+      focused.targetToken === expected.targetToken ||
+      (allowSpinbuttonAdvance && focused.isSpinbutton === true)
+    if (
+      !tokenMatches ||
+      focused.selectBeforeKeys !== expected.selectBeforeKeys ||
+      (requireSameInputMode && focused.inputMode !== expected.inputMode)
+    ) {
+      throw new AgentError('Focus changed before typing: call read_page again.')
+    }
+    await this.#assertNotClosedShadow(expected.frame)
+    await this.#verifyFocusedFrameChain(
+      expected.frame,
+      { x: focused.x, y: focused.y },
+      focused.label,
+    )
+    if (!this.#focusedFrameMatches(expected)) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+  }
+
+  async #typeFocused(text: string, { submit = false } = {}): Promise<TypeResult> {
+    const focused = await this.#resolveFocusedTarget()
+    const keySteps = focused.inputMode === 'keys' && text !== '' ? keyStepsForText(text) : null
+    const before = await this.#callFocusedFrame(focused.frame, 'actionContext')
+    const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
+    if (shouldSelect) {
+      await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+      const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
+      if (!selected) {
+        throw new AgentError(
+          `Could not select "${focused.label}": focus changed or the control is no longer editable.`,
+        )
+      }
+    }
+    await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+    const allowSpinbuttonAdvance = focused.inputMode === 'keys' && focused.isSpinbutton
+    const verifyFocusedStep = async (): Promise<void> => {
+      this.#mustDrive()
+      if (!this.#focusedFrameMatches(focused)) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      const nextToken = await this.#callFocusedFrame(
+        focused.frame,
+        'checkFocusedToken',
+        focused.targetToken,
+        allowSpinbuttonAdvance,
+      )
+      if (nextToken === null) {
+        throw new AgentError('Focus changed while typing: call read_page again.')
+      }
+      await this.#assertNotClosedShadow(focused.frame)
+      if (!this.#focusedFrameMatches(focused)) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      focused.targetToken = nextToken
+    }
+    this.#mustDrive()
+    if (text === '') await this.press('Backspace')
+    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, verifyFocusedStep)
+    else await this.#insertText(text, verifyFocusedStep)
+    let valueMismatch: { actualLength: number; expectedLength: number } | undefined
+    if (submit) {
+      await this.#reverifyFocusedTarget(focused, {
+        requireSameInputMode: true,
+        allowSpinbuttonAdvance,
+      })
+      this.#mustDrive()
+      await this.press('Enter')
+    } else if (focused.inputMode === 'insert') {
+      if (text !== '') await this.settle(50)
+      if (!this.#page.isDestroyed() && this.#focusedFrameMatches(focused)) {
+        const raw = await this.#callFocusedFrame(focused.frame, 'fieldValue')
+        if (typeof raw === 'string') {
+          const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
+          const expected = normalize(text)
+          const normalizedActual = normalize(raw)
+          if (normalizedActual !== expected) {
+            valueMismatch = {
+              actualLength: normalizedActual.length,
+              expectedLength: expected.length,
+            }
+          }
+        }
+      }
+    } else if (text !== '') {
+      await this.settle(50)
+    }
+    const after = this.#focusedFrameMatches(focused)
+      ? await this.#callFocusedFrame(focused.frame, 'actionContext')
+      : null
+    const feedback = formatActionFeedback(before, after, submit ? 'type-submit' : 'type')
+    return {
+      label: focused.label,
+      ...(feedback.length > 0 ? { feedback } : {}),
+      ...(valueMismatch !== undefined ? { valueMismatch } : {}),
+    }
+  }
+
+  async press(key: string): Promise<void> {
+    const press = parseKey(key)
+    if (!press) throw new AgentError(`Unknown key "${key}". Examples: Enter, Escape, Control+A.`)
+    this.#mustDrive()
+    await this.#dispatchKeyPress(press)
     await this.settle()
   }
 

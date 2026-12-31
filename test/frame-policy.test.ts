@@ -22,6 +22,8 @@ void test('normalizeOrigin normalizes valid http(s) origins and maps opaque or n
 void test('isCaptchaUrl matches every CAPTCHA provider and allows non-CAPTCHA Google/Cloudflare URLs', () => {
   const blocked = [
     'https://www.google.com/recaptcha/api2/anchor?k=123',
+    'https://www.google.com//recaptcha/api2/anchor?k=123',
+    'https://www.google.com/%2f/recaptcha/api2/anchor?k=123',
     'https://google.com/recaptcha/enterprise/bframe',
     'https://www.recaptcha.net/recaptcha/api2/anchor',
     'https://recaptcha.net/recaptcha',
@@ -29,6 +31,7 @@ void test('isCaptchaUrl matches every CAPTCHA provider and allows non-CAPTCHA Go
     'https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html',
     'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile',
     'https://dash.cloudflare.com/cdn-cgi/challenge-platform/orchestrate/chl_page/v1',
+    'https://dash.cloudflare.com///cdn-cgi//challenge-platform/v1',
     'https://client-api.arkoselabs.com/fc/gc/',
     'https://cdn.funcaptcha.com/fc/assets/',
     'https://static.geetest.com/v4/gt4.js',

@@ -12,8 +12,10 @@ import {
   createPageTools,
   type ActionContext,
   type Box,
+  type FocusedTarget,
   type FrameReadLine,
   type FrameReadResult,
+  type InputMode,
   type LoginView,
   type NewPasswordView,
   type PageTools,
@@ -350,7 +352,7 @@ function isOwnerHitResult(value: unknown): value is OwnerHitResult {
 }
 
 function asRecord(value: unknown): object | null {
-  return typeof value === 'object' && value !== null ? value : null
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null
 }
 
 function getField(value: unknown, key: string): unknown {
@@ -427,6 +429,10 @@ function parseToggleStateOrNull(value: unknown): ToggleState | null {
   return { kind, checked }
 }
 
+function isInputMode(value: unknown): value is InputMode {
+  return value === 'insert' || value === 'keys'
+}
+
 function parseTargetOrNull(value: unknown): Target | null {
   if (value === null || value === undefined) return null
   const x = getField(value, 'x')
@@ -436,6 +442,8 @@ function parseTargetOrNull(value: unknown): Target | null {
   const kind = getField(value, 'kind')
   const coveredBy = getField(value, 'coveredBy')
   const rawToggle = getField(value, 'toggle')
+  const rawInputMode = getField(value, 'inputMode')
+  const rawSelectBeforeKeys = getField(value, 'selectBeforeKeys')
   if (
     typeof x !== 'number' ||
     typeof y !== 'number' ||
@@ -444,13 +452,93 @@ function parseTargetOrNull(value: unknown): Target | null {
     rect === null ||
     typeof label !== 'string' ||
     (kind !== 'select' && kind !== 'file' && kind !== 'other') ||
-    (coveredBy !== null && typeof coveredBy !== 'string')
+    (coveredBy !== null && typeof coveredBy !== 'string') ||
+    (rawInputMode !== undefined && !isInputMode(rawInputMode)) ||
+    (rawSelectBeforeKeys !== undefined && typeof rawSelectBeforeKeys !== 'boolean')
   ) {
     return null
   }
   const toggle = rawToggle === null ? null : parseToggleStateOrNull(rawToggle)
   if (rawToggle !== null && toggle === null) return null
-  return { x, y, rect, label, kind, coveredBy, toggle }
+  return {
+    x,
+    y,
+    rect,
+    label,
+    kind,
+    coveredBy,
+    toggle,
+    ...(rawInputMode !== undefined ? { inputMode: rawInputMode } : {}),
+    ...(rawSelectBeforeKeys !== undefined ? { selectBeforeKeys: rawSelectBeforeKeys } : {}),
+  }
+}
+
+function parseFocusedTarget(value: unknown): FocusedTarget {
+  const status = getField(value, 'status')
+  if (status === 'none') return { status: 'none' }
+  if (status === 'frame') {
+    const frameId = getField(value, 'frameId')
+    return typeof frameId === 'string' && frameId !== ''
+      ? { status: 'frame', frameId }
+      : { status: 'blocked', reason: 'frame' }
+  }
+  if (status === 'blocked') {
+    const reason = getField(value, 'reason')
+    const label = getField(value, 'label')
+    const coveredBy = getField(value, 'coveredBy')
+    if (
+      reason === 'sensitive' ||
+      reason === 'hidden' ||
+      reason === 'disabled' ||
+      reason === 'covered' ||
+      reason === 'offscreen' ||
+      reason === 'frame' ||
+      reason === 'select' ||
+      reason === 'file'
+    ) {
+      return {
+        status: 'blocked',
+        reason,
+        ...(typeof label === 'string' ? { label } : {}),
+        ...(typeof coveredBy === 'string' ? { coveredBy } : {}),
+      }
+    }
+    return { status: 'blocked', reason: 'hidden' }
+  }
+  if (status === 'ok') {
+    const x = getField(value, 'x')
+    const y = getField(value, 'y')
+    const label = getField(value, 'label')
+    const inputMode = getField(value, 'inputMode')
+    const selectBeforeKeys = getField(value, 'selectBeforeKeys')
+    const targetToken = getField(value, 'targetToken')
+    const isSpinbutton = getField(value, 'isSpinbutton')
+    if (
+      typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(x) &&
+      Number.isFinite(y) &&
+      typeof label === 'string' &&
+      isInputMode(inputMode) &&
+      typeof selectBeforeKeys === 'boolean' &&
+      typeof targetToken === 'number' &&
+      Number.isInteger(targetToken) &&
+      targetToken > 0 &&
+      (isSpinbutton === undefined || typeof isSpinbutton === 'boolean')
+    ) {
+      return {
+        status: 'ok',
+        x,
+        y,
+        label,
+        inputMode,
+        selectBeforeKeys,
+        targetToken,
+        ...(isSpinbutton !== undefined ? { isSpinbutton } : {}),
+      }
+    }
+  }
+  return { status: 'none' }
 }
 
 function parseStringArray(value: unknown): string[] | null {
@@ -583,6 +671,10 @@ const TOOL_PARSERS: ToolParsers = {
   locate: parseTargetOrNull,
   scrollLocalTo: (value) => value === true,
   hasFocusOn: (value) => value === true,
+  focusElement: (value) => value === true,
+  focusedTarget: parseFocusedTarget,
+  checkFocusedToken: (value) =>
+    typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null,
   actionContext: parseActionContext,
   toggleState: parseToggleStateOrNull,
   fieldValue: (value) => (typeof value === 'string' ? value : null),
@@ -664,17 +756,24 @@ export class PageFrames {
     return this.#knownFrames.get(frameId)
   }
 
-  /** Verifies that `frameId` is still live on `expectedSession` with matching origin and loaderId. */
+  /** Verifies that `frameId` is still live on `expectedSession` with matching origin and loaderId/URL. */
   matchesFrame(
     frameId: string,
     expectedSession: string | undefined,
     expectedOrigin: string,
     expectedLoaderId?: string,
+    leafOwner?: { src?: string; sandboxed?: boolean },
+    expectedUrl?: string,
   ): boolean {
     const known = this.#knownFrames.get(frameId)
     if (!known || known.session !== expectedSession) return false
-    if (expectedLoaderId !== undefined && known.loaderId !== expectedLoaderId) return false
-    const policy = this.classifyChain(known)
+    if (expectedLoaderId !== undefined) {
+      if (known.loaderId !== expectedLoaderId) return false
+    } else {
+      if (known.loaderId !== undefined) return false
+      if (expectedUrl !== undefined && known.url !== expectedUrl) return false
+    }
+    const policy = this.classifyChain(known, leafOwner)
     return policy.action === 'allow' && policy.effectiveOrigin === expectedOrigin
   }
 
@@ -1276,6 +1375,60 @@ export class PageFrames {
   async ownerInfoIn(parent: Frame, childId: string): Promise<OwnerInfo | null> {
     const owner = await this.#callOnOwner(parent, childId, inspectOwner.toString())
     return owner && isOwnerInfo(owner.value) ? owner.value : null
+  }
+
+  /**
+   * Returns true if the frame's deepest open-shadow `activeElement` hosts a closed shadow root.
+   * Uses CDP `DOM.describeNode` so closed shadow trees (invisible to JS) cannot hide sensitive fields.
+   */
+  async hasClosedShadowFocus(frame: Frame): Promise<boolean> {
+    const run = async (forceFresh: boolean): Promise<boolean> => {
+      const world = await this.#worldOf(frame, { forceFresh })
+      const evalRaw = await this.#send(
+        'Runtime.evaluate',
+        {
+          expression:
+            '(()=>{let a=document.activeElement;while(a){const d=a.shadowRoot&&a.shadowRoot.activeElement;if(!d||d===a)break;a=d}return a})()',
+          contextId: world.contextId,
+          returnByValue: false,
+          objectGroup: FRAME_OBJECT_GROUP,
+        },
+        frame.session,
+      )
+      const evalErr = evaluateError(evalRaw)
+      if (evalErr !== null) throw evalErr
+      const objectId = getField(getField(evalRaw, 'result'), 'objectId')
+      if (typeof objectId !== 'string' || objectId === '') {
+        throw new Error('Could not resolve focused element for closed shadow inspection')
+      }
+      try {
+        const descRaw = await this.#send('DOM.describeNode', { objectId, depth: 0 }, frame.session)
+        const node = asRecord(getField(descRaw, 'node'))
+        if (node === null) {
+          throw new Error('Missing node from DOM.describeNode during closed shadow inspection')
+        }
+        const shadowRoots = getField(node, 'shadowRoots')
+        if (shadowRoots === undefined) return false
+        if (!Array.isArray(shadowRoots)) {
+          throw new Error('Malformed shadowRoots from DOM.describeNode')
+        }
+        return shadowRoots.some((root) => {
+          const type = getField(root, 'shadowRootType')
+          return type !== 'open' && type !== 'user-agent'
+        })
+      } finally {
+        await this.#send('Runtime.releaseObject', { objectId }, frame.session).catch(
+          () => undefined,
+        )
+      }
+    }
+    try {
+      return await run(false)
+    } catch (error: unknown) {
+      if (!isStaleContextError(error)) throw error
+      this.#evictWorld(frame.session, frame.id)
+      return run(true)
+    }
   }
 
   /** Verifies that `point` in `parent`'s viewport hits the `<iframe>` owner unblocked and unclipped. */

@@ -99,8 +99,8 @@ export function isCaptchaUrl(url?: string): boolean {
   if (host === '') return false
   if (CAPTCHA_HOSTS.some((domain) => hostMatches(host, domain))) return true
 
-  const rawPath = parsed.pathname
-  const decPath = decodedPathname(parsed)
+  const rawPath = parsed.pathname.replace(/\/{2,}/g, '/')
+  const decPath = decodedPathname(parsed).replace(/\/{2,}/g, '/')
   if (RECAPTCHA_HOSTS.some((domain) => hostMatches(host, domain))) {
     return RECAPTCHA_PATH.test(rawPath) || RECAPTCHA_PATH.test(decPath)
   }
