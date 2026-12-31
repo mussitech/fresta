@@ -14,6 +14,12 @@ import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
 
+function splitFilePath(filePath: string): { dir: string; name: string } {
+  const slash = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  if (slash < 0 || slash === filePath.length - 1) return { dir: '', name: filePath }
+  return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
+}
+
 function wordsOf(
   prompt: AgentPrompt,
   agent: string,
@@ -91,9 +97,15 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       </div>
       {prompt.kind === 'files' && (
         <ul className="ask-files">
-          {prompt.paths.map((path) => (
-            <li key={path}>{path}</li>
-          ))}
+          {prompt.paths.map((filePath, index) => {
+            const { dir, name } = splitFilePath(filePath)
+            return (
+              <li key={`${index}:${filePath}`}>
+                {dir && <span className="ask-file-dir">{dir}</span>}
+                <span className="ask-file-name">{name}</span>
+              </li>
+            )
+          })}
         </ul>
       )}
       <p id="why">{why}</p>

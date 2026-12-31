@@ -33,6 +33,24 @@ function borderBoxHeight(
   return Math.max(element.offsetHeight, element.getBoundingClientRect().height)
 }
 
+function maxBorderBoxHeight(style: CSSStyleDeclaration): number | null {
+  if (!style.maxHeight.endsWith('px')) return null
+  const parsed = parseFloat(style.maxHeight)
+  if (!Number.isFinite(parsed)) return null
+  if (style.boxSizing === 'border-box') return parsed
+  return (
+    parsed +
+    parsePx(style.paddingTop) +
+    parsePx(style.paddingBottom) +
+    parsePx(style.borderTopWidth) +
+    parsePx(style.borderBottomWidth)
+  )
+}
+
+function isScrollableY(style: CSSStyleDeclaration): boolean {
+  return style.overflowY === 'auto' || style.overflowY === 'scroll'
+}
+
 function isSingleColumnGrid(style: CSSStyleDeclaration): boolean {
   if (style.display !== 'grid' && style.display !== 'inline-grid') return false
   const tracks = style.gridTemplateColumns.trim()
@@ -84,6 +102,45 @@ function measureFlowPaddingBoxHeight(
   return padding + inner + prevMarginBottom
 }
 
+function measureChildDesiredHeight(
+  child: HTMLElement,
+  childStyle: CSSStyleDeclaration,
+  childMeasured: number,
+  isColumnFlex: boolean,
+): { height: number; clipped: boolean } {
+  const childBorders = parsePx(childStyle.borderTopWidth) + parsePx(childStyle.borderBottomWidth)
+  const childMaxHeight = maxBorderBoxHeight(childStyle)
+  const clampToMax = (raw: number): number =>
+    childMaxHeight !== null ? Math.min(raw, childMaxHeight) : raw
+
+  if (isColumnFlex) {
+    const canShrink = (parseFloat(childStyle.flexShrink) || 0) > 0
+    if (!canShrink) return { height: childMeasured, clipped: false }
+    const flowPaddingBox = measureFlowPaddingBoxHeight(child, childStyle)
+    const intrinsicPaddingBox = Math.max(child.scrollHeight, flowPaddingBox ?? 0)
+    const desired = clampToMax(intrinsicPaddingBox + childBorders)
+    const isClipped = child.scrollHeight > child.clientHeight && desired > childMeasured + 0.5
+    return { height: Math.max(childMeasured, desired), clipped: isClipped }
+  }
+
+  // Single-column grid: scroll containers have an automatic minimum size of 0, so a
+  // height-constrained overlay viewport (starting at 1px) can compress them to padding-only.
+  if (!isScrollableY(childStyle) || child.scrollHeight <= child.clientHeight) {
+    return { height: childMeasured, clipped: false }
+  }
+  const childPadding = parsePx(childStyle.paddingTop) + parsePx(childStyle.paddingBottom)
+  const collapsedToPadding = childMeasured <= childPadding + childBorders + 0.5
+  // Without max-height, a non-collapsed scrollable box (e.g. fixed-height .share) keeps its height.
+  if (childMaxHeight === null && !collapsedToPadding) {
+    return { height: childMeasured, clipped: false }
+  }
+  const flowPaddingBox = measureFlowPaddingBoxHeight(child, childStyle)
+  const intrinsicPaddingBox = Math.max(child.scrollHeight, flowPaddingBox ?? 0)
+  const desired = clampToMax(intrinsicPaddingBox + childBorders)
+  const isClipped = desired > childMeasured + 0.5
+  return { height: Math.max(childMeasured, desired), clipped: isClipped }
+}
+
 function measureSurfaceHeight(shell: HTMLElement): number {
   const surface = shell.firstElementChild
   if (!(surface instanceof HTMLElement)) {
@@ -97,7 +154,10 @@ function measureSurfaceHeight(shell: HTMLElement): number {
   const surfacePadding = parsePx(surfaceStyle.paddingTop) + parsePx(surfaceStyle.paddingBottom)
   const shellHeight = borderBoxHeight(shell, shellStyle)
   const surfaceHeightNow = borderBoxHeight(surface, surfaceStyle)
-  if (surfaceStyle.display === 'flex' && surfaceStyle.flexDirection === 'column') {
+  const isColumnFlex =
+    (surfaceStyle.display === 'flex' || surfaceStyle.display === 'inline-flex') &&
+    (surfaceStyle.flexDirection === 'column' || surfaceStyle.flexDirection === 'column-reverse')
+  if (isColumnFlex || isSingleColumnGrid(surfaceStyle)) {
     const gap = parsePx(surfaceStyle.rowGap)
     let content = 0
     let visibleChildren = 0
@@ -109,21 +169,11 @@ function measureSurfaceHeight(shell: HTMLElement): number {
       const childStyle = getComputedStyle(child)
       if (childStyle.display === 'none') continue
       if (childStyle.position === 'absolute' || childStyle.position === 'fixed') continue
-      const childBorders =
-        parsePx(childStyle.borderTopWidth) + parsePx(childStyle.borderBottomWidth)
       const childMargins = parsePx(childStyle.marginTop) + parsePx(childStyle.marginBottom)
-      const canShrink = (parseFloat(childStyle.flexShrink) || 0) > 0
       const childMeasured = borderBoxHeight(child, childStyle)
-      let childHeight = childMeasured
-      if (canShrink) {
-        if (child.scrollHeight > child.clientHeight) {
-          clipped = true
-        }
-        const flowPaddingBox = measureFlowPaddingBoxHeight(child, childStyle)
-        const intrinsicPaddingBox = Math.max(child.scrollHeight, flowPaddingBox ?? 0)
-        childHeight = Math.max(childMeasured, intrinsicPaddingBox + childBorders)
-      }
-      content += childHeight + childMargins
+      const measured = measureChildDesiredHeight(child, childStyle, childMeasured, isColumnFlex)
+      if (measured.clipped) clipped = true
+      content += measured.height + childMargins
       visibleChildren++
     }
     if (!clipped && visibleChildren > 0 && shellHeight > shellPadding) {
