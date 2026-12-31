@@ -29,9 +29,11 @@ import {
   MAX_PROFILES,
   normalizeProfileAvatar,
   normalizeProfileName,
+  parsePartitionOwner,
   partitionDirName,
   partitionOfAccount,
   partitionOfProfile,
+  PROFILE_COLORS,
   slugifyProfileName,
   type ProfileColor,
   type ProfileRecord,
@@ -94,11 +96,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function lstatOrNull(targetPath: string): Stats | null {
+function errorCodeOf(error: unknown): string | undefined {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code
+  }
+  return undefined
+}
+
+function isBusyError(error: unknown): boolean {
+  const code = errorCodeOf(error)
+  if (code === 'EBUSY') return true
+  return code === undefined && error instanceof Error && error.message === 'EBUSY'
+}
+
+/**
+ * Runs `lstatSync` and returns `null` ONLY for missing paths (`ENOENT` / `ENOTDIR`).
+ * Permission or lock errors (`EACCES`, `EPERM`, `EBUSY`, etc.) are rethrown fail-closed.
+ */
+export function lstatOrNull(targetPath: string): Stats | null {
   try {
     return lstatSync(targetPath)
-  } catch {
-    return null
+  } catch (error: unknown) {
+    const code = errorCodeOf(error)
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw error
   }
 }
 
@@ -241,6 +267,15 @@ function parseTimestamp(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
+function recoveredProfileName(id: string): string {
+  const spaced = id
+    .split('-')
+    .filter((part) => part.length > 0)
+    .map((part) => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
+    .join(' ')
+  return normalizeProfileName(spaced) ?? id
+}
+
 function parseStoredProfiles(
   raw: unknown,
   now: number,
@@ -250,61 +285,59 @@ function parseStoredProfiles(
   needsRewrite: boolean
 } | null {
   if (!isRecord(raw)) return null
+  const rawProfiles = raw['profiles']
+  if (!Array.isArray(rawProfiles)) return null
   let needsRewrite = raw['version'] !== 1
 
   const profiles: ProfileRecord[] = []
   const seenProfileIds = new Set<string>()
-  const rawProfiles = raw['profiles']
-  if (!Array.isArray(rawProfiles)) {
-    needsRewrite = true
-  } else {
-    for (const entry of rawProfiles) {
-      if (profiles.length >= MAX_PROFILES) {
-        needsRewrite = true
-        break
-      }
-      if (!isRecord(entry)) {
-        needsRewrite = true
-        continue
-      }
-      const id = entry['id']
-      if (!isValidProfileId(id) || seenProfileIds.has(id)) {
-        needsRewrite = true
-        continue
-      }
-      const rawName = normalizeProfileName(entry['name'])
-      const name = rawName ?? (id === DEFAULT_PROFILE_ID ? DEFAULT_PROFILE_NAME : null)
-      if (name === null) {
-        needsRewrite = true
-        continue
-      }
-      if (rawName !== entry['name']) needsRewrite = true
-
-      const color: ProfileColor = isProfileColor(entry['color'])
-        ? entry['color']
-        : DEFAULT_PROFILE_COLOR
-      if (!isProfileColor(entry['color'])) needsRewrite = true
-
-      const avatar = normalizeProfileAvatar(entry['avatar'])
-      if (entry['avatar'] !== undefined && avatar !== entry['avatar']) needsRewrite = true
-
-      const createdAt = parseTimestamp(entry['createdAt'], now)
-      const lastUsedAt = parseTimestamp(entry['lastUsedAt'], createdAt)
-      if (createdAt !== entry['createdAt'] || lastUsedAt !== entry['lastUsedAt']) {
-        needsRewrite = true
-      }
-
-      seenProfileIds.add(id)
-      profiles.push({
-        id,
-        name,
-        color,
-        ...(avatar !== undefined ? { avatar } : {}),
-        createdAt,
-        lastUsedAt,
-      })
+  for (const entry of rawProfiles) {
+    if (profiles.length >= MAX_PROFILES) {
+      needsRewrite = true
+      break
     }
+    if (!isRecord(entry)) {
+      needsRewrite = true
+      continue
+    }
+    const id = entry['id']
+    if (!isValidProfileId(id) || seenProfileIds.has(id)) {
+      needsRewrite = true
+      continue
+    }
+    const rawName = normalizeProfileName(entry['name'])
+    const name = rawName ?? (id === DEFAULT_PROFILE_ID ? DEFAULT_PROFILE_NAME : null)
+    if (name === null) {
+      needsRewrite = true
+      continue
+    }
+    if (rawName !== entry['name']) needsRewrite = true
+
+    const color: ProfileColor = isProfileColor(entry['color'])
+      ? entry['color']
+      : DEFAULT_PROFILE_COLOR
+    if (!isProfileColor(entry['color'])) needsRewrite = true
+
+    const avatar = normalizeProfileAvatar(entry['avatar'])
+    if (entry['avatar'] !== undefined && avatar !== entry['avatar']) needsRewrite = true
+
+    const createdAt = parseTimestamp(entry['createdAt'], now)
+    const lastUsedAt = parseTimestamp(entry['lastUsedAt'], createdAt)
+    if (createdAt !== entry['createdAt'] || lastUsedAt !== entry['lastUsedAt']) {
+      needsRewrite = true
+    }
+
+    seenProfileIds.add(id)
+    profiles.push({
+      id,
+      name,
+      color,
+      ...(avatar !== undefined ? { avatar } : {}),
+      createdAt,
+      lastUsedAt,
+    })
   }
+  if (profiles.length === 0) return null
 
   if (!seenProfileIds.has(DEFAULT_PROFILE_ID)) {
     profiles.unshift(defaultProfileRecord(now))
@@ -391,13 +424,34 @@ export async function savedPartitionsForProfile(
 
   const partitionsRoot = join(userDataDir, PARTITIONS_DIR_NAME)
   const rootInfo = lstatOrNull(partitionsRoot)
-  if (rootInfo && !rootInfo.isSymbolicLink() && rootInfo.isDirectory()) {
-    const entries = await readdir(partitionsRoot).catch(() => [])
+  if (rootInfo?.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlink at "${partitionsRoot}"`)
+  }
+  if (rootInfo?.isDirectory()) {
+    for (const partition of [...result]) {
+      const entryPath = join(partitionsRoot, partitionDirName(partition))
+      const info = lstatOrNull(entryPath)
+      if (info !== null && (info.isSymbolicLink() || !info.isDirectory())) {
+        result.delete(partition)
+      }
+    }
+    let entries: string[]
+    try {
+      entries = await readdir(partitionsRoot)
+    } catch (error: unknown) {
+      if (errorCodeOf(error) !== 'ENOENT') throw error
+      entries = []
+    }
     for (const name of entries) {
       const partition = `persist:${name}`
-      if (isPartitionOwnedByProfile(partition, profileId)) {
-        result.add(partition)
+      if (!isPartitionOwnedByProfile(partition, profileId)) continue
+      const entryPath = join(partitionsRoot, name)
+      const info = lstatOrNull(entryPath)
+      if (!info || info.isSymbolicLink() || !info.isDirectory()) {
+        result.delete(partition)
+        continue
       }
+      result.add(partition)
     }
   }
   return [...result]
@@ -512,6 +566,46 @@ export class ProfileManager {
       ...this.#profiles.map((profile) => profile.id),
       ...this.#pendingDelete.map((entry) => entry.id),
     ])
+
+    assertNotSymlink(this.profilesRoot)
+    const profilesRootInfo = lstatOrNull(this.profilesRoot)
+    if (profilesRootInfo !== null && !profilesRootInfo.isDirectory()) {
+      throw new Error(`Profiles root "${this.profilesRoot}" is not a directory`)
+    }
+    if (profilesRootInfo !== null) {
+      let existingProfileEntries: string[]
+      try {
+        existingProfileEntries = readdirSync(this.profilesRoot)
+      } catch (error: unknown) {
+        if (errorCodeOf(error) !== 'ENOENT') throw error
+        existingProfileEntries = []
+      }
+      for (const entry of existingProfileEntries) {
+        reserved.add(entry)
+        reserved.add(entry.toLowerCase())
+      }
+    }
+
+    const partitionsRootInfo = lstatOrNull(this.partitionsRoot)
+    if (partitionsRootInfo?.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink at "${this.partitionsRoot}"`)
+    }
+    if (partitionsRootInfo?.isDirectory()) {
+      let existingPartitionEntries: string[]
+      try {
+        existingPartitionEntries = readdirSync(this.partitionsRoot)
+      } catch (error: unknown) {
+        if (errorCodeOf(error) !== 'ENOENT') throw error
+        existingPartitionEntries = []
+      }
+      for (const entry of existingPartitionEntries) {
+        const owner = parsePartitionOwner(`persist:${entry}`)
+        if (owner !== null) reserved.add(owner.profileId)
+        const lowerOwner = parsePartitionOwner(`persist:${entry.toLowerCase()}`)
+        if (lowerOwner !== null) reserved.add(lowerOwner.profileId)
+      }
+    }
+
     const id = slugifyProfileName(name, reserved)
     const now = this.#now()
     const record: ProfileRecord = {
@@ -526,10 +620,19 @@ export class ProfileManager {
     assertNotSymlink(this.profilesRoot)
     mkdirSync(this.profilesRoot, { recursive: true, mode: 0o700 })
     const dir = this.dataDirOf(id)
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    mkdirSync(dir, { mode: 0o700 })
 
     const nextProfiles = [...this.#profiles, record]
-    this.#persist(nextProfiles, this.#pendingDelete)
+    try {
+      this.#persist(nextProfiles, this.#pendingDelete)
+    } catch (error: unknown) {
+      try {
+        this.#removeDir(dir)
+      } catch {
+        // Ignore cleanup failure when rolling back a failed manifest write.
+      }
+      throw error
+    }
     this.#profiles = nextProfiles
     return cloneRecord(record)
   }
@@ -642,41 +745,55 @@ export class ProfileManager {
     mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 })
     assertNotSymlink(this.profilesRoot)
 
-    const rawManifest = this.#readRawManifest()
     const now = this.#now()
-    const parsed = rawManifest !== null ? parseStoredProfiles(rawManifest, now) : null
+    const manifest = this.#readManifest(now)
 
     // Step 0: Flush pendingDelete[] BEFORE any ProfileContext or Electron Session opens.
     let pendingChanged = false
     let remainingPending: PendingProfileDelete[] = []
-    if (parsed !== null && parsed.pendingDelete.length > 0) {
-      const flushed = this.#flushPendingDeletes(parsed.pendingDelete)
+    if (manifest.status === 'valid' && manifest.pendingDelete.length > 0) {
+      const flushed = this.#flushPendingDeletes(manifest.pendingDelete)
       remainingPending = flushed.remaining
       pendingChanged = flushed.changed
     }
 
     // Step 1: Clean up any stale `profiles/default.migrating` left by an interrupted migration.
+    // When `profiles.json` is already valid, ignore `EBUSY` (e.g. AV lock) so startup stays healthy.
     const migratingDir = assertSafeChildPath(this.profilesRoot, `${DEFAULT_PROFILE_ID}.migrating`)
-    if (lstatOrNull(migratingDir) !== null) {
+    if (manifest.status === 'valid') {
+      try {
+        if (lstatOrNull(migratingDir) !== null) {
+          this.#removeDir(migratingDir)
+        }
+      } catch (error: unknown) {
+        if (!isBusyError(error)) throw error
+      }
+    } else if (lstatOrNull(migratingDir) !== null) {
       this.#removeDir(migratingDir)
     }
 
-    // Step 2: Load existing manifest or run crash-safe atomic v1.0.3 -> v1.1.0 migration.
-    if (parsed !== null) {
-      this.#profiles = parsed.profiles
+    // Step 2: Load existing valid manifest.
+    if (manifest.status === 'valid') {
+      this.#profiles = manifest.profiles
       this.#pendingDelete = remainingPending
       mkdirSync(this.profilesRoot, { recursive: true, mode: 0o700 })
       for (const profile of this.#profiles) {
         const dir = this.dataDirOf(profile.id)
         mkdirSync(dir, { recursive: true, mode: 0o700 })
       }
-      if (parsed.needsRewrite || pendingChanged) {
+      if (manifest.needsRewrite || pendingChanged) {
         this.#persist(this.#profiles, this.#pendingDelete)
       }
       return
     }
 
-    // Manifest missing or unreadable: check for crash recovery or fresh/v1.0.3 atomic migration.
+    // Step 3: Back up corrupt `profiles.json` before rebuilding from on-disk profile directories.
+    if (manifest.status === 'corrupt') {
+      this.#backupCorruptManifest(now)
+    }
+
+    // Step 4: Ensure `profiles/default` exists via crash recovery or atomic v1.0.3 migration,
+    // preserving any valid existing non-default `profiles/<id>` directories.
     const defaultDir = assertSafeChildPath(this.profilesRoot, DEFAULT_PROFILE_ID)
     const defaultInfo = lstatOrNull(defaultDir)
     const markerPath = join(defaultDir, MIGRATION_MARKER_NAME)
@@ -686,14 +803,16 @@ export class ProfileManager {
       throw new Error('Default profile directory must not be a symlink')
     }
 
+    const recoveredNonDefault = this.#discoverExistingNonDefaultProfiles(now)
+
     if (
       defaultInfo?.isDirectory() &&
       markerInfo &&
       !markerInfo.isSymbolicLink() &&
       markerInfo.isFile()
     ) {
-      // Orphan `profiles/default/.migrated-v1` without `profiles.json`: recover without clobbering.
-      this.#profiles = [defaultProfileRecord(now)]
+      // Orphan `profiles/default/.migrated-v1` (or corrupt `profiles.json`): recover without clobbering.
+      this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
       this.#pendingDelete = []
       this.#persist(this.#profiles, this.#pendingDelete)
       return
@@ -702,7 +821,7 @@ export class ProfileManager {
     if (defaultInfo?.isDirectory() && readdirSync(defaultDir).length > 0) {
       // Non-empty `profiles/default` already holds data: preserve it and record migration marker.
       writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now }))
-      this.#profiles = [defaultProfileRecord(now)]
+      this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
       this.#pendingDelete = []
       this.#persist(this.#profiles, this.#pendingDelete)
       return
@@ -713,19 +832,93 @@ export class ProfileManager {
     }
 
     this.#migrateLegacyDefault(migratingDir, defaultDir, now)
-    this.#profiles = [defaultProfileRecord(now)]
+    this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
     this.#pendingDelete = []
     this.#persist(this.#profiles, this.#pendingDelete)
   }
 
-  #readRawManifest(): unknown {
+  #readManifest(now: number):
+    | { readonly status: 'missing' }
+    | { readonly status: 'corrupt' }
+    | {
+        readonly status: 'valid'
+        readonly profiles: ProfileRecord[]
+        readonly pendingDelete: PendingProfileDelete[]
+        readonly needsRewrite: boolean
+      } {
     const info = lstatOrNull(this.manifestPath)
-    if (!info || info.isSymbolicLink() || !info.isFile()) return null
-    try {
-      return JSON.parse(readFileSync(this.manifestPath, 'utf8'))
-    } catch {
-      return null
+    if (info === null) return { status: 'missing' }
+    if (info.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink at "${this.manifestPath}"`)
     }
+    if (!info.isFile()) return { status: 'corrupt' }
+
+    let rawText: string
+    let fd: number | null = null
+    try {
+      fd = openSync(this.manifestPath, constants.O_RDONLY | NOFOLLOW_FLAG)
+      rawText = readFileSync(fd, 'utf8')
+    } catch (error: unknown) {
+      if (errorCodeOf(error) === 'ENOENT') return { status: 'missing' }
+      throw error
+    } finally {
+      if (fd !== null) closeSync(fd)
+    }
+
+    let raw: unknown
+    try {
+      raw = JSON.parse(rawText)
+    } catch {
+      return { status: 'corrupt' }
+    }
+    const parsed = parseStoredProfiles(raw, now)
+    if (parsed === null) return { status: 'corrupt' }
+    return {
+      status: 'valid',
+      profiles: parsed.profiles,
+      pendingDelete: parsed.pendingDelete,
+      needsRewrite: parsed.needsRewrite,
+    }
+  }
+
+  #backupCorruptManifest(now: number): void {
+    const basePath = `${this.manifestPath}.corrupt.${now}`
+    let backupPath = basePath
+    try {
+      let suffix = 2
+      while (lstatOrNull(backupPath) !== null && suffix < 1000) {
+        backupPath = `${basePath}-${suffix}`
+        suffix++
+      }
+      renameSync(this.manifestPath, backupPath)
+      tryFsyncDir(this.userDataDir)
+    } catch (error: unknown) {
+      console.error(`Could not back up corrupt ${PROFILES_FILE_NAME}:`, error)
+    }
+  }
+
+  #discoverExistingNonDefaultProfiles(now: number): ProfileRecord[] {
+    const rootInfo = lstatOrNull(this.profilesRoot)
+    if (!rootInfo || rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return []
+    const recovered: ProfileRecord[] = []
+    const names = readdirSync(this.profilesRoot).sort()
+    for (const name of names) {
+      if (recovered.length >= MAX_PROFILES - 1) break
+      if (name === DEFAULT_PROFILE_ID || !isValidProfileId(name)) continue
+      const childPath = assertSafeChildPath(this.profilesRoot, name)
+      const info = lstatOrNull(childPath)
+      if (!info || info.isSymbolicLink() || !info.isDirectory()) continue
+      const color =
+        PROFILE_COLORS[(recovered.length + 1) % PROFILE_COLORS.length] ?? DEFAULT_PROFILE_COLOR
+      recovered.push({
+        id: name,
+        name: recoveredProfileName(name),
+        color,
+        createdAt: now,
+        lastUsedAt: now,
+      })
+    }
+    return recovered
   }
 
   #flushPendingDeletes(entries: readonly PendingProfileDelete[]): {
@@ -735,12 +928,19 @@ export class ProfileManager {
     const remaining: PendingProfileDelete[] = []
     let changed = false
     const profilesRootInfo = lstatOrNull(this.profilesRoot)
-    const partitionsRootInfo = lstatOrNull(this.partitionsRoot)
+    let partitionsRootInfo: Stats | null = null
+    let partitionsRootReadable = true
+    try {
+      partitionsRootInfo = lstatOrNull(this.partitionsRoot)
+    } catch {
+      partitionsRootReadable = false
+    }
     const canTouchProfiles =
       profilesRootInfo !== null &&
       !profilesRootInfo.isSymbolicLink() &&
       profilesRootInfo.isDirectory()
     const canTouchPartitions =
+      partitionsRootReadable &&
       partitionsRootInfo !== null &&
       !partitionsRootInfo.isSymbolicLink() &&
       partitionsRootInfo.isDirectory()
@@ -752,7 +952,9 @@ export class ProfileManager {
       }
 
       let profileDirFailed = false
-      if (canTouchProfiles) {
+      if (profilesRootInfo !== null && !canTouchProfiles) {
+        profileDirFailed = true
+      } else if (canTouchProfiles) {
         try {
           const profileDir = assertSafeChildPath(this.profilesRoot, entry.id)
           if (lstatOrNull(profileDir) !== null) {
@@ -770,8 +972,12 @@ export class ProfileManager {
           changed = true
           continue
         }
-        if (!canTouchPartitions) {
+        if (partitionsRootReadable && partitionsRootInfo === null) {
           changed = true
+          continue
+        }
+        if (!canTouchPartitions) {
+          failedPartitionDirs.push(dir)
           continue
         }
         try {

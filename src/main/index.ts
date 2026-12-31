@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import SKILL from '../../skills/fresta/SKILL.md?raw'
 import {
@@ -338,7 +339,13 @@ function startApp(): void {
       background?: boolean
     },
   ): WindowController | null => {
-    if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+    if (
+      quitting ||
+      appContext.disposed ||
+      windowManager.disposed ||
+      targetProfile.disposed ||
+      deletingProfiles.has(targetProfile.id)
+    ) {
       return null
     }
     const hadWindows = windowManager
@@ -412,7 +419,13 @@ function startApp(): void {
     targetProfile: ProfileContext,
     options?: { userInitiated?: boolean },
   ): WindowController | null => {
-    if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+    if (
+      quitting ||
+      appContext.disposed ||
+      windowManager.disposed ||
+      targetProfile.disposed ||
+      deletingProfiles.has(targetProfile.id)
+    ) {
       return null
     }
     const savedWindows =
@@ -449,14 +462,38 @@ function startApp(): void {
     return primary
   }
 
+  const findLiveWindow = (): WindowController | null =>
+    windowManager
+      .windowsInZOrder()
+      .find(
+        (win) => !win.isDestroyed() && !win.isClosing() && !deletingProfiles.has(win.profile.id),
+      ) ?? null
+
+  const ensureSurvivingWindow = (excludingProfileId: string): void => {
+    if (isShuttingDown()) return
+    const hasSurvivingWindow = windowManager
+      .allWindows()
+      .some(
+        (win) =>
+          win.profile.id !== excludingProfileId &&
+          !deletingProfiles.has(win.profile.id) &&
+          !win.isClosing() &&
+          !win.isDestroyed(),
+      )
+    if (!hasSurvivingWindow) {
+      const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
+      openProfileWindows(defaultTarget, { userInitiated: true })
+    }
+  }
+
   const switchProfile = (profileId: string): void => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return
     if (deletingProfiles.has(profileId)) return
-    profileManager.touchLastUsed(profileId)
     lastFocusedProfileId = profileId
     const existing = windowManager.focusedOrLast(profileId)
     if (existing) {
+      profileManager.touchLastUsed(profileId)
       focusWindow(existing)
       refreshMenu(existing)
       windowManager.publishAll()
@@ -498,30 +535,34 @@ function startApp(): void {
     if (deletingProfiles.has(profileId)) return
     deletingProfiles.add(profileId)
     try {
-      const hasSurvivingWindow = windowManager
-        .allWindows()
-        .some((win) => win.profile.id !== profileId && !win.isClosing() && !win.isDestroyed())
-      if (!hasSurvivingWindow) {
-        const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
-        openProfileWindows(defaultTarget, { userInitiated: true })
-      }
-
+      // 1. Synchronously snapshot accountIds from the dying profile's vault (if loaded).
       const existingContext = appContext.getProfile(profileId)
       const accountIds = existingContext ? existingContext.vault.list().map((item) => item.id) : []
-      const partitions = await savedPartitionsForProfile(userDataDir, profileId, accountIds)
-      const partitionDirs = partitions.map((partition) => partitionDirName(partition))
 
+      // 2. Ensure a surviving window on `'default'` exists BEFORE tearing down dying windows.
+      ensureSurvivingWindow(profileId)
+
+      // 3. Unregister and dispose dying windows and `ProfileContext`, then unregister from
+      //    `AppContext` so any active or failed clipboard wipe is retained in `#drainingProfiles`.
       for (const win of windowManager.windowsForProfile(profileId)) {
         windowManager.unregister(win.id)
         tabDrag?.onWindowClosed(win.id)
         win.dispose()
       }
-
       if (existingContext) {
         existingContext.dispose()
         appContext.unregisterProfile(profileId)
       }
 
+      // 4. Compute owned partitions using the snapshotted `accountIds` (no live tabs remain).
+      const partitions = await savedPartitionsForProfile(userDataDir, profileId, accountIds)
+      const partitionDirs = partitions.map((partition) => partitionDirName(partition))
+
+      // 5. Queue deletion in `profiles.json` BEFORE `clearData()` so a crash mid-wipe still
+      //    completes cleanup on next boot rather than leaving a zombie corrupted profile.
+      profileManager.queueDelete(profileId, partitionDirs)
+
+      // 6. Best-effort session storage wipe across owned partitions, then best-effort dir cleanup.
       await Promise.all(
         partitions.map(async (partition) => {
           const own = session.fromPartition(partition)
@@ -531,12 +572,16 @@ function startApp(): void {
           })
         }),
       )
-
-      profileManager.queueDelete(profileId, partitionDirs)
-
+      try {
+        const profileDir = profileManager.dataDirOf(profileId)
+        rmSync(profileDir, { recursive: true, force: true })
+      } catch {
+        // Still queued in `pendingDelete[]` for next boot if locked (e.g. Windows EBUSY).
+      }
+    } finally {
+      deletingProfiles.delete(profileId)
       if (!isShuttingDown()) {
-        const fallback =
-          windowManager.focusedOrLast(DEFAULT_PROFILE_ID) ?? windowManager.focusedOrLast()
+        const fallback = windowManager.focusedOrLast(DEFAULT_PROFILE_ID) ?? findLiveWindow()
         if (fallback) {
           lastFocusedProfileId = fallback.profile.id
           focusWindow(fallback)
@@ -546,9 +591,14 @@ function startApp(): void {
         }
         syncAppBadge()
         windowManager.publishAll()
+        if (
+          windowManager.allWindows().length === 0 &&
+          !isProfileTransitioning() &&
+          (process.platform !== 'darwin' || HIDDEN)
+        ) {
+          app.quit()
+        }
       }
-    } finally {
-      deletingProfiles.delete(profileId)
     }
   }
 
@@ -591,7 +641,7 @@ function startApp(): void {
   }
 
   const refreshMenu = (target?: WindowController | null): void => {
-    const active = target ?? windowManager.focusedOrLast()
+    const active = target ?? findLiveWindow()
     if (!active) {
       menuWindowId = null
       if (process.platform === 'darwin' && !quitting && !appContext.disposed) {
@@ -819,7 +869,13 @@ function startApp(): void {
         },
       }),
     createWindowForTransfer: (targetProfile, source, tab, requestedBounds) => {
-      if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+      if (
+        quitting ||
+        appContext.disposed ||
+        windowManager.disposed ||
+        targetProfile.disposed ||
+        deletingProfiles.has(targetProfile.id)
+      ) {
         return null
       }
       const bounds =
@@ -1015,7 +1071,7 @@ function startApp(): void {
 
   handleExternalOpen = (url) => {
     if (quitting || appContext.disposed || windowManager.disposed) return
-    const target = windowManager.focusedOrLast()
+    const target = findLiveWindow()
     if (target) {
       focusWindow(target)
       if (url !== null) {
@@ -1025,7 +1081,8 @@ function startApp(): void {
       }
       return
     }
-    openFreshWindow(profile, {
+    const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
+    openFreshWindow(defaultTarget, {
       ...(url !== null ? { url } : {}),
       userInitiated: true,
     })

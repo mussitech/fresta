@@ -101,7 +101,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   readonly #getLocale: () => string
   readonly #listenAgents: typeof listenForAgents
   readonly #profiles = new Map<string, P>()
-  readonly #pendingClears = new Set<Promise<void>>()
+  readonly #drainingProfiles = new Set<P>()
   readonly #unbindLanguage: () => void
   #settings: AppSettings
   #disposeAgentServer: (() => void) | null = null
@@ -189,6 +189,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
         throw new Error(`Profile dataDir "${resolvedDir}" is already registered by "${other.id}"`)
       }
     }
+    this.#drainingProfiles.delete(profile)
     this.#profiles.set(profile.id, profile)
   }
 
@@ -200,10 +201,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       profile.agents.disconnectAll()
     }
     this.#profiles.delete(id)
-    if (profile.pendingPasswordClear) this.#trackPendingClear(profile.pendingPasswordClear)
-    if (!profile.disposed && profile.hasCopiedPasswords) {
-      this.#trackPendingClear(profile.clearCopiedPasswords())
-    }
+    this.#retainDrainingProfile(profile)
     return profile
   }
 
@@ -219,16 +217,21 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     return [...this.#profiles.values()]
   }
 
-  /** True when any active profile or pending teardown clear still tracks a copied password. */
+  /** True when any active or draining unregistered profile still tracks a copied password. */
   hasCopiedPasswords(): boolean {
-    if (this.#pendingClears.size > 0) return true
     for (const profile of this.#profiles.values()) {
       if (profile.hasCopiedPasswords) return true
+    }
+    for (const profile of this.#drainingProfiles) {
+      if (profile.hasCopiedPasswords || (profile.pendingPasswordClear ?? null) !== null) {
+        return true
+      }
+      this.#drainingProfiles.delete(profile)
     }
     return false
   }
 
-  /** Clears copied passwords across every active profile and pending teardown clear. */
+  /** Clears copied passwords across every active profile and draining unregistered profile. */
   async clearCopiedPasswords(): Promise<void> {
     const errors: Error[] = []
     const record = async (clearing: Promise<void>): Promise<void> => {
@@ -238,27 +241,45 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
         errors.push(error instanceof Error ? error : new Error(String(error)))
       }
     }
-    const seen = new Set<Promise<void>>()
-    const initialPending = [...this.#pendingClears]
-    for (const clearing of initialPending) seen.add(clearing)
+    const clearDraining = async (profile: P): Promise<void> => {
+      const pending = profile.pendingPasswordClear ?? null
+      if (pending !== null) {
+        await pending
+        if (!profile.hasCopiedPasswords && (profile.pendingPasswordClear ?? null) === null) {
+          this.#drainingProfiles.delete(profile)
+          return
+        }
+      }
+      if (profile.hasCopiedPasswords) {
+        await profile.clearCopiedPasswords()
+      }
+      if (!profile.hasCopiedPasswords && (profile.pendingPasswordClear ?? null) === null) {
+        this.#drainingProfiles.delete(profile)
+      }
+    }
+
+    const seenDraining = new Set<P>()
+    const initialDraining = [...this.#drainingProfiles]
+    for (const profile of initialDraining) seenDraining.add(profile)
     const activeTasks = [...this.#profiles.values()].map((profile) => {
       try {
-        const clearing = profile.clearCopiedPasswords()
-        seen.add(clearing)
-        return record(clearing)
+        return record(profile.clearCopiedPasswords())
       } catch (error: unknown) {
         errors.push(error instanceof Error ? error : new Error(String(error)))
         return Promise.resolve()
       }
     })
-    await Promise.all([...activeTasks, ...initialPending.map((clearing) => record(clearing))])
+    await Promise.all([
+      ...activeTasks,
+      ...initialDraining.map((profile) => record(clearDraining(profile))),
+    ])
     for (
-      let added = [...this.#pendingClears].filter((clearing) => !seen.has(clearing));
+      let added = [...this.#drainingProfiles].filter((profile) => !seenDraining.has(profile));
       added.length > 0;
-      added = [...this.#pendingClears].filter((clearing) => !seen.has(clearing))
+      added = [...this.#drainingProfiles].filter((profile) => !seenDraining.has(profile))
     ) {
-      for (const clearing of added) seen.add(clearing)
-      await Promise.all(added.map((clearing) => record(clearing)))
+      for (const profile of added) seenDraining.add(profile)
+      await Promise.all(added.map((profile) => record(clearDraining(profile))))
     }
     if (errors.length > 1) {
       throw new AggregateError(errors, 'Could not clear copied passwords')
@@ -306,27 +327,39 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       this.#profiles.clear()
       for (const profile of owned) {
         try {
-          const existingClear = profile.pendingPasswordClear
-          if (existingClear) this.#trackPendingClear(existingClear)
           profile.dispose()
-          this.#trackPendingClear(profile.pendingPasswordClear)
         } catch (error: unknown) {
           console.error(`Could not dispose profile "${profile.id}":`, error)
         }
+        this.#retainDrainingProfile(profile)
       }
     } finally {
       this.#unbindLanguage()
     }
   }
 
-  #trackPendingClear(promise: Promise<void> | null | undefined): void {
-    if (!promise || this.#pendingClears.has(promise)) return
-    this.#pendingClears.add(promise)
-    void promise
-      .catch(() => undefined)
-      .finally(() => {
-        this.#pendingClears.delete(promise)
-      })
+  #retainDrainingProfile(profile: P): void {
+    const existingPending = profile.pendingPasswordClear ?? null
+    if (!profile.hasCopiedPasswords && existingPending === null) return
+    this.#drainingProfiles.add(profile)
+    const pruneIfCleared = (): void => {
+      if (!profile.hasCopiedPasswords && (profile.pendingPasswordClear ?? null) === null) {
+        this.#drainingProfiles.delete(profile)
+      }
+    }
+    if (existingPending !== null) {
+      void existingPending.then(pruneIfCleared, () => undefined)
+    }
+    if (!profile.disposed && profile.hasCopiedPasswords) {
+      try {
+        const clearing = profile.clearCopiedPasswords()
+        if (clearing !== existingPending) {
+          void clearing.then(pruneIfCleared, () => undefined)
+        }
+      } catch {
+        // Keep profile in #drainingProfiles so clearCopiedPasswords() retries later.
+      }
+    }
   }
 
   #stopAgentSocket(): void {

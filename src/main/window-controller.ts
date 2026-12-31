@@ -26,6 +26,7 @@ import {
 import { isAgentPrompt, type LoginForm, type LoginPrompt } from '../shared/logins.ts'
 import type { PermissionPrompt, ShareSource } from '../shared/permissions.ts'
 import {
+  DEFAULT_PROFILE_ID,
   isPartitionOwnedByProfile,
   isValidAccountId,
   isValidProfileId,
@@ -658,6 +659,7 @@ export class WindowController {
             },
             isPinnedTab: (tabId) => this.tabs.isPinned(tabId),
           },
+          this.profile.id,
         )
       : null
 
@@ -2234,16 +2236,27 @@ export class WindowController {
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.closeAccount(command.id)
         }
-        if (isValidAccountId(command.id)) {
-          const own = session.fromPartition(partitionOfAccount(this.profile.id, command.id))
-          this.profile.siteCerts.forgetSession(own)
-          this.profile.certificates.forgetSession(own)
-          for (const win of this.#host.windowsForProfile(this.profile.id)) {
-            win.forgetExtensionSession(own)
+        try {
+          if (isValidAccountId(command.id)) {
+            let partition: string | null = null
+            try {
+              partition = partitionOfAccount(this.profile.id, command.id)
+            } catch {
+              partition = null
+            }
+            if (partition !== null) {
+              const own = session.fromPartition(partition)
+              this.profile.siteCerts.forgetSession(own)
+              this.profile.certificates.forgetSession(own)
+              for (const win of this.#host.windowsForProfile(this.profile.id)) {
+                win.forgetExtensionSession(own)
+              }
+              await own.clearData()
+            }
           }
-          await own.clearData()
+        } finally {
+          this.#host.publishProfile(this.profile.id)
         }
-        this.#host.publishProfile(this.profile.id)
         return
       }
       case 'revoke-login':
@@ -2316,6 +2329,18 @@ export class WindowController {
       }
       case 'delete-profile': {
         if (!isValidProfileId(command.profileId)) return
+        if (command.profileId === DEFAULT_PROFILE_ID) {
+          throw new Error('Cannot delete the default profile')
+        }
+        if (command.profileId === this.profile.id) {
+          if (this.#dismissToolbarPopovers()) this.publish()
+          setImmediate(() => {
+            this.#host.deleteProfile(command.profileId).catch((error: unknown) => {
+              console.error(`Could not delete profile "${command.profileId}":`, error)
+            })
+          })
+          return
+        }
         await this.#host.deleteProfile(command.profileId)
         if (!this.isDestroyed() && this.#dismissToolbarPopovers()) this.publish()
         return
@@ -2880,7 +2905,7 @@ export class WindowController {
       this.publish()
       if (
         restoreFocus &&
-        (closedMenu || closedDownloads || closedBookmarkEditor) &&
+        (closedMenu || closedDownloads || closedBookmarkEditor || closedProfiles) &&
         !this.window.isDestroyed() &&
         (this.window.isFocused() || HIDDEN)
       ) {

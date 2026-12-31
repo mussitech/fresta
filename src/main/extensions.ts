@@ -29,6 +29,11 @@ import {
   type ExtensionsState,
   type InstallExtensionResult,
 } from '../shared/extensions.ts'
+import {
+  DEFAULT_PROFILE_ID,
+  isPartitionOwnedByProfile,
+  partitionOfProfile,
+} from '../shared/profiles.ts'
 import { installStoreExtension, removeStoredExtension, verifyManifestKey } from './crx-installer.ts'
 import {
   areRequestedOriginsDeclared,
@@ -58,7 +63,6 @@ import { texts } from './language.ts'
 
 export { isSafeExtensionTabUrl, resolveInside }
 
-const DEFAULT_PARTITION = 'persist:default'
 const CRX_MV2_PRELOAD_ID = 'crx-mv2-preload'
 const CRX_MV3_PRELOAD_ID = 'crx-mv3-preload'
 const ALIAS_FRAME_PRELOAD_ID = 'fresta-ext-browser-alias-frame'
@@ -732,11 +736,13 @@ function hardenRoutingDelegate(delegate: RoutingDelegateLike): void {
 }
 
 /**
- * Manages Chrome extensions across persistent browsing sessions (`persist:default` and
- * `persist:account-*`), isolating private, temporary, and internal Fresta sessions.
+ * Manages Chrome extensions across persistent browsing sessions owned by a single profile,
+ * isolating other profiles, private, temporary, and internal Fresta sessions.
  */
 export class ExtensionManager {
   readonly #window: Electron.BrowserWindow
+  readonly #profileId: string
+  readonly #primaryPartition: string
   readonly #storeDir: string
   readonly #statePath: string
   readonly #onChange: () => void
@@ -764,8 +770,11 @@ export class ExtensionManager {
     userData: string,
     onChange: () => void,
     callbacks: ExtensionCallbacks,
+    profileId: string = DEFAULT_PROFILE_ID,
   ) {
     this.#window = window
+    this.#profileId = profileId
+    this.#primaryPartition = partitionOfProfile(profileId)
     this.#storeDir = join(userData, 'Extensions')
     this.#statePath = join(userData, 'extensions-state.json')
     this.#onChange = onChange
@@ -778,10 +787,11 @@ export class ExtensionManager {
     return this.#version
   }
 
-  /** Attaches extension support to a persistent profile/account session; ignores all others. */
+  /** Attaches extension support to a persistent session owned by this profile; ignores all others. */
   attachSession(own: Session, partition: string): void {
     if (this.#disposed) return
     if (!isExtensionPartition(partition, own.isPersistent())) return
+    if (!isPartitionOwnedByProfile(partition, this.#profileId)) return
     if (this.#sessions.has(own)) return
 
     const existing = ElectronChromeExtensions.fromSession(own)
@@ -1632,8 +1642,8 @@ export class ExtensionManager {
   }
 
   #ensurePrimarySession(): Session {
-    const primary = session.fromPartition(DEFAULT_PARTITION)
-    this.attachSession(primary, DEFAULT_PARTITION)
+    const primary = session.fromPartition(this.#primaryPartition)
+    this.attachSession(primary, this.#primaryPartition)
     return primary
   }
 

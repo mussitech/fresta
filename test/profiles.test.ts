@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import type { PermissionPageLike, PermissionSessionLike } from '../src/main/perm
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
   LEGACY_PROFILE_FILES,
+  lstatOrNull,
   MIGRATION_MARKER_NAME,
   PROFILES_FILE_NAME,
   ProfileManager,
@@ -602,4 +604,320 @@ void test('AppContext + ProfileContext isolate default and work profiles, vault,
   await appCtx.clearCopiedPasswords()
   assert.equal(clipText, '')
   assert.equal(appCtx.hasCopiedPasswords(), false)
+})
+
+void test('ProfileManager.create reserves orphaned profile/partition dirs and fails closed with EEXIST on race', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-orphan-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  let raceDir: string | null = null
+  let clock = 20_000
+  const manager = new ProfileManager(root, {
+    now: () => {
+      if (raceDir !== null) {
+        mkdirSync(raceDir, { recursive: true })
+        writeFileSync(join(raceDir, 'accounts'), 'raced-vault')
+        raceDir = null
+      }
+      return ++clock
+    },
+  })
+
+  // Plant orphaned on-disk dirs strictly absent from `profiles.json` and `pendingDelete[]`.
+  mkdirSync(join(root, 'profiles', 'work'), { recursive: true })
+  writeFileSync(join(root, 'profiles', 'work', 'accounts'), 'orphan-work')
+  mkdirSync(join(root, 'Partitions', 'profile-work-2'), { recursive: true })
+  mkdirSync(join(root, 'Partitions', 'p-work-3-account-acc1'), { recursive: true })
+
+  const created = manager.create({ name: 'Work', color: 'emerald' })
+  assert.equal(created.id, 'work-4')
+  assert.equal(existsSync(join(manager.dataDirOf('work-4'), 'accounts')), false)
+  assert.equal(readFileSync(join(root, 'profiles', 'work', 'accounts'), 'utf8'), 'orphan-work')
+
+  // Simulate TOCTOU race where `profiles/raced` appears after ID selection and before mkdirSync.
+  raceDir = join(root, 'profiles', 'raced')
+  assert.throws(
+    () => manager.create({ name: 'Raced', color: 'amber' }),
+    (error: unknown) =>
+      typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST',
+  )
+  assert.equal(manager.has('raced'), false)
+  assert.equal(readFileSync(join(root, 'profiles', 'raced', 'accounts'), 'utf8'), 'raced-vault')
+})
+
+void test('savedPartitionsForProfile skips leaf symlinks, propagates non-ENOENT errors, and symlinked Partitions keeps pendingDelete queued', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-sympart-'))
+  const outside = mkdtempSync(join(tmpdir(), 'fresta-prof-symout-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  const partitionsDir = join(root, 'Partitions')
+  const defaultPart = join(partitionsDir, 'default')
+  const realWorkAcc = join(partitionsDir, 'p-work-account-real')
+  mkdirSync(defaultPart, { recursive: true })
+  mkdirSync(realWorkAcc, { recursive: true })
+  writeFileSync(join(partitionsDir, 'p-work-account-file'), 'not-a-dir')
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(defaultPart, join(partitionsDir, 'profile-work'), linkType)
+  symlinkSync(defaultPart, join(partitionsDir, 'p-work-account-sym'), linkType)
+
+  const workParts = await savedPartitionsForProfile(root, 'work', ['sym'])
+  assert.deepEqual(workParts, ['persist:p-work-account-real'])
+
+  // Pending delete must stay queued when `Partitions` itself is a symlink (never dropped as gone).
+  const symRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-symq-'))
+  t.after(() => {
+    rmSync(symRoot, { recursive: true, force: true })
+  })
+  const manager = new ProfileManager(symRoot, { now: () => 100 })
+  const work = manager.create({ name: 'Work', color: 'sky' })
+  assert.equal(manager.queueDelete(work.id, ['profile-work']), true)
+  symlinkSync(outside, join(symRoot, 'Partitions'), linkType)
+  const rebooted = new ProfileManager(symRoot, { now: () => 200 })
+  assert.deepEqual(rebooted.pendingDeletes(), [{ id: 'work', partitionDirs: ['profile-work'] }])
+
+  // Non-ENOENT errors from `lstatOrNull` and `savedPartitionsForProfile` propagate fail-closed.
+  assert.equal(lstatOrNull(join(root, 'does-not-exist')), null)
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const lockedParent = join(root, 'locked-parent')
+    mkdirSync(lockedParent, { mode: 0o700 })
+    const lockedPartitionsRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-eacces-'))
+    const lockedPartitions = join(lockedPartitionsRoot, 'Partitions')
+    mkdirSync(lockedPartitions, { mode: 0o700 })
+    t.after(() => {
+      try {
+        chmodSync(lockedParent, 0o700)
+      } catch {
+        // Ignore cleanup chmod error.
+      }
+      try {
+        chmodSync(lockedPartitions, 0o700)
+      } catch {
+        // Ignore cleanup chmod error.
+      }
+      rmSync(lockedPartitionsRoot, { recursive: true, force: true })
+    })
+    chmodSync(lockedParent, 0o000)
+    chmodSync(lockedPartitions, 0o000)
+    try {
+      assert.throws(
+        () => lstatOrNull(join(lockedParent, 'child')),
+        (error: unknown) =>
+          typeof error === 'object' && error !== null && 'code' in error && error.code === 'EACCES',
+      )
+      await assert.rejects(
+        () => savedPartitionsForProfile(lockedPartitionsRoot, 'work', []),
+        (error: unknown) =>
+          typeof error === 'object' && error !== null && 'code' in error && error.code === 'EACCES',
+      )
+    } finally {
+      chmodSync(lockedParent, 0o700)
+      chmodSync(lockedPartitions, 0o700)
+    }
+  }
+})
+
+void test('corrupt profiles.json backs up, recovers existing non-default profile dirs, and valid boot ignores EBUSY default.migrating', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-corrupt-'))
+  const outside = mkdtempSync(join(tmpdir(), 'fresta-prof-corrupt-out-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  const initial = new ProfileManager(root, { now: () => 1000 })
+  const work = initial.create({ name: 'Work', color: 'emerald' })
+  writeFileSync(join(initial.dataDirOf('default'), 'accounts'), 'default-vault')
+  writeFileSync(join(initial.dataDirOf(work.id), 'accounts'), 'work-vault')
+
+  // Plant entries that must be ignored during recovery: symlink, regular file, and invalid name.
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(outside, join(root, 'profiles', 'evil-link'), linkType)
+  writeFileSync(join(root, 'profiles', 'not-a-dir'), 'file')
+  mkdirSync(join(root, 'profiles', 'Invalid_Name'), { recursive: true })
+
+  // Corrupt `profiles.json` with invalid JSON.
+  const manifestPath = join(root, PROFILES_FILE_NAME)
+  const corruptText = '{"version":1,"profiles":['
+  writeFileSync(manifestPath, corruptText)
+
+  const recovered = new ProfileManager(root, { now: () => 55_555 })
+  const backupPath = `${manifestPath}.corrupt.55555`
+  assert.equal(existsSync(backupPath), true)
+  assert.equal(readFileSync(backupPath, 'utf8'), corruptText)
+  assert.deepEqual(
+    recovered.list().map((item) => item.id),
+    ['default', 'work'],
+  )
+  assert.equal(
+    readFileSync(join(recovered.dataDirOf('default'), 'accounts'), 'utf8'),
+    'default-vault',
+  )
+  assert.equal(readFileSync(join(recovered.dataDirOf('work'), 'accounts'), 'utf8'), 'work-vault')
+
+  // Also back up and recover when JSON parses but schema is corrupt (`profiles` not an array).
+  const badSchemaText = '{"version":1,"profiles":"oops"}'
+  writeFileSync(manifestPath, badSchemaText)
+  const recoveredSchema = new ProfileManager(root, { now: () => 66_666 })
+  assert.equal(readFileSync(`${manifestPath}.corrupt.66666`, 'utf8'), badSchemaText)
+  assert.deepEqual(
+    recoveredSchema.list().map((item) => item.id),
+    ['default', 'work'],
+  )
+
+  // Stale `profiles/default.migrating` with EBUSY must not brick startup when `profiles.json` is valid.
+  const migratingDir = join(root, 'profiles', 'default.migrating')
+  mkdirSync(migratingDir, { recursive: true })
+  const busyBoot = new ProfileManager(root, {
+    now: () => 77_777,
+    removeDir: (targetPath) => {
+      if (targetPath === migratingDir) {
+        const err: Error & { code?: string } = new Error('EBUSY')
+        err.code = 'EBUSY'
+        throw err
+      }
+      rmSync(targetPath, { recursive: true, force: true })
+    },
+  })
+  assert.deepEqual(
+    busyBoot.list().map((item) => item.id),
+    ['default', 'work'],
+  )
+})
+
+void test('AppContext retains failed clipboard clear in #drainingProfiles after unregisterProfile and retries on clearCopiedPasswords', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-drain-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const manager = new ProfileManager(root)
+  const work = manager.create({ name: 'Work', color: 'rose' })
+
+  let clipText = ''
+  let lockClipboard = false
+  const clipboard = {
+    readText: () =>
+      lockClipboard ? Promise.reject(new Error('clipboard busy')) : Promise.resolve(clipText),
+    writeText: (next: string) => {
+      if (lockClipboard) return Promise.reject(new Error('clipboard busy'))
+      clipText = next
+      return Promise.resolve()
+    },
+  }
+
+  const workCtx = new ProfileContext<string, FakePage, { dispose(): void }>({
+    id: work.id,
+    dataDir: manager.dataDirOf(work.id),
+    cipher,
+    clipboard,
+    isOwner: () => Promise.resolve(true),
+    downloadDeps: {
+      agentFolder: () => join(root, 'dl-agent'),
+      userDownloadsFolder: () => join(root, 'dl-user'),
+      openPath: () => Promise.resolve(''),
+      showItemInFolder: () => undefined,
+      writeClipboard: () => Promise.resolve(),
+    },
+    permissionsRuntime: {
+      getAllPages: () => [],
+      systemAllows: () => Promise.resolve(true),
+    },
+  })
+
+  const appCtx = new AppContext<ProfileContext<string, FakePage, { dispose(): void }>>({
+    userDataDir: root,
+    getLocale: () => 'en-US',
+    listenAgents: () => () => undefined,
+  })
+  t.after(() => {
+    appCtx.dispose()
+  })
+  appCtx.registerProfile(workCtx)
+
+  const saved = await workCtx.vault.save({
+    origin: 'https://work.test',
+    name: 'corp',
+    username: 'u@work.test',
+    kind: 'password',
+    password: 'draining-secret-pw',
+    code: '',
+  })
+  assert.equal(await workCtx.passwords.copy(saved.id, 'win-work'), true)
+  assert.equal(clipText, 'draining-secret-pw')
+
+  // Clipboard locks right when `work` is deleted and unregistered; initial wipe fails.
+  lockClipboard = true
+  workCtx.dispose()
+  const initialClear = workCtx.pendingPasswordClear
+  appCtx.unregisterProfile(work.id)
+  await initialClear?.catch(() => undefined)
+
+  // AppContext MUST still report copied passwords and retry until the clipboard unlocks.
+  assert.equal(appCtx.hasCopiedPasswords(), true)
+  assert.equal(clipText, 'draining-secret-pw')
+  await assert.rejects(() => appCtx.clearCopiedPasswords(), /clipboard busy/)
+  assert.equal(appCtx.hasCopiedPasswords(), true)
+
+  // Clipboard unlocks before `will-quit`: retry wipes the secret and releases `#drainingProfiles`.
+  lockClipboard = false
+  await appCtx.clearCopiedPasswords()
+  assert.equal(clipText, '')
+  assert.equal(appCtx.hasCopiedPasswords(), false)
+})
+
+void test('AppContext app.json legacy settings.json fallback still works after ProfileManager migration', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-legacy-app-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  // v1.0.3 userDataDir with legacy flat settings.json and no app.json or profiles.json.
+  writeFileSync(
+    join(root, 'settings.json'),
+    JSON.stringify({ language: 'pt', updates: 'manual', searchEngine: 'brave' }),
+  )
+
+  const manager = new ProfileManager(root, { now: () => 9000 })
+  const appCtx = new AppContext({
+    userDataDir: root,
+    getLocale: () => 'en-US',
+    listenAgents: () => () => undefined,
+  })
+  t.after(() => {
+    appCtx.dispose()
+  })
+
+  assert.deepEqual(appCtx.settings, { language: 'pt', updates: 'manual' })
+  assert.equal(appCtx.language, 'pt')
+  assert.equal(existsSync(join(root, 'app.json')), true)
+
+  const defaultCtx = new ProfileContext({
+    id: DEFAULT_PROFILE_ID,
+    dataDir: manager.dataDirOf(DEFAULT_PROFILE_ID),
+    cipher,
+    clipboard: { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() },
+    isOwner: () => Promise.resolve(true),
+    downloadDeps: {
+      agentFolder: () => join(root, 'dl-agent'),
+      userDownloadsFolder: () => join(root, 'dl-user'),
+      openPath: () => Promise.resolve(''),
+      showItemInFolder: () => undefined,
+      writeClipboard: () => Promise.resolve(),
+    },
+    permissionsRuntime: {
+      getAllPages: () => [],
+      systemAllows: () => Promise.resolve(true),
+    },
+  })
+  t.after(() => {
+    defaultCtx.dispose()
+  })
+  assert.equal(defaultCtx.settings.searchEngine, 'brave')
+  assert.deepEqual(defaultCtx.settingsWith(appCtx.settings).language, 'pt')
+  assert.deepEqual(defaultCtx.settingsWith(appCtx.settings).updates, 'manual')
 })
