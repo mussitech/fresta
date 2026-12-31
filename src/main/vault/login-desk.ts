@@ -33,6 +33,8 @@ export type LoginOwnerResolver = (target: LoginPromptTarget) => number | null
 
 export interface AnswerLoginOptions {
   readonly windowId?: number | undefined
+  readonly resolveOwner?: LoginOwnerResolver | undefined
+  readonly fallbackWindowId?: number | null | undefined
   readonly canAnswer?: ((target: LoginPromptTarget | undefined) => boolean) | undefined
 }
 
@@ -42,10 +44,16 @@ export interface FileRules {
   takeFiles: (origin: string) => void
 }
 
+interface PendingTargets {
+  hasTabless: boolean
+  readonly tabIds: Set<number>
+  readonly windowIds: Set<number>
+}
+
 interface Pending {
   prompt: LoginPrompt
   key: string
-  target: LoginPromptTarget | undefined
+  targets: PendingTargets
   cancelled: boolean
   answer: (answer: LoginAnswer, windowId?: number) => Promise<void>
   /** Resolves once the person decided. */
@@ -53,11 +61,11 @@ interface Pending {
   finish: () => void
 }
 
-interface Draft {
+interface DraftEntry {
   form: LoginForm
   agent: Agent
   key: string
-  windowId: number | undefined
+  windowId: number
   target: LoginPromptTarget | undefined
   dropped: boolean
   signal: Promise<undefined>
@@ -68,13 +76,79 @@ function isTablessTarget(target: LoginPromptTarget | undefined): boolean {
   return target === undefined || (target.tabId === undefined && target.windowId === undefined)
 }
 
-function ownerWindowOf(
-  target: LoginPromptTarget | undefined,
+function addTarget(targets: PendingTargets, target: LoginPromptTarget | undefined): boolean {
+  if (isTablessTarget(target) || target === undefined) {
+    if (targets.hasTabless) return false
+    targets.hasTabless = true
+    return true
+  }
+  if (target.tabId !== undefined) {
+    if (targets.tabIds.has(target.tabId)) return false
+    targets.tabIds.add(target.tabId)
+    return true
+  }
+  if (target.windowId !== undefined) {
+    if (targets.windowIds.has(target.windowId)) return false
+    targets.windowIds.add(target.windowId)
+    return true
+  }
+  return false
+}
+
+function makeTargets(target: LoginPromptTarget | undefined): PendingTargets {
+  const targets: PendingTargets = {
+    hasTabless: false,
+    tabIds: new Set<number>(),
+    windowIds: new Set<number>(),
+  }
+  addTarget(targets, target)
+  return targets
+}
+
+function hasAnyTarget(targets: PendingTargets): boolean {
+  return targets.hasTabless || targets.tabIds.size > 0 || targets.windowIds.size > 0
+}
+
+function ownerWindowOfTargets(
+  targets: PendingTargets,
   resolveOwner: LoginOwnerResolver,
   fallbackWindowId: number | null,
 ): number | null {
-  if (isTablessTarget(target) || target === undefined) return fallbackWindowId
-  return resolveOwner(target)
+  for (const tabId of targets.tabIds) {
+    const owner = resolveOwner({ tabId })
+    if (owner !== null) return owner
+  }
+  for (const windowId of targets.windowIds) {
+    const owner = resolveOwner({ windowId })
+    if (owner !== null) return owner
+  }
+  return targets.hasTabless ? fallbackWindowId : null
+}
+
+function canAnswerTargets(
+  targets: PendingTargets,
+  options: AnswerLoginOptions | undefined,
+): boolean {
+  if (options?.resolveOwner !== undefined) {
+    if (options.windowId === undefined) return false
+    return (
+      ownerWindowOfTargets(targets, options.resolveOwner, options.fallbackWindowId ?? null) ===
+      options.windowId
+    )
+  }
+  if (options?.canAnswer !== undefined) {
+    for (const tabId of targets.tabIds) {
+      if (options.canAnswer({ tabId })) return true
+    }
+    for (const windowId of targets.windowIds) {
+      if (options.canAnswer({ windowId })) return true
+    }
+    if (targets.hasTabless && targets.tabIds.size === 0 && targets.windowIds.size === 0) {
+      return options.canAnswer(undefined)
+    }
+    return false
+  }
+  return true
 }
 
 /** Every question about accounts, one at a time, and what the person answered. */
@@ -91,7 +165,7 @@ export class LoginDesk {
   /** The accounts an agent created and that the site may still refuse, with that agent. */
   readonly #unproven = new Map<string, string>()
   #pending: Pending[] = []
-  #draft: Draft | null = null
+  readonly #drafts = new Map<number, DraftEntry>()
   #nextId = 1
   #disposed = false
   readonly #disposedSignal = Promise.withResolvers<undefined>()
@@ -122,7 +196,8 @@ export class LoginDesk {
     fallbackWindowId: number | null,
   ): LoginPrompt | null {
     const matching = this.#pending.filter(
-      (pending) => ownerWindowOf(pending.target, resolveOwner, fallbackWindowId) === windowId,
+      (pending) =>
+        ownerWindowOfTargets(pending.targets, resolveOwner, fallbackWindowId) === windowId,
     )
     const picked = matching.find(({ prompt }) => isAgentPrompt(prompt)) ?? matching[0]
     return picked?.prompt ?? null
@@ -130,7 +205,7 @@ export class LoginDesk {
 
   /** True when at least one pending prompt has no tab/window binding and tracks MRU focus. */
   get hasTablessPrompt(): boolean {
-    return this.#pending.some(({ target }) => isTablessTarget(target))
+    return this.#pending.some(({ targets }) => targets.hasTabless)
   }
 
   /** An agent waits for its answer, so it goes before an offer to save. */
@@ -151,32 +226,23 @@ export class LoginDesk {
 
   /** The form the person agreed to fill in for an agent. */
   get draft(): LoginForm | null {
-    return this.#draft?.form ?? null
+    return this.#drafts.values().next().value?.form ?? null
   }
 
   /** The active account draft only for the window that owns it. */
-  draftFor(
-    windowId: number,
-    resolveOwner: LoginOwnerResolver,
-    fallbackWindowId: number | null,
-  ): LoginForm | null {
-    if (!this.#draft) return null
-    const owner =
-      this.#draft.windowId !== undefined
-        ? this.#draft.windowId
-        : ownerWindowOf(this.#draft.target, resolveOwner, fallbackWindowId)
-    return owner === windowId ? this.#draft.form : null
+  draftFor(windowId: number): LoginForm | null {
+    return this.#drafts.get(windowId)?.form ?? null
   }
 
   async answer(id: number, answer: LoginAnswer, options?: AnswerLoginOptions): Promise<boolean> {
     if (this.#isDisposed()) return false
     const asked = this.#pending.find((pending) => pending.prompt.id === id)
     if (!asked) return false
-    if (options?.canAnswer !== undefined && !options.canAnswer(asked.target)) return false
+    if (!canAnswerTargets(asked.targets, options)) return false
     if (answer.type === 'no') this.#refused.set(asked.key, Date.now() + NO_LASTS)
     // Saving can fail: the question stays until it worked.
     else await asked.answer(answer, options?.windowId)
-    if (this.#isDisposed()) return false
+    if (this.#isDisposed() || asked.cancelled || !this.#pending.includes(asked)) return false
     this.#close(asked)
     return true
   }
@@ -376,8 +442,8 @@ export class LoginDesk {
         .list(form.origin)
         .some((login) => login.name.toLowerCase() === form.name.toLowerCase())
     if (added()) return 'yes'
-    if (this.#draft?.key === key) {
-      const existingDraft = this.#draft
+    const existingDraft = this.#draftByKey(key)
+    if (existingDraft) {
       return this.#until(
         added,
         waitMs,
@@ -398,25 +464,26 @@ export class LoginDesk {
       answer: async (answer, windowId) => {
         if (this.#isDisposed()) return
         if (answer.type !== 'fill') {
-          if (this.#draft) {
-            const previous = this.#draft
-            this.#draft = null
+          const draftWindowId = windowId ?? target?.windowId ?? 0
+          const previous = this.#drafts.get(draftWindowId)
+          if (previous) {
+            this.#drafts.delete(draftWindowId)
             previous.dropped = true
             previous.wake()
           }
           const { promise, resolve } = Promise.withResolvers<undefined>()
-          this.#draft = {
+          this.#drafts.set(draftWindowId, {
             form,
             agent,
             key,
-            windowId,
+            windowId: draftWindowId,
             target,
             dropped: false,
             signal: promise,
             wake: () => {
               resolve(undefined)
             },
-          }
+          })
           return
         }
         const { username, password } = answer
@@ -433,68 +500,105 @@ export class LoginDesk {
   async save(
     form: LoginForm,
     allowAgent: boolean,
-    options?: { readonly consumeDraft?: boolean },
+    options?: { readonly consumeDraft?: boolean; readonly windowId?: number },
   ): Promise<void> {
     if (this.#isDisposed()) return
+    const consumeDraft = options?.consumeDraft !== false
+    const draft =
+      consumeDraft && options?.windowId !== undefined
+        ? (this.#drafts.get(options.windowId) ?? null)
+        : null
     const before = this.#vault.list().find(({ id }) => id === form.id)
     const login = await this.#vault.save(form)
     if (this.#isDisposed()) return
     // With another username it is another account, for which nobody has said yes.
     if (before && before.username !== login.username) this.#endNow(login.id)
-    const consumeDraft = options?.consumeDraft !== false
-    if (consumeDraft && this.#draft && allowAgent && login.origin === this.#draft.form.origin) {
-      await this.#vault.allow(login.id, this.#draft.agent)
-      if (this.#isDisposed()) return
-    }
-    if (consumeDraft && this.#draft) {
-      const savedDraft = this.#draft
-      this.#draft = null
-      savedDraft.wake()
+    if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
+      this.#drafts.delete(draft.windowId)
+      if (allowAgent && login.origin === draft.form.origin) {
+        try {
+          await this.#vault.allow(login.id, draft.agent)
+        } catch (error) {
+          draft.dropped = true
+          draft.wake()
+          this.#onChange()
+          throw error
+        }
+        if (this.#isDisposed()) return
+      } else {
+        draft.dropped = true
+      }
+      draft.wake()
     }
     this.#onChange()
   }
 
-  dropDraft(): void {
-    if (this.#isDisposed() || !this.#draft) return
-    const draft = this.#draft
-    this.#draft = null
-    draft.dropped = true
-    this.#refused.set(draft.key, Date.now() + NO_LASTS)
-    draft.wake()
+  dropDraft(options?: { readonly windowId?: number }): void {
+    if (this.#isDisposed() || this.#drafts.size === 0) return
+    if (options?.windowId !== undefined) {
+      const draft = this.#drafts.get(options.windowId)
+      if (!draft) return
+      this.#drafts.delete(options.windowId)
+      draft.dropped = true
+      this.#refused.set(draft.key, Date.now() + NO_LASTS)
+      draft.wake()
+      this.#onChange()
+      return
+    }
+    const drafts = [...this.#drafts.values()]
+    this.#drafts.clear()
+    for (const draft of drafts) {
+      draft.dropped = true
+      this.#refused.set(draft.key, Date.now() + NO_LASTS)
+      draft.wake()
+    }
     this.#onChange()
   }
 
-  /** Drops any page-bound pending prompts or draft owned by `tabId`. */
+  /** Drops any page-bound pending prompts or unbound draft owned by `tabId`. */
   dropForTab(tabId: number): void {
     if (this.#disposed) return
-    const targets = this.#pending.filter((pending) => pending.target?.tabId === tabId)
-    for (const pending of targets) this.#cancel(pending)
-    if (
-      this.#draft !== null &&
-      this.#draft.windowId === undefined &&
-      this.#draft.target?.tabId === tabId
-    ) {
-      this.#cancelDraft()
+    let changed = false
+    for (const pending of [...this.#pending]) {
+      if (!pending.targets.tabIds.delete(tabId)) continue
+      if (!hasAnyTarget(pending.targets)) this.#cancel(pending)
+      else changed = true
     }
+    for (const [winId, draft] of [...this.#drafts]) {
+      if (winId === 0 && draft.target?.tabId === tabId) this.#cancelDraft(winId)
+    }
+    if (changed && !this.#isDisposed()) this.#onChange()
   }
 
   /** Drops any pending prompts or draft bound to `windowId` or to tabs matched by `ownsTab`. */
   dropForWindow(windowId: number, ownsTab: (tabId: number) => boolean): void {
     if (this.#disposed) return
-    const matches = (target: LoginPromptTarget | undefined): boolean => {
-      if (!target) return false
-      if (target.tabId !== undefined) return ownsTab(target.tabId)
-      return target.windowId === windowId
+    let changed = false
+    for (const pending of [...this.#pending]) {
+      let removed = pending.targets.windowIds.delete(windowId)
+      for (const tabId of [...pending.targets.tabIds]) {
+        if (ownsTab(tabId)) {
+          pending.targets.tabIds.delete(tabId)
+          removed = true
+        }
+      }
+      if (!removed) continue
+      if (!hasAnyTarget(pending.targets)) this.#cancel(pending)
+      else changed = true
     }
-    const targets = this.#pending.filter((pending) => matches(pending.target))
-    for (const pending of targets) this.#cancel(pending)
-    if (
-      this.#draft !== null &&
-      (this.#draft.windowId === windowId ||
-        (this.#draft.windowId === undefined && matches(this.#draft.target)))
-    ) {
-      this.#cancelDraft()
+    for (const [winId, draft] of [...this.#drafts]) {
+      if (
+        winId === windowId ||
+        (winId === 0 &&
+          draft.target !== undefined &&
+          (draft.target.tabId !== undefined
+            ? ownsTab(draft.target.tabId)
+            : draft.target.windowId === windowId))
+      ) {
+        this.#cancelDraft(winId)
+      }
     }
+    if (changed && !this.#isDisposed()) this.#onChange()
   }
 
   /** The person signed in by hand: offers to keep the account. */
@@ -551,7 +655,7 @@ export class LoginDesk {
     for (const key of this.#now) if (key.endsWith(` ${id}`)) this.#now.delete(key)
   }
 
-  /** "For now" ends when the agent leaves, and so do its questions. */
+  /** "For now" ends when the agent leaves, and so do its questions and active drafts. */
   forget(agentId: string): void {
     if (this.#isDisposed()) return
     for (const keys of [this.#now, this.#addsAlways]) {
@@ -561,6 +665,9 @@ export class LoginDesk {
     for (const pending of this.#pending.filter(({ key }) => key.split(' ')[1] === agentId)) {
       this.#cancel(pending)
     }
+    for (const [winId, draft] of [...this.#drafts]) {
+      if (draft.agent.id === agentId) this.#cancelDraft(winId)
+    }
   }
 
   dispose(): void {
@@ -568,13 +675,13 @@ export class LoginDesk {
     this.#disposed = true
     const pending = this.#pending
     this.#pending = []
-    const draft = this.#draft
-    this.#draft = null
+    const drafts = [...this.#drafts.values()]
+    this.#drafts.clear()
     this.#now.clear()
     this.#addsAlways.clear()
     this.#unproven.clear()
     this.#refused.clear()
-    if (draft) {
+    for (const draft of drafts) {
       draft.dropped = true
       draft.wake()
     }
@@ -611,18 +718,13 @@ export class LoginDesk {
     if (!asked) {
       asked = this.#add(key, prompt, answer, target)
       notify()
-    } else if (
-      target !== undefined &&
-      !isTablessTarget(target) &&
-      (asked.target?.tabId !== target.tabId || asked.target?.windowId !== target.windowId)
-    ) {
-      asked.target = target
+    } else if (addTarget(asked.targets, target)) {
       this.#onChange()
     }
     const deadline = Date.now() + waitMs
     await within(asked.done, waitMs)
     if (this.#isDisposed() || asked.cancelled || this.#isRefused(key)) return 'no'
-    const activeDraft = this.#draft?.key === key ? this.#draft : null
+    const activeDraft = this.#draftByKey(key)
     return this.#until(
       met,
       Math.max(0, deadline - Date.now()),
@@ -660,7 +762,7 @@ export class LoginDesk {
     const { promise, resolve } = Promise.withResolvers<undefined>()
     const pending: Pending = {
       key,
-      target,
+      targets: makeTargets(target),
       cancelled: false,
       answer,
       prompt: { ...prompt, id: this.#nextId++ },
@@ -674,16 +776,24 @@ export class LoginDesk {
     return pending
   }
 
+  #draftByKey(key: string): DraftEntry | null {
+    for (const draft of this.#drafts.values()) {
+      if (draft.key === key) return draft
+    }
+    return null
+  }
+
   #cancel(pending: Pending): void {
     if (this.#isDisposed()) return
     pending.cancelled = true
     this.#close(pending)
   }
 
-  #cancelDraft(): void {
-    if (this.#isDisposed() || !this.#draft) return
-    const draft = this.#draft
-    this.#draft = null
+  #cancelDraft(windowId: number): void {
+    if (this.#isDisposed()) return
+    const draft = this.#drafts.get(windowId)
+    if (!draft) return
+    this.#drafts.delete(windowId)
     draft.dropped = true
     draft.wake()
     this.#onChange()

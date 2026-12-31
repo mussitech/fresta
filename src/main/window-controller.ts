@@ -675,11 +675,13 @@ export class WindowController {
         extensions.selectTab(page)
       }
     }
-    this.tabs.onTabRemoved = (page) => {
-      this.#extensions?.removeTab(page)
-      this.filler.closeFor(page)
-      this.profile.permissions.dropFor((candidate) => candidate === page)
-      this.profile.desk.dropForTab(page.id)
+    this.tabs.onTabRemoved = (tabId, page) => {
+      if (page) {
+        this.#extensions?.removeTab(page)
+        this.filler.closeFor(page)
+        this.profile.permissions.dropFor((candidate) => candidate === page)
+      }
+      this.profile.desk.dropForTab(tabId)
     }
     this.tabs.onSession = (own, partition) => {
       const isPrivate = this.tabs.isPrivateSession(own)
@@ -986,13 +988,13 @@ export class WindowController {
   }
 
   notify(agent: { title: string }, request: string, onClick: () => void): void {
-    if (QUIET || this.isDestroyed()) return
+    if (QUIET || HIDDEN || this.isDestroyed()) return
     const notification = new Notification({
       title: texts().status.agentNeedsYou(agent.title),
       body: request,
     })
     notification.on('click', () => {
-      if (!this.window.isDestroyed()) this.window.show()
+      if (!HIDDEN && !this.window.isDestroyed()) this.window.show()
       onClick()
     })
     notification.show()
@@ -1000,7 +1002,7 @@ export class WindowController {
 
   /** Asks for attention without stealing focus from another window. */
   callPerson(agent: { title: string }, request: string): void {
-    if (this.isDestroyed() || this.window.isFocused() || QUIET) return
+    if (QUIET || HIDDEN || this.isDestroyed() || this.window.isFocused()) return
     this.notify(agent, request, () => undefined)
     if (process.platform === 'darwin') app.dock?.bounce('informational')
     else this.window.flashFrame(true)
@@ -1209,7 +1211,12 @@ export class WindowController {
       }
       case 'close-window':
         this.#closeMenu(false)
-        if (!this.window.isDestroyed()) this.window.close()
+        if (!this.window.isDestroyed()) {
+          // Defer past the current IPC turn so `ipcMain.handle('run')` replies before `window.close()` destroys the UI.
+          setImmediate(() => {
+            if (!this.isDestroyed()) this.window.close()
+          })
+        }
         return
       case 'quit':
         this.#closeMenu(false)
@@ -1909,12 +1916,20 @@ export class WindowController {
         agents.get(command.agentId)?.setPaused(false)
         return
       case 'answer-login': {
+        if (this.isClosing()) return
         const hadDraft = this.#loginDraft() !== null
         const answered = await desk.answer(command.id, command.answer, {
           windowId: this.id,
-          canAnswer: (target) => this.#ownsLoginTarget(target),
+          resolveOwner: this.#resolveLoginTargetOwner,
+          fallbackWindowId: this.#fallbackWindowId(),
         })
-        if (answered && !hadDraft && this.#loginDraft() !== null) {
+        if (
+          !this.isDestroyed() &&
+          !this.isClosing() &&
+          answered &&
+          !hadDraft &&
+          this.#loginDraft() !== null
+        ) {
           this.#beforeDraft = this.#settingsTab
           this.#showSettings({ section: 'accounts', active: true })
         }
@@ -1923,15 +1938,18 @@ export class WindowController {
       case 'save-login':
         // The form came up by itself for an agent, so it also goes away by itself.
         if (this.#loginDraft() !== null) {
-          await desk.save(command.form, command.allowAgent, { consumeDraft: true })
-          this.#showSettings(this.#beforeDraft)
+          await desk.save(command.form, command.allowAgent, {
+            consumeDraft: true,
+            windowId: this.id,
+          })
+          if (!this.isDestroyed() && !this.isClosing()) this.#showSettings(this.#beforeDraft)
         } else {
-          await desk.save(command.form, false, { consumeDraft: false })
+          await desk.save(command.form, false, { consumeDraft: false, windowId: this.id })
         }
         return
       case 'drop-login-draft':
         if (this.#loginDraft() !== null) {
-          desk.dropDraft()
+          desk.dropDraft({ windowId: this.id })
           this.#showSettings(this.#beforeDraft)
         }
         return
@@ -2100,14 +2118,6 @@ export class WindowController {
     return this.#host.focusedOrLast(this.profile.id)?.id ?? null
   }
 
-  #ownsLoginTarget(target: LoginPromptTarget | undefined): boolean {
-    if (this.isDestroyed() || this.isClosing()) return false
-    if (!target || (target.tabId === undefined && target.windowId === undefined)) {
-      return this.#fallbackWindowId() === this.id
-    }
-    return this.#resolveLoginTargetOwner(target) === this.id
-  }
-
   #permissionPrompt(): PermissionPrompt | null {
     if (this.isDestroyed() || this.isClosing()) return null
     return this.profile.permissions.promptFor((page) => this.tabs.ownsPage(page))
@@ -2124,11 +2134,7 @@ export class WindowController {
 
   #loginDraft(): LoginForm | null {
     if (this.isDestroyed() || this.isClosing()) return null
-    return this.profile.desk.draftFor(
-      this.id,
-      this.#resolveLoginTargetOwner,
-      this.#fallbackWindowId(),
-    )
+    return this.profile.desk.draftFor(this.id)
   }
 
   #loadOverlay(contents: WebContents, hash: string): void {
@@ -2165,7 +2171,9 @@ export class WindowController {
 
   #showSettings(next: SettingsTab | null): void {
     this.#dismissToolbarPopovers()
-    if (!next?.active && this.#loginDraft() !== null) this.profile.desk.dropDraft()
+    if (!next?.active && this.#loginDraft() !== null) {
+      this.profile.desk.dropDraft({ windowId: this.id })
+    }
     this.#settingsTab = next
     this.tabs.setCovered(next?.active ?? false)
     if (!next && this.tabs.isEmpty) this.tabs.open()

@@ -82,6 +82,9 @@ const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
   value === undefined || typeof value === 'boolean'
 const isZoomStep = (value: unknown): value is -1 | 0 | 1 =>
   value === -1 || value === 0 || value === 1
+/** Electron 45 clears `view.webContents` to `undefined` once its WebContents is destroyed. */
+const pageOfView = (view: { readonly webContents?: WebContents }): WebContents | undefined =>
+  view.webContents
 
 interface PendingCertificate extends CertificateProblem {
   origin: string
@@ -181,7 +184,7 @@ export class Tabs {
   /** Called when a tab becomes the active tab. */
   onTabSelected: (page: WebContents) => void = () => undefined
   /** Called when a tab is closed and removed from the window. */
-  onTabRemoved: (page: WebContents) => void = () => undefined
+  onTabRemoved: (tabId: number, page?: WebContents) => void = () => undefined
   /** Optional async gate awaited before the first non-blank load in a session. */
   beforeFirstLoad: (session: Session) => Promise<void> | undefined = () => undefined
 
@@ -451,8 +454,8 @@ export class Tabs {
     const affected: { id: number; page: WebContents; url: string; gen: number }[] = []
     for (const [id, view] of this.#views) {
       if (this.#owners.has(id)) continue
-      const other = view.webContents
-      if (other.isDestroyed() || other.session !== targetSession) continue
+      const other = pageOfView(view)
+      if (!other || other.isDestroyed() || other.session !== targetSession) continue
       const asleep = this.#asleep.get(id)
       if (asleep?.isRestored) continue
       const url = asleep?.url ?? (other.getURL() === 'about:blank' ? '' : other.getURL())
@@ -578,7 +581,9 @@ export class Tabs {
     const view = this.#viewFor(AGENT_PREFERENCES, account)
     const id = this.#add(view, { owner: agentId, account })
     if (!this.#views.has(id)) throw new Error('Window is closed.')
-    const wait = this.beforeFirstLoad(view.webContents.session)
+    const page = pageOfView(view)
+    if (!page || page.isDestroyed()) throw new Error('Window is closed.')
+    const wait = this.beforeFirstLoad(page.session)
     if (wait) await wait
     if (this.#isDisposed() || this.#window.isDestroyed()) {
       throw new Error('Window closed before the tab could load')
@@ -892,7 +897,8 @@ export class Tabs {
     const view = this.#viewFor(PAGE_PREFERENCES, account)
     const id = this.#add(view, { account })
     if (!this.#views.has(id)) throw new Error('Window is closed.')
-    const page = view.webContents
+    const page = pageOfView(view)
+    if (!page || page.isDestroyed()) throw new Error('Window is closed.')
     if (url === 'about:blank') this.#load(page, url)
     else {
       this.#head(id, url)
@@ -1197,7 +1203,7 @@ export class Tabs {
       changed()
     })
     page.on('destroyed', () => {
-      this.#forget(id)
+      this.#forget(id, page)
     })
     this.#guard(page, account, id)
     this.onTabAdded(page, this.#window, id === this.#activeId)
@@ -1379,8 +1385,9 @@ export class Tabs {
     if (!this.#window.isDestroyed()) {
       this.#window.off('resize', this.#onResize)
       this.#window.off('focus', this.#onFirstFocus)
-      if (!this.#window.webContents.isDestroyed()) {
-        this.#window.webContents.off('before-input-event', this.#onChromeInput)
+      const chrome = pageOfView(this.#window)
+      if (chrome && !chrome.isDestroyed()) {
+        chrome.off('before-input-event', this.#onChromeInput)
       }
     }
     const popups = [...this.#popups.values()]
@@ -1418,9 +1425,10 @@ export class Tabs {
     }
     for (const [id, view] of views) {
       this.adBlock.forget(id)
-      if (!view.webContents.isDestroyed()) this.onTabRemoved(view.webContents)
+      const page = pageOfView(view)
+      this.onTabRemoved(id, page)
       if (!this.#window.isDestroyed()) this.#window.contentView.removeChildView(view)
-      if (!view.webContents.isDestroyed()) view.webContents.close()
+      if (page && !page.isDestroyed()) page.close()
     }
     const erasedPrivate = new Set<string>()
     for (const account of privateAccounts) {
@@ -1611,10 +1619,11 @@ export class Tabs {
     this.#onChange()
   }
 
-  #forget(id: number): void {
+  #forget(id: number, destroyedPage?: WebContents): void {
     const view = this.#views.get(id)
     if (this.#disposed || !view || this.#window.isDestroyed()) return
-    this.onTabRemoved(view.webContents)
+    const page = destroyedPage ?? pageOfView(view)
+    this.onTabRemoved(id, page)
     const isOwn = !this.#owners.has(id)
     const isDismissed = this.#dismissed.delete(id)
     // The person goes back to a tab of theirs before one that an agent is using, following visual order.

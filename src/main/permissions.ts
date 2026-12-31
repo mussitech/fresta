@@ -246,28 +246,21 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
       if (answer === 'no') this.#settle((pending) => (pending === asked ? false : undefined))
       return
     }
+    const stillOwned = (): boolean =>
+      !this.#isDisposed() &&
+      this.#pending.includes(asked) &&
+      this.#scopes.get(session) === scope &&
+      (ownsPage === undefined || ownsPage(asked.page))
     if (answer !== 'no') {
       for (const permission of permissions) {
         const allowed = await this.#runtime.systemAllows(permission)
-        if (
-          this.#isDisposed() ||
-          !this.#pending.includes(asked) ||
-          this.#scopes.get(session) !== scope
-        ) {
-          return
-        }
+        if (!stillOwned()) return
         if (!allowed) {
           throw new Error(texts().permission.systemBlocks(texts().permission.names[permission]))
         }
       }
     }
-    if (
-      this.#isDisposed() ||
-      !this.#pending.includes(asked) ||
-      this.#scopes.get(session) !== scope
-    ) {
-      return
-    }
+    if (!stillOwned()) return
     const rules = scope === '' ? this.#rules : this.#passing
     for (const permission of permissions) {
       const rule = { origin, permission, app, answer }

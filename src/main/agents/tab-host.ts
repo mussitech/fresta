@@ -103,7 +103,8 @@ export class ProfileTabHost<
   allTabs(): TabState[] {
     const tabs: TabState[] = []
     for (const win of this.#windows.windowsForProfile(this.#profileId)) {
-      if (!win.isDestroyed()) tabs.push(...win.tabs.state.tabs)
+      if (win.isDestroyed() || win.isClosing?.() === true) continue
+      tabs.push(...win.tabs.state.tabs)
     }
     return tabs
   }
@@ -115,7 +116,7 @@ export class ProfileTabHost<
   ownedBy(agentId: string): number[] {
     const ids: number[] = []
     for (const win of this.#windows.windowsForProfile(this.#profileId)) {
-      if (win.isDestroyed()) continue
+      if (win.isDestroyed() || win.isClosing?.() === true) continue
       for (const id of win.tabs.ownedBy(agentId)) ids.push(id)
     }
     return ids
@@ -208,7 +209,14 @@ export class ProfileTabHost<
 
   #ownerOf(id: number): W | null {
     const owner = this.#windows.byPageId(id)
-    if (!owner || owner.isDestroyed() || owner.profile.id !== this.#profileId) return null
+    if (
+      !owner ||
+      owner.isDestroyed() ||
+      owner.isClosing?.() === true ||
+      owner.profile.id !== this.#profileId
+    ) {
+      return null
+    }
     return owner
   }
 }

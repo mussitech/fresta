@@ -10,6 +10,7 @@ export const heightOf = (rows: number): number => rows * ROW + 2 * PADDING
 /** A list next to a field. The page would cover it if it were in the toolbar. */
 export class DropList {
   readonly #view: WebContentsView
+  readonly #contents: WebContents
   readonly #window: Electron.BrowserWindow
   #disposed = false
   readonly #onResize = (): void => {
@@ -28,6 +29,7 @@ export class DropList {
         focusOnNavigation: false,
       },
     })
+    this.#contents = this.#view.webContents
     this.#view.setBackgroundColor('#00000000')
     this.#view.setVisible(false)
     window.contentView.addChildView(this.#view)
@@ -35,7 +37,7 @@ export class DropList {
   }
 
   get contents(): WebContents {
-    return this.#view.webContents
+    return this.#contents
   }
 
   /**
@@ -44,7 +46,7 @@ export class DropList {
    * toolbar or side panel.
    */
   show(field: Rectangle, height: number, place?: Rectangle): boolean {
-    if (this.#disposed || this.#window.isDestroyed() || this.#view.webContents.isDestroyed()) {
+    if (this.#disposed || this.#window.isDestroyed() || this.#contents.isDestroyed()) {
       return false
     }
     const [winWidth = 0, winHeight = 0] = this.#window.getContentSize()
@@ -87,7 +89,7 @@ export class DropList {
   }
 
   hide(): void {
-    if (!this.#disposed && !this.#window.isDestroyed() && !this.#view.webContents.isDestroyed()) {
+    if (!this.#disposed && !this.#window.isDestroyed() && !this.#contents.isDestroyed()) {
       this.#view.setVisible(false)
     }
   }
@@ -99,6 +101,6 @@ export class DropList {
       this.#window.off('resize', this.#onResize)
       this.#window.contentView.removeChildView(this.#view)
     }
-    if (!this.#view.webContents.isDestroyed()) this.#view.webContents.close()
+    if (!this.#contents.isDestroyed()) this.#contents.close()
   }
 }

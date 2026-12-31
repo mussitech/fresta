@@ -193,6 +193,7 @@ export const menuPlace =
 /** Cards on top of any page. */
 export class Cards {
   readonly view: WebContentsView
+  readonly #contents: WebContents
   onLayout?: () => void
   onSettle?: () => void
   readonly #window: BrowserWindow
@@ -236,6 +237,7 @@ export class Cards {
         focusOnNavigation: false,
       },
     })
+    this.#contents = this.view.webContents
     this.view.setBackgroundColor('#00000000')
     window.contentView.addChildView(this.view)
     window.on('resize', this.#onResize)
@@ -243,7 +245,7 @@ export class Cards {
   }
 
   get contents(): WebContents {
-    return this.view.webContents
+    return this.#contents
   }
 
   /** Visible overlay height on screen, or 0 when hidden/disallowed. */
@@ -366,12 +368,12 @@ export class Cards {
       this.#window.off('resize', this.#onResize)
       this.#window.contentView.removeChildView(this.view)
     }
-    if (!this.view.webContents.isDestroyed()) this.view.webContents.close()
+    if (!this.#contents.isDestroyed()) this.#contents.close()
   }
 
   layout(): void {
     // Its page may still report a size while the browser closes.
-    if (this.#disposed || this.#window.isDestroyed() || this.view.webContents.isDestroyed()) return
+    if (this.#disposed || this.#window.isDestroyed() || this.#contents.isDestroyed()) return
     const visible = this.#allowed && this.#height > 0
     const wasSettling = !visible && this.#settling
     if (!visible) {

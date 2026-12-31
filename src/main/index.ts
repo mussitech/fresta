@@ -77,6 +77,7 @@ function bindProfileHost(
       }
     },
     callPerson: (agent, request, tabId) => {
+      if (QUIET || HIDDEN) return
       const owner = tabId !== undefined ? windowManager.byPageId(tabId) : null
       const scoped = owner && owner.profile.id === profile.id ? owner : null
       const target = scoped ?? windowManager.focusedOrLast(profile.id)
@@ -616,12 +617,13 @@ function startApp(): void {
       isAdBlockEnabled: () => profile.settings.adBlock,
     },
     (agent, request, tab) => {
+      if (QUIET || HIDDEN) return
       const owner = tab !== null ? windowManager.byPageId(tab) : null
       const scoped = owner && owner.profile.id === profile.id ? owner : null
       const target = scoped ?? windowManager.focusedOrLast(profile.id)
       target?.notify(agent, request, () => {
         target.showPanel(true)
-        if (tab !== null) void target.handleCommand({ type: 'select-tab', id: tab })
+        if (scoped && tab !== null) void target.handleCommand({ type: 'select-tab', id: tab })
       })
     },
   )
