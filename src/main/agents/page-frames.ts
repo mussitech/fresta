@@ -511,6 +511,8 @@ function parseFocusedTarget(value: unknown): FocusedTarget {
     const label = getField(value, 'label')
     const inputMode = getField(value, 'inputMode')
     const selectBeforeKeys = getField(value, 'selectBeforeKeys')
+    const targetToken = getField(value, 'targetToken')
+    const isSpinbutton = getField(value, 'isSpinbutton')
     if (
       typeof x === 'number' &&
       typeof y === 'number' &&
@@ -518,9 +520,22 @@ function parseFocusedTarget(value: unknown): FocusedTarget {
       Number.isFinite(y) &&
       typeof label === 'string' &&
       isInputMode(inputMode) &&
-      typeof selectBeforeKeys === 'boolean'
+      typeof selectBeforeKeys === 'boolean' &&
+      typeof targetToken === 'number' &&
+      Number.isInteger(targetToken) &&
+      targetToken > 0 &&
+      (isSpinbutton === undefined || typeof isSpinbutton === 'boolean')
     ) {
-      return { status: 'ok', x, y, label, inputMode, selectBeforeKeys }
+      return {
+        status: 'ok',
+        x,
+        y,
+        label,
+        inputMode,
+        selectBeforeKeys,
+        targetToken,
+        ...(isSpinbutton !== undefined ? { isSpinbutton } : {}),
+      }
     }
   }
   return { status: 'none' }
@@ -658,6 +673,8 @@ const TOOL_PARSERS: ToolParsers = {
   hasFocusOn: (value) => value === true,
   focusElement: (value) => value === true,
   focusedTarget: parseFocusedTarget,
+  checkFocusedToken: (value) =>
+    typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null,
   actionContext: parseActionContext,
   toggleState: parseToggleStateOrNull,
   fieldValue: (value) => (typeof value === 'string' ? value : null),
@@ -739,17 +756,23 @@ export class PageFrames {
     return this.#knownFrames.get(frameId)
   }
 
-  /** Verifies that `frameId` is still live on `expectedSession` with matching origin and loaderId. */
+  /** Verifies that `frameId` is still live on `expectedSession` with matching origin and loaderId/URL. */
   matchesFrame(
     frameId: string,
     expectedSession: string | undefined,
     expectedOrigin: string,
     expectedLoaderId?: string,
     leafOwner?: { src?: string; sandboxed?: boolean },
+    expectedUrl?: string,
   ): boolean {
     const known = this.#knownFrames.get(frameId)
     if (!known || known.session !== expectedSession) return false
-    if (expectedLoaderId !== undefined && known.loaderId !== expectedLoaderId) return false
+    if (expectedLoaderId !== undefined) {
+      if (known.loaderId !== expectedLoaderId) return false
+    } else {
+      if (known.loaderId !== undefined) return false
+      if (expectedUrl !== undefined && known.url !== expectedUrl) return false
+    }
     const policy = this.classifyChain(known, leafOwner)
     return policy.action === 'allow' && policy.effectiveOrigin === expectedOrigin
   }
@@ -1375,12 +1398,24 @@ export class PageFrames {
       const evalErr = evaluateError(evalRaw)
       if (evalErr !== null) throw evalErr
       const objectId = getField(getField(evalRaw, 'result'), 'objectId')
-      if (typeof objectId !== 'string' || objectId === '') return false
+      if (typeof objectId !== 'string' || objectId === '') {
+        throw new Error('Could not resolve focused element for closed shadow inspection')
+      }
       try {
         const descRaw = await this.#send('DOM.describeNode', { objectId, depth: 0 }, frame.session)
-        const shadowRoots = getField(getField(descRaw, 'node'), 'shadowRoots')
-        if (!Array.isArray(shadowRoots)) return false
-        return shadowRoots.some((root) => getField(root, 'shadowRootType') === 'closed')
+        const node = asRecord(getField(descRaw, 'node'))
+        if (node === null) {
+          throw new Error('Missing node from DOM.describeNode during closed shadow inspection')
+        }
+        const shadowRoots = getField(node, 'shadowRoots')
+        if (shadowRoots === undefined) return false
+        if (!Array.isArray(shadowRoots)) {
+          throw new Error('Malformed shadowRoots from DOM.describeNode')
+        }
+        return shadowRoots.some((root) => {
+          const type = getField(root, 'shadowRootType')
+          return type !== 'open' && type !== 'user-agent'
+        })
       } finally {
         await this.#send('Runtime.releaseObject', { objectId }, frame.session).catch(
           () => undefined,

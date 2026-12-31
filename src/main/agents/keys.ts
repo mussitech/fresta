@@ -69,20 +69,21 @@ export function parseKey(
     }
   }
   if (!/^.$/u.test(key)) return null
-  const upper = key.toUpperCase()
-  const lower = key.toLowerCase()
+  const isAsciiLetter = /^[a-zA-Z]$/.test(key)
+  const isAsciiDigit = /^[0-9]$/.test(key)
+  const upper = isAsciiLetter ? key.toUpperCase() : key
+  const lower = isAsciiLetter ? key.toLowerCase() : key
   // Normalize unshifted letter chords (e.g. `Control+A` -> `key: "a"`) while preserving `Control+Shift+A`.
   const eventKey = !typed && (modifiers & 8) === 0 && /^[A-Z]$/.test(key) ? lower : key
   // Background pages never reach OS menu accelerators: map selectAll for Meta/Control+A everywhere,
   // and undo for Meta+Z everywhere plus Control+Z only off macOS so macOS Control+Z stays intact.
-  const command =
-    modifiers === 4
+  const command = !isAsciiLetter
+    ? undefined
+    : modifiers === 4
       ? EDIT_COMMANDS[lower]
       : modifiers === 2 && (lower === 'a' || platform !== 'darwin')
         ? EDIT_COMMANDS[lower]
         : undefined
-  const isAsciiLetter = /^[A-Z]$/.test(upper)
-  const isAsciiDigit = /^[0-9]$/.test(key)
   return {
     key: eventKey,
     code: isAsciiLetter ? `Key${upper}` : isAsciiDigit ? `Digit${key}` : '',
@@ -98,7 +99,13 @@ export function keyStepsForText(text: string): KeyStep[] {
   const steps: KeyStep[] = []
   for (const char of text) {
     const codePoint = char.codePointAt(0)
-    if (codePoint !== undefined && (codePoint < 0x20 || codePoint === 0x7f)) {
+    if (
+      codePoint !== undefined &&
+      (codePoint < 0x20 ||
+        (codePoint >= 0x7f && codePoint <= 0x9f) ||
+        codePoint === 0x2028 ||
+        codePoint === 0x2029)
+    ) {
       throw new AgentError(
         'Control characters like Tab or Enter are not allowed in keystroke text; use press_key or submit: true.',
       )

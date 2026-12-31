@@ -288,6 +288,12 @@ class NodeEl {
       if (attrEq?.[1] !== undefined && attrEq[2] !== undefined) {
         return this.attrs[attrEq[1]] === attrEq[2]
       }
+      const attrToken = /^\[([a-z-]+)~="([^"]*)"( i)?\]$/.exec(part)
+      if (attrToken?.[1] !== undefined && attrToken[2] !== undefined) {
+        const val = this.attrs[attrToken[1]] ?? ''
+        const needle = attrToken[3] !== undefined ? attrToken[2].toLowerCase() : attrToken[2]
+        return (attrToken[3] !== undefined ? val.toLowerCase() : val).split(/\s+/).includes(needle)
+      }
       const attrSub = /^\[([a-z-]+)\*="([^"]*)" i\]$/.exec(part)
       if (attrSub?.[1] !== undefined && attrSub[2] !== undefined) {
         return (this.attrs[attrSub[1]] ?? '').toLowerCase().includes(attrSub[2].toLowerCase())
@@ -329,6 +335,7 @@ type SandboxTools = Pick<
   | 'hasFocusOn'
   | 'focusElement'
   | 'focusedTarget'
+  | 'checkFocusedToken'
   | 'choose'
   | 'actionContext'
   | 'fieldValue'
@@ -353,6 +360,7 @@ const isPageTools = (value: unknown): value is SandboxTools =>
     'hasFocusOn',
     'focusElement',
     'focusedTarget',
+    'checkFocusedToken',
     'choose',
     'actionContext',
     'fieldValue',
@@ -363,6 +371,41 @@ const isPageTools = (value: unknown): value is SandboxTools =>
     'veil',
     'unveil',
   ].every((name) => typeof Reflect.get(value, name) === 'function')
+
+const prop = (obj: object | undefined, key: string): unknown =>
+  obj !== undefined ? Reflect.get(obj, key) : undefined
+
+const strProp = (obj: object | undefined, key: string): string => {
+  const value = prop(obj, key)
+  return typeof value === 'string' ? value : ''
+}
+
+async function tickRun<T>(
+  timers: { tick: (ms: number) => void },
+  promise: Promise<T>,
+  maxTicks = 200,
+): Promise<T> {
+  const state = { done: false }
+  const isDone = () => state.done
+  const settled = promise.then(
+    (value) => {
+      state.done = true
+      return { ok: true as const, value }
+    },
+    (error: unknown) => {
+      state.done = true
+      return { ok: false as const, error }
+    },
+  )
+  for (let i = 0; !isDone() && i < maxTicks; i++) {
+    await new Promise<void>((r) => void setImmediate(r))
+    if (!isDone()) timers.tick(50)
+  }
+  if (!isDone()) throw new Error('tickRun timed out')
+  const outcome = await settled
+  if (!outcome.ok) throw outcome.error
+  return outcome.value
+}
 
 function makeSandbox(
   doc: MockDoc,
@@ -1048,7 +1091,7 @@ void test('AgentPage.type inserts long/multiline Unicode atomically, auto-recove
   let attached = false
   let insertCalls: string[] = []
   let fieldValues: (string | null)[] = []
-  let canSelectRef = true
+  let selectResults: boolean[] = []
 
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
     if (method === 'Page.getFrameTree') {
@@ -1079,7 +1122,7 @@ void test('AgentPage.type inserts long/multiline Unicode atomically, auto-recove
     } else if (expr.includes('.locate(')) value = aboutField
     else if (expr.includes('.fieldValue(')) value = fieldValues.shift() ?? null
     else if (expr.includes('.selectText(')) {
-      value = expr.includes('.selectText(...[1') ? canSelectRef : true
+      value = expr.includes('.selectText(...[1') ? (selectResults.shift() ?? true) : true
     } else if (expr.includes('.moveCursor(')) value = 0
     else if (expr.includes('.reveal(')) value = 200
     return res({ result: { value } })
@@ -1153,16 +1196,25 @@ void test('AgentPage.type inserts long/multiline Unicode atomically, auto-recove
     'Typed in "About"\nField value differs from typed text (got 9 chars, expected 12).',
   )
 
-  // 4. Same-length mismatch omits redundant char counts; failed selectText(ref) skips recovery insert
+  // 4. Same-length mismatch omits redundant char counts; failed recovery selectText(ref) skips recovery insert
   insertCalls = []
   fieldValues = ['abc']
-  canSelectRef = false
+  selectResults = [true, false]
   const stolenFocus = await runType('xyz')
   assert.equal(insertCalls.join(''), 'xyz')
   assert.equal(
     formatTypeResult(stolenFocus),
     'Typed in "About"\nField value differs from typed text.',
   )
+
+  // 5. Initial main-frame selectText(ref) === false aborts with zero Input.insertText calls
+  insertCalls = []
+  selectResults = [false]
+  await assert.rejects(
+    () => runType('never-typed'),
+    (err: unknown) => err instanceof AgentError && /could not focus "About"/i.test(err.message),
+  )
+  assert.deepEqual(insertCalls, [])
 })
 
 void test('page-script refuses backdrop clicks for clipped modal fields, scrolls them in, and exposes contenteditable textbox values', () => {
@@ -1491,13 +1543,6 @@ void test('PageFrames avoids double-counting across session boundaries, interpol
   const releasedGroups: string[] = []
   const releasedObjects: string[] = []
 
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const value = prop(obj, key)
-    return typeof value === 'string' ? value : ''
-  }
-
   const frames = new PageFrames((method, params, session) => {
     if (method === 'Target.setAutoAttach') return Promise.resolve({})
     if (method === 'Page.getFrameTree') {
@@ -1771,13 +1816,6 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     clippedOut: false,
   })
 
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const value = prop(obj, key)
-    return typeof value === 'string' ? value : ''
-  }
-
   const sendCommand = (method: string, params?: object, session?: string): Promise<unknown> => {
     const p: Record<string, unknown> = params ? Object.fromEntries(Object.entries(params)) : {}
     commands.push({ method, params: p, session })
@@ -2048,29 +2086,7 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
 
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
-
-  const tickUntil = async <T>(promise: Promise<T>): Promise<T> => {
-    const state = { done: false }
-    const isDone = () => state.done
-    const settled = promise.then(
-      (value) => {
-        state.done = true
-        return { ok: true as const, value }
-      },
-      (error: unknown) => {
-        state.done = true
-        return { ok: false as const, error }
-      },
-    )
-    for (let i = 0; !isDone() && i < 120; i++) {
-      await new Promise<void>((r) => void setImmediate(r))
-      if (!isDone()) t.mock.timers.tick(50)
-    }
-    if (!isDone()) throw new Error('tickUntil timed out')
-    const out = await settled
-    if (!out.ok) throw out.error
-    return out.value
-  }
+  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise, 120)
 
   // Calling click before read_page MUST fail (no unsafe !#hasRead fallback)
   await assert.rejects(() => tickUntil(page.do(() => page.click(1))), AgentError)
@@ -2292,9 +2308,6 @@ void test('PageFrames caches executionContextId, installs PAGE_TOOLS once, and e
   let createWorldCalls = 0
   let failStaleOnce = false
   const evalExprs: { contextId: number; expression: string }[] = []
-
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
 
   const frames = new PageFrames((method, params) => {
     if (method === 'Page.getFrameTree') {
@@ -2943,13 +2956,6 @@ void test('inspectOwner and checkOwnerHit multiply effectiveOpacity, allow aria-
 })
 
 void test('frameBoxIn projects transformed nested iframe quads into parent-local space agreeing with mapPointToPage', async () => {
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const value = prop(obj, key)
-    return typeof value === 'string' ? value : ''
-  }
-
   // Topology: root -> sameB (scaled 0.5 at (100, 50) in root, 600x500 content)
   //                -> oopifC (400x300 content, rotated 90deg clockwise at (20, 30) in sameB)
   // In sameB: oopifC corners are (20,30), (20,430), (-280,430), (-280,30)
@@ -3068,13 +3074,6 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   let setFilesCalled = 0
   let onMouseReleased: (() => void) | undefined
 
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const value = prop(obj, key)
-    return typeof value === 'string' ? value : ''
-  }
-
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
     const p: Record<string, unknown> = params ? Object.fromEntries(Object.entries(params)) : {}
     if (method === 'Input.dispatchMouseEvent' && p['type'] === 'mouseReleased') {
@@ -3152,29 +3151,7 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   }
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
-
-  const tickUntil = async <T>(promise: Promise<T>): Promise<T> => {
-    const state = { done: false }
-    const isDone = () => state.done
-    const settled = promise.then(
-      (value) => {
-        state.done = true
-        return { ok: true as const, value }
-      },
-      (error: unknown) => {
-        state.done = true
-        return { ok: false as const, error }
-      },
-    )
-    for (let i = 0; !isDone() && i < 60; i++) {
-      await new Promise<void>((r) => void setImmediate(r))
-      if (!isDone()) t.mock.timers.tick(50)
-    }
-    if (!isDone()) throw new Error('tickUntil timed out')
-    const out = await settled
-    if (!out.ok) throw out.error
-    return out.value
-  }
+  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise, 60)
 
   await tickUntil(page.do(() => page.read()))
   onMouseReleased = () => {
@@ -3411,13 +3388,6 @@ void test('screenshot() skips descendants of transient about:blank CAPTCHA paren
   const isolatedWorlds: string[] = []
   const ownerInspectParents: string[] = []
 
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const value = prop(obj, key)
-    return typeof value === 'string' ? value : ''
-  }
-
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
     if (method === 'Page.getFrameTree') {
       return res({
@@ -3524,8 +3494,6 @@ void test('screenshot() skips descendants of transient about:blank CAPTCHA paren
 })
 
 void test('frameBoxIn prefers DOM.getBoxModel content quad over DOM.getContentQuads border box', async () => {
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
   let boxModelMode: 'valid' | 'reject' | 'malformed' = 'valid'
   let contentQuadsCalls = 0
   const frames = new PageFrames((method, params, session) => {
@@ -4151,6 +4119,8 @@ void test('read_page exposes segmented role=spinbutton refs/values/ranges and fo
       label: 'Minute',
       inputMode: 'keys',
       selectBeforeKeys: false,
+      targetToken: 1,
+      isSpinbutton: true,
     },
   )
   for (const sensitive of [secretSpin, pwInput, otpInput, ccInput, maskedDiv]) {
@@ -4218,15 +4188,10 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
     label: 'Minute',
     inputMode: 'keys',
     selectBeforeKeys: false,
+    targetToken: 1,
+    isSpinbutton: true,
   }
   let includeCaptchaChild = false
-
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const val = prop(obj, key)
-    return typeof val === 'string' ? val : ''
-  }
 
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
     if (method === 'Page.getFrameTree') {
@@ -4257,6 +4222,10 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
     }
     if (method === 'DOM.getFrameOwner') return res({ backendNodeId: 700 })
     if (method === 'DOM.resolveNode') return res({ object: { objectId: 'oid-cap' } })
+    if (method === 'DOM.describeNode') return res({ node: {} })
+    if (method === 'Runtime.evaluate' && prop(params, 'returnByValue') === false) {
+      return res({ result: { objectId: 'obj-active-1' } })
+    }
     if (method === 'Runtime.callFunctionOn') {
       const decl = strProp(params, 'functionDeclaration')
       if (decl.includes('setFrameId')) return res({ result: { value: undefined } })
@@ -4311,6 +4280,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
       fieldValueCalls++
       value = '00'
     } else if (expr.includes('.focusedTarget(')) value = focusedResponse
+    else if (expr.includes('.checkFocusedToken(')) value = 1
     else if (expr.includes('.moveCursor(')) value = 0
     else if (expr.includes('.reveal(')) value = 54
     return res({ result: { value } })
@@ -4331,28 +4301,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   // Watched mode (yes) proves spinbutton keystrokes never insert TYPING_PAUSE or Input.insertText
   const page = new AgentPage(contents, new Agent(meta, () => undefined), yes)
-
-  const tickRun = async <T>(promise: Promise<T>): Promise<T> => {
-    const done = { ok: false }
-    const isOk = () => done.ok
-    const settled = promise.then(
-      (value) => {
-        done.ok = true
-        return { ok: true as const, value }
-      },
-      (error: unknown) => {
-        done.ok = true
-        return { ok: false as const, error }
-      },
-    )
-    for (let i = 0; !isOk() && i < 200; i++) {
-      await new Promise<void>((r) => void setImmediate(r))
-      if (!isOk()) t.mock.timers.tick(50)
-    }
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.error
-    return outcome.value
-  }
+  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise)
 
   await page.do(() => page.read())
 
@@ -4361,7 +4310,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   insertCalls = []
   selectCalls = 0
   fieldValueCalls = 0
-  const spinRes = await tickRun(page.do(() => page.type(1, '30')))
+  const spinRes = await run(page.do(() => page.type(1, '30')))
   assert.equal(formatTypeResult(spinRes), 'Typed in "Minute"')
   assert.deepEqual(insertCalls, [])
   assert.equal(selectCalls, 0)
@@ -4375,7 +4324,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
 
   // 2. Empty text on spinbutton clears cleanly with Backspace
   keyEvents = []
-  await tickRun(page.do(() => page.type(1, '')))
+  await run(page.do(() => page.type(1, '')))
   assert.deepEqual(keyEvents, [
     { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace' },
     { type: 'keyUp', key: 'Backspace', code: 'Backspace' },
@@ -4384,7 +4333,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   // 3. <input role="spinbutton"> selects native input first, then dispatches rapid keystrokes
   keyEvents = []
   selectCalls = 0
-  await tickRun(page.do(() => page.type(2, '14')))
+  await run(page.do(() => page.type(2, '14')))
   assert.equal(selectCalls, 1)
   assert.deepEqual(
     keyEvents.filter((e) => e.type === 'keyDown').map((e) => e.key),
@@ -4394,7 +4343,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   // 4. Optional ref omitted: types into valid focused spinbutton
   keyEvents = []
   selectCalls = 0
-  const focusedRes = await tickRun(page.do(() => page.type(undefined, '45')))
+  const focusedRes = await run(page.do(() => page.type(undefined, '45')))
   assert.equal(formatTypeResult(focusedRes), 'Typed in "Minute"')
   assert.equal(selectCalls, 0)
   assert.deepEqual(
@@ -4406,7 +4355,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   keyEvents = []
   focusedResponse = { status: 'blocked', reason: 'sensitive' }
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'secret'))),
+    () => run(page.do(() => page.type(undefined, 'secret'))),
     (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
   )
   assert.deepEqual(keyEvents, [])
@@ -4417,7 +4366,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   includeCaptchaChild = true
   focusedResponse = { status: 'frame', frameId: 'cap' }
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'bot'))),
+    () => run(page.do(() => page.type(undefined, 'bot'))),
     (err: unknown) => err instanceof AgentError && /captcha frame/i.test(err.message),
   )
   assert.deepEqual(keyEvents, [])
@@ -4425,7 +4374,20 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
 })
 
 void test('keyStepsForText rejects control chars and oversize input, sets Shift for uppercase, and uses text steps for non-ASCII/unmapped chars', () => {
-  for (const bad of ['\t', '12\t34', 'a\nb', 'a\rb', '\x00', '\x1b', '\x7f']) {
+  for (const bad of [
+    '\t',
+    '12\t34',
+    'a\nb',
+    'a\rb',
+    '\x00',
+    '\x1b',
+    '\x7f',
+    '\u0080',
+    '\u0085',
+    '\u009f',
+    '\u2028',
+    '\u2029',
+  ]) {
     assert.throws(
       () => keyStepsForText(bad),
       (err: unknown) => err instanceof AgentError && /control characters/i.test(err.message),
@@ -4452,8 +4414,10 @@ void test('keyStepsForText rejects control chars and oversize input, sets Shift 
     { kind: 'text', text: '🚀' },
     { kind: 'text', text: '!' },
   ])
-  assert.equal(parseKey('ß')?.code, '')
-  assert.equal(parseKey('ß')?.windowsVirtualKeyCode, 0)
+  for (const nonAscii of ['ß', 'ı', 'ſ']) {
+    assert.equal(parseKey(nonAscii)?.code, '')
+    assert.equal(parseKey(nonAscii)?.windowsVirtualKeyCode, 0)
+  }
 })
 
 void test('secret detection, veil, finite range bounds, focusedTarget hardening, and selectText/actionContext/fieldValue boundaries hold', () => {
@@ -4716,11 +4680,189 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
   assert.equal(tools.fieldValue(), 'Aus')
   doc.activeElement = otpNamedInput
   assert.equal(tools.fieldValue(), null)
+
+  // Normalized sensitive names (precedence, zero-width, camelCase/acronyms/digits, PT/ES MFA, payment),
+  // wrapping nested <label><span>, sensitive contenteditable ancestor, clip-ancestor offscreen, long bounds,
+  // case-insensitive fallback role veil, and checkFocusedToken spinbutton vs button pinning
+  const hardenedSensitive = [
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'otp-search' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'OTPDigit' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'otp1' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'pass\u200bword' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'Código de segurança' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'Código de seguridad' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'cc_cvv' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'cc_pin' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'ccn' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'CVN' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'CSC' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: '2FA' },
+    }),
+  ]
+  const wrappedSpin = el('div', {
+    rect: { x: 20, y: 20, width: 60, height: 28 },
+    attrs: { role: 'spinbutton', tabindex: '0', 'aria-valuetext': '7777' },
+    text: '7777',
+  })
+  const wrappedLabel = el('label').append(el('span', { text: 'Password ' }).append(wrappedSpin))
+  const ceChild = el('span', {
+    rect: { x: 20, y: 20, width: 100, height: 28 },
+    attrs: { tabindex: '0' },
+    text: 'nested-secret',
+  })
+  const ceSensitiveHost = el('div', {
+    rect: { x: 20, y: 20, width: 160, height: 40 },
+    attrs: { contenteditable: 'true', 'aria-label': 'Password' },
+  }).append(el('p').append(ceChild))
+  const postalPin = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 20, width: 100, height: 28 },
+    attrs: { 'aria-label': 'Postal pin' },
+  })
+  const clippedInput = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 300, width: 100, height: 28 },
+    attrs: { 'aria-label': 'Clipped Field' },
+  })
+  const clipBox = el('div', {
+    rect: { x: 0, y: 0, width: 200, height: 100 },
+    style: { overflowY: 'hidden' },
+  }).append(clippedInput)
+  const longBoundSpin = el('div', {
+    rect: { x: 20, y: 20, width: 60, height: 28 },
+    attrs: {
+      role: 'spinbutton',
+      'aria-label': 'Count',
+      'aria-valuemin': '1',
+      'aria-valuemax': `1${'0'.repeat(40)}`,
+      'aria-valuetext': '5',
+    },
+    text: '5',
+  })
+  const fallbackRoleSpin = withStyleFns(
+    el('div', {
+      rect: { x: 20, y: 20, width: 60, height: 28 },
+      attrs: { role: 'SPINBUTTON textbox', 'aria-label': 'Password', 'aria-valuetext': '1234' },
+      text: '1234',
+    }),
+  )
+  const nextSpin = el('div', {
+    rect: { x: 100, y: 20, width: 40, height: 28 },
+    attrs: { role: 'spinbutton', tabindex: '0', 'aria-label': 'Minute', 'aria-valuetext': '30' },
+  })
+  const actionBtn = el('button', {
+    rect: { x: 160, y: 20, width: 80, height: 28 },
+    text: 'Delete',
+  })
+  body.append(
+    ...hardenedSensitive,
+    wrappedLabel,
+    ceSensitiveHost,
+    postalPin,
+    clipBox,
+    longBoundSpin,
+    fallbackRoleSpin,
+    nextSpin,
+    actionBtn,
+  )
+  const prevHit = doc.elementFromPoint
+  doc.elementFromPoint = (x, y) => {
+    if (doc.activeElement === clippedInput) return body
+    if (doc.activeElement === postalPin) return postalPin
+    if (doc.activeElement === longBoundSpin) return longBoundSpin
+    if (doc.activeElement === nextSpin) return nextSpin
+    if (doc.activeElement === actionBtn) return actionBtn
+    return prevHit(x, y)
+  }
+
+  for (const sensitive of [...hardenedSensitive, wrappedSpin, ceChild]) {
+    doc.activeElement = sensitive
+    assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'sensitive' })
+    assert.equal(tools.selectText(), false)
+  }
+  doc.activeElement = postalPin
+  assert.equal(tools.focusedTarget(false).status, 'ok')
+  // Clipped outside overflow:hidden ancestor is classified as offscreen even with non-null elementFromPoint hit
+  doc.activeElement = clippedInput
+  assert.deepEqual(
+    { ...tools.focusedTarget(false) },
+    { status: 'blocked', reason: 'offscreen', label: 'Clipped Field' },
+  )
+  // >32-char aria-valuemax is dropped while valid aria-valuemin stays; fallback role spinbutton is veiled
+  const hardenedOut = tools.read({ scope: 'page' })
+  assert.match(hardenedOut, /spinbutton "Count" \(value "5", min 1\)/)
+  assert.ok(!hardenedOut.includes('7777'))
+  tools.veil([])
+  assert.equal(fallbackRoleSpin.style['-webkit-text-security'], 'disc')
+  tools.unveil()
+  // Token pinning + spinbutton auto-advance vs button hijack
+  doc.activeElement = longBoundSpin
+  const firstFocus = tools.focusedTarget(false)
+  assert.equal(firstFocus.status, 'ok')
+  assert.equal(tools.checkFocusedToken(firstFocus.targetToken, true), firstFocus.targetToken)
+  doc.activeElement = nextSpin
+  assert.equal(tools.checkFocusedToken(firstFocus.targetToken, false), null)
+  const advancedToken = tools.checkFocusedToken(firstFocus.targetToken, true)
+  assert.ok(advancedToken !== null && advancedToken !== firstFocus.targetToken)
+  doc.activeElement = actionBtn
+  assert.equal(tools.checkFocusedToken(firstFocus.targetToken, true), null)
+  // hasFocusOn rejects embedded frame inside focused ref and survives cyclic shadowRoot.activeElement
+  const iframeRef = Number(/\[(\d+)\]/.exec(hardenedOut)?.[1] ?? 1)
+  doc.activeElement = iframeEl
+  assert.equal(tools.hasFocusOn(iframeRef), false)
 })
 
 void test('AgentPage main-frame type(ref) throws when focusElement fails, and #typeFocused blocks closed shadow, TOCTOU shifts, offscreen, and reports fieldValue mismatch', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const no = () => false
+  const yes = () => true
   const res = <T>(v: T) => Promise.resolve(v)
   let attached = false
   let onMessage:
@@ -4743,17 +4885,17 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   let hasFocusValue = false
   let focusElementValue = false
   let selectTextValue = true
+  let selectTextCalls = 0
   let onSelectText: (() => void) | undefined
+  let onActionContext: (() => void) | undefined
   let focusedQueue: unknown[] = []
-  let shadowRootType: 'closed' | 'user-agent' | null = null
+  let checkTokenQueue: (number | null)[] = []
+  let describeMode: 'normal' | 'closed' | 'user-agent' | 'missing-node' = 'normal'
+  let activeObjectId: string | null = 'obj-active-1'
   let activeFieldValue: string | null = null
-
-  const prop = (obj: object | undefined, key: string): unknown =>
-    obj !== undefined ? Reflect.get(obj, key) : undefined
-  const strProp = (obj: object | undefined, key: string): string => {
-    const val = prop(obj, key)
-    return typeof val === 'string' ? val : ''
-  }
+  let watched = false
+  let childFrameMode = false
+  let childOwnerSize = 200
 
   const sendCommand = (method: string, params?: object): Promise<unknown> => {
     if (method === 'Page.getFrameTree') {
@@ -4765,10 +4907,59 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
             url: 'https://app.test/',
             loaderId: 'L-1',
           },
+          ...(childFrameMode
+            ? {
+                childFrames: [
+                  {
+                    frame: {
+                      id: 'child',
+                      parentId: 'root',
+                      securityOrigin: 'https://app.test',
+                      url: 'https://app.test/child',
+                      loaderId: 'L-child',
+                    },
+                  },
+                ],
+              }
+            : {}),
         },
       })
     }
-    if (method === 'Page.createIsolatedWorld') return res({ executionContextId: 1 })
+    if (method === 'Page.createIsolatedWorld') {
+      return res({ executionContextId: strProp(params, 'frameId') === 'child' ? 2 : 1 })
+    }
+    if (method === 'DOM.getFrameOwner') return res({ backendNodeId: 801 })
+    if (method === 'DOM.resolveNode') return res({ object: { objectId: 'oid-child' } })
+    if (method === 'DOM.getBoxModel') {
+      return res({ model: { content: [10, 10, 210, 10, 210, 210, 10, 210] } })
+    }
+    if (method === 'Runtime.callFunctionOn') {
+      const decl = strProp(params, 'functionDeclaration')
+      if (decl.includes('setFrameId')) return res({ result: { value: undefined } })
+      if (decl.includes('inspectOwner')) {
+        const owner: OwnerInfo = {
+          visible: true,
+          displayHidden: false,
+          width: childOwnerSize,
+          height: childOwnerSize,
+          src: 'https://app.test/child',
+          sandboxed: false,
+          inModal: false,
+          isOffscreenTracker: false,
+          opacityHidden: false,
+          inertOrHidden: false,
+          clippedOut: false,
+        }
+        return res({ result: { value: owner } })
+      }
+      if (decl.includes('measureContentBox')) {
+        return res({ result: { value: { x: 10, y: 10, contentWidth: 200, contentHeight: 200 } } })
+      }
+      if (decl.includes('checkOwnerHit')) {
+        return res({ result: { value: { ok: true, hidden: false, coveredBy: null } } })
+      }
+      return res({ result: { value: undefined } })
+    }
     if (method === 'Input.dispatchKeyEvent') {
       keyEvents.push(`${strProp(params, 'type')}:${strProp(params, 'key')}`)
       return res({})
@@ -4778,14 +4969,21 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
       return res({})
     }
     if (method === 'DOM.describeNode') {
+      if (describeMode === 'missing-node') return res({})
       return res({
         node: {
-          ...(shadowRootType !== null ? { shadowRoots: [{ shadowRootType }] } : {}),
+          ...(describeMode === 'closed' || describeMode === 'user-agent'
+            ? { shadowRoots: [{ shadowRootType: describeMode }] }
+            : {}),
         },
       })
     }
     if (method === 'Runtime.evaluate' && prop(params, 'returnByValue') === false) {
-      return res({ result: { objectId: 'obj-active-1' } })
+      return res(
+        activeObjectId !== null
+          ? { result: { objectId: activeObjectId } }
+          : { result: { type: 'object', subtype: 'null' } },
+      )
     }
     const expr = strProp(params, 'expression')
     let value: unknown
@@ -4799,11 +4997,30 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     } else if (expr.includes('.locate(')) value = divSpinTarget
     else if (expr.includes('.hasFocusOn(')) value = hasFocusValue
     else if (expr.includes('.focusElement(')) value = focusElementValue
-    else if (expr.includes('.selectText(')) {
+    else if (expr.includes('.actionContext(')) {
+      onActionContext?.()
+      value = {
+        url: 'https://app.test/',
+        modalTitle: null,
+        inModal: false,
+        isSubmitAction: false,
+        isCombobox: false,
+        alerts: [],
+        listboxOptions: [],
+      }
+    } else if (expr.includes('.selectText(')) {
+      selectTextCalls++
       onSelectText?.()
       value = selectTextValue
     } else if (expr.includes('.focusedTarget(')) {
       value = focusedQueue.length > 1 ? focusedQueue.shift() : focusedQueue[0]
+    } else if (expr.includes('.checkFocusedToken(')) {
+      value =
+        checkTokenQueue.length > 1
+          ? checkTokenQueue.shift()
+          : checkTokenQueue.length === 1
+            ? checkTokenQueue[0]
+            : 1
     } else if (expr.includes('.fieldValue(')) value = activeFieldValue
     else if (expr.includes('.moveCursor(')) value = 0
     else if (expr.includes('.reveal(')) value = 54
@@ -4830,29 +5047,10 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     isLoadingMainFrame: no,
   }
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
-  const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
-
-  const tickRun = async <T>(promise: Promise<T>): Promise<T> => {
-    const done = { ok: false }
-    const isOk = () => done.ok
-    const settled = promise.then(
-      (value) => {
-        done.ok = true
-        return { ok: true as const, value }
-      },
-      (error: unknown) => {
-        done.ok = true
-        return { ok: false as const, error }
-      },
-    )
-    for (let i = 0; !isOk() && i < 200; i++) {
-      await new Promise<void>((r) => void setImmediate(r))
-      if (!isOk()) t.mock.timers.tick(50)
-    }
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.error
-    return outcome.value
-  }
+  const page = new AgentPage(contents, new Agent(meta, () => undefined), () =>
+    watched ? yes() : no(),
+  )
+  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise)
 
   await page.do(() => page.read())
 
@@ -4861,12 +5059,13 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   hasFocusValue = false
   focusElementValue = false
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(1, '30'))),
+    () => run(page.do(() => page.type(1, '30'))),
     (err: unknown) => err instanceof AgentError && /could not focus "Minute"/i.test(err.message),
   )
   assert.deepEqual(keyEvents, [])
 
-  // 2. Closed shadow host refused; native input with user-agent shadow root allowed & reports fieldValue mismatch
+  // 2. Closed shadow host, missing objectId, missing describeNode node all fail closed;
+  //    #assertNotClosedShadow runs BEFORE selectText()!
   const okInsert = {
     status: 'ok',
     x: 90,
@@ -4874,21 +5073,60 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     label: 'Title',
     inputMode: 'insert',
     selectBeforeKeys: false,
+    targetToken: 1,
+    isSpinbutton: false,
+  }
+  const okSpin = {
+    status: 'ok',
+    x: 90,
+    y: 54,
+    label: 'Hour',
+    inputMode: 'keys',
+    selectBeforeKeys: false,
+    targetToken: 1,
+    isSpinbutton: true,
   }
   keyEvents = []
   insertCalls = []
   focusedQueue = [okInsert]
-  shadowRootType = 'closed'
+  describeMode = 'closed'
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    () => run(page.do(() => page.type(undefined, 'hello'))),
     (err: unknown) => err instanceof AgentError && /closed shadow root/i.test(err.message),
   )
   assert.deepEqual(insertCalls, [])
 
-  shadowRootType = 'user-agent'
+  // Closed shadow appearing between resolve and selectText blocks BEFORE selectText() is called
+  describeMode = 'normal'
+  selectTextCalls = 0
+  onActionContext = () => {
+    describeMode = 'closed'
+  }
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /closed shadow root/i.test(err.message),
+  )
+  onActionContext = undefined
+  assert.equal(selectTextCalls, 0)
+
+  // Missing objectId or missing DOM.describeNode node fails closed
+  describeMode = 'normal'
+  activeObjectId = null
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /could not inspect/i.test(err.message),
+  )
+  activeObjectId = 'obj-active-1'
+  describeMode = 'missing-node'
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /could not inspect/i.test(err.message),
+  )
+
+  describeMode = 'user-agent'
   selectTextValue = true
   activeFieldValue = 'hel'
-  const mismatchRes = await tickRun(page.do(() => page.type(undefined, 'hello')))
+  const mismatchRes = await run(page.do(() => page.type(undefined, 'hello')))
   assert.deepEqual(insertCalls, ['hello'])
   assert.equal(
     formatTypeResult(mismatchRes),
@@ -4898,16 +5136,17 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   // 3. Offscreen focused control reports clear offscreen error instead of "covered by nothing"
   focusedQueue = [{ status: 'blocked', reason: 'offscreen', label: 'Far Below' }]
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    () => run(page.do(() => page.type(undefined, 'hello'))),
     (err: unknown) => err instanceof AgentError && /outside the viewport/i.test(err.message),
   )
 
-  // 4. TOCTOU: selectText() returning false OR focus shifting to sensitive field OR navigation aborts with zero input
+  // 4. TOCTOU: selectText() false, sensitive shift, mid-sequence focus hijack (keys & watched insert),
+  //    submit: true inputMode shift, shrunk child-frame owner, and frame navigation all abort cleanly
   insertCalls = []
   focusedQueue = [okInsert]
   selectTextValue = false
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'hello'))),
+    () => run(page.do(() => page.type(undefined, 'hello'))),
     (err: unknown) => err instanceof AgentError && /could not select/i.test(err.message),
   )
   assert.deepEqual(insertCalls, [])
@@ -4915,9 +5154,59 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   selectTextValue = true
   focusedQueue = [okInsert, { status: 'blocked', reason: 'sensitive' }]
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'secret'))),
+    () => run(page.do(() => page.type(undefined, 'secret'))),
     (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
   )
+  assert.deepEqual(insertCalls, [])
+
+  // Mid-sequence focus hijack during keys mode aborts after 1st keystroke (zero subsequent keys)
+  keyEvents = []
+  focusedQueue = [okSpin]
+  checkTokenQueue = [null]
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, '1234'))),
+    (err: unknown) => err instanceof AgentError && /focus changed while typing/i.test(err.message),
+  )
+  assert.deepEqual(keyEvents, ['keyDown:1', 'keyUp:1'])
+
+  // Mid-sequence focus hijack during watched insert mode aborts before remaining chunks
+  watched = true
+  insertCalls = []
+  focusedQueue = [okInsert]
+  checkTokenQueue = [null]
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello world'))),
+    (err: unknown) => err instanceof AgentError && /focus changed while typing/i.test(err.message),
+  )
+  assert.equal(insertCalls.length, 1)
+  watched = false
+  checkTokenQueue = [1]
+
+  // submit: true rejects inputMode shift (insert -> keys) BEFORE pressing Enter
+  keyEvents = []
+  insertCalls = []
+  focusedQueue = [okInsert, okInsert, { ...okInsert, inputMode: 'keys', targetToken: 1 }]
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello', { submit: true }))),
+    (err: unknown) => err instanceof AgentError && /focus changed/i.test(err.message),
+  )
+  assert.deepEqual(keyEvents, [])
+
+  // Shrinking child iframe owner (< 24px) before reverify aborts before input
+  childFrameMode = true
+  childOwnerSize = 200
+  insertCalls = []
+  focusedQueue = [{ status: 'frame', frameId: 'child' }, okInsert, okInsert]
+  onSelectText = () => {
+    childOwnerSize = 10
+  }
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /not visible/i.test(err.message),
+  )
+  onSelectText = undefined
+  childFrameMode = false
+  childOwnerSize = 200
   assert.deepEqual(insertCalls, [])
 
   focusedQueue = [okInsert]
@@ -4932,7 +5221,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     })
   }
   await assert.rejects(
-    () => tickRun(page.do(() => page.type(undefined, 'payload'))),
+    () => run(page.do(() => page.type(undefined, 'payload'))),
     (err: unknown) => err instanceof AgentError && /navigated/i.test(err.message),
   )
   onSelectText = undefined

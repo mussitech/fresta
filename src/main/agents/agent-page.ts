@@ -23,6 +23,7 @@ import {
   PageFrames,
   type Frame,
   type FramePolicyConfig,
+  type OwnerInfo,
 } from './page-frames.ts'
 import type {
   ActionContext,
@@ -147,6 +148,38 @@ interface ResolvedRef {
   entry: RefEntry
   frame: Frame
   policy: Extract<FramePolicy, { action: 'allow' }>
+}
+
+interface FocusedChainStep {
+  frame: Frame
+  effectiveOrigin: string
+  owner?: { src: string; sandboxed: boolean }
+}
+
+interface ResolvedFocusedTarget {
+  frame: Frame
+  chain: FocusedChainStep[]
+  effectiveOrigin: string
+  owner?: { src: string; sandboxed: boolean }
+  label: string
+  inputMode: InputMode
+  selectBeforeKeys: boolean
+  targetToken: number
+  isSpinbutton: boolean
+}
+
+function isVisibleFrameOwner(owner: OwnerInfo | null): owner is OwnerInfo {
+  return (
+    owner !== null &&
+    owner.visible &&
+    !owner.displayHidden &&
+    !owner.opacityHidden &&
+    !owner.inertOrHidden &&
+    !owner.clippedOut &&
+    !owner.isOffscreenTracker &&
+    owner.width >= 24 &&
+    owner.height >= 24
+  )
 }
 
 interface LayoutMetrics {
@@ -888,7 +921,7 @@ export class AgentPage {
           .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
           .catch(() => false)
       }
-      if (!focused || (shouldSelect && !selected && (text === '' || inputMode === 'keys'))) {
+      if (!focused || (shouldSelect && !selected)) {
         throw new AgentError(
           `Could not focus "${target.label}" inside its frame: call read_page again.`,
         )
@@ -897,7 +930,7 @@ export class AgentPage {
       const selected = await this.#frames
         .call(resolved.frame, 'selectText', resolved.entry.localRef)
         .catch(() => false)
-      if (!selected && (text === '' || inputMode === 'keys')) {
+      if (!selected) {
         throw new AgentError(`Could not focus "${target.label}": call read_page again.`)
       }
     } else {
@@ -935,11 +968,9 @@ export class AgentPage {
       let actual = await readFieldValue()
       if (actual !== null && normalize(actual) !== expected) {
         this.#mustDrive()
-        const selected = await this.#frames.call(
-          resolved.frame,
-          'selectText',
-          resolved.entry.localRef,
-        )
+        const selected = await this.#frames
+          .call(resolved.frame, 'selectText', resolved.entry.localRef)
+          .catch(() => false)
         const stillFocused =
           selected &&
           (resolved.frame.parent === null ||
@@ -950,6 +981,7 @@ export class AgentPage {
           if (text === '') {
             await this.press('Backspace')
           } else {
+            this.#mustDrive()
             await this.#send('Input.insertText', { text })
             await this.settle(50)
           }
@@ -977,12 +1009,15 @@ export class AgentPage {
     }
   }
 
-  async #insertText(text: string): Promise<void> {
+  async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {
     const useSteps =
       this.#isWatched() && text.length <= 120 && !text.includes('\n') && !text.includes('\r')
     let typed = ''
     for (const now of useSteps ? typedSteps(text) : [text]) {
-      if (typed !== '') await sleep(TYPING_PAUSE)
+      if (typed !== '') {
+        await sleep(TYPING_PAUSE)
+        if (onStep) await onStep()
+      }
       this.#mustDrive()
       await this.#send('Input.insertText', { text: now.slice(typed.length) })
       typed = now
@@ -1003,8 +1038,14 @@ export class AgentPage {
     })
   }
 
-  async #dispatchKeySequence(steps: readonly KeyStep[]): Promise<void> {
-    for (const step of steps) {
+  async #dispatchKeySequence(
+    steps: readonly KeyStep[],
+    onStep?: () => Promise<void>,
+  ): Promise<void> {
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index]
+      if (!step) continue
+      if (onStep && index > 0) await onStep()
       this.#mustDrive()
       if (step.kind === 'key') {
         await this.#dispatchKeyPress(step.press)
@@ -1012,6 +1053,18 @@ export class AgentPage {
         await this.#send('Input.insertText', { text: step.text })
       }
     }
+  }
+
+  async #callFocusedFrame<Name extends keyof PageTools>(
+    frame: Frame,
+    name: Name,
+    ...args: Parameters<PageTools[Name]>
+  ): Promise<ReturnType<PageTools[Name]> | null> {
+    const pending = this.#frames.call(frame, name, ...args)
+    if (frame.parent !== null) {
+      return withTimeout(pending, FRAME_READ_TIMEOUT)
+    }
+    return pending.catch(() => null)
   }
 
   #throwBlockedFocused(focused: Extract<FocusedTarget, { status: 'blocked' }>): never {
@@ -1067,12 +1120,23 @@ export class AgentPage {
     for (let inner = frame; inner.parent !== null; inner = inner.parent) {
       const isSessionRoot =
         inner.parent.parent === null || inner.parent.parent.session !== inner.parent.session
-      const box = await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot)
+      const isChildParent = inner.parent.parent !== null
+      const box = isChildParent
+        ? await withTimeout(
+            this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot),
+            FRAME_READ_TIMEOUT,
+          )
+        : await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot).catch(() => null)
       if (!box) {
         throw new AgentError('The focused frame is not visible: pass ref from read_page.')
       }
       const ptInParent = mapPointInBox(box, ptForHit)
-      const hit = await this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent)
+      const hit = isChildParent
+        ? await withTimeout(
+            this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent),
+            FRAME_READ_TIMEOUT,
+          )
+        : await this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent).catch(() => null)
       if (!hit || hit.hidden) {
         throw new AgentError('The focused frame is not visible: pass ref from read_page.')
       }
@@ -1085,14 +1149,7 @@ export class AgentPage {
     }
   }
 
-  async #resolveFocusedTarget(): Promise<{
-    frame: Frame
-    effectiveOrigin: string
-    owner?: { src: string; sandboxed: boolean }
-    label: string
-    inputMode: InputMode
-    selectBeforeKeys: boolean
-  }> {
+  async #resolveFocusedTarget(): Promise<ResolvedFocusedTarget> {
     const allFrames = await this.#frames.all()
     const root = allFrames.find((frame) => frame.parent === null)
     if (!root) {
@@ -1119,6 +1176,7 @@ export class AgentPage {
     let current = root
     let parentOrigin = rootPolicy.effectiveOrigin
     let currentOwner: { src: string; sandboxed: boolean } | undefined
+    const chain: FocusedChainStep[] = [{ frame: root, effectiveOrigin: rootPolicy.effectiveOrigin }]
     const visited = new Set<string>([root.id])
 
     for (let depth = 0; depth <= MAX_FRAME_DEPTH; depth++) {
@@ -1135,10 +1193,7 @@ export class AgentPage {
         }
       }
 
-      const focused =
-        depth > 0
-          ? await withTimeout(this.#frames.call(current, 'focusedTarget', true), FRAME_READ_TIMEOUT)
-          : await this.#frames.call(current, 'focusedTarget', false)
+      const focused = await this.#callFocusedFrame(current, 'focusedTarget', depth > 0)
       if (!focused) {
         throw new AgentError('Could not inspect the focused frame: pass ref from read_page.')
       }
@@ -1163,17 +1218,7 @@ export class AgentPage {
           depth > 0
             ? await withTimeout(this.#frames.ownerInfoIn(current, child.id), FRAME_READ_TIMEOUT)
             : await this.#frames.ownerInfoIn(current, child.id).catch(() => null)
-        if (
-          !owner ||
-          !owner.visible ||
-          owner.displayHidden ||
-          owner.opacityHidden ||
-          owner.inertOrHidden ||
-          owner.clippedOut ||
-          owner.isOffscreenTracker ||
-          owner.width < 24 ||
-          owner.height < 24
-        ) {
+        if (!isVisibleFrameOwner(owner)) {
           throw new AgentError('The focused frame is not visible: pass ref from read_page.')
         }
         const childPolicy = this.#frames.classify(child, {
@@ -1192,6 +1237,11 @@ export class AgentPage {
         current = child
         parentOrigin = childPolicy.effectiveOrigin
         currentOwner = { src: owner.src, sandboxed: owner.sandboxed }
+        chain.push({
+          frame: child,
+          effectiveOrigin: childPolicy.effectiveOrigin,
+          owner: currentOwner,
+        })
         continue
       }
 
@@ -1200,52 +1250,111 @@ export class AgentPage {
 
       return {
         frame: current,
+        chain,
         effectiveOrigin: parentOrigin,
         ...(currentOwner !== undefined ? { owner: currentOwner } : {}),
         label: focused.label,
         inputMode: focused.inputMode,
         selectBeforeKeys: focused.selectBeforeKeys,
+        targetToken: focused.targetToken,
+        isSpinbutton: focused.isSpinbutton === true,
       }
     }
 
     throw new AgentError('Cannot type into a blocked or unrecognized frame.')
   }
 
-  #focusedFrameMatches(expected: {
-    frame: Frame
-    effectiveOrigin: string
-    owner?: { src: string; sandboxed: boolean }
-  }): boolean {
-    return this.#frames.matchesFrame(
-      expected.frame.id,
-      expected.frame.session,
-      expected.effectiveOrigin,
-      expected.frame.loaderId,
-      expected.owner,
-    )
+  #focusedFrameMatches(expected: ResolvedFocusedTarget): boolean {
+    for (const step of expected.chain) {
+      if (
+        !this.#frames.matchesFrame(
+          step.frame.id,
+          step.frame.session,
+          step.effectiveOrigin,
+          step.frame.loaderId,
+          step.owner,
+          step.frame.url,
+        )
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
+  async #reverifyFocusedOwners(expected: ResolvedFocusedTarget): Promise<void> {
+    if (expected.chain.length <= 1) return
+    const rootStep = expected.chain[0]
+    if (!rootStep) return
+    const liveRoot = this.#frames.knownFrame(rootStep.frame.id)
+    if (!liveRoot) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+    const rootPolicy = this.#frames.classify(liveRoot)
+    if (rootPolicy.action === 'captcha') {
+      throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+    }
+    if (rootPolicy.action !== 'allow' || rootPolicy.effectiveOrigin !== rootStep.effectiveOrigin) {
+      throw new AgentError(
+        'The focused frame navigated or is no longer allowed: call read_page again.',
+      )
+    }
+    let parentOrigin = rootPolicy.effectiveOrigin
+    for (let index = 1; index < expected.chain.length; index++) {
+      const parentStep = expected.chain[index - 1]
+      const childStep = expected.chain[index]
+      if (!parentStep || !childStep) continue
+      const liveChild = this.#frames.knownFrame(childStep.frame.id)
+      if (!liveChild) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      const owner =
+        index > 1
+          ? await withTimeout(
+              this.#frames.ownerInfoIn(parentStep.frame, childStep.frame.id),
+              FRAME_READ_TIMEOUT,
+            )
+          : await this.#frames.ownerInfoIn(parentStep.frame, childStep.frame.id).catch(() => null)
+      if (!isVisibleFrameOwner(owner)) {
+        throw new AgentError('The focused frame is not visible: pass ref from read_page.')
+      }
+      const childPolicy = this.#frames.classify(liveChild, {
+        ownerSrc: owner.src,
+        ownerSandboxed: owner.sandboxed,
+        parentOrigin,
+        parentAllowed: true,
+      })
+      if (childPolicy.action === 'captcha') {
+        throw new AgentError('Cannot type into a captcha frame: call ask_human.')
+      }
+      if (childPolicy.action !== 'allow') {
+        throw new AgentError('Cannot type into a blocked frame.')
+      }
+      if (childPolicy.effectiveOrigin !== childStep.effectiveOrigin) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      parentOrigin = childPolicy.effectiveOrigin
+    }
   }
 
   async #reverifyFocusedTarget(
-    expected: {
-      frame: Frame
-      effectiveOrigin: string
-      owner?: { src: string; sandboxed: boolean }
-      inputMode: InputMode
-    },
-    { requireSameInputMode = false } = {},
+    expected: ResolvedFocusedTarget,
+    { requireSameInputMode = true, allowSpinbuttonAdvance = false } = {},
   ): Promise<void> {
     if (!this.#focusedFrameMatches(expected)) {
       throw new AgentError(
         'The focused frame navigated or is no longer allowed: call read_page again.',
       )
     }
+    await this.#reverifyFocusedOwners(expected)
     const isChild = expected.frame.parent !== null
-    const focused = isChild
-      ? await withTimeout(
-          this.#frames.call(expected.frame, 'focusedTarget', true),
-          FRAME_READ_TIMEOUT,
-        )
-      : await this.#frames.call(expected.frame, 'focusedTarget', false)
+    const focused = await this.#callFocusedFrame(expected.frame, 'focusedTarget', isChild)
     if (!focused) {
       throw new AgentError('Could not inspect the focused frame: pass ref from read_page.')
     }
@@ -1262,7 +1371,14 @@ export class AgentPage {
         'Focus shifted into another frame before typing: pass ref from read_page.',
       )
     }
-    if (requireSameInputMode && focused.inputMode !== expected.inputMode) {
+    const tokenMatches =
+      focused.targetToken === expected.targetToken ||
+      (allowSpinbuttonAdvance && focused.isSpinbutton === true)
+    if (
+      !tokenMatches ||
+      focused.selectBeforeKeys !== expected.selectBeforeKeys ||
+      (requireSameInputMode && focused.inputMode !== expected.inputMode)
+    ) {
       throw new AgentError('Focus changed before typing: call read_page again.')
     }
     await this.#assertNotClosedShadow(expected.frame)
@@ -1281,7 +1397,7 @@ export class AgentPage {
   async #typeFocused(text: string, { submit = false } = {}): Promise<TypeResult> {
     const focused = await this.#resolveFocusedTarget()
     const keySteps = focused.inputMode === 'keys' && text !== '' ? keyStepsForText(text) : null
-    const before = await this.#frames.call(focused.frame, 'actionContext').catch(() => null)
+    const before = await this.#callFocusedFrame(focused.frame, 'actionContext')
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
       if (!this.#focusedFrameMatches(focused)) {
@@ -1289,7 +1405,8 @@ export class AgentPage {
           'The focused frame navigated or is no longer allowed: call read_page again.',
         )
       }
-      const selected = await this.#frames.call(focused.frame, 'selectText').catch(() => false)
+      await this.#assertNotClosedShadow(focused.frame)
+      const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
         throw new AgentError(
           `Could not select "${focused.label}": focus changed or the control is no longer editable.`,
@@ -1297,19 +1414,47 @@ export class AgentPage {
       }
     }
     await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+    const allowSpinbuttonAdvance = focused.inputMode === 'keys' && focused.isSpinbutton
+    const verifyFocusedStep = async (): Promise<void> => {
+      this.#mustDrive()
+      if (!this.#focusedFrameMatches(focused)) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      const nextToken = await this.#callFocusedFrame(
+        focused.frame,
+        'checkFocusedToken',
+        focused.targetToken,
+        allowSpinbuttonAdvance,
+      )
+      if (nextToken === null) {
+        throw new AgentError('Focus changed while typing: call read_page again.')
+      }
+      await this.#assertNotClosedShadow(focused.frame)
+      if (!this.#focusedFrameMatches(focused)) {
+        throw new AgentError(
+          'The focused frame navigated or is no longer allowed: call read_page again.',
+        )
+      }
+      focused.targetToken = nextToken
+    }
     this.#mustDrive()
     if (text === '') await this.press('Backspace')
-    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps)
-    else await this.#insertText(text)
+    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, verifyFocusedStep)
+    else await this.#insertText(text, verifyFocusedStep)
     let valueMismatch: { actualLength: number; expectedLength: number } | undefined
     if (submit) {
-      await this.#reverifyFocusedTarget(focused)
+      await this.#reverifyFocusedTarget(focused, {
+        requireSameInputMode: true,
+        allowSpinbuttonAdvance,
+      })
       this.#mustDrive()
       await this.press('Enter')
     } else if (focused.inputMode === 'insert') {
       if (text !== '') await this.settle(50)
       if (!this.#page.isDestroyed() && this.#focusedFrameMatches(focused)) {
-        const raw = await this.#frames.call(focused.frame, 'fieldValue').catch(() => null)
+        const raw = await this.#callFocusedFrame(focused.frame, 'fieldValue')
         if (typeof raw === 'string') {
           const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
           const expected = normalize(text)
@@ -1326,7 +1471,7 @@ export class AgentPage {
       await this.settle(50)
     }
     const after = this.#focusedFrameMatches(focused)
-      ? await this.#frames.call(focused.frame, 'actionContext').catch(() => null)
+      ? await this.#callFocusedFrame(focused.frame, 'actionContext')
       : null
     const feedback = formatActionFeedback(before, after, submit ? 'type-submit' : 'type')
     return {
