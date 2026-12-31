@@ -143,6 +143,16 @@ export class Tabs {
   #front: WebContentsView | null = null
   /** The tab that gets the keyboard once its page is there. */
   #awaited: number | null = null
+  #disposed = false
+  readonly #onResize = (): void => {
+    this.#layout()
+  }
+  readonly #onFirstFocus = (): void => {
+    this.focusActive()
+  }
+  readonly #onChromeInput = (_event: Electron.Event, { type }: Electron.Input): void => {
+    if (type === 'keyDown') this.#awaited = null
+  }
   readonly icons: SiteIcons
   readonly certificates: CertificateAllowlist
   readonly siteCerts: SiteCertStore
@@ -198,17 +208,11 @@ export class Tabs {
       })
     this.privateAdBlock = services?.privateAdBlock ?? new SessionAllowlist()
     this.#closedHistory = services?.closedHistory ?? new ClosedTabHistory()
-    window.on('resize', () => {
-      this.#layout()
-    })
+    window.on('resize', this.#onResize)
     // The first tab opens before the window can have the keyboard.
-    window.once('focus', () => {
-      this.focusActive()
-    })
+    window.once('focus', this.#onFirstFocus)
     // Whoever starts typing in the toolbar meanwhile keeps the keyboard.
-    window.webContents.on('before-input-event', (_event, { type }) => {
-      if (type === 'keyDown') this.#awaited = null
-    })
+    window.webContents.on('before-input-event', this.#onChromeInput)
   }
 
   get state(): TabsState {
@@ -239,7 +243,15 @@ export class Tabs {
   }
 
   hasPage(id: number): boolean {
-    return this.#views.has(id) || this.#popups.has(id)
+    return !this.#disposed && (this.#views.has(id) || this.#popups.has(id))
+  }
+
+  /** Whether `page` is an open tab or popup owned by this window. */
+  ownsPage(page: WebContents): boolean {
+    if (this.#disposed || page.isDestroyed()) return false
+    return (
+      this.#views.get(page.id)?.webContents === page || this.#popups.get(page.id)?.page === page
+    )
   }
 
   windowOf(id: number): Electron.BrowserWindow | undefined {
@@ -1341,6 +1353,61 @@ export class Tabs {
     }
   }
 
+  /** Idempotently detaches window listeners and cleans up all tabs, popups, and private sessions. */
+  dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
+    if (!this.#window.isDestroyed()) {
+      this.#window.off('resize', this.#onResize)
+      this.#window.off('focus', this.#onFirstFocus)
+      if (!this.#window.webContents.isDestroyed()) {
+        this.#window.webContents.off('before-input-event', this.#onChromeInput)
+      }
+    }
+    this.closePopups()
+    const views = [...this.#views.entries()]
+    const privateAccounts: TabAccount[] = []
+    for (const account of this.#accounts.values()) {
+      if (account.isPrivate) privateAccounts.push(account)
+    }
+    for (const { account } of this.#popups.values()) {
+      if (account?.isPrivate) privateAccounts.push(account)
+    }
+    this.#views.clear()
+    this.#popups.clear()
+    this.#errors.clear()
+    this.#stagedCerts.clear()
+    this.#certErrors.clear()
+    this.#navGen.clear()
+    this.#owners.clear()
+    this.#accounts.clear()
+    this.#order = []
+    this.#pinned.clear()
+    this.#audible.clear()
+    this.#lastSeen.clear()
+    this.#addresses.clear()
+    this.#asleep.clear()
+    this.#dismissed.clear()
+    this.#pendingWake.clear()
+    this.#spawnedFrom.clear()
+    this.#activeId = null
+    this.#front = null
+    this.#awaited = null
+    for (const [id, view] of views) {
+      this.adBlock.forget(id)
+      if (!view.webContents.isDestroyed()) this.onTabRemoved(view.webContents)
+      if (!this.#window.isDestroyed()) this.#window.contentView.removeChildView(view)
+      if (!view.webContents.isDestroyed()) view.webContents.close()
+    }
+    const erasedPrivate = new Set<string>()
+    for (const account of privateAccounts) {
+      if (erasedPrivate.has(account.id)) continue
+      erasedPrivate.add(account.id)
+      this.#erase(account)
+    }
+    this.#sessions.clear()
+  }
+
   #activePage(): WebContents | undefined {
     return this.#activeId === null ? undefined : this.contentsOf(this.#activeId)
   }
@@ -1512,14 +1579,14 @@ export class Tabs {
   }
 
   #refresh(): void {
-    if (this.#window.isDestroyed()) return
+    if (this.#disposed || this.#window.isDestroyed()) return
     this.#layout()
     this.#onChange()
   }
 
   #forget(id: number): void {
     const view = this.#views.get(id)
-    if (!view || this.#window.isDestroyed()) return
+    if (this.#disposed || !view || this.#window.isDestroyed()) return
     this.onTabRemoved(view.webContents)
     const isOwn = !this.#owners.has(id)
     const isDismissed = this.#dismissed.delete(id)
@@ -1590,6 +1657,7 @@ export class Tabs {
   }
 
   #layout(): void {
+    if (this.#disposed || this.#window.isDestroyed()) return
     const [width = 0, height = 0] = this.#window.getContentSize()
     let front: WebContentsView | null = null
     for (const [id, view] of this.#views) {

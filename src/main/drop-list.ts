@@ -11,6 +11,7 @@ export const heightOf = (rows: number): number => rows * ROW + 2 * PADDING
 export class DropList {
   readonly #view: WebContentsView
   readonly #window: Electron.BrowserWindow
+  #disposed = false
   readonly #onResize = (): void => {
     this.hide()
   }
@@ -43,7 +44,9 @@ export class DropList {
    * toolbar or side panel.
    */
   show(field: Rectangle, height: number, place?: Rectangle): boolean {
-    if (this.#window.isDestroyed() || this.#view.webContents.isDestroyed()) return false
+    if (this.#disposed || this.#window.isDestroyed() || this.#view.webContents.isDestroyed()) {
+      return false
+    }
     const [winWidth = 0, winHeight = 0] = this.#window.getContentSize()
     const area: Rectangle = place ?? { x: 0, y: 0, width: winWidth, height: winHeight }
     if (
@@ -84,12 +87,14 @@ export class DropList {
   }
 
   hide(): void {
-    if (!this.#window.isDestroyed() && !this.#view.webContents.isDestroyed()) {
+    if (!this.#disposed && !this.#window.isDestroyed() && !this.#view.webContents.isDestroyed()) {
       this.#view.setVisible(false)
     }
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     if (!this.#window.isDestroyed()) {
       this.#window.off('resize', this.#onResize)
       this.#window.contentView.removeChildView(this.#view)

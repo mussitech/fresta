@@ -206,6 +206,16 @@ export class Cards {
   #rawDragPos: { x: number; y: number } | null = null
   #snapTimer: ReturnType<typeof setInterval> | null = null
   #settling = false
+  #disposed = false
+  readonly #onResize = (): void => {
+    if (this.#disposed) return
+    const wasSettling = this.#settling
+    this.#stopSnap()
+    this.#dragPos = null
+    this.#rawDragPos = null
+    this.layout()
+    if (wasSettling && !this.#isDisposed() && !this.#window.isDestroyed()) this.onSettle?.()
+  }
 
   constructor(
     window: BrowserWindow,
@@ -228,14 +238,7 @@ export class Cards {
     })
     this.view.setBackgroundColor('#00000000')
     window.contentView.addChildView(this.view)
-    window.on('resize', () => {
-      const wasSettling = this.#settling
-      this.#stopSnap()
-      this.#dragPos = null
-      this.#rawDragPos = null
-      this.layout()
-      if (wasSettling && !this.#window.isDestroyed()) this.onSettle?.()
-    })
+    window.on('resize', this.#onResize)
     this.layout()
   }
 
@@ -250,7 +253,9 @@ export class Cards {
 
   /** Live Electron bounds of the overlay while visible on screen, or null when hidden. */
   get visibleBounds(): Rectangle | null {
-    if (this.#window.isDestroyed() || !this.#allowed || this.#height <= 0) return null
+    if (this.#disposed || this.#window.isDestroyed() || !this.#allowed || this.#height <= 0) {
+      return null
+    }
     return this.view.getBounds()
   }
 
@@ -265,6 +270,7 @@ export class Cards {
   }
 
   setSize(height: number, width?: number): void {
+    if (this.#disposed) return
     const nextHeight = Math.max(0, Math.ceil(Number.isFinite(height) ? height : 0))
     const nextWidth =
       width !== undefined && Number.isFinite(width) && width > 0 ? Math.ceil(width) : undefined
@@ -274,18 +280,19 @@ export class Cards {
     this.#height = nextHeight
     this.#width = nextWidth
     this.layout()
-    if (wasSettling && !this.#window.isDestroyed()) this.onSettle?.()
+    if (wasSettling && !this.#isDisposed() && !this.#window.isDestroyed()) this.onSettle?.()
   }
 
   /** The agents' panel says the same and more, so the cards leave while it is open. */
   setAllowed(allowed: boolean): void {
+    if (this.#disposed) return
     this.#allowed = allowed
     this.layout()
   }
 
   /** Moves the overlay live during a drag gesture, clamped inside the visible page area. */
   dragBy(dx: number, dy: number): void {
-    if (this.#window.isDestroyed() || !this.#allowed || this.#height <= 0) return
+    if (this.#disposed || this.#window.isDestroyed() || !this.#allowed || this.#height <= 0) return
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return
     this.#stopSnap()
     const size = this.#windowSize()
@@ -317,7 +324,7 @@ export class Cards {
 
   /** Cancels an in-progress drag and glides smoothly back to the pre-drag corner. */
   cancelDrag(instant = false): void {
-    if (this.#window.isDestroyed() || !this.#dragPos) return
+    if (this.#disposed || this.#window.isDestroyed() || !this.#dragPos) return
     const from = { x: this.#dragPos.x, y: this.#dragPos.y }
     this.#dragPos = null
     this.#rawDragPos = null
@@ -328,7 +335,7 @@ export class Cards {
 
   /** Snaps a dragged overlay to the nearest corner and reports the chosen corner. */
   dropToCorner(resolveCorner?: (corner: HudCorner) => void, instant = false): HudCorner | null {
-    if (this.#window.isDestroyed() || !this.#dragPos) return null
+    if (this.#disposed || this.#window.isDestroyed() || !this.#dragPos) return null
     const size = this.#windowSize()
     const area = this.#area(size)
     const placed = this.#place(size, Math.max(1, this.#height), this.#width)
@@ -350,14 +357,21 @@ export class Cards {
   }
 
   dispose(): void {
+    if (this.#disposed) return
+    this.#disposed = true
     this.#stopSnap()
     this.#dragPos = null
     this.#rawDragPos = null
+    if (!this.#window.isDestroyed()) {
+      this.#window.off('resize', this.#onResize)
+      this.#window.contentView.removeChildView(this.view)
+    }
+    if (!this.view.webContents.isDestroyed()) this.view.webContents.close()
   }
 
   layout(): void {
     // Its page may still report a size while the browser closes.
-    if (this.#window.isDestroyed()) return
+    if (this.#disposed || this.#window.isDestroyed() || this.view.webContents.isDestroyed()) return
     const visible = this.#allowed && this.#height > 0
     const wasSettling = !visible && this.#settling
     if (!visible) {
@@ -392,6 +406,10 @@ export class Cards {
     if (wasSettling && !this.#window.isDestroyed()) this.onSettle?.()
   }
 
+  #isDisposed(): boolean {
+    return this.#disposed
+  }
+
   #windowSize(): { width: number; height: number } {
     const [width = 0, height = 0] = this.#window.getContentSize()
     return { width, height }
@@ -421,7 +439,7 @@ export class Cards {
 
   #animateTo(from: { x: number; y: number }, target: Rectangle, instant: boolean): void {
     this.#stopSnap()
-    if (this.#window.isDestroyed()) return
+    if (this.#disposed || this.#window.isDestroyed()) return
     if (!this.#allowed || this.#height <= 0) {
       this.onSettle?.()
       return
@@ -434,7 +452,7 @@ export class Cards {
     this.#settling = true
     const startAt = performance.now()
     this.#snapTimer = setInterval(() => {
-      if (this.#window.isDestroyed()) {
+      if (this.#disposed || this.#window.isDestroyed()) {
         this.#stopSnap()
         return
       }
