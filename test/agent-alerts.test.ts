@@ -5,9 +5,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   AgentAttention,
+  collectWaitingAgentTargets,
   type AttentionNotification,
   type AttentionPrompt,
   type AttentionSettings,
+  type FocusTargetOptions,
+  type WaitingWindowLike,
 } from '../src/main/agent-attention.ts'
 import { AppContext } from '../src/main/app-context.ts'
 import {
@@ -15,6 +18,8 @@ import {
   type PermissionPageLike,
   type PermissionSessionLike,
 } from '../src/main/permissions.ts'
+import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import { DEFAULT_APP_SETTINGS, parseAppSettings } from '../src/shared/settings.ts'
 
 interface Harness {
@@ -26,8 +31,10 @@ interface Harness {
   bounces: number
   flashes: number[]
   chimes: number[]
-  focusedTargets: { windowId: number; tabId: number | null }[]
+  focusedTargets: { windowId: number; tabId: number | null; automatic: boolean }[]
   notifications: AttentionNotification[]
+  closedNotifications: number[]
+  canFocusTarget: (windowId: number, tabId: number | null, options: FocusTargetOptions) => boolean
 }
 
 function makeHarness(overrides?: Partial<Omit<Harness, 'attention'>>): Harness {
@@ -41,6 +48,8 @@ function makeHarness(overrides?: Partial<Omit<Harness, 'attention'>>): Harness {
     chimes: [],
     focusedTargets: [],
     notifications: [],
+    closedNotifications: [],
+    canFocusTarget: () => true,
     ...overrides,
   }
   const harness: Harness = {
@@ -50,8 +59,10 @@ function makeHarness(overrides?: Partial<Omit<Harness, 'attention'>>): Harness {
       getSettings: () => harness.settings,
       isWindowFocused: () => harness.windowFocused,
       isTargetFocused: () => harness.targetFocused,
-      focusTarget: (windowId, tabId) => {
-        harness.focusedTargets.push({ windowId, tabId })
+      focusTarget: (windowId, tabId, options) => {
+        if (!harness.canFocusTarget(windowId, tabId, options)) return false
+        harness.focusedTargets.push({ windowId, tabId, automatic: options.automatic })
+        return true
       },
       dockBounce: () => {
         harness.bounces++
@@ -60,7 +71,10 @@ function makeHarness(overrides?: Partial<Omit<Harness, 'attention'>>): Harness {
         harness.flashes.push(windowId)
       },
       showNotification: (notification) => {
-        harness.notifications.push(notification)
+        const index = harness.notifications.push(notification) - 1
+        return () => {
+          harness.closedNotifications.push(index)
+        }
       },
       playChime: (windowId) => {
         harness.chimes.push(windowId)
@@ -181,7 +195,7 @@ void test('AgentAttention alert mode alerts unfocused window with clickable OS n
 
   // Clicking the notification brings the exact window & tab forward.
   notif.onClick()
-  assert.deepEqual(h.focusedTargets, [{ windowId: 10, tabId: 42 }])
+  assert.deepEqual(h.focusedTargets, [{ windowId: 10, tabId: 42, automatic: false }])
   assert.equal(extraCalled, 1)
 
   // With sound disabled, OS notification is marked silent.
@@ -217,7 +231,7 @@ void test('AgentAttention focus mode brings waiting window & tab to front unless
     targetFocused: false,
   })
   assert.equal(h.attention.notify(samplePrompt()), 'focused')
-  assert.deepEqual(h.focusedTargets, [{ windowId: 10, tabId: 42 }])
+  assert.deepEqual(h.focusedTargets, [{ windowId: 10, tabId: 42, automatic: true }])
   assert.equal(h.bounces, 1)
   assert.deepEqual(h.flashes, [10])
   assert.equal(h.notifications.length, 1)
@@ -230,8 +244,8 @@ void test('AgentAttention focus mode brings waiting window & tab to front unless
   assert.deepEqual(h.chimes, [10])
   assert.equal(h.notifications.length, 1)
   assert.deepEqual(h.focusedTargets, [
-    { windowId: 10, tabId: 42 },
-    { windowId: 10, tabId: 99 },
+    { windowId: 10, tabId: 42, automatic: true },
+    { windowId: 10, tabId: 99, automatic: true },
   ])
 
   // Already viewing that exact tab: chimes once without redundantly calling focusTarget.
@@ -344,4 +358,307 @@ void test('Permissions.promptFor attaches agentName only for agent-owned pages',
   assert.equal(agentPrompt.agentName, 'Claude')
   assert.equal(agentPrompt.agentId, 'agent-1')
   assert.equal(perms.pendingEntries().length, 2)
+})
+
+const makeFakeWindow = (
+  id: number,
+  options?: {
+    profileId?: string
+    tabOwners?: Record<number, string | undefined>
+    closing?: boolean
+    destroyed?: boolean
+  },
+): WaitingWindowLike => {
+  const owners = options?.tabOwners ?? {}
+  return {
+    id,
+    profileId: options?.profileId ?? 'default',
+    isDestroyed: () => options?.destroyed === true,
+    isClosing: () => options?.closing === true,
+    hasTab: (tabId) => Object.prototype.hasOwnProperty.call(owners, tabId),
+    ownedTabIds: (agentId) =>
+      Object.entries(owners)
+        .filter(([, owner]) => owner === agentId)
+        .map(([tabId]) => Number(tabId)),
+    ownerOfTab: (tabId) => owners[tabId],
+  }
+}
+
+void test('Closing a secondary window reroutes a live prompt without re-firing alerts or stealing focus', () => {
+  const h = makeHarness({
+    settings: { mode: 'focus', sound: true },
+    windowFocused: false,
+    targetFocused: false,
+  })
+  const win1 = makeFakeWindow(1)
+  const win2 = makeFakeWindow(2)
+  const agents = [
+    {
+      id: 'agent-1',
+      title: 'Claude',
+      connected: true,
+      needs: 'Solve CAPTCHA',
+      needId: 1,
+      needTabId: null,
+    },
+  ]
+  const panelOpens: number[] = []
+
+  // Prompt initially lands on secondary Window 2 (focusedOrLast).
+  const initialTargets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents,
+    loginPrompts: [],
+    permissionEntries: [],
+    windows: [win1, win2],
+    byPageId: () => null,
+    fallbackWindow: () => win2,
+  })
+  assert.equal(initialTargets.length, 1)
+  const [first] = initialTargets
+  assert.ok(first !== undefined)
+  assert.equal(first.window.id, 2)
+
+  h.attention.reconcile(new Set(initialTargets.map((item) => item.key)))
+  assert.equal(
+    h.attention.notify({
+      key: first.key,
+      agentName: first.agentName,
+      body: first.body,
+      windowId: first.window.id,
+      tabId: first.tabId,
+      onFocusExtra: () => {
+        panelOpens.push(first.window.id)
+      },
+    }),
+    'focused',
+  )
+  assert.equal(h.bounces, 1)
+  assert.equal(h.notifications.length, 1)
+  assert.deepEqual(h.focusedTargets, [{ windowId: 2, tabId: null, automatic: true }])
+  assert.deepEqual(panelOpens, [2])
+
+  // Secondary Window 2 closes; reconcile + notify keeps the surviving key on Window 1 without re-firing.
+  const survivingTargets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents,
+    loginPrompts: [],
+    permissionEntries: [],
+    windows: [win1],
+    byPageId: () => null,
+    fallbackWindow: () => win1,
+  })
+  assert.equal(survivingTargets.length, 1)
+  const [rerouted] = survivingTargets
+  assert.ok(rerouted !== undefined)
+  assert.equal(rerouted.key, first.key)
+  assert.equal(rerouted.window.id, 1)
+
+  h.attention.reconcile(new Set(survivingTargets.map((item) => item.key)))
+  assert.deepEqual(h.closedNotifications, [])
+  assert.equal(
+    h.attention.notify({
+      key: rerouted.key,
+      agentName: rerouted.agentName,
+      body: rerouted.body,
+      windowId: rerouted.window.id,
+      tabId: rerouted.tabId,
+      onFocusExtra: () => {
+        panelOpens.push(rerouted.window.id)
+      },
+    }),
+    'duplicate',
+  )
+  assert.equal(h.bounces, 1)
+  assert.deepEqual(h.flashes, [2])
+  assert.equal(h.notifications.length, 1)
+  assert.equal(h.focusedTargets.length, 1)
+
+  // Clicking the still-open OS notification routes to the surviving Window 1, not dead Window 2.
+  h.notifications[0]?.onClick()
+  assert.deepEqual(h.focusedTargets, [
+    { windowId: 2, tabId: null, automatic: true },
+    { windowId: 1, tabId: null, automatic: false },
+  ])
+  assert.deepEqual(panelOpens, [2, 1])
+})
+
+void test('Auto focus mode preserves active LoginDesk Settings draft while explicit click still navigates', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-draft-guard-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+  const cipher: Cipher = {
+    problem: () => Promise.resolve(null),
+    encrypt: (text) => Promise.resolve(Buffer.from(text)),
+    decrypt: (data) => Promise.resolve(data.toString()),
+  }
+  const vault = new Vault(join(root, 'accounts'), cipher)
+  const desk = new LoginDesk(
+    vault,
+    () => undefined,
+    () => undefined,
+    () => false,
+    {
+      takesFiles: () => false,
+      takeFiles: () => undefined,
+    },
+  )
+  t.after(() => {
+    desk.dispose()
+  })
+
+  // Agent A triggers request_login and the user opens the draft form in Settings on Window 10.
+  const agentA = { id: 'agent-a', client: 'claude-code', folder: '~/a', name: 'A', title: 'A' }
+  const pendingAdd = desk.request(
+    agentA,
+    {
+      origin: 'https://bank.example',
+      name: 'Bank',
+      username: 'ada',
+      kind: 'password',
+      password: '',
+      code: '',
+    },
+    5000,
+    { windowId: 10 },
+  )
+  const addPrompt = desk.pendingAgentPrompts()[0]
+  assert.ok(addPrompt !== undefined)
+  assert.equal(desk.hasDraft(10), false)
+  assert.equal(
+    await desk.answer(
+      addPrompt.id,
+      { type: 'now' },
+      {
+        windowId: 10,
+        resolveOwner: (target) => target.windowId ?? null,
+        fallbackWindowId: 10,
+      },
+    ),
+    true,
+  )
+  assert.equal(desk.hasDraft(10), true)
+
+  // Agent B asks for attention in 'focus' mode targeting Window 10 while Settings shows the draft.
+  let settingsActive = true
+  let extraCalled = 0
+  const h = makeHarness({
+    settings: { mode: 'focus', sound: true },
+    windowFocused: false,
+    targetFocused: false,
+    canFocusTarget: (windowId, _tabId, options) =>
+      !(options.automatic && settingsActive && desk.hasDraft(windowId)),
+  })
+  const outcome = h.attention.notify(
+    samplePrompt({
+      key: 'ask:default:agent-b:1',
+      windowId: 10,
+      tabId: 77,
+      onFocusExtra: () => {
+        extraCalled++
+      },
+    }),
+  )
+  // Auto-focus is deferred (draft untouched, visual/OS cues still fired); explicit click navigates.
+  assert.equal(outcome, 'notified')
+  assert.equal(desk.hasDraft(10), true)
+  assert.equal(h.notifications.length, 1)
+  assert.deepEqual(h.focusedTargets, [])
+  assert.equal(extraCalled, 0)
+
+  h.notifications[0]?.onClick()
+  assert.deepEqual(h.focusedTargets, [{ windowId: 10, tabId: 77, automatic: false }])
+  assert.equal(extraCalled, 1)
+
+  settingsActive = false
+  desk.dispose()
+  await pendingAdd
+})
+
+void test('Resolved or cleared prompts close OS notification handles and ignore stale notification clicks', () => {
+  const h = makeHarness({
+    settings: { mode: 'alert', sound: true },
+    windowFocused: false,
+    targetFocused: false,
+  })
+  let extraCalled = 0
+  h.attention.notify(
+    samplePrompt({
+      key: 'ask:default:agent-1:1',
+      windowId: 10,
+      tabId: null,
+      onFocusExtra: () => {
+        extraCalled++
+      },
+    }),
+  )
+  h.attention.notify(samplePrompt({ key: 'login:default:2', windowId: 11, tabId: 50 }))
+  assert.equal(h.notifications.length, 2)
+  assert.deepEqual(h.closedNotifications, [])
+
+  // Reconciling out the first prompt closes its OS notification and turns a stale click into a no-op.
+  h.attention.reconcile(new Set(['login:default:2']))
+  assert.deepEqual(h.closedNotifications, [0])
+  h.notifications[0]?.onClick()
+  assert.deepEqual(h.focusedTargets, [])
+  assert.equal(extraCalled, 0)
+
+  // clearAll (e.g. on will-quit) closes any remaining notification handle and ignores clicks.
+  h.attention.clearAll()
+  assert.deepEqual(h.closedNotifications, [0, 1])
+  h.notifications[1]?.onClick()
+  assert.deepEqual(h.focusedTargets, [])
+})
+
+void test('Disconnected agent in BACK_WITHIN window does not trigger permission alerts or waiting targets', () => {
+  const win = makeFakeWindow(1, { tabOwners: { 42: 'agent-1' } })
+  const permissionEntries = [{ id: 9, pageId: 42, body: 'Allow notifications?' }]
+
+  // During the 45s BACK_WITHIN window, the tab is still owned by agent-1, but connected === false.
+  const disconnectedTargets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents: [
+      {
+        id: 'agent-1',
+        title: 'Claude',
+        connected: false,
+        needs: null,
+        needId: 0,
+        needTabId: null,
+      },
+    ],
+    loginPrompts: [],
+    permissionEntries,
+    windows: [win],
+    byPageId: (pageId) => (pageId === 42 ? win : null),
+    fallbackWindow: () => win,
+  })
+  assert.deepEqual(disconnectedTargets, [])
+
+  // Once connected === true, the exact same permission prompt resolves cleanly.
+  const connectedTargets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents: [
+      {
+        id: 'agent-1',
+        title: 'Claude',
+        connected: true,
+        needs: null,
+        needId: 0,
+        needTabId: null,
+      },
+    ],
+    loginPrompts: [],
+    permissionEntries,
+    windows: [win],
+    byPageId: (pageId) => (pageId === 42 ? win : null),
+    fallbackWindow: () => win,
+  })
+  assert.equal(connectedTargets.length, 1)
+  const [connectedTarget] = connectedTargets
+  assert.ok(connectedTarget !== undefined)
+  assert.equal(connectedTarget.key, 'perm:default:9')
+  assert.equal(connectedTarget.window.id, 1)
+  assert.equal(connectedTarget.tabId, 42)
 })

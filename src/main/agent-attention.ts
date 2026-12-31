@@ -23,6 +23,11 @@ export interface AttentionNotification {
   readonly onClick: () => void
 }
 
+export interface FocusTargetOptions {
+  /** True when triggered automatically by `'focus'` mode; false on explicit user click. */
+  readonly automatic: boolean
+}
+
 export interface AttentionDeps {
   readonly hiddenOrQuiet: () => boolean
   readonly getSettings: () => AttentionSettings
@@ -30,11 +35,19 @@ export interface AttentionDeps {
   readonly isWindowFocused: (windowId: number) => boolean
   /** True when the target window is focused and actively showing `tabId` (not Settings or another tab). */
   readonly isTargetFocused: (windowId: number, tabId: number | null) => boolean
-  /** Brings Fresta and `windowId` forward and selects `tabId` (clearing blocking overlays/settings). */
-  readonly focusTarget: (windowId: number, tabId: number | null) => void
+  /**
+   * Brings Fresta and `windowId` forward and selects `tabId` (clearing blocking overlays/settings).
+   * Returning `false` signals that automatic focusing was deferred (e.g. active Settings login draft).
+   */
+  readonly focusTarget: (
+    windowId: number,
+    tabId: number | null,
+    options: FocusTargetOptions,
+  ) => boolean
   readonly dockBounce: () => void
   readonly flashFrame: (windowId: number) => void
-  readonly showNotification: (notification: AttentionNotification) => void
+  /** Shows an OS notification and optionally returns a disposer that closes it when resolved/stale. */
+  readonly showNotification: (notification: AttentionNotification) => (() => void) | undefined
   readonly playChime: (windowId: number) => void
   readonly formatTitle?: (agentName: string) => string
 }
@@ -42,8 +55,182 @@ export interface AttentionDeps {
 export type AttentionOutcome = 'suppressed' | 'duplicate' | 'quiet' | 'notified' | 'focused'
 
 interface TrackedPrompt {
-  readonly windowId: number
+  windowId: number
+  tabId: number | null
+  onFocusExtra: (() => void) | undefined
+  disposeNotification: (() => void) | undefined
+}
+
+export interface WaitingAgentLike {
+  readonly id: string
+  readonly title: string
+  readonly connected: boolean
+  readonly needs: string | null
+  readonly needId: number
+  readonly needTabId: number | null
+}
+
+export interface WaitingLoginPromptLike {
+  readonly id: number
+  readonly agentId: string
+  readonly agentName: string
+  readonly body: string
   readonly tabId: number | null
+  readonly windowId: number | null
+}
+
+export interface WaitingPermissionEntryLike {
+  readonly id: number
+  readonly pageId: number
+  readonly body: string
+}
+
+export interface WaitingWindowLike {
+  readonly id: number
+  readonly profileId: string
+  isDestroyed(): boolean
+  isClosing(): boolean
+  hasTab(tabId: number): boolean
+  ownedTabIds(agentId: string): readonly number[]
+  ownerOfTab(tabId: number): string | undefined
+}
+
+export interface ResolvedWaitingAgentTarget<W extends WaitingWindowLike> {
+  readonly kind: 'ask' | 'login' | 'perm'
+  readonly key: string
+  readonly agentId: string
+  readonly agentName: string
+  readonly body: string
+  readonly window: W
+  readonly tabId: number | null
+  readonly openPanel: boolean
+}
+
+export interface ResolveWaitingAgentsInput<W extends WaitingWindowLike> {
+  readonly profileId: string
+  readonly agents: readonly WaitingAgentLike[]
+  readonly loginPrompts: readonly WaitingLoginPromptLike[]
+  readonly permissionEntries: readonly WaitingPermissionEntryLike[]
+  readonly windows: readonly W[]
+  readonly byPageId: (pageId: number) => W | null
+  readonly fallbackWindow: () => W | null
+  readonly preferredAgentId?: string
+}
+
+/**
+ * Single source of truth for resolving waiting agent prompts across `ask_human`, `LoginDesk`, and
+ * site `Permissions` to their live target window/tab. Shared by automatic alerts (`syncAttention`)
+ * and toolbar pill routing (`focus-waiting-agent`) so both always agree.
+ */
+export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
+  input: ResolveWaitingAgentsInput<W>,
+): ResolvedWaitingAgentTarget<W>[] {
+  const {
+    profileId,
+    agents,
+    loginPrompts,
+    permissionEntries,
+    windows,
+    byPageId,
+    fallbackWindow,
+    preferredAgentId,
+  } = input
+  const isLive = (win: W | null): win is W =>
+    win !== null && win.profileId === profileId && !win.isDestroyed() && !win.isClosing()
+
+  const resolveAgentTab = (
+    agentId: string,
+    preferredTabId: number | null,
+  ): { window: W; tabId: number | null } | null => {
+    if (preferredTabId !== null) {
+      const owner = byPageId(preferredTabId)
+      if (isLive(owner)) return { window: owner, tabId: preferredTabId }
+    }
+    for (const win of windows) {
+      if (!isLive(win)) continue
+      const fallbackTab = win.ownedTabIds(agentId).at(-1)
+      if (fallbackTab !== undefined) return { window: win, tabId: fallbackTab }
+    }
+    const fallback = fallbackWindow()
+    return isLive(fallback) ? { window: fallback, tabId: null } : null
+  }
+
+  const agentById = new Map<string, WaitingAgentLike>()
+  for (const agent of agents) agentById.set(agent.id, agent)
+
+  const results: ResolvedWaitingAgentTarget<W>[] = []
+
+  // 1. ask_human waiting prompts (connected agents only)
+  for (const agent of agents) {
+    if (!agent.connected || agent.needs === null || agent.needId === 0) continue
+    if (preferredAgentId !== undefined && agent.id !== preferredAgentId) continue
+    const target = resolveAgentTab(agent.id, agent.needTabId)
+    if (!target) continue
+    results.push({
+      kind: 'ask',
+      key: `ask:${profileId}:${agent.id}:${agent.needId}`,
+      agentId: agent.id,
+      agentName: agent.title,
+      body: agent.needs,
+      window: target.window,
+      tabId: target.tabId,
+      openPanel: target.tabId === null,
+    })
+  }
+
+  // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload)
+  for (const entry of loginPrompts) {
+    if (preferredAgentId !== undefined && entry.agentId !== preferredAgentId) continue
+    const knownAgent = agentById.get(entry.agentId)
+    if (knownAgent !== undefined && !knownAgent.connected) continue
+    const explicitWin =
+      entry.windowId !== null
+        ? (windows.find((win) => win.id === entry.windowId && isLive(win)) ?? null)
+        : null
+    const resolved = resolveAgentTab(entry.agentId, entry.tabId)
+    const fallback = fallbackWindow()
+    const win = explicitWin ?? resolved?.window ?? (isLive(fallback) ? fallback : null)
+    if (!win) continue
+    const tabId =
+      entry.tabId !== null && win.hasTab(entry.tabId)
+        ? entry.tabId
+        : resolved?.window.id === win.id
+          ? resolved.tabId
+          : null
+    results.push({
+      kind: 'login',
+      key: `login:${profileId}:${entry.id}`,
+      agentId: entry.agentId,
+      agentName: entry.agentName,
+      body: entry.body,
+      window: win,
+      tabId,
+      openPanel: false,
+    })
+  }
+
+  // 3. Permissions prompts on agent-owned tabs (strictly gated on agent.connected === true)
+  for (const entry of permissionEntries) {
+    const owner = byPageId(entry.pageId)
+    if (!isLive(owner)) continue
+    const ownerAgentId = owner.ownerOfTab(entry.pageId)
+    if (ownerAgentId === undefined) continue
+    if (preferredAgentId !== undefined && ownerAgentId !== preferredAgentId) continue
+    const agent = agentById.get(ownerAgentId)
+    if (!agent || !agent.connected) continue
+    results.push({
+      kind: 'perm',
+      key: `perm:${profileId}:${entry.id}`,
+      agentId: agent.id,
+      agentName: agent.title,
+      body: entry.body,
+      window: owner,
+      tabId: entry.pageId,
+      openPanel: false,
+    })
+  }
+
+  return results
 }
 
 /**
@@ -70,14 +257,28 @@ export class AgentAttention {
 
   /**
    * Fires attention cues on the rising edge of `prompt.key`. Repeated calls for an already-active
-   * key are no-ops until cleared via `clear`, `clearForTab`, `clearForWindow`, or `reconcile`.
+   * key update its live routing target (e.g. after a secondary window closes or a tab transfers)
+   * without re-firing alerts until cleared via `clear`, `clearForTab`, `clearForWindow`, or
+   * `reconcile`.
    */
   notify(prompt: AttentionPrompt): AttentionOutcome {
     if (this.#deps.hiddenOrQuiet()) return 'suppressed'
-    if (this.#active.has(prompt.key)) return 'duplicate'
+    const existing = this.#active.get(prompt.key)
+    if (existing) {
+      existing.windowId = prompt.windowId
+      existing.tabId = prompt.tabId
+      existing.onFocusExtra = prompt.onFocusExtra
+      return 'duplicate'
+    }
 
     // Record before firing side effects so re-entrant publish/focus loops never double-fire.
-    this.#active.set(prompt.key, { windowId: prompt.windowId, tabId: prompt.tabId })
+    const tracked: TrackedPrompt = {
+      windowId: prompt.windowId,
+      tabId: prompt.tabId,
+      onFocusExtra: prompt.onFocusExtra,
+      disposeNotification: undefined,
+    }
+    this.#active.set(prompt.key, tracked)
 
     const settings = this.#deps.getSettings()
     if (settings.mode === 'quiet') return 'quiet'
@@ -85,29 +286,42 @@ export class AgentAttention {
     const windowFocused = this.#deps.isWindowFocused(prompt.windowId)
     const targetFocused = windowFocused && this.#deps.isTargetFocused(prompt.windowId, prompt.tabId)
 
-    const focusAndExtra = (): void => {
+    const focusOnClick = (): void => {
       if (this.#deps.hiddenOrQuiet()) return
-      this.#deps.focusTarget(prompt.windowId, prompt.tabId)
-      prompt.onFocusExtra?.()
+      const current = this.#active.get(prompt.key)
+      if (!current) return
+      if (this.#deps.focusTarget(current.windowId, current.tabId, { automatic: false })) {
+        current.onFocusExtra?.()
+      }
     }
 
     if (!windowFocused) {
       this.#deps.dockBounce()
       this.#deps.flashFrame(prompt.windowId)
       const title = this.#deps.formatTitle?.(prompt.agentName) ?? `${prompt.agentName} needs you`
-      this.#deps.showNotification({
+      const dispose = this.#deps.showNotification({
         title,
         body: prompt.body,
         silent: !settings.sound,
-        onClick: focusAndExtra,
+        onClick: focusOnClick,
       })
+      if (dispose) {
+        if (this.#active.get(prompt.key) === tracked) {
+          tracked.disposeNotification = dispose
+        } else {
+          dispose()
+        }
+      }
     } else if (settings.sound) {
       this.#deps.playChime(prompt.windowId)
     }
 
     if (settings.mode === 'focus') {
       if (!targetFocused) {
-        focusAndExtra()
+        if (!this.#deps.focusTarget(tracked.windowId, tracked.tabId, { automatic: true })) {
+          return 'notified'
+        }
+        tracked.onFocusExtra?.()
       }
       return 'focused'
     }
@@ -116,29 +330,41 @@ export class AgentAttention {
   }
 
   clear(key: string): boolean {
-    return this.#active.delete(key)
+    return this.#remove(key)
   }
 
   clearForTab(tabId: number): void {
     for (const [key, tracked] of [...this.#active]) {
-      if (tracked.tabId === tabId) this.#active.delete(key)
+      if (tracked.tabId === tabId) this.#remove(key)
     }
   }
 
   clearForWindow(windowId: number): void {
     for (const [key, tracked] of [...this.#active]) {
-      if (tracked.windowId === windowId) this.#active.delete(key)
+      if (tracked.windowId === windowId) this.#remove(key)
     }
   }
 
-  /** Drops any tracked key absent from `liveKeys` so future prompts can notify cleanly. */
+  /** Drops any tracked key absent from `liveKeys` and closes stale OS notifications. */
   reconcile(liveKeys: ReadonlySet<string>): void {
     for (const key of [...this.#active.keys()]) {
-      if (!liveKeys.has(key)) this.#active.delete(key)
+      if (!liveKeys.has(key)) this.#remove(key)
     }
   }
 
   clearAll(): void {
-    this.#active.clear()
+    for (const key of [...this.#active.keys()]) {
+      this.#remove(key)
+    }
+  }
+
+  #remove(key: string): boolean {
+    const tracked = this.#active.get(key)
+    if (!tracked) return false
+    this.#active.delete(key)
+    const dispose = tracked.disposeNotification
+    tracked.disposeNotification = undefined
+    dispose?.()
+    return true
   }
 }

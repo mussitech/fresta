@@ -69,7 +69,7 @@ export function AgentPill({ agents, tabs, agentAttention, open }: Props) {
     <button
       type="button"
       className={className}
-      aria-label={texts.common.agents}
+      aria-label={needy ? texts.status.agentNeedsYou(titleOf(needy)) : texts.common.agents}
       aria-expanded={open}
       title={summary || texts.common.agents}
       style={needy && colorOf(needy)}

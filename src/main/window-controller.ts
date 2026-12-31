@@ -23,7 +23,7 @@ import {
   EXTENSIONS_ENABLED,
 } from '../shared/extensions.ts'
 import { isAgentPrompt, type LoginForm, type LoginPrompt } from '../shared/logins.ts'
-import type { PermissionPrompt, ShareSource } from '../shared/permissions.ts'
+import { questionOf, type PermissionPrompt, type ShareSource } from '../shared/permissions.ts'
 import {
   DEFAULT_PROFILE_ID,
   isPartitionOwnedByProfile,
@@ -58,6 +58,7 @@ import {
   type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
+import { collectWaitingAgentTargets } from './agent-attention.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -931,8 +932,24 @@ export class WindowController {
     return !this.#disposed && !this.window.isDestroyed() && this.tabs.ownsPage(sender)
   }
 
+  get profileId(): string {
+    return this.profile.id
+  }
+
   hasPageId(pageId: number): boolean {
     return !this.#disposed && !this.window.isDestroyed() && this.tabs.hasPage(pageId)
+  }
+
+  hasTab(tabId: number): boolean {
+    return !this.#disposed && this.tabs.contentsOf(tabId) !== undefined
+  }
+
+  ownedTabIds(agentId: string): readonly number[] {
+    return this.#disposed ? [] : this.tabs.ownedBy(agentId)
+  }
+
+  ownerOfTab(tabId: number): string | undefined {
+    return this.#disposed ? undefined : this.tabs.ownerOf(tabId)
   }
 
   isDestroyed(): boolean {
@@ -968,7 +985,9 @@ export class WindowController {
       const owner = this.#host.byPageId(pending.page.id)
       if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
         const agentId = owner.tabs.ownerOf(pending.page.id)
-        if (agentId !== undefined) permWaitingAgents.add(agentId)
+        if (agentId !== undefined && agents.get(agentId)?.connected === true) {
+          permWaitingAgents.add(agentId)
+        }
       }
     }
     return {
@@ -986,7 +1005,7 @@ export class WindowController {
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) =>
-        desk.isWaiting(agent.id) || permWaitingAgents.has(agent.id)
+        agent.connected && (desk.isWaiting(agent.id) || permWaitingAgents.has(agent.id))
           ? { ...agent, doing: texts().status.waitingForOk, waitingPrompt: true }
           : agent,
       ),
@@ -1221,9 +1240,18 @@ export class WindowController {
     return tabId === null || this.tabs.activeId === tabId
   }
 
+  /** True when this window is showing Settings with an active agent `request_login` draft. */
+  hasActiveSettingsLoginDraft(): boolean {
+    if (this.isDestroyed() || this.isClosing()) return false
+    return this.#settingsTab?.active === true && this.profile.desk.hasDraft(this.id)
+  }
+
   /** Switches this window cleanly to `tabId`, closing blocking menus/popovers and Settings. */
-  focusTabForAttention(tabId: number | null): void {
-    if (this.isDestroyed() || this.isClosing()) return
+  focusTabForAttention(tabId: number | null, options?: { readonly automatic?: boolean }): boolean {
+    if (this.isDestroyed() || this.isClosing()) return false
+    if (options?.automatic === true && this.hasActiveSettingsLoginDraft()) {
+      return false
+    }
     const closedMenu = this.#menuOpen !== null
     const closedOthers = this.#dismissToolbarPopovers('menu')
     this.#closeMenu(false)
@@ -1231,9 +1259,10 @@ export class WindowController {
     if (tabId !== null && this.tabs.contentsOf(tabId) !== undefined) {
       this.#leaveSettings()
       this.tabs.run({ type: 'select-tab', id: tabId })
-      return
+      return true
     }
     if (closedMenu || closedOthers) this.publish()
+    return true
   }
 
   /** Plays a gentle in-app attention chime once in this window's chrome renderer. */
@@ -2378,8 +2407,9 @@ export class WindowController {
         }
         const alreadyViewing =
           target.window.id === this.id &&
-          !this.#settingsTab?.active &&
-          (target.tabId === null || this.tabs.activeId === target.tabId)
+          (target.tabId === null
+            ? target.openPanel || !this.#settingsTab?.active
+            : !this.#settingsTab?.active && this.tabs.activeId === target.tabId)
         if (alreadyViewing) {
           this.showPanel(!this.#panelOpen)
           return
@@ -2387,7 +2417,7 @@ export class WindowController {
         if (target.window.id !== this.id) {
           this.#host.focusWindow(target.window)
         }
-        target.window.focusTabForAttention(target.tabId)
+        target.window.focusTabForAttention(target.tabId, { automatic: false })
         if (target.tabId === null && target.openPanel) {
           target.window.showPanel(true)
         }
@@ -2603,7 +2633,10 @@ export class WindowController {
     if (this.isDestroyed() || this.isClosing()) return null
     return this.profile.permissions.promptFor(
       (page) => this.tabs.ownsPage(page),
-      (page) => this.#agentOf(page.id),
+      (page) => {
+        const agent = this.#agentOf(page.id)
+        return agent?.connected ? agent : undefined
+      },
     )
   }
 
@@ -2611,69 +2644,21 @@ export class WindowController {
     preferredAgentId?: string,
   ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
     const { agents, desk, permissions } = this.profile
-    const resolveTabForAgent = (
-      agentId: string,
-      preferredTabId: number | null,
-    ): { window: WindowController; tabId: number | null } => {
-      if (preferredTabId !== null) {
-        const owner = this.#host.byPageId(preferredTabId)
-        if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
-          return { window: owner, tabId: preferredTabId }
-        }
-      }
-      for (const win of this.#host.windowsForProfile(this.profile.id)) {
-        if (win.isDestroyed() || win.isClosing()) continue
-        const owned = win.tabs.ownedBy(agentId)
-        const last = owned.at(-1)
-        if (last !== undefined) return { window: win, tabId: last }
-      }
-      return { window: this, tabId: null }
-    }
-
-    const needing = agents
-      .all()
-      .find(
-        (agent) =>
-          agent.connected &&
-          agent.needs !== null &&
-          (preferredAgentId === undefined || agent.id === preferredAgentId),
-      )
-    if (needing) {
-      const target = resolveTabForAgent(needing.id, needing.needTabId)
-      return { ...target, openPanel: target.tabId === null }
-    }
-
-    const loginEntry = desk
-      .pendingAgentPrompts()
-      .find((entry) => preferredAgentId === undefined || entry.agentId === preferredAgentId)
-    if (loginEntry) {
-      const resolved = resolveTabForAgent(loginEntry.agentId, loginEntry.tabId)
-      const explicitWin =
-        loginEntry.windowId !== null
-          ? (this.#host
-              .windowsForProfile(this.profile.id)
-              .find((win) => win.id === loginEntry.windowId && !win.isClosing()) ?? null)
-          : null
-      const win = explicitWin ?? resolved.window
-      const tabId =
-        loginEntry.tabId !== null && win.tabs.contentsOf(loginEntry.tabId) !== undefined
-          ? loginEntry.tabId
-          : resolved.window.id === win.id
-            ? resolved.tabId
-            : null
-      return { window: win, tabId, openPanel: false }
-    }
-
-    for (const entry of permissions.pendingEntries()) {
-      const owner = this.#host.byPageId(entry.page.id)
-      if (!owner || owner.profile.id !== this.profile.id || owner.isClosing()) continue
-      const ownerAgentId = owner.tabs.ownerOf(entry.page.id)
-      if (ownerAgentId === undefined) continue
-      if (preferredAgentId !== undefined && ownerAgentId !== preferredAgentId) continue
-      return { window: owner, tabId: entry.page.id, openPanel: false }
-    }
-
-    return null
+    const [first] = collectWaitingAgentTargets({
+      profileId: this.profile.id,
+      agents: agents.all(),
+      loginPrompts: desk.pendingAgentPrompts(),
+      permissionEntries: permissions.pendingEntries().map((entry) => ({
+        id: entry.id,
+        pageId: entry.page.id,
+        body: questionOf(entry.permissions, texts()),
+      })),
+      windows: this.#host.windowsForProfile(this.profile.id),
+      byPageId: (pageId) => this.#host.byPageId(pageId),
+      fallbackWindow: () => this,
+      ...(preferredAgentId !== undefined ? { preferredAgentId } : {}),
+    })
+    return first ? { window: first.window, tabId: first.tabId, openPanel: first.openPanel } : null
   }
 
   #loginPrompt(): LoginPrompt | null {

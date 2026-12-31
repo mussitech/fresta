@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import {
   AGENT_ATTENTION_MODES,
@@ -17,6 +18,8 @@ const ATTENTION_MODES: readonly AgentAttentionMode[] = AGENT_ATTENTION_MODES
 /** How Fresta gets the person's attention when an agent needs input or approval. */
 function Attention({ settings }: { settings: Settings }) {
   const { agents: words } = useText()
+  const attentionHintId = useId()
+  const soundHintId = useId()
   const { agentAttention, agentAlertSound } = settings
   const isQuiet = agentAttention === 'quiet'
   return (
@@ -25,10 +28,11 @@ function Attention({ settings }: { settings: Settings }) {
         <span className="app-icon">{BELL}</span>
         <span>
           {words.attention}
-          <small>{words.attentionMeaning[agentAttention]}</small>
+          <small id={attentionHintId}>{words.attentionMeaning[agentAttention]}</small>
         </span>
         <Segments
           label={words.attention}
+          describedBy={attentionHintId}
           name="agent-attention"
           options={ATTENTION_MODES.map((value) => ({
             value,
@@ -44,7 +48,9 @@ function Attention({ settings }: { settings: Settings }) {
         <span className="app-icon">{isQuiet || !agentAlertSound ? VOLUME_OFF : VOLUME}</span>
         <span>
           {words.alertSound}
-          <small>{isQuiet ? words.alertSoundQuietHint : words.alertSoundHint}</small>
+          <small id={soundHintId}>
+            {isQuiet ? words.alertSoundQuietHint : words.alertSoundHint}
+          </small>
         </span>
         <button
           type="button"
@@ -52,6 +58,7 @@ function Attention({ settings }: { settings: Settings }) {
           className="setting-switch"
           aria-checked={isQuiet ? false : agentAlertSound}
           aria-label={words.alertSound}
+          aria-describedby={soundHintId}
           disabled={isQuiet}
           onClick={() => {
             void window.browser.run({
@@ -70,6 +77,7 @@ function Attention({ settings }: { settings: Settings }) {
 /** Whether agents stop to ask; the only way for one that works with nobody around. */
 function Access({ settings }: { settings: Settings }) {
   const { agents: words } = useText()
+  const accessHintId = useId()
   const { agentAccounts } = settings
   return (
     <section className="card">
@@ -77,10 +85,11 @@ function Access({ settings }: { settings: Settings }) {
         <span className="app-icon">{KEY}</span>
         <span>
           {words.savedAccounts}
-          <small>{words.meaning[agentAccounts]}</small>
+          <small id={accessHintId}>{words.meaning[agentAccounts]}</small>
         </span>
         <Segments
           label={words.savedAccounts}
+          describedBy={accessHintId}
           name="agent-accounts"
           options={ACCESS.map((value) => ({ value, text: words.access[value] }))}
           value={agentAccounts}

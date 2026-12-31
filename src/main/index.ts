@@ -28,7 +28,12 @@ import {
 } from '../shared/profiles.ts'
 import type { BrowserCommand } from '../shared/types.ts'
 import { decideBeforeRequest } from './ad-block.ts'
-import { AgentAttention, type AttentionPrompt } from './agent-attention.ts'
+import {
+  AgentAttention,
+  collectWaitingAgentTargets,
+  type AttentionPrompt,
+  type FocusTargetOptions,
+} from './agent-attention.ts'
 import { socketPathFor } from './agents/address.ts'
 import type { Agent } from './agents/agents.ts'
 import { ToolRunner } from './agents/run-tool.ts'
@@ -226,7 +231,6 @@ function startApp(): void {
   let quitting = false
   let publishAll = (): void => undefined
   let syncAttention = (): void => undefined
-  let clearAttentionForWindow: (windowId: number) => void = () => undefined
   const deletingProfiles = new Set<string>()
   isProfileTransitioning = () => deletingProfiles.size > 0
   let lastFocusedProfileId: string = DEFAULT_PROFILE_ID
@@ -325,7 +329,7 @@ function startApp(): void {
   }
 
   const focusWindow = (target: WindowController): void => {
-    if (HIDDEN || target.isDestroyed()) return
+    if (HIDDEN || QUIET || target.isDestroyed() || target.isClosing()) return
     if (target.window.isMinimized()) target.window.restore()
     target.window.show()
     target.window.focus()
@@ -563,7 +567,6 @@ function startApp(): void {
       for (const win of windowManager.windowsForProfile(profileId)) {
         windowManager.unregister(win.id)
         tabDrag?.onWindowClosed(win.id)
-        clearAttentionForWindow(win.id)
         win.dispose()
       }
       if (existingContext) {
@@ -607,6 +610,7 @@ function startApp(): void {
           refreshMenu()
         }
         syncAppBadge()
+        syncAttention()
         windowManager.publishAll()
         if (
           windowManager.allWindows().length === 0 &&
@@ -818,7 +822,6 @@ function startApp(): void {
           onClosed: (controller) => {
             windowManager.unregister(controller.id)
             tabDrag?.onWindowClosed(controller.id)
-            clearAttentionForWindow(controller.id)
             if (!quitting) {
               if (
                 !deletingProfiles.has(controller.profile.id) &&
@@ -986,17 +989,23 @@ function startApp(): void {
     tabDragGhost,
   )
 
-  const focusTargetForAttention = (windowId: number, tabId: number | null): void => {
-    if (HIDDEN || QUIET || quitting || windowManager.disposed) return
+  const focusTargetForAttention = (
+    windowId: number,
+    tabId: number | null,
+    options: FocusTargetOptions,
+  ): boolean => {
+    if (HIDDEN || QUIET || quitting || windowManager.disposed) return false
     const byTab = tabId !== null ? windowManager.byPageId(tabId) : null
+    const liveByTab = byTab !== null && !byTab.isDestroyed() && !byTab.isClosing() ? byTab : null
     const byId = windowManager.allWindows().find((win) => win.id === windowId) ?? null
-    const target = byTab ?? byId
-    if (!target || target.isDestroyed() || target.isClosing()) return
+    const target = liveByTab ?? byId
+    if (!target || target.isDestroyed() || target.isClosing()) return false
+    if (options.automatic && target.hasActiveSettingsLoginDraft()) return false
     if (process.platform === 'darwin') app.focus({ steal: true })
     if (target.window.isMinimized()) target.window.restore()
     target.window.show()
     target.window.focus()
-    target.focusTabForAttention(tabId)
+    return target.focusTabForAttention(tabId, options)
   }
 
   const attention = new AgentAttention({
@@ -1026,12 +1035,15 @@ function startApp(): void {
       }
     },
     showNotification: ({ title, body, silent, onClick }) => {
-      if (HIDDEN || QUIET) return
+      if (HIDDEN || QUIET || quitting || windowManager.disposed) return undefined
       const notification = new Notification({ title, body, silent })
       notification.on('click', () => {
         onClick()
       })
       notification.show()
+      return () => {
+        notification.close()
+      }
     },
     playChime: (windowId) => {
       if (HIDDEN || QUIET) return
@@ -1041,103 +1053,50 @@ function startApp(): void {
     formatTitle: (agentName) => texts().status.agentNeedsYou(agentName),
   })
 
-  clearAttentionForWindow = (windowId) => {
-    attention.clearForWindow(windowId)
-  }
-
   syncAttention = () => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     const liveKeys = new Set<string>()
     const pending: AttentionPrompt[] = []
-    const resolveAgentTab = (
-      targetProfile: ProfileContext,
-      agentId: string,
-      preferredTabId: number | null,
-    ): { window: WindowController; tabId: number | null } | null => {
-      if (preferredTabId !== null) {
-        const owner = windowManager.byPageId(preferredTabId)
-        if (owner && owner.profile.id === targetProfile.id && !owner.isClosing()) {
-          return { window: owner, tabId: preferredTabId }
-        }
-      }
-      for (const win of windowManager.windowsForProfile(targetProfile.id)) {
-        if (win.isClosing() || win.isDestroyed()) continue
-        const owned = win.tabs.ownedBy(agentId)
-        const fallbackTab = owned.at(-1)
-        if (fallbackTab !== undefined) return { window: win, tabId: fallbackTab }
-      }
-      const fallbackWin = windowManager.focusedOrLast(targetProfile.id)
-      return fallbackWin ? { window: fallbackWin, tabId: null } : null
-    }
+    const currentTexts = texts()
 
     for (const targetProfile of appContext.profiles) {
       if (targetProfile.disposed || deletingProfiles.has(targetProfile.id)) continue
-
-      // 1. ask_human waiting prompts
-      for (const agent of targetProfile.agents.all()) {
-        if (!agent.connected || agent.needs === null || agent.needId === 0) continue
-        const key = `ask:${targetProfile.id}:${agent.id}:${agent.needId}`
-        liveKeys.add(key)
-        const target = resolveAgentTab(targetProfile, agent.id, agent.needTabId)
-        if (!target) continue
+      const targets = collectWaitingAgentTargets({
+        profileId: targetProfile.id,
+        agents: targetProfile.agents.all(),
+        loginPrompts: targetProfile.desk.pendingAgentPrompts(),
+        permissionEntries: targetProfile.permissions.pendingEntries().map((entry) => ({
+          id: entry.id,
+          pageId: entry.page.id,
+          body: questionOf(entry.permissions, currentTexts),
+        })),
+        windows: windowManager.windowsForProfile(targetProfile.id),
+        byPageId: (pageId) => windowManager.byPageId(pageId),
+        fallbackWindow: () => windowManager.focusedOrLast(targetProfile.id),
+      })
+      for (const target of targets) {
+        liveKeys.add(target.key)
         pending.push({
-          key,
-          agentName: agent.title,
-          body: agent.needs,
+          key: target.key,
+          agentName: target.agentName,
+          body: target.body,
           windowId: target.window.id,
           tabId: target.tabId,
-          ...(target.tabId === null
+          ...(target.openPanel
             ? {
                 onFocusExtra: () => {
-                  if (!target.window.isDestroyed()) target.window.showPanel(true)
+                  if (
+                    quitting ||
+                    windowManager.disposed ||
+                    target.window.isDestroyed() ||
+                    target.window.isClosing()
+                  ) {
+                    return
+                  }
+                  target.window.showPanel(true)
                 },
               }
             : {}),
-        })
-      }
-
-      // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload)
-      for (const entry of targetProfile.desk.pendingAgentPrompts()) {
-        const key = `login:${targetProfile.id}:${entry.id}`
-        liveKeys.add(key)
-        const explicitWin =
-          entry.windowId !== null
-            ? (windowManager
-                .windowsForProfile(targetProfile.id)
-                .find((win) => win.id === entry.windowId && !win.isClosing()) ?? null)
-            : null
-        const resolved = resolveAgentTab(targetProfile, entry.agentId, entry.tabId)
-        const win = explicitWin ?? resolved?.window ?? windowManager.focusedOrLast(targetProfile.id)
-        if (!win) continue
-        const tabId =
-          entry.tabId !== null && win.tabs.contentsOf(entry.tabId) !== undefined
-            ? entry.tabId
-            : resolved?.window.id === win.id
-              ? resolved.tabId
-              : null
-        pending.push({
-          key,
-          agentName: entry.agentName,
-          body: entry.body,
-          windowId: win.id,
-          tabId,
-        })
-      }
-
-      // 3. Permissions prompts on agent-owned tabs (only when owning agent is present)
-      for (const entry of targetProfile.permissions.pendingEntries()) {
-        const owner = windowManager.byPageId(entry.page.id)
-        if (!owner || owner.profile.id !== targetProfile.id || owner.isClosing()) continue
-        const agent = profileAgentOf(targetProfile, entry.page.id)
-        if (!agent) continue
-        const key = `perm:${targetProfile.id}:${entry.id}`
-        liveKeys.add(key)
-        pending.push({
-          key,
-          agentName: agent.title,
-          body: questionOf(entry.permissions, texts()),
-          windowId: owner.id,
-          tabId: entry.page.id,
         })
       }
     }
@@ -1241,6 +1200,11 @@ function startApp(): void {
   }
   app.on('before-quit', onBeforeQuit)
 
+  const onWillQuitAttention = (): void => {
+    attention.clearAll()
+  }
+  app.on('will-quit', onWillQuitAttention)
+
   const onActivate = (): void => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     if (windowManager.allWindows().length === 0) {
@@ -1280,6 +1244,7 @@ function startApp(): void {
     handleExternalOpen = null
     isProfileTransitioning = () => false
     app.off('before-quit', onBeforeQuit)
+    app.off('will-quit', onWillQuitAttention)
     app.off('activate', onActivate)
     if (lastDockBadge !== '') {
       lastDockBadge = ''

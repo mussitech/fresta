@@ -1,5 +1,6 @@
 interface Props<Value extends string> {
   label: string
+  describedBy?: string
   name: string
   options: readonly { value: Value; text: string }[]
   value: Value
@@ -9,13 +10,14 @@ interface Props<Value extends string> {
 /** A few choices side by side, one of them taken. */
 export function Segments<Value extends string>({
   label,
+  describedBy,
   name,
   options,
   value,
   onPick,
 }: Props<Value>) {
   return (
-    <div className="segments" role="radiogroup" aria-label={label}>
+    <div className="segments" role="radiogroup" aria-label={label} aria-describedby={describedBy}>
       {options.map((option) => (
         <label key={option.value}>
           <input

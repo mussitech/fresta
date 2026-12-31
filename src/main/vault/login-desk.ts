@@ -289,6 +289,11 @@ export class LoginDesk {
     return this.#drafts.get(windowId)?.form ?? null
   }
 
+  /** True when `windowId` currently has an active agent `request_login` draft open in Settings. */
+  hasDraft(windowId: number): boolean {
+    return this.#drafts.has(windowId)
+  }
+
   async answer(id: number, answer: LoginAnswer, options?: AnswerLoginOptions): Promise<boolean> {
     if (this.#isDisposed()) return false
     const asked = this.#pending.find((pending) => pending.prompt.id === id)

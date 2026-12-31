@@ -209,6 +209,9 @@ export class Cards {
   #height = 0
   #width: number | undefined = undefined
   #allowed = true
+  #visible = false
+  #flushingHiddenFrame = false
+  #flushHiddenFrameQueued = false
   #lastBounds: Rectangle | null = null
   #dragPos: { x: number; y: number } | null = null
   #rawDragPos: { x: number; y: number } | null = null
@@ -391,6 +394,7 @@ export class Cards {
     const size = this.#windowSize()
     // Only as large as the cards: everything around them still belongs to the page.
     const placed = this.#place(size, Math.max(1, this.#height), this.#width)
+    let boundsChanged = false
     if (this.#dragPos && visible) {
       const source = this.#rawDragPos ?? this.#dragPos
       const clamped = clampHudPosition(
@@ -401,16 +405,21 @@ export class Cards {
         this.#area(size),
       )
       this.#dragPos = clamped
-      this.#applyBounds({
+      boundsChanged = this.#applyBounds({
         x: clamped.x,
         y: clamped.y,
         width: placed.width,
         height: placed.height,
       })
     } else if (this.#snapTimer === null) {
-      this.#applyBounds(placed)
+      boundsChanged = this.#applyBounds(placed)
     }
+    const wasVisible = this.#visible
+    this.#visible = visible
     this.view.setVisible(visible)
+    if (visible && (boundsChanged || !wasVisible) && !this.#window.isVisible()) {
+      this.#flushHiddenFrame()
+    }
     this.onLayout?.()
     if (wasSettling && !this.#isDisposed() && !this.#window.isDestroyed()) this.onSettle?.()
   }
@@ -424,7 +433,7 @@ export class Cards {
     return { width, height }
   }
 
-  #applyBounds(bounds: Rectangle): void {
+  #applyBounds(bounds: Rectangle): boolean {
     const prev = this.#lastBounds
     if (
       prev &&
@@ -433,10 +442,44 @@ export class Cards {
       prev.width === bounds.width &&
       prev.height === bounds.height
     ) {
-      return
+      return false
     }
     this.#lastBounds = bounds
     this.view.setBounds(bounds)
+    return true
+  }
+
+  /**
+   * Under `--hidden` (or while a background window has not been shown yet), macOS pauses DisplayLink
+   * for child `WebContentsView`s. Chromium's `RenderWidgetHostImpl` then blocks subsequent
+   * `setBounds` visual-property syncs waiting for a CompositorFrame ack. A tiny single-flight
+   * `capturePage` forces one frame commit so overlay resizes propagate immediately to Blink.
+   */
+  #flushHiddenFrame(): void {
+    if (this.#disposed || this.#window.isDestroyed() || this.#contents.isDestroyed()) return
+    if (this.#flushingHiddenFrame) {
+      this.#flushHiddenFrameQueued = true
+      return
+    }
+    this.#flushingHiddenFrame = true
+    this.#flushHiddenFrameQueued = false
+    void this.#contents
+      .capturePage({ x: 0, y: 0, width: 1, height: 1 })
+      .catch(() => undefined)
+      .finally(() => {
+        this.#flushingHiddenFrame = false
+        if (
+          this.#flushHiddenFrameQueued &&
+          !this.#disposed &&
+          !this.#window.isDestroyed() &&
+          !this.#contents.isDestroyed() &&
+          !this.#window.isVisible() &&
+          this.#visible
+        ) {
+          this.#flushHiddenFrameQueued = false
+          this.#flushHiddenFrame()
+        }
+      })
   }
 
   #stopSnap(): void {

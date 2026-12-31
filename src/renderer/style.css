@@ -1316,7 +1316,7 @@ form[data-draft] .address-trailing {
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--warning) 76%, transparent),
     0 0 0 1px color-mix(in srgb, var(--warning) 24%, transparent),
-    0 0 10px color-mix(in srgb, var(--warning) 28%, transparent);
+    0 0 8px color-mix(in srgb, var(--warning) 26%, transparent);
   animation: alert-pill-breathe 2.4s ease-in-out infinite;
 }
 @keyframes alert-pill-breathe {
@@ -1325,13 +1325,13 @@ form[data-draft] .address-trailing {
     box-shadow:
       inset 0 0 0 1px color-mix(in srgb, var(--warning) 62%, transparent),
       0 0 0 1px color-mix(in srgb, var(--warning) 18%, transparent),
-      0 0 8px color-mix(in srgb, var(--warning) 20%, transparent);
+      0 0 6px color-mix(in srgb, var(--warning) 20%, transparent);
   }
   50% {
     box-shadow:
       inset 0 0 0 1px color-mix(in srgb, var(--warning) 92%, transparent),
-      0 0 0 2px color-mix(in srgb, var(--warning) 34%, transparent),
-      0 0 14px color-mix(in srgb, var(--warning) 40%, transparent);
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 32%, transparent),
+      0 0 9px color-mix(in srgb, var(--warning) 36%, transparent);
   }
 }
 .agents-more {
@@ -2108,8 +2108,8 @@ html.hud.compact-hud #root {
   border-color: color-mix(in srgb, var(--warning) 86%, #2a2a33);
   box-shadow:
     0 1px 3px #000000aa,
-    0 0 0 2px color-mix(in srgb, var(--warning) 34%, transparent),
-    0 0 5px color-mix(in srgb, var(--warning) 34%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--warning) 34%, transparent),
+    0 0 4px color-mix(in srgb, var(--warning) 34%, transparent),
     inset 0 1px 0 #ffffff1c;
   animation:
     hud-pop var(--motion-base) var(--ease-out),
@@ -2121,14 +2121,14 @@ html.hud.compact-hud #root {
     box-shadow:
       0 1px 3px #000000aa,
       0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent),
-      0 0 4px color-mix(in srgb, var(--warning) 22%, transparent),
+      0 0 3px color-mix(in srgb, var(--warning) 22%, transparent),
       inset 0 1px 0 #ffffff1c;
   }
   50% {
     box-shadow:
       0 1px 3px #000000aa,
-      0 0 0 2px color-mix(in srgb, var(--warning) 44%, transparent),
-      0 0 5px color-mix(in srgb, var(--warning) 44%, transparent),
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 42%, transparent),
+      0 0 4px color-mix(in srgb, var(--warning) 40%, transparent),
       inset 0 1px 0 #ffffff1c;
   }
 }
