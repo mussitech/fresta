@@ -2,6 +2,7 @@ import { isAbsolute, join } from 'node:path'
 import SKILL from '../../skills/fresta/SKILL.md?raw'
 import {
   app,
+  BrowserWindow,
   clipboard,
   ipcMain,
   screen,
@@ -33,6 +34,7 @@ import {
   type WindowBounds,
 } from './saved-tabs.ts'
 import { watchForErrors } from './support.ts'
+import { createTabDragGhost, TabDragCoordinator, type TabDragWindowLike } from './tab-drag.ts'
 import { Updates } from './updates.ts'
 import { isOwner } from './vault/person-check.ts'
 import { systemCipher } from './vault/system-cipher.ts'
@@ -338,6 +340,7 @@ function startApp(): void {
       ...(options?.reopenTab === true ? { reopenTab: true } : {}),
     })
     if (!hadWindows) targetProfile.savedTabs.rearm()
+    else windowManager.publishProfile(targetProfile.id)
     if (options?.userInitiated === true) focusWindow(win)
     if (menuWindowId === null || win.isFocused()) refreshMenu(win)
     return win
@@ -495,6 +498,7 @@ function startApp(): void {
     })
   }
 
+  let tabDrag: TabDragCoordinator | null = null
   const windowManager: BrowserWindowManager = new WindowManager({
     createWindow: (targetProfile, openOptions) =>
       new WindowController({
@@ -516,6 +520,7 @@ function startApp(): void {
             }
           },
           onWillClose: (controller) => {
+            tabDrag?.onWindowClosed(controller.id)
             if (quitting) {
               controller.profile.flush({ saveTabs: false })
               return
@@ -528,6 +533,7 @@ function startApp(): void {
           },
           onClosed: (controller) => {
             windowManager.unregister(controller.id)
+            tabDrag?.onWindowClosed(controller.id)
             if (!quitting && windowManager.windowsForProfile(controller.profile.id).length > 0) {
               controller.profile.savedTabs.touch()
               windowManager.publishProfile(controller.profile.id)
@@ -546,6 +552,21 @@ function startApp(): void {
           transferTab: (sourceWindowId, tabId, destination) =>
             windowManager.transferTab(sourceWindowId, tabId, destination),
           isTransferring: () => windowManager.isTransferring,
+          startTabDrag: (sourceWindowId, input) => tabDrag?.start(sourceWindowId, input) ?? false,
+          moveTabDrag: (sourceWindowId, screenX, screenY) => {
+            tabDrag?.move(sourceWindowId, screenX, screenY)
+          },
+          endTabDrag: (sourceWindowId, screenX, screenY) => {
+            tabDrag?.end(sourceWindowId, screenX, screenY)
+          },
+          cancelTabDrag: (sourceWindowId) => {
+            tabDrag?.cancel(sourceWindowId)
+          },
+          tabDragDropPreviewFor: (windowId) => tabDrag?.dropPreviewFor(windowId) ?? null,
+          tabDragTornOffTabIdFor: (windowId) => tabDrag?.tornOffTabIdFor(windowId) ?? null,
+          onTabRemovedForDrag: (windowId, tabId) => {
+            tabDrag?.onTabRemoved(windowId, tabId)
+          },
           publishProfile: (profileId) => {
             windowManager.publishProfile(profileId)
           },
@@ -606,6 +627,57 @@ function startApp(): void {
   publishAll = () => {
     windowManager.publishAll()
   }
+
+  const toDragWindow = (controller: WindowController): TabDragWindowLike => ({
+    id: controller.id,
+    profileId: controller.profile.id,
+    get tabCount() {
+      return controller.tabCount
+    },
+    get tabs() {
+      return controller.tabs.state.tabs
+    },
+    get isFullScreen() {
+      return !controller.isDestroyed() && controller.window.isFullScreen()
+    },
+    isDestroyed: () => controller.isDestroyed(),
+    isClosing: () => controller.isClosing(),
+    isMinimized: () => !controller.isDestroyed() && controller.window.isMinimized(),
+    isVisible: () => !controller.isDestroyed() && controller.window.isVisible(),
+    isOnCurrentWorkspace: () => {
+      if (controller.isDestroyed()) return false
+      if (process.platform === 'darwin') {
+        if (controller.window.isVisibleOnAllWorkspaces()) return true
+        if (controller.window.isFullScreen()) return false
+        if (controller.window.isHiddenInMissionControl()) return false
+      }
+      return true
+    },
+    getBounds: () => (controller.isDestroyed() ? undefined : controller.window.getBounds()),
+    tabMetaOf: (tabId) => controller.tabDragMetaOf(tabId),
+    publish: () => {
+      controller.publish()
+    },
+  })
+
+  const tabDragGhost = createTabDragGhost({
+    hidden: HIDDEN,
+    preloadPath,
+    rendererPagePath,
+    devUrl,
+    createBrowserWindow: (opts) => new BrowserWindow(opts),
+  })
+  tabDrag = new TabDragCoordinator(
+    {
+      windowsInZOrder: () => windowManager.windowsInZOrder().map(toDragWindow),
+      transferTab: (sourceWindowId, tabId, destination) =>
+        windowManager.transferTab(sourceWindowId, tabId, destination),
+      language: () => appContext.language,
+      isMac: process.platform === 'darwin',
+      hidden: HIDDEN,
+    },
+    tabDragGhost,
+  )
 
   bindProfileHost(profile, windowManager, {
     snapshotWindows: snapshotProfileWindows,
@@ -745,6 +817,7 @@ function startApp(): void {
       app.dock?.setBadge('')
     }
     disposeIpc()
+    tabDrag.dispose()
     windowManager.dispose()
     appContext.dispose()
   })

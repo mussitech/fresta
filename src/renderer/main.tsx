@@ -13,6 +13,7 @@ import { FindBar } from './FindBar.tsx'
 import { Hud } from './Hud.tsx'
 import { SecurityCard } from './SecurityCard.tsx'
 import { Suggestions } from './Suggestions.tsx'
+import { TabGhost } from './TabGhost.tsx'
 import { UpdateCard } from './UpdateCard.tsx'
 import { TextContext } from './text.ts'
 import { useBrowserState } from './useBrowserState.ts'
@@ -35,10 +36,12 @@ const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> =
   '#suggestions': Suggestions,
   '#update': UpdateCard,
 }
+const isTabGhost = location.hash === '#tab-ghost'
 const Screen = OVER_PAGE[location.hash] ?? App
-document.documentElement.classList.toggle('over-page', Screen !== App)
+document.documentElement.classList.toggle('over-page', isTabGhost || Screen !== App)
+document.documentElement.classList.toggle('tab-ghost-window', isTabGhost)
 document.documentElement.classList.toggle('mac', IS_MAC)
-document.documentElement.classList.toggle('hud', Screen === Hud)
+document.documentElement.classList.toggle('hud', !isTabGhost && Screen === Hud)
 
 function Root() {
   const state = useBrowserState()
@@ -73,4 +76,4 @@ function Root() {
     </TextContext>
   )
 }
-createRoot(root).render(<Root />)
+createRoot(root).render(isTabGhost ? <TabGhost /> : <Root />)

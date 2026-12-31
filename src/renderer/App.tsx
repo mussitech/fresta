@@ -148,6 +148,9 @@ export function App({ state }: { state: BrowserState }) {
           agents={state.agents}
           activeId={activeId}
           settings={settingsTab}
+          hasOtherProfileWindow={state.hasOtherProfileWindow}
+          tabDropIndex={state.tabDropIndex}
+          tornOffTabId={state.tornOffTabId}
         />
         <AddressBar
           key={active?.id ?? 'settings'}

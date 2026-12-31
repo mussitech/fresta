@@ -269,6 +269,26 @@ export class WindowManager<
     return result
   }
 
+  /**
+   * Live windows in front-to-back MRU focus order (actively focused windows first, then `#focusOrder`,
+   * then any remaining registered windows). When `profileId` is given, strictly filters to that profile.
+   */
+  windowsInZOrder(profileId?: string): C[] {
+    const result: C[] = []
+    const seen = new Set<number>()
+    const pushIfValid = (controller: C | undefined, requireFocused: boolean): void => {
+      if (!controller || seen.has(controller.id) || controller.isDestroyed()) return
+      if (profileId !== undefined && controller.profile.id !== profileId) return
+      if (requireFocused && !controller.isFocused()) return
+      seen.add(controller.id)
+      result.push(controller)
+    }
+    for (const id of this.#focusOrder) pushIfValid(this.#windows.get(id), true)
+    for (const id of this.#focusOrder) pushIfValid(this.#windows.get(id), false)
+    for (const controller of this.#windows.values()) pushIfValid(controller, false)
+    return result
+  }
+
   /** True when another live, non-closing window of `profileId` exists besides `excludingId`. */
   hasOtherOpenWindow(profileId: string, excludingId: number): boolean {
     for (const controller of this.#windows.values()) {

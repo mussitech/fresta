@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,7 +10,7 @@ import {
 } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import { canReorderTogether, groupTabs, tabZoneOf } from '../shared/tab-order.ts'
-import type { SettingsTab, TabState } from '../shared/types.ts'
+import { TAB_ROW_HEIGHT, type SettingsTab, type TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { CLOSE, MASK, PLUS, SLIDERS, VOLUME, VOLUME_OFF } from './icons.tsx'
 import {
@@ -17,6 +18,7 @@ import {
   createHorizontalDragSnapshot,
   dropCommandOf,
   settledOffsetsOf,
+  shouldTearOffTab,
   type HorizontalDragFrame,
   type HorizontalDragSnapshot,
 } from './live-drag.ts'
@@ -50,6 +52,7 @@ interface SettlingVisual {
 interface TabDragPresentation {
   dragging: boolean
   sliding: boolean
+  tornOff: boolean
   offset: number | null
   targetIndex: number | null
 }
@@ -58,9 +61,16 @@ interface DragSession {
   tabId: number
   pointerId: number
   startX: number
+  grabOffsetX: number
+  grabOffsetY: number
+  stripTop: number
+  stripBottom: number
   startScrollLeft: number
   snapshotKey: string
   active: boolean
+  tornOff: boolean
+  lastSentScreenX: number
+  lastSentScreenY: number
   snapshot: HorizontalDragSnapshot<number> | null
   zoneIds: ReadonlySet<number>
   frame: HorizontalDragFrame<number> | null
@@ -118,28 +128,43 @@ function presentationOfTab(
   tabId: number,
   drag: DragVisual | null,
   settling: SettlingVisual | null,
+  tornOffId: number | null,
 ): TabDragPresentation {
+  if (tornOffId === tabId) {
+    return { dragging: false, sliding: false, tornOff: true, offset: null, targetIndex: null }
+  }
   if (drag !== null) {
     if (drag.draggedId === tabId) {
-      return { dragging: true, sliding: false, offset: drag.dx, targetIndex: drag.toIndex }
+      return {
+        dragging: true,
+        sliding: false,
+        tornOff: false,
+        offset: drag.dx,
+        targetIndex: drag.toIndex,
+      }
     }
     if (drag.zoneIds.has(tabId)) {
       return {
         dragging: false,
         sliding: true,
+        tornOff: false,
         offset: drag.neighborOffsets.get(tabId) ?? 0,
         targetIndex: null,
       }
     }
-    return { dragging: false, sliding: false, offset: null, targetIndex: null }
+    return { dragging: false, sliding: false, tornOff: false, offset: null, targetIndex: null }
   }
   if (settling !== null) {
     const settled = settling.offsets.get(tabId)
     if (settled !== undefined) {
-      return { dragging: false, sliding: false, offset: settled, targetIndex: null }
+      return { dragging: false, sliding: false, tornOff: false, offset: settled, targetIndex: null }
     }
   }
-  return { dragging: false, sliding: false, offset: null, targetIndex: null }
+  return { dragging: false, sliding: false, tornOff: false, offset: null, targetIndex: null }
+}
+
+function TabDropIndicator({ index }: { index: number }) {
+  return <div className="tab-drop-indicator" data-drop-index={index} aria-hidden="true" />
 }
 
 function Tab({
@@ -164,16 +189,17 @@ function Tab({
   const showAudio = tab.audible || tab.muted
   const tooltip = tab.account === null ? tab.title : words.tabAs(tab.title, tab.account)
   const audioLabel = tab.muted ? words.unmuteTab(tab.title) : words.muteTab(tab.title)
-  const { dragging, sliding, offset, targetIndex } = presentation
+  const { dragging, sliding, tornOff, offset, targetIndex } = presentation
   const className = [
     'tab',
     active ? 'active' : '',
     tab.isPrivate ? 'private' : '',
     tab.pinned ? 'pinned' : '',
     tab.pinned && showAudio ? 'has-audio' : '',
-    entering && !dragging ? 'tab-entering' : '',
+    entering && !dragging && !tornOff ? 'tab-entering' : '',
     dragging ? 'dragging' : '',
     sliding ? 'tab-sliding' : '',
+    tornOff ? 'tab-torn-off' : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -186,6 +212,7 @@ function Tab({
       style={style}
       data-tab-id={tab.id}
       data-pinned={tab.pinned ? 'true' : undefined}
+      data-torn-off={tornOff ? 'true' : undefined}
       data-drag-target-index={dragging && targetIndex !== null ? targetIndex : undefined}
       onContextMenu={(event) => {
         onTabContextMenu(event, tab)
@@ -282,6 +309,9 @@ interface Props {
   agents: AgentState[]
   activeId: number | null
   settings: SettingsTab | null
+  hasOtherProfileWindow: boolean
+  tabDropIndex: number | null
+  tornOffTabId: number | null
 }
 
 /** All the tabs of one agent, side by side. Folded, only the one on screen stays visible. */
@@ -292,13 +322,18 @@ function TabGroup({
   enteringTabIds,
   drag,
   settling,
+  tornOffId,
+  groupStartIndex,
+  tabDropIndex,
   onTabPointerDown,
   onTabContextMenu,
-}: Omit<Props, 'agents' | 'settings'> & {
+}: Pick<Props, 'tabs' | 'activeId' | 'tabDropIndex'> & {
   agent: AgentState
   enteringTabIds: ReadonlySet<number>
   drag: DragVisual | null
   settling: SettlingVisual | null
+  tornOffId: number | null
+  groupStartIndex: number
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
   onTabContextMenu: (event: ReactMouseEvent<HTMLDivElement>, tab: TabState) => void
 }) {
@@ -306,6 +341,11 @@ function TabGroup({
   const [folded, setFolded] = useState(false)
   const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
   const working = agent.connected && agent.doing !== null
+  const foldedHasInteriorDrop =
+    folded &&
+    tabDropIndex !== null &&
+    tabDropIndex > groupStartIndex &&
+    tabDropIndex < groupStartIndex + tabs.length
   return (
     <div className="tab-group" role="group" aria-label={titleOf(agent)} style={colorOf(agent)}>
       <button
@@ -320,18 +360,26 @@ function TabGroup({
         <span className="label">{titleOf(agent)}</span>
         {folded && <span className="count">{tabs.length}</span>}
       </button>
-      {shown.map((tab) => (
-        <Tab
-          key={tab.id}
-          tab={tab}
-          active={tab.id === activeId}
-          busy={working}
-          entering={enteringTabIds.has(tab.id)}
-          presentation={presentationOfTab(tab.id, drag, settling)}
-          onTabPointerDown={onTabPointerDown}
-          onTabContextMenu={onTabContextMenu}
-        />
-      ))}
+      {shown.map((tab, offset) => {
+        const slotIndex = groupStartIndex + offset
+        return (
+          <Fragment key={tab.id}>
+            {!folded && offset > 0 && tabDropIndex === slotIndex && (
+              <TabDropIndicator index={tabDropIndex} />
+            )}
+            <Tab
+              tab={tab}
+              active={tab.id === activeId}
+              busy={working}
+              entering={enteringTabIds.has(tab.id)}
+              presentation={presentationOfTab(tab.id, drag, settling, tornOffId)}
+              onTabPointerDown={onTabPointerDown}
+              onTabContextMenu={onTabContextMenu}
+            />
+          </Fragment>
+        )
+      })}
+      {foldedHasInteriorDrop && <TabDropIndicator index={tabDropIndex} />}
     </div>
   )
 }
@@ -382,11 +430,21 @@ function NewTabButton() {
   )
 }
 
-export function TabStrip({ tabs, agents, activeId, settings }: Props) {
+export function TabStrip({
+  tabs,
+  agents,
+  activeId,
+  settings,
+  hasOtherProfileWindow,
+  tabDropIndex,
+  tornOffTabId,
+}: Props) {
   const { toolbar } = useText()
   const navRef = useRef<HTMLElement>(null)
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const hasOtherProfileWindowRef = useRef(hasOtherProfileWindow)
+  hasOtherProfileWindowRef.current = hasOtherProfileWindow
 
   const structureKey = tabsStructureKey(tabs)
   const seenTabIdsRef = useRef<Set<number> | null>(null)
@@ -401,12 +459,14 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
     newlyAddedIds.length === 0 ? enteringIds : new Set([...enteringIds, ...newlyAddedIds])
 
   const [drag, setDrag] = useState<DragVisual | null>(null)
+  const [localTornOffId, setLocalTornOffId] = useState<number | null>(null)
   const [settling, setSettling] = useState<SettlingVisual | null>(null)
   const settleTimerRef = useRef(0)
   const sessionRef = useRef<DragSession | null>(null)
   const cancelSessionRef = useRef<((updateState?: boolean) => void) | null>(null)
   const { clearSuppressClick, armSuppressClick, onPointerDownCapture, onClickCapture } =
     useClickSuppress(() => sessionRef.current !== null)
+  const effectiveTornOffId = localTornOffId ?? tornOffTabId
 
   const activeSettling =
     settling !== null && settling.beforeOrderKey === structureKey ? settling : null
@@ -535,13 +595,22 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
     clearSettling()
     clearSuppressClick()
 
+    const tabRect = event.currentTarget.getBoundingClientRect()
+    const navRect = navRef.current?.getBoundingClientRect()
     const session: DragSession = {
       tabId: tab.id,
       pointerId: event.pointerId,
       startX: event.clientX,
+      grabOffsetX: Math.max(0, event.clientX - tabRect.left),
+      grabOffsetY: Math.max(0, event.clientY - tabRect.top),
+      stripTop: navRect?.top ?? 0,
+      stripBottom: navRect?.bottom ?? TAB_ROW_HEIGHT,
       startScrollLeft: navRef.current?.scrollLeft ?? 0,
       snapshotKey: '',
       active: false,
+      tornOff: false,
+      lastSentScreenX: Number.NaN,
+      lastSentScreenY: Number.NaN,
       snapshot: null,
       zoneIds: new Set(),
       frame: null,
@@ -550,7 +619,12 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
 
     const captureTarget = navRef.current
 
-    const finish = (commit: boolean, waitForRelease = false, updateState = true): void => {
+    const finish = (
+      commit: boolean,
+      waitForRelease = false,
+      updateState = true,
+      releasePoint?: { readonly screenX: number; readonly screenY: number },
+    ): void => {
       removeListeners()
       const current = sessionRef.current
       sessionRef.current = null
@@ -569,7 +643,18 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
         if (updateState) {
           armSuppressClick(waitForRelease ? current.pointerId : null)
         }
-        if (commit && current.snapshot && current.frame) {
+        if (current.tornOff) {
+          if (updateState) setLocalTornOffId(null)
+          if (commit && releasePoint !== undefined) {
+            void window.browser.run({
+              type: 'tab-drag-end',
+              screenX: releasePoint.screenX,
+              screenY: releasePoint.screenY,
+            })
+          } else {
+            void window.browser.run({ type: 'tab-drag-cancel' })
+          }
+        } else if (commit && current.snapshot && current.frame) {
           const liveTabs = tabsRef.current
           const liveDragged = liveTabs.find((candidate) => candidate.id === current.tabId)
           const layoutStillValid =
@@ -597,7 +682,10 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
           }
         }
       }
-      if (updateState) setDrag(null)
+      if (updateState) {
+        setLocalTornOffId(null)
+        setDrag(null)
+      }
     }
 
     const onPointerMove = (moveEvent: PointerEvent): void => {
@@ -615,8 +703,27 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
       }
       const nav = navRef.current
       if (!nav) return
+
+      const liveStripRect = nav.getBoundingClientRect()
+      current.stripTop = liveStripRect.top
+      current.stripBottom = liveStripRect.bottom
+      const canTearOff = liveTabs.length > 1 || hasOtherProfileWindowRef.current
+      const wantsTearOff =
+        canTearOff &&
+        shouldTearOffTab(
+          moveEvent.clientY,
+          current.stripTop,
+          current.stripBottom,
+          current.tornOff,
+          {
+            clientX: moveEvent.clientX,
+            viewportWidth: window.innerWidth,
+          },
+        )
+
       if (!current.active) {
-        if (Math.abs(moveEvent.clientX - current.startX) <= DRAG_THRESHOLD) return
+        const crossedHorizontal = Math.abs(moveEvent.clientX - current.startX) > DRAG_THRESHOLD
+        if (!crossedHorizontal && !wantsTearOff) return
         const snapshot = captureTabZoneSnapshot(
           nav,
           liveTabs,
@@ -637,10 +744,65 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
         } catch {
           // Synthetic pointers cannot be captured; window listeners still track them.
         }
-      } else if (dragZoneLayoutKey(liveTabs, liveDragged) !== current.snapshotKey) {
+      } else if (
+        !current.tornOff &&
+        dragZoneLayoutKey(liveTabs, liveDragged) !== current.snapshotKey
+      ) {
         finish(false)
         return
       }
+
+      if (wantsTearOff) {
+        const roundedX = Math.round(moveEvent.screenX)
+        const roundedY = Math.round(moveEvent.screenY)
+        if (!current.tornOff) {
+          current.tornOff = true
+          current.frame = null
+          current.lastSentScreenX = roundedX
+          current.lastSentScreenY = roundedY
+          setDrag(null)
+          setLocalTornOffId(current.tabId)
+          void window.browser.run({
+            type: 'tab-drag-start',
+            id: current.tabId,
+            screenX: moveEvent.screenX,
+            screenY: moveEvent.screenY,
+            grabOffsetX: current.grabOffsetX,
+            grabOffsetY: current.grabOffsetY,
+          })
+        } else if (roundedX !== current.lastSentScreenX || roundedY !== current.lastSentScreenY) {
+          current.lastSentScreenX = roundedX
+          current.lastSentScreenY = roundedY
+          void window.browser.run({
+            type: 'tab-drag-move',
+            screenX: moveEvent.screenX,
+            screenY: moveEvent.screenY,
+          })
+        }
+        return
+      }
+
+      if (current.tornOff) {
+        current.tornOff = false
+        current.lastSentScreenX = Number.NaN
+        current.lastSentScreenY = Number.NaN
+        setLocalTornOffId(null)
+        void window.browser.run({ type: 'tab-drag-cancel' })
+        if (dragZoneLayoutKey(liveTabs, liveDragged) !== current.snapshotKey) {
+          const refreshed = captureTabZoneSnapshot(nav, liveTabs, current.tabId, null)
+          if (!refreshed) {
+            finish(false)
+            return
+          }
+          const refreshedDragged = refreshed.items[refreshed.fromIndex]
+          current.snapshot = refreshed
+          current.snapshotKey = dragZoneLayoutKey(liveTabs, liveDragged)
+          current.zoneIds = new Set(refreshed.items.map((item) => item.id))
+          current.startScrollLeft = nav.scrollLeft
+          if (refreshedDragged) current.startX = refreshedDragged.left + current.grabOffsetX
+        }
+      }
+
       const snapshot = current.snapshot
       if (!snapshot) return
       const rawDx = moveEvent.clientX - current.startX + (nav.scrollLeft - current.startScrollLeft)
@@ -664,7 +826,7 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
 
     const onPointerUp = (upEvent: PointerEvent): void => {
       if (sessionRef.current?.pointerId !== upEvent.pointerId) return
-      finish(true)
+      finish(true, false, true, { screenX: upEvent.screenX, screenY: upEvent.screenY })
     }
 
     const onPointerCancel = (cancelEvent: PointerEvent): void => {
@@ -681,6 +843,7 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
 
     const onKeyDown = (keyEvent: KeyboardEvent): void => {
       if (keyEvent.key !== 'Escape') return
+      if (sessionRef.current?.active) keyEvent.preventDefault()
       finish(false, true)
     }
 
@@ -709,11 +872,19 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
     captureTarget?.addEventListener('lostpointercapture', onLostPointerCapture)
   }
 
+  const groupedTabs: { group: [TabState, ...TabState[]]; startIndex: number }[] = []
+  let nextSlot = 0
+  for (const group of groupTabs(tabs)) {
+    groupedTabs.push({ group, startIndex: nextSlot })
+    nextSlot += group.length
+  }
+
   return (
     <nav
       ref={navRef}
       className="tabs"
       aria-label={toolbar.tabs}
+      data-tab-drop-index={tabDropIndex ?? undefined}
       onPointerDownCapture={onPointerDownCapture}
       onClickCapture={onClickCapture}
       onContextMenu={() => {
@@ -725,37 +896,45 @@ export function TabStrip({ tabs, agents, activeId, settings }: Props) {
           document.activeElement.blur()
       }}
     >
-      {groupTabs(tabs).map((group) => {
+      {groupedTabs.map(({ group, startIndex }) => {
         const [tab] = group
         const agent = agents.find((candidate) => candidate.id === tab.agentId)
         if (!agent) {
           return (
-            <Tab
-              key={tab.id}
-              tab={tab}
-              active={tab.id === activeId}
-              busy={false}
-              entering={enteringTabIds.has(tab.id)}
-              presentation={presentationOfTab(tab.id, drag, activeSettling)}
-              onTabPointerDown={onTabPointerDown}
-              onTabContextMenu={onTabContextMenu}
-            />
+            <Fragment key={tab.id}>
+              {tabDropIndex === startIndex && <TabDropIndicator index={tabDropIndex} />}
+              <Tab
+                tab={tab}
+                active={tab.id === activeId}
+                busy={false}
+                entering={enteringTabIds.has(tab.id)}
+                presentation={presentationOfTab(tab.id, drag, activeSettling, effectiveTornOffId)}
+                onTabPointerDown={onTabPointerDown}
+                onTabContextMenu={onTabContextMenu}
+              />
+            </Fragment>
           )
         }
         return (
-          <TabGroup
-            key={agent.id}
-            agent={agent}
-            tabs={group}
-            activeId={activeId}
-            enteringTabIds={enteringTabIds}
-            drag={drag}
-            settling={activeSettling}
-            onTabPointerDown={onTabPointerDown}
-            onTabContextMenu={onTabContextMenu}
-          />
+          <Fragment key={agent.id}>
+            {tabDropIndex === startIndex && <TabDropIndicator index={tabDropIndex} />}
+            <TabGroup
+              agent={agent}
+              tabs={group}
+              activeId={activeId}
+              enteringTabIds={enteringTabIds}
+              drag={drag}
+              settling={activeSettling}
+              tornOffId={effectiveTornOffId}
+              groupStartIndex={startIndex}
+              tabDropIndex={tabDropIndex}
+              onTabPointerDown={onTabPointerDown}
+              onTabContextMenu={onTabContextMenu}
+            />
+          </Fragment>
         )
       })}
+      {tabDropIndex === tabs.length && <TabDropIndicator index={tabDropIndex} />}
       {settings && <Settings active={settings.active} />}
       <NewTabButton />
     </nav>

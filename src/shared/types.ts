@@ -127,6 +127,32 @@ export type UpdateState =
   /** `isAnnounced` until the person puts the card away. */
   | { step: 'ready' | 'by-hand'; version: string; isAnnounced: boolean }
 
+/** Live cross-window drop preview shown on a same-profile target window's tab strip. */
+export interface TabDropPreview {
+  /** Clamped insertion slot index (`0..tabs.length`) respecting pinned/agent/normal zones. */
+  index: number
+  /** Title of the tab hovering over this window's strip. */
+  title: string
+}
+
+/** Snapshot pushed from main to the translucent `#tab-ghost` floating preview window. */
+export interface TabGhostState {
+  title: string
+  /** Cached favicon data URL (`data:image/...`), or empty string when none is cached. */
+  icon: string
+  /** Saved account name for non-private account tabs, or null. */
+  account: string | null
+  isPrivate: boolean
+  /** Owning agent color CSS string for agent tabs, or null. */
+  agentColor: string | null
+  /** True while hovering a same-profile target window's tab strip (docking preview active). */
+  docking: boolean
+  /** True when dropping on open desktop space will materialize a new browser window. */
+  canCreateWindow: boolean
+  /** Active UI language so localized labels (e.g. "New Window") match the browser UI. */
+  language: Language
+}
+
 export interface BrowserState extends TabsState {
   settings: Settings
   /** The one in use, also when the settings leave it to the system. */
@@ -173,6 +199,14 @@ export interface BrowserState extends TabsState {
   clockWarning: ClockWarning | null
   /** Live bounds of the agent HUD overlay inside the window, or null when hidden. */
   hudBounds: HudBounds | null
+  /** True when another live, non-closing window of the same profile exists. */
+  hasOtherProfileWindow: boolean
+  /** Insertion slot index in this window's tab strip while another window's tab hovers over it, or null. */
+  tabDropIndex: number | null
+  /** Live cross-window drop preview while another window's tab hovers over this window, or null. */
+  tabDropPreview: TabDropPreview | null
+  /** Tab ID currently torn off from this window into a floating drag ghost, or null. */
+  tornOffTabId: number | null
 }
 
 /** An agent program installed on this computer. */
@@ -298,6 +332,17 @@ export type BrowserCommand =
   | { type: 'close-window' }
   | { type: 'move-tab-to-new-window'; id: number }
   | { type: 'move-tab-to-window'; id: number; targetWindowId: number; index?: number }
+  | {
+      type: 'tab-drag-start'
+      id: number
+      screenX: number
+      screenY: number
+      grabOffsetX?: number
+      grabOffsetY?: number
+    }
+  | { type: 'tab-drag-move'; screenX: number; screenY: number }
+  | { type: 'tab-drag-end'; screenX: number; screenY: number }
+  | { type: 'tab-drag-cancel' }
   | { type: 'quit' }
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }
@@ -382,6 +427,7 @@ export interface BrowserApi {
   onState: (listener: (state: BrowserState) => void) => () => void
   onFocusAddress: (listener: () => void) => () => void
   onBookmarkAction: (listener: (action: BookmarkUiAction) => void) => () => void
+  onTabGhost: (listener: (ghost: TabGhostState | null) => void) => () => void
 }
 
 /** Height of the browser's own toolbar; the page is laid out below it. */

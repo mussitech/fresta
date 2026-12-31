@@ -7,6 +7,7 @@ import type {
   ExtensionInfo,
   ImportPasswordsResult,
   InstallExtensionResult,
+  TabGhostState,
 } from '../shared/types.ts'
 import type { SeenPassword } from '../shared/logins.ts'
 import type { ShareSource } from '../shared/permissions.ts'
@@ -56,6 +57,13 @@ const api: BrowserApi = {
     }
     ipcRenderer.on('bookmark-action', handler)
     return () => ipcRenderer.off('bookmark-action', handler)
+  },
+  onTabGhost: (listener) => {
+    const handler = (_event: unknown, ghost: TabGhostState | null): void => {
+      listener(ghost)
+    }
+    ipcRenderer.on('tab-ghost', handler)
+    return () => ipcRenderer.off('tab-ghost', handler)
   },
 }
 

@@ -45,6 +45,7 @@ import {
   type ImportPasswordsResult,
   type InstallExtensionResult,
   type SettingsTab,
+  type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
 import type { Agent } from './agents/agents.ts'
@@ -82,6 +83,7 @@ import {
 } from './saved-tabs.ts'
 import { give, listSources, streamsOf } from './screen-share.ts'
 import { writeToSupport } from './support.ts'
+import type { TabDragStartInput, TabDragTabMeta } from './tab-drag.ts'
 import { partitionOf, PROFILE, Tabs, type TransferredTab } from './tabs.ts'
 import type { TabTransferDestination } from './window-manager.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
@@ -244,6 +246,13 @@ export interface WindowControllerHost {
     destination: TabTransferDestination,
   ) => boolean
   readonly isTransferring: () => boolean
+  readonly startTabDrag: (sourceWindowId: number, input: TabDragStartInput) => boolean
+  readonly moveTabDrag: (sourceWindowId: number, screenX: number, screenY: number) => void
+  readonly endTabDrag: (sourceWindowId: number, screenX: number, screenY: number) => void
+  readonly cancelTabDrag: (sourceWindowId: number) => void
+  readonly tabDragDropPreviewFor: (windowId: number) => TabDropPreview | null
+  readonly tabDragTornOffTabIdFor: (windowId: number) => number | null
+  readonly onTabRemovedForDrag: (windowId: number, tabId: number) => void
   readonly publishProfile: (profileId: string) => void
   readonly publishAll: () => void
   readonly syncProfileChromeHeight: (profileId: string) => void
@@ -697,6 +706,7 @@ export class WindowController {
       }
     }
     this.tabs.onTabRemoved = (tabId, page) => {
+      this.#host.onTabRemovedForDrag(this.id, tabId)
       if (page) {
         this.#extensions?.removeTab(page)
         this.filler.closeFor(page)
@@ -764,6 +774,25 @@ export class WindowController {
 
   get hasNoTabs(): boolean {
     return this.tabs.isEmpty
+  }
+
+  /** Metadata of `tabId` for live tear-off ghost rendering and target drop-zone clamping. */
+  tabDragMetaOf(tabId: number): TabDragTabMeta | null {
+    if (this.isDestroyed()) return null
+    const state = this.tabs.stateOf(tabId)
+    if (!state) return null
+    const agentColor =
+      state.agentId === null ? null : (this.profile.agents.get(state.agentId)?.color ?? null)
+    return {
+      id: state.id,
+      title: state.title,
+      icon: this.profile.icons.imageOf(tabId),
+      account: state.account,
+      isPrivate: state.isPrivate,
+      pinned: state.pinned,
+      agentId: state.agentId,
+      agentColor,
+    }
   }
 
   /** Closes per-window autofill, find bar, and popovers attached to `tabId` before detachment. */
@@ -880,6 +909,10 @@ export class WindowController {
 
   getState(): BrowserState {
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
+    const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
+    const hasOtherProfileWindow = this.#host
+      .windowsForProfile(this.profile.id)
+      .some((win) => win.id !== this.id && !win.isDestroyed() && !win.isClosing())
     return {
       ...this.tabs.state,
       settings: this.profile.settingsWith(this.#appContext.settings),
@@ -935,6 +968,10 @@ export class WindowController {
       update: this.#updates.state,
       clockWarning: this.#clockWarning,
       hudBounds: this.#hud.visibleBounds,
+      hasOtherProfileWindow,
+      tabDropIndex: tabDropPreview?.index ?? null,
+      tabDropPreview,
+      tornOffTabId: this.#host.tabDragTornOffTabIdFor(this.id),
     }
   }
 
@@ -1366,6 +1403,67 @@ export class WindowController {
         })
         return
       }
+      case 'tab-drag-start': {
+        if (
+          typeof command.id !== 'number' ||
+          !Number.isInteger(command.id) ||
+          command.id <= 0 ||
+          typeof command.screenX !== 'number' ||
+          typeof command.screenY !== 'number' ||
+          !Number.isFinite(command.screenX) ||
+          !Number.isFinite(command.screenY) ||
+          this.tabs.contentsOf(command.id) === undefined
+        ) {
+          return
+        }
+        const grabOffsetX =
+          typeof command.grabOffsetX === 'number' && Number.isFinite(command.grabOffsetX)
+            ? command.grabOffsetX
+            : undefined
+        const grabOffsetY =
+          typeof command.grabOffsetY === 'number' && Number.isFinite(command.grabOffsetY)
+            ? command.grabOffsetY
+            : undefined
+        this.#dismissToolbarPopovers()
+        this.#dismissSuggestions()
+        this.#closeMainFiller()
+        this.#host.startTabDrag(this.id, {
+          tabId: command.id,
+          screenX: command.screenX,
+          screenY: command.screenY,
+          ...(grabOffsetX !== undefined ? { grabOffsetX } : {}),
+          ...(grabOffsetY !== undefined ? { grabOffsetY } : {}),
+        })
+        return
+      }
+      case 'tab-drag-move': {
+        if (
+          typeof command.screenX !== 'number' ||
+          typeof command.screenY !== 'number' ||
+          !Number.isFinite(command.screenX) ||
+          !Number.isFinite(command.screenY)
+        ) {
+          return
+        }
+        this.#host.moveTabDrag(this.id, command.screenX, command.screenY)
+        return
+      }
+      case 'tab-drag-end': {
+        if (
+          typeof command.screenX !== 'number' ||
+          typeof command.screenY !== 'number' ||
+          !Number.isFinite(command.screenX) ||
+          !Number.isFinite(command.screenY)
+        ) {
+          this.#host.cancelTabDrag(this.id)
+          return
+        }
+        this.#host.endTabDrag(this.id, command.screenX, command.screenY)
+        return
+      }
+      case 'tab-drag-cancel':
+        this.#host.cancelTabDrag(this.id)
+        return
       case 'quit':
         this.#closeMenu(false)
         app.quit()
@@ -2213,6 +2311,7 @@ export class WindowController {
       }
     }
 
+    this.#host.cancelTabDrag(this.id)
     this.#dismissToolbarPopovers()
     this.#suggested = null
     this.#finder.close()
@@ -2704,6 +2803,7 @@ export class WindowController {
   }
 
   readonly #onBlur = (): void => {
+    this.#host.cancelTabDrag(this.id)
     this.#closePopovers(false)
     this.#extensions?.scheduleBlurClose()
   }
@@ -2722,6 +2822,7 @@ export class WindowController {
 
   readonly #onClose = (): void => {
     this.#closingMain = true
+    this.#host.cancelTabDrag(this.id)
     this.filler.close()
     this.profile.permissions.dropFor((page) => this.tabs.ownsPage(page))
     this.profile.desk.dropForWindow(this.id, (tabId) => this.tabs.hasPage(tabId))

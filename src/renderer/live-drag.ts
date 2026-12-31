@@ -56,6 +56,47 @@ export interface HorizontalDragOptions<Id extends string | number> {
 export const DEFAULT_DROP_INTO_EDGE_RATIO = 0.25
 /** Small cushion applied while already inside drop-into mode to prevent boundary jitter. */
 export const DEFAULT_DROP_INTO_HYSTERESIS_RATIO = 0.08
+/** Distance (px) outside the tab strip rect before a dragged tab tears off into a floating ghost. */
+export const TEAR_OFF_Y = 36
+/** Distance (px) outside the tab strip rect within which a torn-off tab re-docks into horizontal reorder. */
+export const REDOCK_Y = 24
+
+/**
+ * Pure tear-off / re-dock hysteresis test for a tab drag gesture:
+ * - Detaches when pointer travels more than `TEAR_OFF_Y` (36px) vertically outside `[stripTop, stripBottom]`
+ *   (or past the horizontal window edge when `horizontal` bounds are provided for side-by-side docking).
+ * - Stays detached until the pointer returns within `REDOCK_Y` (24px) of the strip so edges never flicker.
+ */
+export function shouldTearOffTab(
+  clientY: number,
+  stripTop: number,
+  stripBottom: number,
+  currentlyTornOff: boolean,
+  horizontal?: { readonly clientX: number; readonly viewportWidth: number },
+): boolean {
+  if (!Number.isFinite(clientY) || !Number.isFinite(stripTop) || !Number.isFinite(stripBottom)) {
+    return currentlyTornOff
+  }
+  const top = Math.min(stripTop, stripBottom)
+  const bottom = Math.max(stripTop, stripBottom)
+  const outsideY = clientY < top ? top - clientY : clientY > bottom ? clientY - bottom : 0
+  let outsideX = 0
+  if (
+    horizontal !== undefined &&
+    Number.isFinite(horizontal.clientX) &&
+    Number.isFinite(horizontal.viewportWidth) &&
+    horizontal.viewportWidth > 0
+  ) {
+    outsideX =
+      horizontal.clientX < 0
+        ? -horizontal.clientX
+        : horizontal.clientX > horizontal.viewportWidth
+          ? horizontal.clientX - horizontal.viewportWidth
+          : 0
+  }
+  const outside = Math.max(outsideY, outsideX)
+  return currentlyTornOff ? outside > REDOCK_Y : outside > TEAR_OFF_Y
+}
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min
