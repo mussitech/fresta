@@ -332,7 +332,7 @@ export function installMenu({
           command(menu.zoomOut, 'CmdOrCtrl+-', { type: 'zoom', step: -1 }, hasWindow),
           command(menu.actualSize, 'CmdOrCtrl+0', { type: 'zoom', step: 0 }, hasWindow),
           { type: 'separator' },
-          { role: 'togglefullscreen', label: menu.fullScreen },
+          { role: 'togglefullscreen', label: menu.fullScreen, enabled: hasWindow },
           command(
             menu.devtools,
             mac ? 'Alt+Cmd+I' : 'Ctrl+Shift+I',

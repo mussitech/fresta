@@ -88,12 +88,15 @@ export function isWebUrl(url: string): boolean {
   return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== ''
 }
 
-/** Normalizes a valid `http:` or `https:` URL to its href, returning null for any non-web or invalid input. */
+/** Normalizes a valid `http:` or `https:` URL to its href without credentials, returning null for any non-web or invalid input. */
 export function parseWebUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
   if (!isWebUrl(trimmed)) return null
-  return new URL(trimmed).href
+  const parsed = new URL(trimmed)
+  parsed.username = ''
+  parsed.password = ''
+  return parsed.href
 }
 
 /** Extracts the first safe `http:`/`https:` URL argument from a process `argv` list (skipping executable and flags). */

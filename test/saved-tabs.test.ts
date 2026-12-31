@@ -118,8 +118,16 @@ void test('SavedTabs reads legacy v1 { tabs, active } format seamlessly', (t) =>
           back: [],
           forward: [],
         },
+        {
+          url: 'https://legacy-c.test/',
+          title: 'Legacy C',
+          icon: '',
+          accountId: null,
+          back: [],
+          forward: [],
+        },
       ],
-      active: 1,
+      active: 2,
     }),
   )
 
@@ -135,10 +143,30 @@ void test('SavedTabs reads legacy v1 { tabs, active } format seamlessly', (t) =>
         back: [{ url: 'https://before.test/', title: 'Before' }],
       }),
       makeTab('https://legacy-b.test/', 'Legacy B', { accountId: 'acc-9' }),
+      makeTab('https://legacy-c.test/', 'Legacy C'),
     ],
     active: 1,
   })
   assert.equal('bounds' in firstWindow, false)
+
+  // When the persisted active index pointed at a filtered invalid URL, active falls back to 0.
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 2,
+      windows: [
+        {
+          tabs: [
+            { url: 'https://kept-a.test/', title: 'A' },
+            { url: 'javascript:alert(1)', title: 'Bad' },
+            { url: 'https://kept-b.test/', title: 'B' },
+          ],
+          active: 1,
+        },
+      ],
+    }),
+  )
+  assert.equal(reader.readWindows()[0]?.active, 0)
 })
 
 void test('SavedTabs before-quit snapshot locks persistence so subsequent window closes do not drop windows', (t) => {
@@ -202,21 +230,38 @@ void test('SavedTabs.rearm unlocks persistence after last window closes without 
     ['https://first.test/'],
   )
 
-  // Re-arming when a fresh window opens must NOT clobber tabs.json on disk by itself.
-  current = secondSession
+  // Initial blank tab setup before rearm() must not schedule a wipe of tabs.json.
+  current = [{ tabs: [makeTab('about:blank', 'New Tab')], active: 0 }]
+  savedTabs.touch()
   savedTabs.rearm()
+  t.mock.timers.tick(1000)
   assert.deepEqual(
     savedTabs.readWindows().map((win) => win.tabs[0]?.url),
     ['https://first.test/'],
   )
 
-  // Once the new window triggers a save (touch timer or finish), persistence writes the new state.
+  // Async blank-only publishes after rearm() still preserve tabs.json until a real tab is opened.
+  savedTabs.touch()
+  t.mock.timers.tick(1000)
+  assert.deepEqual(
+    savedTabs.readWindows().map((win) => win.tabs[0]?.url),
+    ['https://first.test/'],
+  )
+
+  // Once the new window navigates to a real web page, persistence writes the new session.
+  current = secondSession
   savedTabs.touch()
   t.mock.timers.tick(1000)
   assert.deepEqual(
     savedTabs.readWindows().map((win) => win.tabs[0]?.url),
     ['https://second.test/'],
   )
+
+  // After a real save in the re-armed session, clearing all web tabs persists empty windows normally.
+  current = [{ tabs: [makeTab('about:blank', 'New Tab')], active: 0 }]
+  savedTabs.touch()
+  t.mock.timers.tick(1000)
+  assert.deepEqual(savedTabs.readWindows(), [])
 })
 
 void test('clampWindowBounds and cascadeWindowBounds keep off-screen, oversized, and cascaded windows inside workArea', () => {
@@ -280,6 +325,10 @@ void test('isWebUrl, parseWebUrl, and extractWebUrlFromArgv allow only http(s) U
   assert.equal(isWebUrl('https://'), false)
 
   assert.equal(parseWebUrl('  https://example.com/test  '), 'https://example.com/test')
+  assert.equal(
+    parseWebUrl('https://alice:s3cr3t@example.com/path?x=1'),
+    'https://example.com/path?x=1',
+  )
   assert.equal(parseWebUrl('file:///etc/passwd'), null)
   assert.equal(parseWebUrl('javascript:alert(1)'), null)
   assert.equal(parseWebUrl(undefined), null)
@@ -290,7 +339,7 @@ void test('isWebUrl, parseWebUrl, and extractWebUrlFromArgv allow only http(s) U
       '--hidden',
       '--user-data-dir=/tmp/profile',
       'file:///etc/passwd',
-      'https://example.com/opened',
+      'https://alice:s3cr3t@example.com/opened',
     ]),
     'https://example.com/opened',
   )

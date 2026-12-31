@@ -75,6 +75,7 @@ import {
   DEFAULT_WINDOW_WIDTH,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
+  normalBoundsOf,
   type PastPage,
   type SavedSession,
   type WindowBounds,
@@ -1001,7 +1002,7 @@ export class WindowController {
     const kept = open.filter(
       (tab) => this.profile.settings.startWith === 'tabs' && !holdsGiven(tab),
     )
-    const bounds = this.#normalBounds()
+    const bounds = normalBoundsOf(this.window)
     return {
       tabs: kept.map((tab) => ({
         ...tab,
@@ -2035,31 +2036,6 @@ export class WindowController {
     this.#extensions?.dispose()
     this.#screens.clear()
     if (!this.window.isDestroyed()) this.window.destroy()
-  }
-
-  #normalBounds(): WindowBounds | undefined {
-    if (this.window.isDestroyed()) return undefined
-    const raw = this.window.getNormalBounds()
-    const source =
-      Number.isFinite(raw.width) && raw.width > 0 && Number.isFinite(raw.height) && raw.height > 0
-        ? raw
-        : this.window.getBounds()
-    if (
-      !Number.isFinite(source.x) ||
-      !Number.isFinite(source.y) ||
-      !Number.isFinite(source.width) ||
-      !Number.isFinite(source.height) ||
-      source.width <= 0 ||
-      source.height <= 0
-    ) {
-      return undefined
-    }
-    return {
-      x: Math.round(source.x),
-      y: Math.round(source.y),
-      width: Math.round(source.width),
-      height: Math.round(source.height),
-    }
   }
 
   #topHeight(): number {

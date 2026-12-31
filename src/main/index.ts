@@ -27,6 +27,7 @@ import { ProfileContext } from './profile-context.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
+  normalBoundsOf,
   type SavedSession,
   type WindowBounds,
 } from './saved-tabs.ts'
@@ -272,21 +273,8 @@ function startApp(): void {
 
   const boundsForCascaded = (anchor: WindowController | null): WindowBounds | undefined => {
     if (!anchor || anchor.isDestroyed()) return undefined
-    const raw = anchor.window.getNormalBounds()
-    const parent =
-      Number.isFinite(raw.width) && raw.width > 0 && Number.isFinite(raw.height) && raw.height > 0
-        ? raw
-        : anchor.window.getBounds()
-    if (
-      !Number.isFinite(parent.x) ||
-      !Number.isFinite(parent.y) ||
-      !Number.isFinite(parent.width) ||
-      !Number.isFinite(parent.height) ||
-      parent.width <= 0 ||
-      parent.height <= 0
-    ) {
-      return undefined
-    }
+    const parent = normalBoundsOf(anchor.window)
+    if (!parent) return undefined
     const workArea = screen.getDisplayMatching(parent).workArea
     return cascadeWindowBounds(parent, workArea)
   }
@@ -312,21 +300,28 @@ function startApp(): void {
     if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
       return null
     }
-    const hadWindows = windowManager.windowsForProfile(targetProfile.id).length > 0
-    if (!hadWindows) targetProfile.savedTabs.rearm()
+    const hadWindows = windowManager
+      .windowsForProfile(targetProfile.id)
+      .some((win) => !win.isClosing())
     const anchor = options?.fromWindow ?? windowManager.focusedOrLast(targetProfile.id)
     const bounds = boundsForCascaded(anchor)
     const win = windowManager.openWindow(targetProfile, {
       ...(bounds !== undefined ? { bounds } : {}),
       ...(options?.userInitiated === true ? { userInitiated: true } : {}),
     })
-    const safeUrl = options?.url !== undefined ? (parseWebUrl(options.url) ?? undefined) : undefined
+    const safeUrl =
+      options?.url === 'about:blank'
+        ? 'about:blank'
+        : options?.url !== undefined
+          ? (parseWebUrl(options.url) ?? undefined)
+          : undefined
     win.start({
       restoreSaved: false,
       ...(safeUrl !== undefined ? { url: safeUrl } : {}),
       ...(options?.isPrivate === true ? { isPrivate: true } : {}),
       ...(options?.reopenTab === true ? { reopenTab: true } : {}),
     })
+    if (!hadWindows) targetProfile.savedTabs.rearm()
     if (options?.userInitiated === true) focusWindow(win)
     if (menuWindowId === null || win.isFocused()) refreshMenu(win)
     return win
@@ -356,7 +351,8 @@ function startApp(): void {
     }
     if (command.type === 'open-settings' || command.type === 'check-updates') {
       const existing = windowManager.focusedOrLast(profile.id)
-      const target = existing ?? openFreshWindow(profile, { userInitiated: true })
+      const target =
+        existing ?? openFreshWindow(profile, { url: 'about:blank', userInitiated: true })
       if (target) {
         target.handleCommand(command).catch((error: unknown) => {
           console.error(`${command.type} failed:`, error)
@@ -614,9 +610,11 @@ function startApp(): void {
       tools.arrive(agent)
     },
     onLeave: (agent) => {
-      if (windowManager.windowsForProfile(profile.id).length === 0) return
-      tools.leave(agent)
+      if (windowManager.windowsForProfile(profile.id).length > 0) {
+        tools.leave(agent)
+      }
       profile.desk.forget(agent.id)
+      syncAppBadge()
     },
   })
 

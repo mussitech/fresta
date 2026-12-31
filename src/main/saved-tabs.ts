@@ -85,12 +85,27 @@ function parseBounds(value: unknown): WindowBounds | undefined {
   ) {
     return undefined
   }
+  const roundedW = Math.round(width)
+  const roundedH = Math.round(height)
+  if (roundedW <= 0 || roundedH <= 0) return undefined
   return {
     x: Math.round(x),
     y: Math.round(y),
-    width: Math.round(width),
-    height: Math.round(height),
+    width: roundedW,
+    height: roundedH,
   }
+}
+
+export interface WindowBoundsSource {
+  isDestroyed(): boolean
+  getNormalBounds(): WindowBounds
+  getBounds(): WindowBounds
+}
+
+/** Reads and rounds a live window's normal bounds to integers, falling back to `getBounds()`. */
+export function normalBoundsOf(win: WindowBoundsSource): WindowBounds | undefined {
+  if (win.isDestroyed()) return undefined
+  return parseBounds(win.getNormalBounds()) ?? parseBounds(win.getBounds())
 }
 
 /** Clamps window bounds so restored or cascaded windows stay fully inside the target display workArea. */
@@ -193,20 +208,20 @@ function parseSavedTab(entry: unknown): SavedTab | null {
 function parseSavedSession(entry: unknown): SavedSession {
   if (!isRecord(entry)) return { tabs: [], active: 0 }
   const rawTabs = entry['tabs']
+  const rawActive = entry['active']
+  const targetActive =
+    typeof rawActive === 'number' && Number.isInteger(rawActive) && rawActive >= 0 ? rawActive : -1
   const tabs: SavedTab[] = []
+  let active = 0
   if (Array.isArray(rawTabs)) {
-    for (const item of rawTabs) {
-      const parsed = parseSavedTab(item)
-      if (parsed !== null) tabs.push(parsed)
+    for (let index = 0; index < rawTabs.length; index++) {
+      const parsed = parseSavedTab(rawTabs[index])
+      if (parsed === null) continue
+      if (index === targetActive) active = tabs.length
+      tabs.push(parsed)
     }
   }
-  const rawActive = entry['active']
-  const active =
-    typeof rawActive === 'number' && Number.isInteger(rawActive) && rawActive >= 0
-      ? tabs.length > 0
-        ? Math.min(rawActive, tabs.length - 1)
-        : 0
-      : 0
+  if (tabs.length === 0 || active >= tabs.length) active = 0
   const bounds = parseBounds(entry['bounds'])
   return {
     tabs,
@@ -251,6 +266,7 @@ export class SavedTabs {
   #timer: NodeJS.Timeout | undefined
   #written = ''
   #isOver = false
+  #preserveExisting = false
 
   constructor(path: string, current: () => SavedSessionInput | null) {
     this.#path = path
@@ -300,6 +316,7 @@ export class SavedTabs {
     this.#timer = undefined
     this.#written = ''
     this.#isOver = false
+    this.#preserveExisting = true
   }
 
   #save(snapshot?: SavedSessionInput): void {
@@ -311,6 +328,8 @@ export class SavedTabs {
     const windows = rawWindows
       .map((session) => sanitizeSession(session))
       .filter((session) => session.tabs.length > 0)
+    if (this.#preserveExisting && windows.length === 0) return
+    this.#preserveExisting = false
     const primary = windows[0]
     const payload: PersistedTabsFile = {
       version: 2,
