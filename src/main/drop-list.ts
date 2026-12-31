@@ -18,7 +18,14 @@ export class DropList {
   constructor(window: Electron.BrowserWindow, preload: string) {
     this.#window = window
     this.#view = new WebContentsView({
-      webPreferences: { preload, sandbox: true, contextIsolation: true, focusOnNavigation: false },
+      webPreferences: {
+        preload,
+        sandbox: true,
+        contextIsolation: true,
+        // Stays ready while hidden so the list appears populated as soon as a field is clicked.
+        backgroundThrottling: false,
+        focusOnNavigation: false,
+      },
     })
     this.#view.setBackgroundColor('#00000000')
     this.#view.setVisible(false)

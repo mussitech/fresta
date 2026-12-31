@@ -10,296 +10,114 @@ import {
   type IpcHost,
   type IpcInvokeChannel,
   type IpcInvokeEventLike,
-  type IpcInvokeMap,
   type IpcMainTarget,
   type IpcOnArgs,
   type IpcOnChannel,
-  type IpcOnMap,
   type IpcSenderLike,
-  type PreventableEventLike,
   type WillQuitListener,
 } from '../src/main/ipc.ts'
-import { parseSettings } from '../src/shared/settings.ts'
-import type { BrowserState } from '../src/shared/types.ts'
 
-interface FakeFrame extends IpcFrameLike {
-  readonly id: string
-}
-
-interface FakeSender extends IpcSenderLike {
-  readonly id: number
-  readonly mainFrame: FakeFrame
-}
-
-interface FakeCert {
-  readonly fingerprint: string
-}
-
-type InvokeListener<K extends IpcInvokeChannel> = (
-  event: IpcInvokeEventLike<FakeSender>,
-  ...args: IpcInvokeMap[K]
-) => unknown
-
-type InvokeCall = {
-  [K in IpcInvokeChannel]: [
-    channel: K,
-    event: IpcInvokeEventLike<FakeSender>,
-    ...args: IpcInvokeMap[K],
-  ]
-}[IpcInvokeChannel]
-
+type FakeFrame = IpcFrameLike & { readonly id: string }
+type FakeSender = IpcSenderLike & { readonly id: number; readonly mainFrame: FakeFrame }
+type FakeCert = { readonly fingerprint: string }
 type PageListener = (event: IpcEventLike<FakeSender>, arg?: unknown) => void
+type Invoker = (event: IpcInvokeEventLike<FakeSender>, arg?: unknown) => unknown
+type AppArg =
+  | ['certificate-error', CertificateErrorListener<FakeSender, FakeCert>]
+  | ['will-quit', WillQuitListener]
 
-const EMPTY_STATE: BrowserState = {
-  tabs: [],
-  activeId: null,
-  settings: parseSettings({}),
-  language: 'en',
-  settingsTab: null,
-  prompt: null,
-  siteRules: [],
-  logins: [],
-  sites: [],
-  accountsOpen: false,
-  loginPrompt: null,
-  loginDraft: null,
-  agents: [],
-  suggestions: null,
-  fill: null,
-  find: null,
-  siteInfo: null,
-  menuOpen: false,
-  historyVersion: 0,
-  bookmarksVersion: 0,
-  bookmarkItems: [],
-  openBookmarkFolder: null,
-  bookmarkEditor: null,
-  downloadsVersion: 0,
-  downloadsSummary: { active: 0, progress: null, count: 0, unseen: 0, latestCompletedAt: null },
-  downloadsOpen: false,
-  extensionsVersion: 0,
-  extensionActions: [],
-  panelOpen: false,
-  isFullScreen: false,
-  update: { step: 'off' },
-  clockWarning: null,
-  hudBounds: null,
+function wrapHandler(args: IpcHandleArgs<FakeSender>): Invoker {
+  switch (args[0]) {
+    case 'get-state':
+    case 'bookmarks':
+    case 'downloads':
+    case 'extensions':
+    case 'share-sources':
+    case 'agent-apps':
+    case 'import-passwords':
+      return (ev) => args[1](ev)
+    case 'preview':
+    case 'icon':
+      return (ev) => args[1](ev, 1)
+    case 'history':
+      return (ev) => args[1](ev, '', 'all')
+    case 'suggest':
+    case 'connect-agent-app':
+    case 'see-password':
+    case 'copy-password':
+      return (ev) => args[1](ev, 'x')
+    case 'retry-download':
+    case 'install-extension':
+    case 'load-unpacked-extension':
+      return (ev, arg) => args[1](ev, arg)
+    case 'run':
+      return (ev) => args[1](ev, { type: 'new-tab' })
+  }
 }
 
 class FakeIpcMain implements IpcMainTarget<FakeSender> {
-  readonly #handlers: { [K in IpcInvokeChannel]?: InvokeListener<K> } = {}
-  readonly #listeners = new Map<IpcOnChannel, Set<PageListener>>()
+  readonly handlers = new Map<IpcInvokeChannel, Invoker>()
+  readonly listeners = new Map<IpcOnChannel, Set<PageListener>>()
 
   handle(...args: IpcHandleArgs<FakeSender>): void {
-    const channel = args[0]
-    assert.equal(this.#handlers[channel], undefined, `duplicate handler for ${channel}`)
-    switch (args[0]) {
-      case 'get-state':
-        this.#handlers['get-state'] = args[1]
-        return
-      case 'preview':
-        this.#handlers.preview = args[1]
-        return
-      case 'icon':
-        this.#handlers.icon = args[1]
-        return
-      case 'history':
-        this.#handlers.history = args[1]
-        return
-      case 'suggest':
-        this.#handlers.suggest = args[1]
-        return
-      case 'bookmarks':
-        this.#handlers.bookmarks = args[1]
-        return
-      case 'downloads':
-        this.#handlers.downloads = args[1]
-        return
-      case 'retry-download':
-        this.#handlers['retry-download'] = args[1]
-        return
-      case 'extensions':
-        this.#handlers.extensions = args[1]
-        return
-      case 'install-extension':
-        this.#handlers['install-extension'] = args[1]
-        return
-      case 'load-unpacked-extension':
-        this.#handlers['load-unpacked-extension'] = args[1]
-        return
-      case 'share-sources':
-        this.#handlers['share-sources'] = args[1]
-        return
-      case 'agent-apps':
-        this.#handlers['agent-apps'] = args[1]
-        return
-      case 'connect-agent-app':
-        this.#handlers['connect-agent-app'] = args[1]
-        return
-      case 'see-password':
-        this.#handlers['see-password'] = args[1]
-        return
-      case 'copy-password':
-        this.#handlers['copy-password'] = args[1]
-        return
-      case 'import-passwords':
-        this.#handlers['import-passwords'] = args[1]
-        return
-      case 'run':
-        this.#handlers.run = args[1]
-        return
-    }
+    assert.equal(this.handlers.has(args[0]), false, `duplicate handler for ${args[0]}`)
+    this.handlers.set(args[0], wrapHandler(args))
   }
-
   removeHandler(channel: IpcInvokeChannel): void {
-    Reflect.deleteProperty(this.#handlers, channel)
+    this.handlers.delete(channel)
   }
-
-  on(...args: IpcOnArgs<FakeSender>): void {
-    const [channel, listener] = args
-    const set = this.#listeners.get(channel) ?? new Set()
-    set.add(listener)
-    this.#listeners.set(channel, set)
+  on(...[channel, listener]: IpcOnArgs<FakeSender>): void {
+    this.listeners.set(channel, (this.listeners.get(channel) ?? new Set()).add(listener))
   }
-
-  removeListener(...args: IpcOnArgs<FakeSender>): void {
-    const [channel, listener] = args
-    const set = this.#listeners.get(channel)
-    if (!set) return
-    set.delete(listener)
-    if (set.size === 0) this.#listeners.delete(channel)
+  removeListener(...[channel, listener]: IpcOnArgs<FakeSender>): void {
+    const set = this.listeners.get(channel)
+    set?.delete(listener)
+    if (set?.size === 0) this.listeners.delete(channel)
   }
-
-  get handlerCount(): number {
-    return Object.keys(this.#handlers).length
+  invoke(channel: IpcInvokeChannel, ev: IpcInvokeEventLike<FakeSender>, arg?: unknown): unknown {
+    const fn = this.handlers.get(channel)
+    assert.ok(fn !== undefined, `missing handler for ${channel}`)
+    return fn(ev, arg)
   }
-
-  get listenerCount(): number {
-    let total = 0
-    for (const set of this.#listeners.values()) total += set.size
-    return total
+  emit(ch: IpcOnChannel, ev: IpcEventLike<FakeSender>, arg?: unknown): void {
+    for (const listener of this.listeners.get(ch) ?? []) listener(ev, arg)
   }
-
-  invoke(...args: InvokeCall): unknown {
-    switch (args[0]) {
-      case 'get-state':
-        return requireHandler(this.#handlers['get-state'], args[0])(args[1])
-      case 'preview':
-        return requireHandler(this.#handlers.preview, args[0])(args[1], args[2])
-      case 'icon':
-        return requireHandler(this.#handlers.icon, args[0])(args[1], args[2])
-      case 'history':
-        return requireHandler(this.#handlers.history, args[0])(args[1], args[2], args[3])
-      case 'suggest':
-        return requireHandler(this.#handlers.suggest, args[0])(args[1], args[2])
-      case 'bookmarks':
-        return requireHandler(this.#handlers.bookmarks, args[0])(args[1])
-      case 'downloads':
-        return requireHandler(this.#handlers.downloads, args[0])(args[1])
-      case 'retry-download':
-        return requireHandler(this.#handlers['retry-download'], args[0])(args[1], args[2])
-      case 'extensions':
-        return requireHandler(this.#handlers.extensions, args[0])(args[1])
-      case 'install-extension':
-        return requireHandler(this.#handlers['install-extension'], args[0])(args[1], args[2])
-      case 'load-unpacked-extension':
-        return requireHandler(this.#handlers['load-unpacked-extension'], args[0])(args[1], args[2])
-      case 'share-sources':
-        return requireHandler(this.#handlers['share-sources'], args[0])(args[1])
-      case 'agent-apps':
-        return requireHandler(this.#handlers['agent-apps'], args[0])(args[1])
-      case 'connect-agent-app':
-        return requireHandler(this.#handlers['connect-agent-app'], args[0])(args[1], args[2])
-      case 'see-password':
-        return requireHandler(this.#handlers['see-password'], args[0])(args[1], args[2])
-      case 'copy-password':
-        return requireHandler(this.#handlers['copy-password'], args[0])(args[1], args[2])
-      case 'import-passwords':
-        return requireHandler(this.#handlers['import-passwords'], args[0])(args[1])
-      case 'run':
-        return requireHandler(this.#handlers.run, args[0])(args[1], args[2])
-    }
-  }
-
-  emit<K extends IpcOnChannel>(
-    channel: K,
-    event: IpcEventLike<FakeSender>,
-    ...args: IpcOnMap[K]
-  ): void {
-    for (const listener of this.#listeners.get(channel) ?? []) listener(event, args[0])
-  }
-}
-
-function requireHandler<T>(handler: T | undefined, channel: string): T {
-  assert.ok(handler !== undefined, `missing handler for ${channel}`)
-  return handler
 }
 
 class FakeApp implements AppEventsTarget<FakeSender, FakeCert> {
   readonly certListeners = new Set<CertificateErrorListener<FakeSender, FakeCert>>()
   readonly willQuitListeners = new Set<WillQuitListener>()
   quitCalls = 0
+  quitReemitsWillQuit = false
+  failOnQuit = false
+  lastCert: { prevented: boolean; trusted: boolean | null } = { prevented: false, trusted: null }
 
-  on(
-    ...args:
-      | [event: 'certificate-error', listener: CertificateErrorListener<FakeSender, FakeCert>]
-      | [event: 'will-quit', listener: WillQuitListener]
-  ): void {
+  on(...args: AppArg): void {
+    if (this.failOnQuit && args[0] === 'will-quit') throw new Error('fail will-quit')
     if (args[0] === 'certificate-error') this.certListeners.add(args[1])
     else this.willQuitListeners.add(args[1])
   }
-
-  removeListener(
-    ...args:
-      | [event: 'certificate-error', listener: CertificateErrorListener<FakeSender, FakeCert>]
-      | [event: 'will-quit', listener: WillQuitListener]
-  ): void {
+  removeListener(...args: AppArg): void {
     if (args[0] === 'certificate-error') this.certListeners.delete(args[1])
     else this.willQuitListeners.delete(args[1])
   }
-
   quit(): void {
     this.quitCalls++
+    assert.ok(this.quitCalls <= 5, 'infinite quit loop detected')
+    if (this.quitReemitsWillQuit) this.emitWillQuit()
   }
-
-  emitCertificateError(
-    webContents: FakeSender,
-    url: string,
-    error: string,
-    certificate: FakeCert,
-    isMainFrame: boolean,
-  ): { prevented: boolean; trusted: boolean | null } {
-    let prevented = false
-    let trusted: boolean | null = null
-    const event: PreventableEventLike = {
-      preventDefault: () => {
-        prevented = true
-      },
+  emitCertificateError(webContents: FakeSender, url: string): typeof this.lastCert {
+    this.lastCert = { prevented: false, trusted: null }
+    const ev = { preventDefault: () => void (this.lastCert.prevented = true) }
+    const cb = (trusted: boolean): void => void (this.lastCert.trusted = trusted)
+    for (const fn of this.certListeners) {
+      fn(ev, webContents, url, 'ERR_CERT', { fingerprint: 'a' }, cb, true)
     }
-    for (const listener of this.certListeners) {
-      listener(
-        event,
-        webContents,
-        url,
-        error,
-        certificate,
-        (isTrusted) => {
-          trusted = isTrusted
-        },
-        isMainFrame,
-      )
-    }
-    return { prevented, trusted }
+    return this.lastCert
   }
-
   emitWillQuit(): boolean {
     let prevented = false
-    const event: PreventableEventLike = {
-      preventDefault: () => {
-        prevented = true
-      },
-    }
-    for (const listener of this.willQuitListeners) listener(event)
+    for (const fn of this.willQuitListeners) fn({ preventDefault: () => void (prevented = true) })
     return prevented
   }
 }
@@ -309,42 +127,44 @@ const makeSender = (id: number, origin = 'https://example.test'): FakeSender => 
   mainFrame: { id: `main-${id}`, origin },
 })
 
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
 function makeHost(
   uiSenders: Set<FakeSender>,
-  seenSenders: FakeSender[] = [],
-  overrides: Partial<IpcHost<FakeSender, FakeCert>> = {},
-): IpcHost<FakeSender, FakeCert> {
-  const track = <T>(sender: FakeSender, value: T): T => {
-    seenSenders.push(sender)
-    return value
-  }
+  seen: FakeSender[] = [],
+  overrides: Partial<IpcHost<FakeSender, FakeCert, Record<string, never>>> = {},
+): IpcHost<FakeSender, FakeCert, Record<string, never>> {
+  const t = <T>(sender: FakeSender, value: T): T => (seen.push(sender), value)
+  const noop = (): void => undefined
+  const asyncNull = (s: FakeSender): Promise<null> => t(s, Promise.resolve(null))
+  const emptyList = (s: FakeSender): never[] => t(s, [])
   return {
-    isUiSender: (sender) => uiSenders.has(sender),
-    getState: (sender) => track(sender, EMPTY_STATE),
-    preview: (sender) => track(sender, Promise.resolve('')),
-    icon: (sender) => track(sender, ''),
-    history: (sender) => track(sender, []),
-    suggest: (sender) => track(sender, []),
-    bookmarks: (sender) => track(sender, []),
-    downloads: (sender) => track(sender, []),
-    retryDownload: (sender) => track(sender, true),
-    extensions: (sender) => track(sender, []),
-    installExtension: (sender) => track(sender, { ok: false, error: 'disabled' }),
-    loadUnpackedExtension: (sender) => track(sender, Promise.resolve(null)),
-    shareSources: (sender) => track(sender, Promise.resolve(null)),
-    agentApps: (sender) => track(sender, []),
-    connectAgentApp: (sender) => track(sender, Promise.resolve()),
-    seePassword: (sender) => track(sender, Promise.resolve(null)),
-    copyPassword: (sender) => track(sender, Promise.resolve(false)),
-    importPasswords: (sender) => track(sender, Promise.resolve(null)),
-    run: (sender) => track(sender, Promise.resolve()),
+    isUiSender: (s) => uiSenders.has(s),
+    getState: (s) => t(s, {}),
+    preview: (s) => t(s, Promise.resolve('')),
+    icon: (s) => t(s, ''),
+    history: emptyList,
+    suggest: emptyList,
+    bookmarks: emptyList,
+    downloads: emptyList,
+    retryDownload: (s) => t(s, true),
+    extensions: emptyList,
+    installExtension: (s) => t(s, { ok: false, error: 'disabled' }),
+    loadUnpackedExtension: asyncNull,
+    shareSources: asyncNull,
+    agentApps: emptyList,
+    connectAgentApp: (s) => t(s, Promise.resolve()),
+    seePassword: asyncNull,
+    copyPassword: (s) => t(s, Promise.resolve(false)),
+    importPasswords: asyncNull,
+    run: (s) => t(s, Promise.resolve()),
     handlePagePermission: () => null,
-    handlePageLogin: () => undefined,
-    handlePageLoginPassed: () => undefined,
-    handleLoginField: () => undefined,
-    handleFrameBoxResult: () => undefined,
-    handleAncestorScroll: () => undefined,
-    handleFrameDismiss: () => undefined,
+    handlePageLogin: noop,
+    handlePageLoginPassed: noop,
+    handleLoginField: noop,
+    handleFrameBoxResult: noop,
+    handleAncestorScroll: noop,
+    handleFrameDismiss: noop,
     handleCertificateError: () => false,
     hasCopiedPasswords: () => false,
     clearCopiedPasswords: () => Promise.resolve(),
@@ -352,71 +172,46 @@ function makeHost(
   }
 }
 
-void test('all 18 UI invoke channels enforce main-frame UI sender authorization and forward sender', () => {
+void test('all 18 UI invoke channels enforce main-frame UI sender auth and forward sender', () => {
   const ipc = new FakeIpcMain()
   const app = new FakeApp()
   const ui = makeSender(1)
-  const webPage = makeSender(2)
-  const subframe: FakeFrame = { id: 'sub-1', origin: 'https://evil.test' }
-  const seenSenders: FakeSender[] = []
-
-  const dispose = registerIpc(makeHost(new Set([ui]), seenSenders), { ipcMain: ipc, app })
-  assert.equal(ipc.handlerCount, 18)
-  assert.equal(ipc.listenerCount, 7)
-
-  const invokeAll = (event: IpcInvokeEventLike<FakeSender>): (() => unknown)[] => [
-    () => ipc.invoke('get-state', event),
-    () => ipc.invoke('preview', event, 1),
-    () => ipc.invoke('icon', event, 1),
-    () => ipc.invoke('history', event, '', 'all'),
-    () => ipc.invoke('suggest', event, ''),
-    () => ipc.invoke('bookmarks', event),
-    () => ipc.invoke('downloads', event),
-    () => ipc.invoke('retry-download', event, 7),
-    () => ipc.invoke('extensions', event),
-    () => ipc.invoke('install-extension', event, 'x'),
-    () => ipc.invoke('load-unpacked-extension', event),
-    () => ipc.invoke('share-sources', event),
-    () => ipc.invoke('agent-apps', event),
-    () => ipc.invoke('connect-agent-app', event, 'a'),
-    () => ipc.invoke('see-password', event, 'id'),
-    () => ipc.invoke('copy-password', event, 'id'),
-    () => ipc.invoke('import-passwords', event),
-    () => ipc.invoke('run', event, { type: 'new-tab' }),
-  ]
-
-  for (const call of invokeAll({ sender: webPage, senderFrame: webPage.mainFrame })) {
-    assert.throws(call, /Only the browser UI may call this/)
+  const page = makeSender(2)
+  const seen: FakeSender[] = []
+  const dispose = registerIpc(makeHost(new Set([ui]), seen), { ipcMain: ipc, app })
+  for (const ch of ipc.handlers.keys()) {
+    assert.throws(
+      () => ipc.invoke(ch, { sender: page, senderFrame: page.mainFrame }, 7),
+      /Only the browser UI may call this/,
+    )
   }
-  assert.throws(
-    () => ipc.invoke('get-state', { sender: ui, senderFrame: subframe }),
-    /Only the browser UI may call this/,
-  )
-  assert.throws(
-    () => ipc.invoke('get-state', { sender: ui, senderFrame: null }),
-    /Only the browser UI may call this/,
-  )
-  assert.equal(seenSenders.length, 0)
-
-  const uiEvent = { sender: ui, senderFrame: ui.mainFrame }
-  assert.equal(ipc.invoke('retry-download', uiEvent, 0), false)
-  assert.equal(ipc.invoke('retry-download', uiEvent, 1.5), false)
-  assert.equal(ipc.invoke('retry-download', uiEvent, '1'), false)
-  assert.equal(seenSenders.length, 0)
-
-  for (const call of invokeAll(uiEvent)) call()
-  assert.equal(seenSenders.length, 18)
-  assert.ok(seenSenders.every((sender) => sender === ui))
+  for (const badFrame of [{ id: 'sub', origin: 'https://x' }, null]) {
+    assert.throws(
+      () => ipc.invoke('get-state', { sender: ui, senderFrame: badFrame }),
+      /Only the browser UI may call this/,
+    )
+  }
+  const uiEv = { sender: ui, senderFrame: ui.mainFrame }
+  for (const badId of [0, 1.5, '1']) {
+    assert.equal(ipc.invoke('retry-download', uiEv, badId), false)
+  }
+  assert.equal(seen.length, 0)
+  for (const ch of ipc.handlers.keys()) ipc.invoke(ch, uiEv, ch === 'retry-download' ? 7 : 'x')
+  assert.equal(seen.length, 18)
+  assert.ok(seen.every((sender) => sender === ui))
   dispose()
 })
 
-void test('page channels route sender and frame, page-permission sets returnValue on error, and certificate-error fails closed', () => {
+void test('page channels route sender/frame, page-permission resets returnValue, and certificate-error fails closed', () => {
   const ipc = new FakeIpcMain()
   const app = new FakeApp()
   const page = makeSender(9, 'https://site.test')
   let shouldThrow = false
-  const forwarded: string[] = []
-
+  const calls: unknown[][] = []
+  const log =
+    (tag: string) =>
+    (...a: unknown[]) =>
+      void calls.push([tag, ...a])
   const dispose = registerIpc(
     makeHost(new Set(), [], {
       handlePagePermission: (sender, origin, name) => {
@@ -424,39 +219,12 @@ void test('page channels route sender and frame, page-permission sets returnValu
         if (shouldThrow) throw new Error('boom')
         return origin === 'https://site.test' && name === 'camera' ? 'granted' : null
       },
-      handlePageLogin: (sender, frame, raw) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        assert.deepEqual(raw, { username: 'u' })
-        forwarded.push('page-login')
-      },
-      handlePageLoginPassed: (sender, frame) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        forwarded.push('page-login-passed')
-      },
-      handleLoginField: (sender, frame, raw) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        assert.equal(raw, null)
-        forwarded.push('page-login-field')
-      },
-      handleFrameBoxResult: (sender, frame, raw) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        assert.deepEqual(raw, { reqId: 1 })
-        forwarded.push('page-frame-box-result')
-      },
-      handleAncestorScroll: (sender, frame) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        forwarded.push('page-ancestor-scroll')
-      },
-      handleFrameDismiss: (sender, frame) => {
-        assert.equal(sender, page)
-        assert.equal(frame, page.mainFrame)
-        forwarded.push('page-frame-dismiss')
-      },
+      handlePageLogin: log('login'),
+      handlePageLoginPassed: log('passed'),
+      handleLoginField: log('field'),
+      handleFrameBoxResult: log('box'),
+      handleAncestorScroll: log('scroll'),
+      handleFrameDismiss: log('dismiss'),
       handleCertificateError: () => {
         if (shouldThrow) throw new Error('cert boom')
         return true
@@ -465,150 +233,113 @@ void test('page channels route sender and frame, page-permission sets returnValu
     { ipcMain: ipc, app },
   )
 
-  const pageEvent: IpcEventLike<FakeSender> = {
+  const ev = (frame: FakeFrame | null, rv?: unknown): IpcEventLike<FakeSender> => ({
     sender: page,
-    senderFrame: page.mainFrame,
-    returnValue: undefined,
-  }
-  ipc.emit('page-login', pageEvent, { username: 'u' })
-  ipc.emit('page-login-passed', pageEvent)
-  ipc.emit('page-login-field', pageEvent, null)
-  ipc.emit('page-frame-box-result', pageEvent, { reqId: 1 })
-  ipc.emit('page-ancestor-scroll', pageEvent)
-  ipc.emit('page-frame-dismiss', pageEvent)
-  assert.deepEqual(forwarded, [
-    'page-login',
-    'page-login-passed',
-    'page-login-field',
-    'page-frame-box-result',
-    'page-ancestor-scroll',
-    'page-frame-dismiss',
+    senderFrame: frame,
+    returnValue: rv,
+  })
+  const pageEv = ev(page.mainFrame)
+  ipc.emit('page-login', pageEv, { u: 1 })
+  ipc.emit('page-login-passed', pageEv)
+  ipc.emit('page-login-field', pageEv, null)
+  ipc.emit('page-frame-box-result', pageEv, { reqId: 1 })
+  ipc.emit('page-ancestor-scroll', pageEv)
+  ipc.emit('page-frame-dismiss', pageEv)
+  assert.deepEqual(calls, [
+    ['login', page, page.mainFrame, { u: 1 }],
+    ['passed', page, page.mainFrame],
+    ['field', page, page.mainFrame, null],
+    ['box', page, page.mainFrame, { reqId: 1 }],
+    ['scroll', page, page.mainFrame],
+    ['dismiss', page, page.mainFrame],
   ])
 
-  ipc.emit('page-permission', pageEvent, 'camera')
-  assert.equal(pageEvent.returnValue, 'granted')
-
-  const noFrameEvent: IpcEventLike<FakeSender> = {
-    sender: page,
-    senderFrame: null,
-    returnValue: undefined,
-  }
-  ipc.emit('page-permission', noFrameEvent, 'camera')
-  assert.equal(noFrameEvent.returnValue, null)
+  ipc.emit('page-permission', pageEv, 'camera')
+  const noFrame = ev(null, 'x')
+  ipc.emit('page-permission', noFrame, 'camera')
+  assert.deepEqual([pageEv.returnValue, noFrame.returnValue], ['granted', null])
 
   shouldThrow = true
-  const errEvent: IpcEventLike<FakeSender> = {
-    sender: page,
-    senderFrame: page.mainFrame,
-    returnValue: 'stale',
-  }
+  const errEv = ev(page.mainFrame, 'stale')
   assert.throws(() => {
-    ipc.emit('page-permission', errEvent, 'camera')
+    ipc.emit('page-permission', errEv, 'camera')
   }, /boom/)
-  assert.equal(errEvent.returnValue, null)
-
-  let trustedOnError: boolean | null = null
-  let preventedOnError = false
-  assert.throws(() => {
-    for (const listener of app.certListeners) {
-      listener(
-        {
-          preventDefault: () => {
-            preventedOnError = true
-          },
-        },
-        page,
-        'https://bad.test',
-        'ERR_CERT_AUTHORITY_INVALID',
-        { fingerprint: 'sha256/abc' },
-        (trusted) => {
-          trustedOnError = trusted
-        },
-        true,
-      )
-    }
-  }, /cert boom/)
-  assert.equal(preventedOnError, true)
-  assert.equal(trustedOnError, false)
+  assert.equal(errEv.returnValue, null)
+  assert.throws(() => app.emitCertificateError(page, 'https://bad.test'), /cert boom/)
+  assert.deepEqual(app.lastCert, { prevented: true, trusted: false })
 
   shouldThrow = false
-  const allowed = app.emitCertificateError(
-    page,
-    'https://ok.test',
-    'ERR_CERT_AUTHORITY_INVALID',
-    { fingerprint: 'sha256/abc' },
-    true,
-  )
-  assert.deepEqual(allowed, { prevented: true, trusted: true })
+  assert.deepEqual(app.emitCertificateError(page, 'https://ok.test'), {
+    prevented: true,
+    trusted: true,
+  })
   dispose()
 })
 
-void test('will-quit prevents exit until copied passwords clear and guards concurrent quit', async () => {
-  const ipc = new FakeIpcMain()
+void test('will-quit guards concurrent quit, sync throws, and rejections without deadlock or loops', async (t) => {
+  t.mock.method(console, 'error', () => undefined)
   const app = new FakeApp()
-  let hasCopied = true
   let clearCalls = 0
-  const { promise: clearPromise, resolve: finishClear } = Promise.withResolvers<undefined>()
-
+  const { promise, resolve } = Promise.withResolvers<undefined>()
   const dispose = registerIpc(
     makeHost(new Set(), [], {
-      hasCopiedPasswords: () => hasCopied,
+      hasCopiedPasswords: () => true,
       clearCopiedPasswords: async () => {
         clearCalls++
-        hasCopied = false
-        await clearPromise
+        await promise
       },
     }),
-    { ipcMain: ipc, app },
+    { ipcMain: new FakeIpcMain(), app },
   )
-
-  assert.equal(app.emitWillQuit(), true)
-  assert.equal(clearCalls, 1)
-  assert.equal(app.quitCalls, 0)
-
-  // Re-entrant will-quit while clearing must still prevent exit without double-clearing.
-  assert.equal(app.emitWillQuit(), true)
-  assert.equal(clearCalls, 1)
-  assert.equal(app.quitCalls, 0)
-
-  finishClear(undefined)
-  await clearPromise
-  await Promise.resolve()
-  await Promise.resolve()
-  assert.equal(app.quitCalls, 1)
-
-  assert.equal(app.emitWillQuit(), false)
+  assert.deepEqual([app.emitWillQuit(), app.emitWillQuit()], [true, true])
+  await flush()
+  assert.deepEqual([clearCalls, app.quitCalls], [1, 0])
+  resolve(undefined)
+  await flush()
+  assert.deepEqual([app.quitCalls, app.emitWillQuit()], [1, false])
   dispose()
+
+  for (const mode of ['sync-throw', 'reject'] as const) {
+    const errApp = new FakeApp()
+    errApp.quitReemitsWillQuit = true
+    let calls = 0
+    const stop = registerIpc(
+      makeHost(new Set(), [], {
+        hasCopiedPasswords: () => true,
+        clearCopiedPasswords: () => {
+          calls++
+          if (mode === 'sync-throw') throw new Error('clipboard locked')
+          return Promise.reject(new Error('clear failed'))
+        },
+      }),
+      { ipcMain: new FakeIpcMain(), app: errApp },
+    )
+    assert.equal(errApp.emitWillQuit(), true)
+    await flush()
+    assert.deepEqual([calls, errApp.quitCalls, errApp.emitWillQuit()], [1, 1, false])
+    stop()
+  }
 })
 
-void test('dispose removes all registered handlers and listeners and is idempotent', () => {
+void test('dispose is idempotent and mid-registration failure rolls back all registered listeners', () => {
   const ipc = new FakeIpcMain()
   const app = new FakeApp()
   const host = makeHost(new Set())
-
-  const disposeFirst = registerIpc(host, { ipcMain: ipc, app })
-  assert.equal(ipc.handlerCount, 18)
-  assert.equal(ipc.listenerCount, 7)
-  assert.equal(app.certListeners.size, 1)
-  assert.equal(app.willQuitListeners.size, 1)
-
-  disposeFirst()
-  assert.equal(ipc.handlerCount, 0)
-  assert.equal(ipc.listenerCount, 0)
-  assert.equal(app.certListeners.size, 0)
-  assert.equal(app.willQuitListeners.size, 0)
-
-  // Re-registering and calling stale disposeFirst again must not tear down the active registration.
-  const disposeSecond = registerIpc(host, { ipcMain: ipc, app })
-  disposeFirst()
-  assert.equal(ipc.handlerCount, 18)
-  assert.equal(ipc.listenerCount, 7)
-  assert.equal(app.certListeners.size, 1)
-  assert.equal(app.willQuitListeners.size, 1)
-
-  disposeSecond()
-  assert.equal(ipc.handlerCount, 0)
-  assert.equal(ipc.listenerCount, 0)
-  assert.equal(app.certListeners.size, 0)
-  assert.equal(app.willQuitListeners.size, 0)
+  const counts = (): number[] => [
+    ipc.handlers.size,
+    [...ipc.listeners.values()].reduce((sum, set) => sum + set.size, 0),
+    app.certListeners.size,
+    app.willQuitListeners.size,
+  ]
+  const first = registerIpc(host, { ipcMain: ipc, app })
+  assert.deepEqual(counts(), [18, 7, 1, 1])
+  first()
+  assert.deepEqual(counts(), [0, 0, 0, 0])
+  const second = registerIpc(host, { ipcMain: ipc, app })
+  first()
+  assert.deepEqual(counts(), [18, 7, 1, 1])
+  second()
+  app.failOnQuit = true
+  assert.throws(() => registerIpc(host, { ipcMain: ipc, app }), /fail will-quit/)
+  assert.deepEqual(counts(), [0, 0, 0, 0])
 })

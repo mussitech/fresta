@@ -128,9 +128,13 @@ export interface IpcRuntime<Sender extends IpcSenderLike = WebContents, Cert = C
  * Every sender-scoped call passes `sender` so multi-window and multi-profile hosts can resolve
  * the owning window or profile without re-registering IPC listeners.
  */
-export interface IpcHost<Sender extends IpcSenderLike = WebContents, Cert = Certificate> {
+export interface IpcHost<
+  Sender extends IpcSenderLike = WebContents,
+  Cert = Certificate,
+  State = BrowserState,
+> {
   isUiSender: (sender: Sender) => boolean
-  getState: (sender: Sender) => BrowserState
+  getState: (sender: Sender) => State
   preview: (sender: Sender, tab: number) => Promise<string>
   icon: (sender: Sender, tab: number) => string
   history: (sender: Sender, text: string, by: VisitedBy) => Visit[]
@@ -177,8 +181,8 @@ export interface IpcHost<Sender extends IpcSenderLike = WebContents, Cert = Cert
   clearCopiedPasswords: () => Promise<void>
 }
 
-function assertFromUi<Sender extends IpcSenderLike, Cert>(
-  host: IpcHost<Sender, Cert>,
+function assertFromUi<Sender extends IpcSenderLike, Cert, State>(
+  host: IpcHost<Sender, Cert, State>,
   event: IpcInvokeEventLike<Sender>,
 ): void {
   if (
@@ -194,12 +198,19 @@ function assertFromUi<Sender extends IpcSenderLike, Cert>(
  * Registers all browser IPC handlers and global `app` listeners once and returns an idempotent
  * `dispose()` teardown function.
  */
-export function registerIpc<Sender extends IpcSenderLike = WebContents, Cert = Certificate>(
-  host: IpcHost<Sender, Cert>,
-  runtime: IpcRuntime<Sender, Cert>,
-): () => void {
+export function registerIpc<
+  Sender extends IpcSenderLike = WebContents,
+  Cert = Certificate,
+  State = BrowserState,
+>(host: IpcHost<Sender, Cert, State>, runtime: IpcRuntime<Sender, Cert>): () => void {
   const { ipcMain, app } = runtime
   const cleanups: (() => void)[] = []
+  let disposed = false
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+    for (let index = cleanups.length - 1; index >= 0; index--) cleanups[index]?.()
+  }
 
   const handle = (...args: IpcHandleArgs<Sender>): void => {
     ipcMain.handle(...args)
@@ -215,157 +226,158 @@ export function registerIpc<Sender extends IpcSenderLike = WebContents, Cert = C
     })
   }
 
-  handle('get-state', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.getState(event.sender)
-  })
-  handle('preview', (event: IpcInvokeEventLike<Sender>, tab: number) => {
-    assertFromUi(host, event)
-    return host.preview(event.sender, tab)
-  })
-  handle('icon', (event: IpcInvokeEventLike<Sender>, tab: number) => {
-    assertFromUi(host, event)
-    return host.icon(event.sender, tab)
-  })
-  handle('history', (event: IpcInvokeEventLike<Sender>, text: string, by: VisitedBy) => {
-    assertFromUi(host, event)
-    return host.history(event.sender, text, by)
-  })
-  handle('suggest', (event: IpcInvokeEventLike<Sender>, text: string) => {
-    assertFromUi(host, event)
-    return host.suggest(event.sender, text)
-  })
-  handle('bookmarks', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.bookmarks(event.sender)
-  })
-  handle('downloads', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.downloads(event.sender)
-  })
-  handle('retry-download', (event: IpcInvokeEventLike<Sender>, id: unknown) => {
-    assertFromUi(host, event)
-    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return false
-    return host.retryDownload(event.sender, id)
-  })
-  handle('extensions', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.extensions(event.sender)
-  })
-  handle('install-extension', (event: IpcInvokeEventLike<Sender>, input: unknown) => {
-    assertFromUi(host, event)
-    return host.installExtension(event.sender, input)
-  })
-  handle('load-unpacked-extension', (event: IpcInvokeEventLike<Sender>, dir?: unknown) => {
-    assertFromUi(host, event)
-    return host.loadUnpackedExtension(event.sender, dir)
-  })
-  handle('share-sources', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.shareSources(event.sender)
-  })
-  handle('agent-apps', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.agentApps(event.sender)
-  })
-  handle('connect-agent-app', (event: IpcInvokeEventLike<Sender>, id: string) => {
-    assertFromUi(host, event)
-    return host.connectAgentApp(event.sender, id)
-  })
-  handle('see-password', (event: IpcInvokeEventLike<Sender>, id: string) => {
-    assertFromUi(host, event)
-    return host.seePassword(event.sender, id)
-  })
-  handle('copy-password', (event: IpcInvokeEventLike<Sender>, id: string) => {
-    assertFromUi(host, event)
-    return host.copyPassword(event.sender, id)
-  })
-  handle('import-passwords', (event: IpcInvokeEventLike<Sender>) => {
-    assertFromUi(host, event)
-    return host.importPasswords(event.sender)
-  })
-  handle('run', (event: IpcInvokeEventLike<Sender>, command: BrowserCommand) => {
-    assertFromUi(host, event)
-    return host.run(event.sender, command)
-  })
+  try {
+    handle('get-state', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.getState(event.sender)
+    })
+    handle('preview', (event: IpcInvokeEventLike<Sender>, tab: number) => {
+      assertFromUi(host, event)
+      return host.preview(event.sender, tab)
+    })
+    handle('icon', (event: IpcInvokeEventLike<Sender>, tab: number) => {
+      assertFromUi(host, event)
+      return host.icon(event.sender, tab)
+    })
+    handle('history', (event: IpcInvokeEventLike<Sender>, text: string, by: VisitedBy) => {
+      assertFromUi(host, event)
+      return host.history(event.sender, text, by)
+    })
+    handle('suggest', (event: IpcInvokeEventLike<Sender>, text: string) => {
+      assertFromUi(host, event)
+      return host.suggest(event.sender, text)
+    })
+    handle('bookmarks', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.bookmarks(event.sender)
+    })
+    handle('downloads', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.downloads(event.sender)
+    })
+    handle('retry-download', (event: IpcInvokeEventLike<Sender>, id: unknown) => {
+      assertFromUi(host, event)
+      if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return false
+      return host.retryDownload(event.sender, id)
+    })
+    handle('extensions', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.extensions(event.sender)
+    })
+    handle('install-extension', (event: IpcInvokeEventLike<Sender>, input: unknown) => {
+      assertFromUi(host, event)
+      return host.installExtension(event.sender, input)
+    })
+    handle('load-unpacked-extension', (event: IpcInvokeEventLike<Sender>, dir?: unknown) => {
+      assertFromUi(host, event)
+      return host.loadUnpackedExtension(event.sender, dir)
+    })
+    handle('share-sources', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.shareSources(event.sender)
+    })
+    handle('agent-apps', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.agentApps(event.sender)
+    })
+    handle('connect-agent-app', (event: IpcInvokeEventLike<Sender>, id: string) => {
+      assertFromUi(host, event)
+      return host.connectAgentApp(event.sender, id)
+    })
+    handle('see-password', (event: IpcInvokeEventLike<Sender>, id: string) => {
+      assertFromUi(host, event)
+      return host.seePassword(event.sender, id)
+    })
+    handle('copy-password', (event: IpcInvokeEventLike<Sender>, id: string) => {
+      assertFromUi(host, event)
+      return host.copyPassword(event.sender, id)
+    })
+    handle('import-passwords', (event: IpcInvokeEventLike<Sender>) => {
+      assertFromUi(host, event)
+      return host.importPasswords(event.sender)
+    })
+    handle('run', (event: IpcInvokeEventLike<Sender>, command: BrowserCommand) => {
+      assertFromUi(host, event)
+      return host.run(event.sender, command)
+    })
 
-  on('page-permission', (event: IpcEventLike<Sender>, name: unknown) => {
-    let result: PermissionState | null = null
-    try {
-      result = host.handlePagePermission(event.sender, event.senderFrame?.origin ?? '', name)
-    } finally {
-      event.returnValue = result
-    }
-  })
-  on('page-login', (event: IpcEventLike<Sender>, rawArg: unknown) => {
-    host.handlePageLogin(event.sender, event.senderFrame, rawArg)
-  })
-  on('page-login-passed', (event: IpcEventLike<Sender>) => {
-    host.handlePageLoginPassed(event.sender, event.senderFrame)
-  })
-  on('page-login-field', (event: IpcEventLike<Sender>, raw: unknown) => {
-    host.handleLoginField(event.sender, event.senderFrame, raw)
-  })
-  on('page-frame-box-result', (event: IpcEventLike<Sender>, raw: unknown) => {
-    host.handleFrameBoxResult(event.sender, event.senderFrame, raw)
-  })
-  on('page-ancestor-scroll', (event: IpcEventLike<Sender>) => {
-    host.handleAncestorScroll(event.sender, event.senderFrame)
-  })
-  on('page-frame-dismiss', (event: IpcEventLike<Sender>) => {
-    host.handleFrameDismiss(event.sender, event.senderFrame)
-  })
+    on('page-permission', (event: IpcEventLike<Sender>, name: unknown) => {
+      let result: PermissionState | null = null
+      try {
+        result = host.handlePagePermission(event.sender, event.senderFrame?.origin ?? '', name)
+      } finally {
+        event.returnValue = result
+      }
+    })
+    on('page-login', (event: IpcEventLike<Sender>, rawArg: unknown) => {
+      host.handlePageLogin(event.sender, event.senderFrame, rawArg)
+    })
+    on('page-login-passed', (event: IpcEventLike<Sender>) => {
+      host.handlePageLoginPassed(event.sender, event.senderFrame)
+    })
+    on('page-login-field', (event: IpcEventLike<Sender>, raw: unknown) => {
+      host.handleLoginField(event.sender, event.senderFrame, raw)
+    })
+    on('page-frame-box-result', (event: IpcEventLike<Sender>, raw: unknown) => {
+      host.handleFrameBoxResult(event.sender, event.senderFrame, raw)
+    })
+    on('page-ancestor-scroll', (event: IpcEventLike<Sender>) => {
+      host.handleAncestorScroll(event.sender, event.senderFrame)
+    })
+    on('page-frame-dismiss', (event: IpcEventLike<Sender>) => {
+      host.handleFrameDismiss(event.sender, event.senderFrame)
+    })
 
-  const onCertificateError: CertificateErrorListener<Sender, Cert> = (
-    event,
-    webContents,
-    url,
-    error,
-    certificate,
-    callback,
-    isMainFrame,
-  ) => {
-    event.preventDefault()
-    let allowed = false
-    try {
-      allowed = host.handleCertificateError(webContents, url, error, certificate, isMainFrame)
-    } finally {
-      callback(allowed)
-    }
-  }
-  app.on('certificate-error', onCertificateError)
-  cleanups.push(() => {
-    app.removeListener('certificate-error', onCertificateError)
-  })
-
-  let clearingOnQuit = false
-  const onWillQuit: WillQuitListener = (event) => {
-    if (clearingOnQuit) {
+    const onCertificateError: CertificateErrorListener<Sender, Cert> = (
+      event,
+      webContents,
+      url,
+      error,
+      certificate,
+      callback,
+      isMainFrame,
+    ) => {
       event.preventDefault()
-      return
+      let allowed = false
+      try {
+        allowed = host.handleCertificateError(webContents, url, error, certificate, isMainFrame)
+      } finally {
+        callback(allowed)
+      }
     }
-    if (!host.hasCopiedPasswords()) return
-    event.preventDefault()
-    clearingOnQuit = true
-    void host
-      .clearCopiedPasswords()
-      .catch((error: unknown) => {
-        console.error('Could not clear copied password on quit:', error)
-      })
-      .finally(() => {
-        clearingOnQuit = false
-        app.quit()
-      })
-  }
-  app.on('will-quit', onWillQuit)
-  cleanups.push(() => {
-    app.removeListener('will-quit', onWillQuit)
-  })
+    app.on('certificate-error', onCertificateError)
+    cleanups.push(() => {
+      app.removeListener('certificate-error', onCertificateError)
+    })
 
-  let disposed = false
-  return () => {
-    if (disposed) return
-    disposed = true
-    for (const cleanup of cleanups) cleanup()
+    let quitState: 'idle' | 'clearing' | 'done' = 'idle'
+    const onWillQuit: WillQuitListener = (event) => {
+      if (quitState === 'done') return
+      if (quitState === 'clearing') {
+        event.preventDefault()
+        return
+      }
+      if (!host.hasCopiedPasswords()) return
+      event.preventDefault()
+      quitState = 'clearing'
+      void Promise.resolve()
+        .then(() => host.clearCopiedPasswords())
+        .catch((error: unknown) => {
+          console.error('Could not clear copied password on quit:', error)
+        })
+        .finally(() => {
+          quitState = 'done'
+          if (!disposed) app.quit()
+        })
+    }
+    app.on('will-quit', onWillQuit)
+    cleanups.push(() => {
+      app.removeListener('will-quit', onWillQuit)
+    })
+  } catch (error: unknown) {
+    dispose()
+    throw error
   }
+
+  return dispose
 }
