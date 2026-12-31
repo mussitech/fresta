@@ -71,8 +71,10 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }, [editingId])
 
   const atLimit = profiles.length >= MAX_PROFILES
+  const hasInFlightMutation = savingEdit || deletingId !== null
 
   const beginEdit = (item: ProfileSummary): void => {
+    if (deletingRef.current || savingEditRef.current) return
     setConfirmDeleteId(null)
     setDeleteError(null)
     setEditingId(item.id)
@@ -82,13 +84,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const cancelEdit = (): void => {
-    if (savingEditRef.current) return
+    if (savingEditRef.current || deletingRef.current) return
     setEditingId(null)
     setEditError(null)
   }
 
   const commitEdit = (profileId: string): void => {
-    if (savingEditRef.current) return
+    if (savingEditRef.current || deletingRef.current) return
     const trimmed = editName.trim()
     if (trimmed === '') {
       setEditError(words.errorNameRequired)
@@ -114,6 +116,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const beginDelete = (profileId: string): void => {
+    if (deletingRef.current || savingEditRef.current) return
     setEditingId(null)
     setEditError(null)
     setConfirmDeleteId(profileId)
@@ -121,13 +124,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const cancelDelete = (): void => {
-    if (deletingRef.current) return
+    if (deletingRef.current || savingEditRef.current) return
     setConfirmDeleteId(null)
     setDeleteError(null)
   }
 
   const confirmDelete = (profileId: string): void => {
-    if (deletingRef.current) return
+    if (deletingRef.current || savingEditRef.current) return
     deletingRef.current = true
     setDeletingId(profileId)
     setDeleteError(null)
@@ -260,7 +263,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     className="secondary profile-edit-btn"
                     data-profile-edit={item.id}
                     aria-expanded={isEditing}
-                    disabled={isDeleting}
+                    disabled={hasInFlightMutation}
                     onClick={() => {
                       if (isEditing) cancelEdit()
                       else beginEdit(item)
@@ -277,7 +280,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                       aria-label={common.removeNamed(item.name)}
                       aria-expanded={isConfirmingDelete}
                       title={words.delete}
-                      disabled={isDeleting}
+                      disabled={hasInFlightMutation}
                       onClick={() => {
                         if (isConfirmingDelete) cancelDelete()
                         else beginDelete(item.id)
@@ -387,7 +390,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     </button>
                     <button
                       type="button"
-                      className="danger profile-delete-confirm-btn"
+                      className="destructive profile-delete-confirm-btn"
                       data-profile-delete-confirm-btn={item.id}
                       disabled={isDeleting}
                       onClick={() => {

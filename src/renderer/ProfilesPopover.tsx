@@ -25,9 +25,11 @@ function ProfilesPanel({
   const shellRef = useRef<HTMLDivElement>(null)
   const cardRef = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
+  const newButtonRef = useRef<HTMLButtonElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
   const submittingRef = useRef(false)
+  const returnFocusToNewRef = useRef(false)
   const colorLabelId = useId()
 
   const [creating, setCreating] = useState(false)
@@ -35,6 +37,8 @@ function ProfilesPanel({
   const [color, setColor] = useState<ProfileColor>(() => nextProfileColor(profiles))
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const creatingRef = useRef(creating)
+  creatingRef.current = creating
 
   useOverlayFit('profiles-size', cardRef)
 
@@ -46,8 +50,14 @@ function ProfilesPanel({
   }, [])
 
   useEffect(() => {
-    if (!creating) return
-    nameInputRef.current?.focus()
+    if (creating) {
+      nameInputRef.current?.focus()
+      return
+    }
+    if (returnFocusToNewRef.current) {
+      returnFocusToNewRef.current = false
+      newButtonRef.current?.focus()
+    }
   }, [creating])
 
   useEffect(() => {
@@ -66,9 +76,17 @@ function ProfilesPanel({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
       if (event.key === 'Escape') {
         event.preventDefault()
+        if (creatingRef.current) {
+          if (submittingRef.current) return
+          returnFocusToNewRef.current = true
+          setCreating(false)
+          setName('')
+          setError(null)
+          return
+        }
         void run({ type: 'close-profiles', restoreFocus: true })
         return
       }
@@ -115,6 +133,7 @@ function ProfilesPanel({
 
   const cancelCreateForm = (): void => {
     if (submittingRef.current) return
+    returnFocusToNewRef.current = true
     setCreating(false)
     setName('')
     setError(null)
@@ -231,6 +250,7 @@ function ProfilesPanel({
       <div className="profiles-create-section">
         {!creating ? (
           <button
+            ref={newButtonRef}
             type="button"
             className="profiles-new-btn"
             data-profiles-new=""

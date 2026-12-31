@@ -374,7 +374,9 @@ function startApp(): void {
     if (!hadWindows) targetProfile.savedTabs.rearm()
     windowManager.publishAll()
     if (options?.userInitiated === true) focusWindow(win)
-    if (menuWindowId === null || win.isFocused()) refreshMenu(win)
+    if (menuWindowId === null || win.isFocused() || options?.userInitiated === true) {
+      refreshMenu(win)
+    }
     return win
   }
 

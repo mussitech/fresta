@@ -282,18 +282,45 @@ export function isDeletablePartitionDir(dirName: string, expectedProfileId?: str
   return true
 }
 
-/** Extracts crisp 1-2 character Unicode-safe initials from a profile display name. */
+function createGraphemeSegmenter(): Intl.Segmenter | null {
+  try {
+    return new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  } catch {
+    return null
+  }
+}
+
+const GRAPHEME_SEGMENTER = createGraphemeSegmenter()
+const LEADING_EMOJI_GRAPHEME = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u
+const WORD_WITH_MARKS = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+
+function firstGrapheme(text: string): string {
+  if (text === '') return ''
+  if (GRAPHEME_SEGMENTER !== null) {
+    for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+      return segment
+    }
+  }
+  return Array.from(text)[0] ?? ''
+}
+
+/** Extracts crisp 1-2 grapheme Unicode-safe initials from a profile display name. */
 export function profileInitials(name: string): string {
   const trimmed = name.trim()
   if (trimmed === '') return '?'
-  const words = trimmed.match(/[\p{L}\p{N}]+/gu)
-  if (words !== null && words.length >= 2) {
-    const first = Array.from(words[0])[0] ?? ''
-    const second = Array.from(words[1] ?? '')[0] ?? ''
-    return `${first}${second}`.toUpperCase()
+  const lead = firstGrapheme(trimmed)
+  if (LEADING_EMOJI_GRAPHEME.test(lead)) {
+    return lead
   }
-  const source = words !== null ? words[0] : trimmed
-  return (Array.from(source)[0] ?? '?').toUpperCase()
+  const normalized = trimmed.normalize('NFC')
+  const words = normalized.match(WORD_WITH_MARKS)
+  if (words !== null && words.length >= 2) {
+    const first = firstGrapheme(words[0])
+    const second = firstGrapheme(words[1] ?? '')
+    return `${first}${second}`.toUpperCase().normalize('NFC')
+  }
+  const source = words !== null ? words[0] : normalized
+  return (firstGrapheme(source) || '?').toUpperCase().normalize('NFC')
 }
 
 /** Computes right-aligned bounds for `#profiles` directly below the dock profile pill, clamped to the window. */

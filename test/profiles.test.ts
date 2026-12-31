@@ -937,7 +937,11 @@ void test('profileInitials, profilesPopoverBounds, and fresta://profiles setting
   assert.equal(profileInitials('Work Team'), 'WT')
   assert.equal(profileInitials('  ana clara silva  '), 'AC')
   assert.equal(profileInitials('Érico'), 'É')
+  assert.equal(profileInitials('E\u0301mile'), 'É')
+  assert.equal(profileInitials('e\u0301mile zola'), 'ÉZ')
   assert.equal(profileInitials('🚀'), '🚀')
+  assert.equal(profileInitials('🇺🇸 USA'), '🇺🇸')
+  assert.equal(profileInitials('👩‍💻 Dev'), '👩‍💻')
   assert.equal(profileInitials('   '), '?')
 
   assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('profiles'), true)

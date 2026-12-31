@@ -14,8 +14,7 @@ export function ProfileColorPicker({ value, onChange, disabled = false, labelled
   const { profiles: words } = useText()
   const buttonsRef = useRef<Array<HTMLButtonElement | null>>([])
 
-  const move = (index: number, delta: number): void => {
-    const nextIndex = (index + delta + PROFILE_COLORS.length) % PROFILE_COLORS.length
+  const focusAt = (nextIndex: number): void => {
     const nextColor = PROFILE_COLORS[nextIndex]
     if (!nextColor) return
     onChange(nextColor)
@@ -52,12 +51,23 @@ export function ProfileColorPicker({ value, onChange, disabled = false, labelled
               onChange(color)
             }}
             onKeyDown={(event) => {
+              if (disabled || event.altKey || event.ctrlKey || event.metaKey) return
               if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
                 event.preventDefault()
-                move(index, 1)
+                event.stopPropagation()
+                focusAt((index + 1) % PROFILE_COLORS.length)
               } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
                 event.preventDefault()
-                move(index, -1)
+                event.stopPropagation()
+                focusAt((index - 1 + PROFILE_COLORS.length) % PROFILE_COLORS.length)
+              } else if (event.key === 'Home') {
+                event.preventDefault()
+                event.stopPropagation()
+                focusAt(0)
+              } else if (event.key === 'End') {
+                event.preventDefault()
+                event.stopPropagation()
+                focusAt(PROFILE_COLORS.length - 1)
               }
             }}
           />

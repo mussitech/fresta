@@ -2411,7 +2411,7 @@ export class WindowController {
           this.#closeMenu(settingsSection === null)
           if (!closedMenu && closedOthers) this.publish()
         } else if (command.type === 'devtools' || command.type === 'print') {
-          if (this.#detachMenu()) this.publish()
+          if (this.#dismissToolbarPopovers()) this.publish()
         }
         if (command.type === 'navigate') {
           if (settingsSection) {
