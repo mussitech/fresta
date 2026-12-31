@@ -50,10 +50,12 @@ export class NewPasswords {
     agent: Agent,
     { origin, account: name, username = '' }: Wanted,
     login: LoginInfo | null,
+    tabId?: number,
   ): Promise<LoginInfo | null> {
+    const target = tabId !== undefined ? { tabId } : undefined
     if (login) {
       mustBeYes(
-        await this.#desk.allowChange(agent, login, HUMAN_WAIT),
+        await this.#desk.allowChange(agent, login, HUMAN_WAIT, target),
         `change the password of "${login.name}"`,
         `Nobody can see this hidden browser. The person has to allow it with its window open.`,
       )
@@ -72,7 +74,7 @@ export class NewPasswords {
       )
     }
     mustBeYes(
-      await this.#desk.allowNew(agent, { origin, name, username }, HUMAN_WAIT),
+      await this.#desk.allowNew(agent, { origin, name, username }, HUMAN_WAIT, target),
       `create an account on ${origin}`,
       `Nobody can see this hidden browser. The person has to allow it once with its window open, or all accounts in Settings, Agents.`,
     )

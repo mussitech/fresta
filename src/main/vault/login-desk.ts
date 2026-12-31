@@ -22,6 +22,20 @@ export interface TypedLogin {
 export type Outcome = 'yes' | 'no' | 'waiting'
 type Agent = Asker & { readonly id: string; readonly title: string }
 
+/** Window/tab ownership hint carried by a pending login prompt or draft. */
+export interface LoginPromptTarget {
+  readonly tabId?: number | undefined
+  readonly windowId?: number | undefined
+}
+
+/** Resolves a targeted prompt/draft to its owning window ID, or null if that target is gone. */
+export type LoginOwnerResolver = (target: LoginPromptTarget) => number | null
+
+export interface AnswerLoginOptions {
+  readonly windowId?: number | undefined
+  readonly canAnswer?: ((target: LoginPromptTarget | undefined) => boolean) | undefined
+}
+
 /** The sites that take files from agents without asking. */
 export interface FileRules {
   takesFiles: (origin: string) => boolean
@@ -31,17 +45,43 @@ export interface FileRules {
 interface Pending {
   prompt: LoginPrompt
   key: string
-  answer: (answer: LoginAnswer) => Promise<void>
+  target: LoginPromptTarget | undefined
+  cancelled: boolean
+  answer: (answer: LoginAnswer, windowId?: number) => Promise<void>
   /** Resolves once the person decided. */
   done: Promise<void>
   finish: () => void
+}
+
+interface Draft {
+  form: LoginForm
+  agent: Agent
+  key: string
+  windowId: number | undefined
+  target: LoginPromptTarget | undefined
+  dropped: boolean
+  signal: Promise<undefined>
+  wake: () => void
+}
+
+function isTablessTarget(target: LoginPromptTarget | undefined): boolean {
+  return target === undefined || (target.tabId === undefined && target.windowId === undefined)
+}
+
+function ownerWindowOf(
+  target: LoginPromptTarget | undefined,
+  resolveOwner: LoginOwnerResolver,
+  fallbackWindowId: number | null,
+): number | null {
+  if (isTablessTarget(target) || target === undefined) return fallbackWindowId
+  return resolveOwner(target)
 }
 
 /** Every question about accounts, one at a time, and what the person answered. */
 export class LoginDesk {
   readonly #vault: Vault
   readonly #onChange: () => void
-  readonly #notify: (agent: Agent, request: string) => void
+  readonly #notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void
   readonly #allowsAll: () => boolean
   readonly #fileRules: FileRules
   readonly #now = new Set<string>()
@@ -51,7 +91,7 @@ export class LoginDesk {
   /** The accounts an agent created and that the site may still refuse, with that agent. */
   readonly #unproven = new Map<string, string>()
   #pending: Pending[] = []
-  #draft: { form: LoginForm; agent: Agent; key: string } | null = null
+  #draft: Draft | null = null
   #nextId = 1
   #disposed = false
   readonly #disposedSignal = Promise.withResolvers<undefined>()
@@ -59,7 +99,7 @@ export class LoginDesk {
   constructor(
     vault: Vault,
     onChange: () => void,
-    notify: (agent: Agent, request: string) => void,
+    notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void,
     /** The person chose that agents need not ask to use any account. */
     allowsAll: () => boolean,
     fileRules: FileRules,
@@ -75,6 +115,24 @@ export class LoginDesk {
     return this.#current?.prompt ?? null
   }
 
+  /** The pending prompt routed to `windowId`, keeping agent questions ahead of save offers. */
+  promptFor(
+    windowId: number,
+    resolveOwner: LoginOwnerResolver,
+    fallbackWindowId: number | null,
+  ): LoginPrompt | null {
+    const matching = this.#pending.filter(
+      (pending) => ownerWindowOf(pending.target, resolveOwner, fallbackWindowId) === windowId,
+    )
+    const picked = matching.find(({ prompt }) => isAgentPrompt(prompt)) ?? matching[0]
+    return picked?.prompt ?? null
+  }
+
+  /** True when at least one pending prompt has no tab/window binding and tracks MRU focus. */
+  get hasTablessPrompt(): boolean {
+    return this.#pending.some(({ target }) => isTablessTarget(target))
+  }
+
   /** An agent waits for its answer, so it goes before an offer to save. */
   get #current(): Pending | undefined {
     return this.#pending.find(({ prompt }) => isAgentPrompt(prompt)) ?? this.#pending[0]
@@ -86,24 +144,50 @@ export class LoginDesk {
     return asked && 'agent' in asked.prompt ? (asked.key.split(' ')[1] ?? null) : null
   }
 
+  /** True when `agentId` currently has any pending consent question open. */
+  isWaiting(agentId: string): boolean {
+    return this.#pending.some(({ prompt }) => isAgentPrompt(prompt) && prompt.agentId === agentId)
+  }
+
   /** The form the person agreed to fill in for an agent. */
   get draft(): LoginForm | null {
     return this.#draft?.form ?? null
   }
 
-  async answer(id: number, answer: LoginAnswer): Promise<void> {
-    if (this.#isDisposed()) return
+  /** The active account draft only for the window that owns it. */
+  draftFor(
+    windowId: number,
+    resolveOwner: LoginOwnerResolver,
+    fallbackWindowId: number | null,
+  ): LoginForm | null {
+    if (!this.#draft) return null
+    const owner =
+      this.#draft.windowId !== undefined
+        ? this.#draft.windowId
+        : ownerWindowOf(this.#draft.target, resolveOwner, fallbackWindowId)
+    return owner === windowId ? this.#draft.form : null
+  }
+
+  async answer(id: number, answer: LoginAnswer, options?: AnswerLoginOptions): Promise<boolean> {
+    if (this.#isDisposed()) return false
     const asked = this.#pending.find((pending) => pending.prompt.id === id)
-    if (!asked) return
+    if (!asked) return false
+    if (options?.canAnswer !== undefined && !options.canAnswer(asked.target)) return false
     if (answer.type === 'no') this.#refused.set(asked.key, Date.now() + NO_LASTS)
     // Saving can fail: the question stays until it worked.
-    else await asked.answer(answer)
-    if (this.#isDisposed()) return
+    else await asked.answer(answer, options?.windowId)
+    if (this.#isDisposed()) return false
     this.#close(asked)
+    return true
   }
 
   /** Whether the agent may use the account; asks the person when they have not said. */
-  async allow(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
+  async allow(
+    agent: Agent,
+    login: LoginInfo,
+    waitMs: number,
+    target?: LoginPromptTarget,
+  ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     const key = `use ${agent.id} ${login.id}`
     const allowed = (): boolean =>
@@ -111,6 +195,7 @@ export class LoginDesk {
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     return this.#ask(key, allowed, waitMs, {
+      target,
       prompt: {
         kind: 'use',
         agentId: agent.id,
@@ -125,7 +210,7 @@ export class LoginDesk {
         else if (!this.#isDisposed()) this.#now.add(key)
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyUse(login.name))
+        this.#notify(agent, texts().ask.notifyUse(login.name), target)
       },
     })
   }
@@ -135,6 +220,7 @@ export class LoginDesk {
     agent: Agent,
     { origin: page, name, username }: { origin: string; name: string; username: string },
     waitMs: number,
+    target?: LoginPromptTarget,
   ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     const origin = this.#vault.homeOf(page)
@@ -143,6 +229,7 @@ export class LoginDesk {
       this.#allowsAll() || this.#now.has(key) || this.#vault.mayAdd(origin, agent)
     if (allowed()) return 'yes'
     return this.#ask(key, allowed, waitMs, {
+      target,
       prompt: {
         kind: 'new',
         agentId: agent.id,
@@ -160,20 +247,26 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyNew(new URL(origin).host))
+        this.#notify(agent, texts().ask.notifyNew(new URL(origin).host), target)
       },
     })
   }
 
   /** Whether the agent may change its password: asked every time for an account of the person. */
-  async allowChange(agent: Agent, login: LoginInfo, waitMs: number): Promise<Outcome> {
+  async allowChange(
+    agent: Agent,
+    login: LoginInfo,
+    waitMs: number,
+    target?: LoginPromptTarget,
+  ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
-    if (login.byAgent) return this.allow(agent, login, waitMs)
+    if (login.byAgent) return this.allow(agent, login, waitMs, target)
     const key = `change ${agent.id} ${login.id}`
     if (this.#now.has(key)) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     const { name, origin } = login
     return this.#ask(key, () => this.#now.has(key), waitMs, {
+      target,
       prompt: {
         kind: 'change',
         agentId: agent.id,
@@ -188,7 +281,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyChange(name))
+        this.#notify(agent, texts().ask.notifyChange(name), target)
       },
     })
   }
@@ -243,12 +336,14 @@ export class LoginDesk {
     agent: Agent,
     { origin, paths }: { origin: string; paths: string[] },
     waitMs: number,
+    target?: LoginPromptTarget,
   ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     if (this.maySend(origin)) return 'yes'
     const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
     const allowed = (): boolean => this.#now.has(key) || this.maySend(origin)
     const outcome = await this.#ask(key, allowed, waitMs, {
+      target,
       prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
       answer: ({ type }) => {
         if (this.#isDisposed()) return Promise.resolve()
@@ -259,7 +354,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host))
+        this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
       },
     })
     this.#now.delete(key)
@@ -267,7 +362,12 @@ export class LoginDesk {
   }
 
   /** Asks the person to add an account that an agent needs. */
-  async request(agent: Agent, wanted: LoginForm, waitMs: number): Promise<Outcome> {
+  async request(
+    agent: Agent,
+    wanted: LoginForm,
+    waitMs: number,
+    target?: LoginPromptTarget,
+  ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     const form = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
     const key = `add ${agent.id} ${form.origin} ${form.name.toLowerCase()}`
@@ -276,8 +376,17 @@ export class LoginDesk {
         .list(form.origin)
         .some((login) => login.name.toLowerCase() === form.name.toLowerCase())
     if (added()) return 'yes'
-    if (this.#draft?.key === key) return this.#until(added, waitMs)
+    if (this.#draft?.key === key) {
+      const existingDraft = this.#draft
+      return this.#until(
+        added,
+        waitMs,
+        () => existingDraft.dropped || this.#isRefused(key),
+        existingDraft.signal,
+      )
+    }
     return this.#ask(key, added, waitMs, {
+      target,
       prompt: {
         kind: 'add',
         agentId: agent.id,
@@ -286,10 +395,28 @@ export class LoginDesk {
         username: form.username,
         origin: form.origin,
       },
-      answer: async (answer) => {
+      answer: async (answer, windowId) => {
         if (this.#isDisposed()) return
         if (answer.type !== 'fill') {
-          this.#draft = { form, agent, key }
+          if (this.#draft) {
+            const previous = this.#draft
+            this.#draft = null
+            previous.dropped = true
+            previous.wake()
+          }
+          const { promise, resolve } = Promise.withResolvers<undefined>()
+          this.#draft = {
+            form,
+            agent,
+            key,
+            windowId,
+            target,
+            dropped: false,
+            signal: promise,
+            wake: () => {
+              resolve(undefined)
+            },
+          }
           return
         }
         const { username, password } = answer
@@ -298,35 +425,80 @@ export class LoginDesk {
         await this.#vault.allow(login.id, agent)
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyAdd(form.name))
+        this.#notify(agent, texts().ask.notifyAdd(form.name), target)
       },
     })
   }
 
-  async save(form: LoginForm, allowAgent: boolean): Promise<void> {
+  async save(
+    form: LoginForm,
+    allowAgent: boolean,
+    options?: { readonly consumeDraft?: boolean },
+  ): Promise<void> {
     if (this.#isDisposed()) return
     const before = this.#vault.list().find(({ id }) => id === form.id)
     const login = await this.#vault.save(form)
     if (this.#isDisposed()) return
     // With another username it is another account, for which nobody has said yes.
     if (before && before.username !== login.username) this.#endNow(login.id)
-    if (this.#draft && allowAgent && login.origin === this.#draft.form.origin) {
+    const consumeDraft = options?.consumeDraft !== false
+    if (consumeDraft && this.#draft && allowAgent && login.origin === this.#draft.form.origin) {
       await this.#vault.allow(login.id, this.#draft.agent)
       if (this.#isDisposed()) return
     }
-    this.#draft = null
+    if (consumeDraft && this.#draft) {
+      const savedDraft = this.#draft
+      this.#draft = null
+      savedDraft.wake()
+    }
     this.#onChange()
   }
 
   dropDraft(): void {
     if (this.#isDisposed() || !this.#draft) return
-    this.#refused.set(this.#draft.key, Date.now() + NO_LASTS)
+    const draft = this.#draft
     this.#draft = null
+    draft.dropped = true
+    this.#refused.set(draft.key, Date.now() + NO_LASTS)
+    draft.wake()
     this.#onChange()
   }
 
+  /** Drops any page-bound pending prompts or draft owned by `tabId`. */
+  dropForTab(tabId: number): void {
+    if (this.#disposed) return
+    const targets = this.#pending.filter((pending) => pending.target?.tabId === tabId)
+    for (const pending of targets) this.#cancel(pending)
+    if (
+      this.#draft !== null &&
+      this.#draft.windowId === undefined &&
+      this.#draft.target?.tabId === tabId
+    ) {
+      this.#cancelDraft()
+    }
+  }
+
+  /** Drops any pending prompts or draft bound to `windowId` or to tabs matched by `ownsTab`. */
+  dropForWindow(windowId: number, ownsTab: (tabId: number) => boolean): void {
+    if (this.#disposed) return
+    const matches = (target: LoginPromptTarget | undefined): boolean => {
+      if (!target) return false
+      if (target.tabId !== undefined) return ownsTab(target.tabId)
+      return target.windowId === windowId
+    }
+    const targets = this.#pending.filter((pending) => matches(pending.target))
+    for (const pending of targets) this.#cancel(pending)
+    if (
+      this.#draft !== null &&
+      (this.#draft.windowId === windowId ||
+        (this.#draft.windowId === undefined && matches(this.#draft.target)))
+    ) {
+      this.#cancelDraft()
+    }
+  }
+
   /** The person signed in by hand: offers to keep the account. */
-  offer({ origin: page, username, password }: TypedLogin): void {
+  offer({ origin: page, username, password }: TypedLogin, target?: LoginPromptTarget): void {
     if (this.#isDisposed()) return
     const origin = this.#vault.homeOf(page)
     const kind: LoginKind = password === '' ? 'email' : 'password'
@@ -343,8 +515,11 @@ export class LoginDesk {
     if (same || this.#isRefused(key)) return
     const [login] = known
     if (login) {
-      this.#add(key, { kind: 'update', origin, username, name: login.name }, () =>
-        this.#vault.setPassword(login.id, password),
+      this.#add(
+        key,
+        { kind: 'update', origin, username, name: login.name },
+        () => this.#vault.setPassword(login.id, password),
+        target,
       )
       return
     }
@@ -361,6 +536,7 @@ export class LoginDesk {
         const name = answer.name.trim() || this.#freeName(origin, nicknameOf(typed, origin))
         await this.#vault.save({ origin, name, username: typed, kind, password, code: '' })
       },
+      target,
     )
   }
 
@@ -383,7 +559,7 @@ export class LoginDesk {
     }
     for (const [id, agent] of this.#unproven) if (agent === agentId) this.#unproven.delete(id)
     for (const pending of this.#pending.filter(({ key }) => key.split(' ')[1] === agentId)) {
-      this.#close(pending)
+      this.#cancel(pending)
     }
   }
 
@@ -392,12 +568,20 @@ export class LoginDesk {
     this.#disposed = true
     const pending = this.#pending
     this.#pending = []
+    const draft = this.#draft
     this.#draft = null
     this.#now.clear()
     this.#addsAlways.clear()
     this.#unproven.clear()
     this.#refused.clear()
-    for (const item of pending) item.finish()
+    if (draft) {
+      draft.dropped = true
+      draft.wake()
+    }
+    for (const item of pending) {
+      item.cancelled = true
+      item.finish()
+    }
     this.#disposedSignal.resolve(undefined)
   }
 
@@ -420,35 +604,64 @@ export class LoginDesk {
     key: string,
     met: () => boolean,
     waitMs: number,
-    { prompt, answer, notify }: Ask,
+    { prompt, answer, notify, target }: Ask,
   ): Promise<Outcome> {
     if (this.#isDisposed() || this.#isRefused(key)) return 'no'
     let asked = this.#pending.find((pending) => pending.key === key)
     if (!asked) {
-      asked = this.#add(key, prompt, answer)
+      asked = this.#add(key, prompt, answer, target)
       notify()
+    } else if (
+      target !== undefined &&
+      !isTablessTarget(target) &&
+      (asked.target?.tabId !== target.tabId || asked.target?.windowId !== target.windowId)
+    ) {
+      asked.target = target
+      this.#onChange()
     }
     const deadline = Date.now() + waitMs
     await within(asked.done, waitMs)
-    if (this.#isDisposed() || this.#isRefused(key)) return 'no'
-    return this.#until(met, Math.max(0, deadline - Date.now()))
+    if (this.#isDisposed() || asked.cancelled || this.#isRefused(key)) return 'no'
+    const activeDraft = this.#draft?.key === key ? this.#draft : null
+    return this.#until(
+      met,
+      Math.max(0, deadline - Date.now()),
+      () => this.#isRefused(key) || (activeDraft !== null && activeDraft.dropped),
+      activeDraft?.signal,
+    )
   }
 
-  async #until(met: () => boolean, waitMs: number): Promise<Outcome> {
-    if (this.#isDisposed()) return 'no'
+  async #until(
+    met: () => boolean,
+    waitMs: number,
+    stopped: () => boolean = () => false,
+    wakeSignal?: Promise<undefined>,
+  ): Promise<Outcome> {
+    if (this.#isDisposed() || stopped()) return 'no'
     const deadline = Date.now() + waitMs
-    while (!this.#isDisposed() && !met()) {
+    const signal =
+      wakeSignal !== undefined
+        ? Promise.race([this.#disposedSignal.promise, wakeSignal])
+        : this.#disposedSignal.promise
+    while (!this.#isDisposed() && !stopped() && !met()) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return 'waiting'
-      await within(this.#disposedSignal.promise, Math.min(200, remaining))
+      await within(signal, Math.min(200, remaining))
     }
-    return this.#isDisposed() ? 'no' : 'yes'
+    return this.#isDisposed() || stopped() ? 'no' : 'yes'
   }
 
-  #add(key: string, prompt: Question, answer: (answer: LoginAnswer) => Promise<void>): Pending {
+  #add(
+    key: string,
+    prompt: Question,
+    answer: (answer: LoginAnswer, windowId?: number) => Promise<void>,
+    target?: LoginPromptTarget,
+  ): Pending {
     const { promise, resolve } = Promise.withResolvers<undefined>()
     const pending: Pending = {
       key,
+      target,
+      cancelled: false,
       answer,
       prompt: { ...prompt, id: this.#nextId++ },
       done: promise,
@@ -461,6 +674,21 @@ export class LoginDesk {
     return pending
   }
 
+  #cancel(pending: Pending): void {
+    if (this.#isDisposed()) return
+    pending.cancelled = true
+    this.#close(pending)
+  }
+
+  #cancelDraft(): void {
+    if (this.#isDisposed() || !this.#draft) return
+    const draft = this.#draft
+    this.#draft = null
+    draft.dropped = true
+    draft.wake()
+    this.#onChange()
+  }
+
   #close(pending: Pending): void {
     if (this.#isDisposed()) return
     this.#pending = this.#pending.filter((other) => other !== pending)
@@ -471,8 +699,9 @@ export class LoginDesk {
 
 interface Ask {
   prompt: Question
-  answer: (answer: LoginAnswer) => Promise<void>
+  answer: (answer: LoginAnswer, windowId?: number) => Promise<void>
   notify: () => void
+  target?: LoginPromptTarget | undefined
 }
 type WithoutId<Prompt> = Prompt extends unknown ? Omit<Prompt, 'id'> : never
 type Question = WithoutId<LoginPrompt>

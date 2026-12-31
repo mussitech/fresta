@@ -6,6 +6,7 @@ import type { WindowController } from './window-controller.ts'
 export interface WindowOpenOptions {
   readonly bounds?: WindowBounds
   readonly userInitiated?: boolean
+  readonly background?: boolean
 }
 
 export interface WindowProfileLike {
@@ -256,7 +257,9 @@ export class WindowManager<
   }
 
   isViewingDownloads(profileId: string): boolean {
-    return this.windowsForProfile(profileId).some((controller) => controller.isViewingDownloads())
+    return this.windowsForProfile(profileId).some(
+      (controller) => controller.isClosing?.() !== true && controller.isViewingDownloads(),
+    )
   }
 
   /** Idempotently disposes every registered window and clears the registry. */

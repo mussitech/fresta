@@ -17,6 +17,7 @@ import { decideBeforeRequest } from './ad-block.ts'
 import { socketPathFor } from './agents/address.ts'
 import type { Agent } from './agents/agents.ts'
 import { ToolRunner } from './agents/run-tool.ts'
+import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext, DEFAULT_PROFILE_ID } from './app-context.ts'
 import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
@@ -75,8 +76,11 @@ function bindProfileHost(
         owner.tabs.closeBlankDownloadTab(pageId)
       }
     },
-    callPerson: (agent, request) => {
-      windowManager.focusedOrLast(profile.id)?.callPerson(agent, request)
+    callPerson: (agent, request, tabId) => {
+      const owner = tabId !== undefined ? windowManager.byPageId(tabId) : null
+      const scoped = owner && owner.profile.id === profile.id ? owner : null
+      const target = scoped ?? windowManager.focusedOrLast(profile.id)
+      target?.callPerson(agent, request)
     },
     isPersonTyping: (pageId) => {
       const owner = windowManager.byPageId(pageId)
@@ -89,7 +93,14 @@ function bindProfileHost(
       profile.tools?.learn(login)
       if (owner.tabs.isPrivate(pageId)) return
       void profile.vault.ready.then(() => {
-        profile.desk.offer(login)
+        const current = windowManager.byPageId(pageId)
+        if (!current || current.isDestroyed() || current.isClosing()) return
+        if (current.profile.id !== profile.id || current.tabs.isPrivate(pageId)) return
+        const target =
+          current.tabs.contentsOf(pageId) !== undefined
+            ? { tabId: pageId }
+            : { windowId: current.id }
+        profile.desk.offer(login, target)
       })
     },
   })
@@ -295,6 +306,7 @@ function startApp(): void {
       isPrivate?: boolean
       reopenTab?: boolean
       userInitiated?: boolean
+      background?: boolean
     },
   ): WindowController | null => {
     if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
@@ -308,6 +320,7 @@ function startApp(): void {
     const win = windowManager.openWindow(targetProfile, {
       ...(bounds !== undefined ? { bounds } : {}),
       ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+      ...(options?.background === true ? { background: true } : {}),
     })
     const safeUrl =
       options?.url === 'about:blank'
@@ -495,10 +508,14 @@ function startApp(): void {
         devUrl,
         bounds: openOptions?.bounds,
         userInitiated: openOptions?.userInitiated,
+        background: openOptions?.background,
         host: {
           onFocus: (controller) => {
             windowManager.noteFocus(controller.id)
             if (menuWindowId !== controller.id) refreshMenu(controller)
+            if (controller.profile.desk.hasTablessPrompt) {
+              windowManager.publishProfile(controller.profile.id)
+            }
           },
           onWillClose: (controller) => {
             if (quitting) {
@@ -515,6 +532,7 @@ function startApp(): void {
             windowManager.unregister(controller.id)
             if (!quitting && windowManager.windowsForProfile(controller.profile.id).length > 0) {
               controller.profile.savedTabs.touch()
+              windowManager.publishProfile(controller.profile.id)
             }
             if (menuWindowId === controller.id || windowManager.allWindows().length === 0) {
               refreshMenu()
@@ -542,6 +560,7 @@ function startApp(): void {
             refreshMenu()
           },
           windowsForProfile: (profileId) => windowManager.windowsForProfile(profileId),
+          focusedOrLast: (profileId) => windowManager.focusedOrLast(profileId),
           byPageId: (pageId) => windowManager.byPageId(pageId),
           attachSession,
           detachSession,
@@ -581,8 +600,11 @@ function startApp(): void {
   if (!firstEntry) throw new Error('Could not open initial browser window')
   const mainWindow = firstEntry.controller
 
+  const tabHost = new ProfileTabHost(profile.id, windowManager, () =>
+    openFreshWindow(profile, { background: true }),
+  )
   const tools = new ToolRunner(
-    mainWindow.tabs,
+    tabHost,
     {
       vault: profile.vault,
       desk: profile.desk,
@@ -594,9 +616,9 @@ function startApp(): void {
       isAdBlockEnabled: () => profile.settings.adBlock,
     },
     (agent, request, tab) => {
-      const target =
-        (tab !== null ? windowManager.byPageId(tab) : null) ??
-        windowManager.focusedOrLast(profile.id)
+      const owner = tab !== null ? windowManager.byPageId(tab) : null
+      const scoped = owner && owner.profile.id === profile.id ? owner : null
+      const target = scoped ?? windowManager.focusedOrLast(profile.id)
       target?.notify(agent, request, () => {
         target.showPanel(true)
         if (tab !== null) void target.handleCommand({ type: 'select-tab', id: tab })

@@ -6,7 +6,6 @@ import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
-import type { Tabs } from '../tabs.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
 import type { ClockWarning } from '../../shared/types.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
@@ -15,6 +14,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage } from './agent-page.ts'
+import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
   formatDragResult,
@@ -117,7 +117,7 @@ function toUrl(input: string): string {
 }
 
 export class ToolRunner {
-  readonly #tabs: Tabs
+  readonly #tabs: TabHost
   readonly #notify: (agent: Agent, request: string, tab: number | null) => void
   readonly #pages = new Map<number, AgentPage>()
   readonly #lastTab = new Map<string, number>()
@@ -135,7 +135,7 @@ export class ToolRunner {
   #disposed = false
 
   constructor(
-    tabs: Tabs,
+    tabs: TabHost,
     {
       vault,
       desk,
@@ -326,17 +326,18 @@ export class ToolRunner {
     return agent.during(texts().steps[tool], () => handle(agent, parsed.data))
   }
 
-  #siteFor(agent: Agent, url?: string): string {
-    const address = url === undefined ? this.#tabs.stateOf(this.#tabOf(agent))?.url : toUrl(url)
+  #siteFor(agent: Agent, url?: string, tabId?: number): string {
+    const address =
+      url === undefined ? this.#tabs.stateOf(this.#tabOf(agent, tabId))?.url : toUrl(url)
     if (!address) throw new AgentError('Your tab is blank: go to the site first.')
     return new URL(address).origin
   }
 
   /** Whose accounts fit here: the form may be in a frame of another site than the tab. */
-  async #sitesFor(agent: Agent, url?: string): Promise<[string, ...string[]]> {
-    const site = this.#siteFor(agent, url)
+  async #sitesFor(agent: Agent, url?: string, tabId?: number): Promise<[string, ...string[]]> {
+    const site = this.#siteFor(agent, url, tabId)
     if (url !== undefined) return [site]
-    const page = this.#pageOf(agent, this.#tabOf(agent))
+    const page = this.#pageOf(agent, this.#tabOf(agent, tabId))
     const { secret, other } = await page.do(() => page.signInSites())
     const [first = site, ...rest] = new Set([...secret, site, ...other])
     return [first, ...rest]
@@ -379,9 +380,9 @@ export class ToolRunner {
   }
 
   /** Goes on only if the person lets this agent use the account. */
-  async #mayUse(agent: Agent, login: LoginInfo): Promise<void> {
+  async #mayUse(agent: Agent, login: LoginInfo, tabId?: number): Promise<void> {
     mustBeYes(
-      await this.#desk.allow(agent, login, HUMAN_WAIT),
+      await this.#desk.allow(agent, login, HUMAN_WAIT, tabId !== undefined ? { tabId } : undefined),
       `use "${login.name}"`,
       `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open, or all accounts in Settings, Agents.`,
     )
@@ -437,7 +438,7 @@ export class ToolRunner {
   }
 
   /** What the agent downloaded can go back out; for any other file the person decides. */
-  async #maySend(agent: Agent, origin: string, files: string[]): Promise<void> {
+  async #maySend(agent: Agent, origin: string, files: string[], tabId?: number): Promise<void> {
     const paths = files.filter((file) => !agent.hasDownloaded(file))
     if (paths.length === 0) return
     if (HIDDEN && !this.#desk.maySend(origin)) {
@@ -445,7 +446,12 @@ export class ToolRunner {
         'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded can be sent.',
       )
     }
-    const outcome = await this.#desk.allowFiles(agent, { origin, paths }, HUMAN_WAIT)
+    const outcome = await this.#desk.allowFiles(
+      agent,
+      { origin, paths },
+      HUMAN_WAIT,
+      tabId !== undefined ? { tabId } : undefined,
+    )
     if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
@@ -468,17 +474,7 @@ export class ToolRunner {
     if (known) return known
     const contents = this.#tabs.contentsOf(id)
     if (!contents) throw new AgentError(`Tab ${id} is closed.`)
-    const isHostAllowed = (host: string): boolean => {
-      const current = this.#tabs.contentsOf(id)
-      if (this.#tabs.isPrivate(id)) {
-        return (
-          current !== undefined &&
-          !current.isDestroyed() &&
-          this.#tabs.privateAdBlock.has(current.session, host)
-        )
-      }
-      return this.#tabs.isAdBlockAllowlisted(host)
-    }
+    const isHostAllowed = (host: string): boolean => this.#tabs.isAdBlockHostAllowed(id, host)
     const page = new AgentPage(contents, agent, () => this.#tabs.isOnScreen(id), {
       adBlockEnabled: this.#isAdBlockEnabled,
       isHostAllowed,
@@ -575,14 +571,14 @@ export class ToolRunner {
     login: async (agent, { account, tab }) => {
       const id = this.#tabOf(agent, tab)
       await this.#unlock()
-      const login = this.#findLogin(await this.#sitesFor(agent), account)
+      const login = this.#findLogin(await this.#sitesFor(agent, undefined, id), account)
       const own = this.#tabs.accountOf(id)
       if (own && !own.isTemporary && own.id !== login.id) {
         throw new AgentError(
           `This tab belongs to "${own.name}": open another with open_tab and as.`,
         )
       }
-      await this.#mayUse(agent, login)
+      await this.#mayUse(agent, login, id)
       return this.#act(agent, id, async (page) => {
         const result = await this.#signInAs(agent, id, page, login)
         const text = describeSignIn(result, login)
@@ -592,12 +588,14 @@ export class ToolRunner {
       })
     },
     request_login: async (agent, { account, username = '', url }) => {
-      const [origin] = await this.#sitesFor(agent, url)
+      const tabId = url === undefined ? this.#tabOf(agent) : undefined
+      const [origin] = await this.#sitesFor(agent, url, tabId)
       await this.#unlock()
       const outcome = await this.#desk.request(
         agent,
         { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },
         HUMAN_WAIT,
+        tabId !== undefined ? { tabId } : undefined,
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
       throw new AgentError(
@@ -631,7 +629,7 @@ export class ToolRunner {
       }
       const known = change ? this.#findLogin([origin], input.account) : null
       const wanted = { ...input, origin, length }
-      const login = await this.#newPasswords.allow(agent, wanted, known)
+      const login = await this.#newPasswords.allow(agent, wanted, known, id)
       return this.#act(agent, id, async () => {
         const name = await this.#newPasswords.fill(agent, page, wanted, login)
         const saved = change
@@ -790,7 +788,7 @@ export class ToolRunner {
           : { told: 'Scrolled down', shown: scrolledDown }
       }),
     upload_files: (agent, { ref, paths, tab }) =>
-      this.#act(agent, tab, async (page) => {
+      this.#act(agent, tab, async (page, id) => {
         const files = await Promise.all(paths.map(fileAt))
         const origin = await page.originOf(ref)
         if (!isWebOrigin(origin)) {
@@ -798,7 +796,7 @@ export class ToolRunner {
             'That field is in a frame that does not say which site it is, so no files go there.',
           )
         }
-        await this.#maySend(agent, origin, files)
+        await this.#maySend(agent, origin, files, id)
         const label = await page.upload(ref, files, origin)
         return {
           told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,

@@ -105,7 +105,7 @@ export interface ProfileContextHost<Page extends PermissionPageLike = WebContent
   isPageBehind: (page: Page) => boolean
   isViewingDownloads: () => boolean
   onHumanDownloadStart: (pageId: number) => void
-  callPerson: (agent: { title: string }, request: string) => void
+  callPerson: (agent: { title: string }, request: string, tabId?: number) => void
   isPersonTyping: (pageId: number) => boolean
   onTypedLogin: (login: TypedLogin, pageId: number) => void
 }
@@ -215,8 +215,8 @@ export class ProfileContext<
     this.desk = new LoginDesk(
       this.vault,
       notify,
-      (agent, request) => {
-        this.#host.callPerson(agent, request)
+      (agent, request, target) => {
+        this.#host.callPerson(agent, request, target?.tabId)
       },
       () => this.#settings.agentAccounts === 'allow',
       this.permissions,

@@ -24,8 +24,8 @@ import {
   EXTENSIONS_DISABLED_ERROR,
   EXTENSIONS_ENABLED,
 } from '../shared/extensions.ts'
-import { isAgentPrompt } from '../shared/logins.ts'
-import type { ShareSource } from '../shared/permissions.ts'
+import { isAgentPrompt, type LoginForm, type LoginPrompt } from '../shared/logins.ts'
+import type { PermissionPrompt, ShareSource } from '../shared/permissions.ts'
 import {
   activeSettingsSection,
   normalizeAdBlockHost,
@@ -84,6 +84,7 @@ import { give, listSources, streamsOf } from './screen-share.ts'
 import { writeToSupport } from './support.ts'
 import { partitionOf, PROFILE, Tabs } from './tabs.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
+import type { LoginPromptTarget } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
 
@@ -236,6 +237,7 @@ export interface WindowControllerHost {
   readonly syncAppBadge: () => void
   readonly refreshMenu: () => void
   readonly windowsForProfile: (profileId: string) => readonly WindowController[]
+  readonly focusedOrLast: (profileId: string) => WindowController | null
   readonly byPageId: (pageId: number) => WindowController | null
   readonly attachSession: (
     profile: ProfileContext,
@@ -256,6 +258,7 @@ export interface WindowControllerOptions {
   readonly devUrl?: string | undefined
   readonly bounds?: WindowBounds | undefined
   readonly userInitiated?: boolean | undefined
+  readonly background?: boolean | undefined
   readonly host: WindowControllerHost
 }
 
@@ -331,7 +334,9 @@ export class WindowController {
     this.#devUrl = options.devUrl
     this.#host = options.host
 
-    const showImmediately = !HIDDEN && (!STARTED_BY_AGENT || options.userInitiated === true)
+    const background =
+      options.background === true || (STARTED_BY_AGENT && options.userInitiated !== true)
+    const showImmediately = !HIDDEN && !background
     const bounds = options.bounds
     const window = new BrowserWindow({
       show: showImmediately,
@@ -352,7 +357,7 @@ export class WindowController {
     })
     // Fixed per-window overlays (Cards, DropLists, Tabs, popover dismiss, extensions) listen on window events.
     window.setMaxListeners(28)
-    if (STARTED_BY_AGENT && !HIDDEN && options.userInitiated !== true) {
+    if (background && !HIDDEN) {
       window.once('ready-to-show', this.#onReadyToShow)
     }
     this.window = window
@@ -669,9 +674,12 @@ export class WindowController {
       this.tabs.onTabSelected = (page) => {
         extensions.selectTab(page)
       }
-      this.tabs.onTabRemoved = (page) => {
-        extensions.removeTab(page)
-      }
+    }
+    this.tabs.onTabRemoved = (page) => {
+      this.#extensions?.removeTab(page)
+      this.filler.closeFor(page)
+      this.profile.permissions.dropFor((candidate) => candidate === page)
+      this.profile.desk.dropForTab(page.id)
     }
     this.tabs.onSession = (own, partition) => {
       const isPrivate = this.tabs.isPrivateSession(own)
@@ -758,7 +766,7 @@ export class WindowController {
   }
 
   isViewingDownloads(): boolean {
-    if (this.isDestroyed()) return false
+    if (this.isDestroyed() || this.isClosing()) return false
     return checkViewingDownloads({
       hidden: HIDDEN,
       window: this.window,
@@ -775,15 +783,15 @@ export class WindowController {
       settings: this.profile.settingsWith(this.#appContext.settings),
       language: this.#appContext.language,
       settingsTab: this.#settingsTab,
-      prompt: permissions.prompt,
+      prompt: this.#permissionPrompt(),
       siteRules: permissions.rules,
       logins: vault.list(),
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
-      loginPrompt: desk.prompt,
-      loginDraft: desk.draft,
+      loginPrompt: this.#loginPrompt(),
+      loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) =>
-        desk.askedBy === agent.id ? { ...agent, doing: texts().status.waitingForOk } : agent,
+        desk.isWaiting(agent.id) ? { ...agent, doing: texts().status.waitingForOk } : agent,
       ),
       suggestions: this.#suggested,
       fill: this.filler.offer,
@@ -831,9 +839,14 @@ export class WindowController {
   publish(): void {
     // Closing takes the pages away one by one, and each may still have something to tell.
     if (this.isDestroyed()) return
-    const { agents, bookmarks, desk, permissions, savedTabs } = this.profile
-    const { prompt } = desk
-    this.#isOffering = prompt !== null && !isAgentPrompt(prompt) && permissions.prompt === null
+    const { agents, bookmarks, savedTabs } = this.profile
+    const permissionPrompt = this.#permissionPrompt()
+    const loginPrompt = this.#loginPrompt()
+    const nextOffering =
+      loginPrompt !== null && !isAgentPrompt(loginPrompt) && permissionPrompt === null
+    const offeringChanged = nextOffering !== this.#isOffering
+    this.#isOffering = nextOffering
+    if (offeringChanged) this.#ask.layout()
     agents.prune((id) =>
       this.#host.windowsForProfile(this.profile.id).some((win) => win.tabs.ownedBy(id).length > 0),
     )
@@ -1805,10 +1818,12 @@ export class WindowController {
         return
       }
       case 'answer-permission':
-        await permissions.answer(command.id, command.answer)
+        await permissions.answer(command.id, command.answer, (page) => this.tabs.ownsPage(page))
         return
       case 'share': {
-        const page = permissions.sharingWith(command.id)
+        const owns = (candidate: WebContents): boolean => this.tabs.ownsPage(candidate)
+        const page = permissions.sharingWith(command.id, owns)
+        if (!page) return
         const streams = await streamsOf(command.choice, (tab) => {
           const owner = this.#host.byPageId(tab)
           return owner && owner.profile.id === this.profile.id
@@ -1816,7 +1831,7 @@ export class WindowController {
             : Promise.resolve(undefined)
         })
         // The page may have left while the person was choosing.
-        if (!page || !streams || permissions.sharingWith(command.id) !== page) return
+        if (!streams || permissions.sharingWith(command.id, owns) !== page) return
         give(page, streams, () => {
           permissions.share(command.id)
         })
@@ -1893,22 +1908,29 @@ export class WindowController {
         }
         agents.get(command.agentId)?.setPaused(false)
         return
-      case 'answer-login':
-        await desk.answer(command.id, command.answer)
-        if (desk.draft) {
+      case 'answer-login': {
+        const hadDraft = this.#loginDraft() !== null
+        const answered = await desk.answer(command.id, command.answer, {
+          windowId: this.id,
+          canAnswer: (target) => this.#ownsLoginTarget(target),
+        })
+        if (answered && !hadDraft && this.#loginDraft() !== null) {
           this.#beforeDraft = this.#settingsTab
           this.#showSettings({ section: 'accounts', active: true })
         }
         return
+      }
       case 'save-login':
         // The form came up by itself for an agent, so it also goes away by itself.
-        if (desk.draft) {
-          await desk.save(command.form, command.allowAgent)
+        if (this.#loginDraft() !== null) {
+          await desk.save(command.form, command.allowAgent, { consumeDraft: true })
           this.#showSettings(this.#beforeDraft)
-        } else await desk.save(command.form, false)
+        } else {
+          await desk.save(command.form, false, { consumeDraft: false })
+        }
         return
       case 'drop-login-draft':
-        if (desk.draft) {
+        if (this.#loginDraft() !== null) {
           desk.dropDraft()
           this.#showSettings(this.#beforeDraft)
         }
@@ -2023,6 +2045,8 @@ export class WindowController {
     this.#suggested = null
     this.#finder.close()
     this.filler.dispose()
+    this.profile.permissions.dropFor((page) => this.tabs.ownsPage(page))
+    this.profile.desk.dropForWindow(this.id, (tabId) => this.tabs.hasPage(tabId))
     this.tabs.closePopups()
     for (const [popup, list] of [...this.#popupLists]) {
       this.#popupLists.delete(popup)
@@ -2048,6 +2072,63 @@ export class WindowController {
 
   #agentOf(tab: number): Agent | undefined {
     return this.profile.agents.get(this.tabs.ownerOf(tab) ?? null)
+  }
+
+  readonly #resolveLoginTargetOwner = (target: LoginPromptTarget): number | null => {
+    if (target.tabId !== undefined) {
+      const owner = this.#host.byPageId(target.tabId)
+      if (
+        !owner ||
+        owner.isDestroyed() ||
+        owner.isClosing() ||
+        owner.profile.id !== this.profile.id
+      ) {
+        return null
+      }
+      return owner.id
+    }
+    if (target.windowId !== undefined) {
+      const owner = this.#host
+        .windowsForProfile(this.profile.id)
+        .find((win) => win.id === target.windowId && !win.isDestroyed() && !win.isClosing())
+      return owner?.id ?? null
+    }
+    return null
+  }
+
+  #fallbackWindowId(): number | null {
+    return this.#host.focusedOrLast(this.profile.id)?.id ?? null
+  }
+
+  #ownsLoginTarget(target: LoginPromptTarget | undefined): boolean {
+    if (this.isDestroyed() || this.isClosing()) return false
+    if (!target || (target.tabId === undefined && target.windowId === undefined)) {
+      return this.#fallbackWindowId() === this.id
+    }
+    return this.#resolveLoginTargetOwner(target) === this.id
+  }
+
+  #permissionPrompt(): PermissionPrompt | null {
+    if (this.isDestroyed() || this.isClosing()) return null
+    return this.profile.permissions.promptFor((page) => this.tabs.ownsPage(page))
+  }
+
+  #loginPrompt(): LoginPrompt | null {
+    if (this.isDestroyed() || this.isClosing()) return null
+    return this.profile.desk.promptFor(
+      this.id,
+      this.#resolveLoginTargetOwner,
+      this.#fallbackWindowId(),
+    )
+  }
+
+  #loginDraft(): LoginForm | null {
+    if (this.isDestroyed() || this.isClosing()) return null
+    return this.profile.desk.draftFor(
+      this.id,
+      this.#resolveLoginTargetOwner,
+      this.#fallbackWindowId(),
+    )
   }
 
   #loadOverlay(contents: WebContents, hash: string): void {
@@ -2084,7 +2165,7 @@ export class WindowController {
 
   #showSettings(next: SettingsTab | null): void {
     this.#dismissToolbarPopovers()
-    if (!next?.active) this.profile.desk.dropDraft()
+    if (!next?.active && this.#loginDraft() !== null) this.profile.desk.dropDraft()
     this.#settingsTab = next
     this.tabs.setCovered(next?.active ?? false)
     if (!next && this.tabs.isEmpty) this.tabs.open()
@@ -2420,6 +2501,7 @@ export class WindowController {
   readonly #onFocus = (): void => {
     if (this.#disposed) return
     this.#host.onFocus(this)
+    if (this.isViewingDownloads()) this.profile.downloads.markAllSeen()
   }
 
   readonly #onFullScreenChange = (): void => {
@@ -2448,6 +2530,8 @@ export class WindowController {
   readonly #onClose = (): void => {
     this.#closingMain = true
     this.filler.close()
+    this.profile.permissions.dropFor((page) => this.tabs.ownsPage(page))
+    this.profile.desk.dropForWindow(this.id, (tabId) => this.tabs.hasPage(tabId))
     this.tabs.closePopups()
     for (const [popup, list] of [...this.#popupLists]) {
       this.#popupLists.delete(popup)

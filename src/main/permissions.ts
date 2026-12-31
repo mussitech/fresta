@@ -205,22 +205,39 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     }
   }
 
-  /** The question of the page in front of the person. */
-  get prompt(): PermissionPrompt | null {
-    const asked = this.#pending.find(({ page }) => !this.#isBehind(page))
+  /** Denies and removes any pending prompts belonging to pages matched by `ownsPage`. */
+  dropFor(ownsPage: (page: P) => boolean): void {
+    if (this.#disposed) return
+    if (this.#pending.some(({ page }) => ownsPage(page))) {
+      this.#settle((pending) => (ownsPage(pending.page) ? false : undefined))
+    }
+  }
+
+  /** The question of the page in front of the person within a single window. */
+  promptFor(ownsPage: (page: P) => boolean): PermissionPrompt | null {
+    const asked = this.#pending.find(({ page }) => ownsPage(page) && !this.#isBehind(page))
     if (!asked) return null
     const { id, origin, permissions, app, scope } = asked
     return { id, origin, permissions, app, canKeep: scope === '' && !isShare(permissions) }
+  }
+
+  /** The question of the page in front of the person. */
+  get prompt(): PermissionPrompt | null {
+    return this.promptFor(() => true)
   }
 
   get rules(): SiteRule[] {
     return [...this.#rules.values()].sort((one, other) => one.origin.localeCompare(other.origin))
   }
 
-  async answer(id: number, answer: PermissionAnswer): Promise<void> {
+  async answer(
+    id: number,
+    answer: PermissionAnswer,
+    ownsPage?: (page: P) => boolean,
+  ): Promise<void> {
     if (this.#isDisposed()) return
     const asked = this.#pending.find((pending) => pending.id === id)
-    if (!asked) return
+    if (!asked || (ownsPage !== undefined && !ownsPage(asked.page))) return
     const session = asked.page.session
     const scope = this.#scopes.get(session)
     if (scope === undefined || scope !== asked.scope) return
@@ -263,8 +280,13 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   }
 
   /** The page that waits to be shown something. */
-  sharingWith(id: number): P | undefined {
-    return this.#pending.find((pending) => pending.id === id && isShare(pending.permissions))?.page
+  sharingWith(id: number, ownsPage?: (page: P) => boolean): P | undefined {
+    return this.#pending.find(
+      (pending) =>
+        pending.id === id &&
+        isShare(pending.permissions) &&
+        (ownsPage === undefined || ownsPage(pending.page)),
+    )?.page
   }
 
   /** Only `give` knows what the page may see, so nothing else can say yes. */
