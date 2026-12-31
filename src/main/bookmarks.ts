@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
+  findBookmarkById,
+  findBookmarkByUrl,
   findBookmarkFolder,
   flattenBookmarks,
   hasBookmarkUrl,
@@ -7,16 +9,19 @@ import {
   keptAddress,
   keptBookmarkIcon,
   MAX_BOOKMARK_FOLDER_NAME,
+  MAX_BOOKMARK_TITLE,
   moveLinkToFolder,
   moveLinkToRoot,
   parseBookmarkItems,
   reorderFolderLinks,
   reorderRootItems,
+  updateBookmarkLink,
   type Bookmark,
   type BookmarkDropPosition,
   type BookmarkFolder,
   type BookmarkItem,
   type BookmarkLink,
+  type BookmarkLocation,
 } from '../shared/bookmarks.ts'
 import { readJson, writeJson } from './json-file.ts'
 
@@ -91,6 +96,14 @@ export class Bookmarks {
     return typeof id === 'string' ? findBookmarkFolder(this.#items, id) : null
   }
 
+  findByUrl(url: string): BookmarkLocation | null {
+    return typeof url === 'string' ? findBookmarkByUrl(this.#items, url) : null
+  }
+
+  findLocation(id: string): BookmarkLocation | null {
+    return typeof id === 'string' ? findBookmarkById(this.#items, id) : null
+  }
+
   findLink(id: string, folderId?: string): BookmarkLink | null {
     if (typeof id !== 'string') return null
     if (folderId !== undefined) {
@@ -105,10 +118,11 @@ export class Bookmarks {
     const url = keptAddress(textOf(page.url))
     if (url === null || hasBookmarkUrl(this.#items, url)) return null
     const icon = keptBookmarkIcon(page.icon)
+    const title = textOf(page.title).slice(0, MAX_BOOKMARK_TITLE)
     const link: BookmarkLink =
       icon === ''
-        ? { type: 'link', id: randomUUID(), url, title: textOf(page.title) }
-        : { type: 'link', id: randomUUID(), url, title: textOf(page.title), icon }
+        ? { type: 'link', id: randomUUID(), url, title }
+        : { type: 'link', id: randomUUID(), url, title, icon }
     this.#save([...this.#items, link])
     return link
   }
@@ -123,7 +137,7 @@ export class Bookmarks {
 
   rename(url: string, title: string): void {
     if (typeof url !== 'string' || typeof title !== 'string') return
-    const name = title.trim()
+    const name = title.trim().slice(0, MAX_BOOKMARK_TITLE)
     if (name === '') return
     const target = keptAddress(url) ?? url
     const next = this.#items.map((item): BookmarkItem => {
@@ -136,6 +150,24 @@ export class Bookmarks {
       }
     })
     if (!sameItems(this.#items, next)) this.#save(next)
+  }
+
+  renameById(id: string, title: string): boolean {
+    if (typeof id !== 'string' || id === '' || typeof title !== 'string') return false
+    const name = title.trim().slice(0, MAX_BOOKMARK_TITLE)
+    if (name === '') return false
+    const next = this.#items.map((item): BookmarkItem => {
+      if (item.type === 'link') {
+        return item.id === id ? { ...item, title: name } : item
+      }
+      return {
+        ...item,
+        items: item.items.map((link) => (link.id === id ? { ...link, title: name } : link)),
+      }
+    })
+    if (sameItems(this.#items, next)) return false
+    this.#save(next)
+    return true
   }
 
   remove(url: string): void {
@@ -152,13 +184,50 @@ export class Bookmarks {
     if (!sameItems(this.#items, next)) this.#save(next)
   }
 
-  createFolder(name: string): BookmarkFolder | null {
+  createFolder(name: string, moveBookmarkId?: string): BookmarkFolder | null {
     if (typeof name !== 'string') return null
     const trimmed = name.trim().slice(0, MAX_BOOKMARK_FOLDER_NAME)
     if (trimmed === '') return null
     const folder: BookmarkFolder = { type: 'folder', id: randomUUID(), name: trimmed, items: [] }
-    this.#save([...this.#items, folder])
-    return folder
+    let next: BookmarkItem[] = [...this.#items, folder]
+    if (typeof moveBookmarkId === 'string' && moveBookmarkId !== '') {
+      const loc = findBookmarkById(next, moveBookmarkId)
+      if (loc !== null) {
+        next = updateBookmarkLink(next, loc.link.id, loc.link.title, folder.id)
+      }
+    }
+    this.#save(next)
+    return findBookmarkFolder(this.#items, folder.id)
+  }
+
+  updateBookmark(
+    id: string,
+    title: string,
+    folderId: string | null,
+    newFolderName?: string,
+  ): boolean {
+    if (typeof id !== 'string' || typeof title !== 'string') return false
+    if (folderId !== null && typeof folderId !== 'string') return false
+    if (newFolderName !== undefined && typeof newFolderName !== 'string') return false
+    const trimmedFolder =
+      newFolderName !== undefined ? newFolderName.trim().slice(0, MAX_BOOKMARK_FOLDER_NAME) : ''
+    if (trimmedFolder !== '') {
+      if (findBookmarkById(this.#items, id) === null) return false
+      const folder: BookmarkFolder = {
+        type: 'folder',
+        id: randomUUID(),
+        name: trimmedFolder,
+        items: [],
+      }
+      const next = updateBookmarkLink([...this.#items, folder], id, title, folder.id)
+      if (sameItems(this.#items, next)) return false
+      this.#save(next)
+      return true
+    }
+    const next = updateBookmarkLink(this.#items, id, title, folderId)
+    if (sameItems(this.#items, next)) return false
+    this.#save(next)
+    return true
   }
 
   renameFolder(id: string, name: string): boolean {
@@ -174,19 +243,31 @@ export class Bookmarks {
   }
 
   deleteItem(id: string, folderId?: string): boolean {
-    if (typeof id !== 'string') return false
+    if (typeof id !== 'string' || id === '') return false
+    if (folderId !== undefined && typeof folderId !== 'string') return false
     if (folderId !== undefined) {
-      if (typeof folderId !== 'string') return false
-      const next = this.#items.map((item) =>
+      const nextInFolder = this.#items.map((item) =>
         item.type === 'folder' && item.id === folderId
           ? { ...item, items: item.items.filter((link) => link.id !== id) }
           : item,
       )
-      if (sameItems(this.#items, next)) return false
-      this.#save(next)
-      return true
+      if (!sameItems(this.#items, nextInFolder)) {
+        this.#save(nextInFolder)
+        return true
+      }
     }
-    const next = this.#items.filter((item) => item.id !== id)
+    const next: BookmarkItem[] = []
+    for (const item of this.#items) {
+      if (item.id === id) {
+        if (folderId !== undefined && item.type === 'folder') next.push(item)
+        continue
+      }
+      if (item.type === 'folder') {
+        next.push({ ...item, items: item.items.filter((link) => link.id !== id) })
+      } else {
+        next.push(item)
+      }
+    }
     if (sameItems(this.#items, next)) return false
     this.#save(next)
     return true

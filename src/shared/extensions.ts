@@ -1,3 +1,7 @@
+/** Temporarily gates Chrome extension loading, toolbar actions, and Settings UI. */
+export const EXTENSIONS_ENABLED: boolean = false
+export const EXTENSIONS_DISABLED_ERROR = 'Extensions are temporarily disabled'
+
 export type ExtensionSource = 'store' | 'unpacked'
 
 export interface ExtensionInfo {

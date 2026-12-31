@@ -7,7 +7,13 @@ import type {
   SiteRule,
 } from './permissions.ts'
 import type { AgentState } from './agents.ts'
-import type { Bookmark, BookmarkDropPosition, BookmarkFolder, BookmarkItem } from './bookmarks.ts'
+import type {
+  Bookmark,
+  BookmarkDropPosition,
+  BookmarkEditorState,
+  BookmarkFolder,
+  BookmarkItem,
+} from './bookmarks.ts'
 import type { DownloadItemInfo, DownloadsSummary } from './downloads.ts'
 import type { ExtensionActionItem, ExtensionInfo, InstallExtensionResult } from './extensions.ts'
 import type { HudBounds } from './hud.ts'
@@ -152,6 +158,8 @@ export interface BrowserState extends TabsState {
   bookmarkItems: BookmarkItem[]
   /** The bookmark folder currently open in its dropdown overlay, or null when closed. */
   openBookmarkFolder: BookmarkFolder | null
+  /** Bookmark editor popover state, or null when closed. */
+  bookmarkEditor: BookmarkEditorState | null
   downloadsVersion: number
   downloadsSummary: DownloadsSummary
   /** Whether the quick-access downloads popover is open below the toolbar. */
@@ -221,10 +229,20 @@ export type BrowserCommand =
   | { type: 'clear-history' }
   /** The page on screen. */
   | { type: 'toggle-bookmark' }
+  | { type: 'open-bookmark-editor'; x?: number; y?: number; width?: number; height?: number }
+  | { type: 'close-bookmark-editor'; restoreFocus?: boolean }
+  | {
+      type: 'update-bookmark'
+      id: string
+      title: string
+      folderId: string | null
+      newFolderName?: string
+    }
+  | { type: 'rename-bookmark'; id: string; title: string }
   | { type: 'rename-bookmark'; url: string; title: string }
   | { type: 'remove-bookmark'; url: string }
   | { type: 'set-bookmarks-bar'; show: boolean }
-  | { type: 'create-bookmark-folder'; name: string }
+  | { type: 'create-bookmark-folder'; name: string; moveBookmarkId?: string }
   | { type: 'rename-bookmark-folder'; id: string; name: string }
   | { type: 'delete-bookmark-item'; id: string; folderId?: string }
   | {
@@ -244,9 +262,9 @@ export type BrowserCommand =
   | { type: 'open-download'; id: number }
   | { type: 'show-download'; id: number }
   | { type: 'copy-download-link'; id: number }
-  | { type: 'retry-download'; id: number }
   | { type: 'remove-download'; id: number }
   | { type: 'clear-downloads' }
+  | { type: 'mark-downloads-seen' }
   | { type: 'open-downloads-popover'; x?: number; y?: number; width?: number; height?: number }
   | { type: 'close-downloads-popover'; restoreFocus?: boolean }
   | { type: 'downloads-popover-size'; height: number }
@@ -299,6 +317,7 @@ export type BrowserCommand =
         | 'update-size'
         | 'security-size'
         | 'bookmarks-folder-size'
+        | 'bookmark-editor-size'
         | 'menu-size'
       height: number
     }
@@ -328,7 +347,10 @@ export interface ImportPasswordsResult {
 }
 
 /** Inline UI action requested from a native bookmark context menu. */
-export type BookmarkUiAction = { type: 'new-folder' } | { type: 'rename-folder'; id: string }
+export type BookmarkUiAction =
+  | { type: 'new-folder' }
+  | { type: 'rename-folder'; id: string }
+  | { type: 'rename-link'; id: string; folderId?: string }
 
 export interface BrowserApi {
   getState: () => Promise<BrowserState>
@@ -340,6 +362,7 @@ export interface BrowserApi {
   history: (text: string, by: VisitedBy) => Promise<Visit[]>
   bookmarks: () => Promise<Bookmark[]>
   downloads: () => Promise<DownloadItemInfo[]>
+  retryDownload: (id: number) => Promise<boolean>
   extensions: () => Promise<ExtensionInfo[]>
   installExtension: (input: string) => Promise<InstallExtensionResult>
   loadUnpackedExtension: (dir?: string) => Promise<InstallExtensionResult | null>

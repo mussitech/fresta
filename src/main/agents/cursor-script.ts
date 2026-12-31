@@ -12,7 +12,7 @@ export interface CursorLook {
 
 export interface CursorTools {
   /** Shows the cursor where it is, or at `start` when this page does not have it yet. */
-  placeCursor: (start: Point | null, look: CursorLook) => void
+  placeCursor: (start: Point | null, look: CursorLook, promoteTop?: boolean) => void
   /** Moves the cursor and answers with how long the movement takes, in milliseconds. */
   moveCursor: (to: Point, look: CursorLook, glide: boolean) => number
   tapCursor: () => void
@@ -33,8 +33,32 @@ export function createCursor(): CursorTools {
   const BESIDE = 18
   const BELOW = 24
   const EDGE = 8
+  /** Reset inherited & UA popover styles inside the closed shadow root without blocking inline/WAAPI transform, opacity or display. */
+  const SHEET = [
+    ':host > div, [popover] {',
+    '  all: initial;',
+    '  position: fixed !important;',
+    '  inset: 0 auto auto 0 !important;',
+    '  width: 0 !important;',
+    '  height: 0 !important;',
+    '  margin: 0 !important;',
+    '  padding: 0 !important;',
+    '  border: 0 !important;',
+    '  background: transparent !important;',
+    '  overflow: visible !important;',
+    '  pointer-events: none !important;',
+    '  transition: opacity 0.4s !important;',
+    '}',
+    '[popover]::backdrop {',
+    '  display: none !important;',
+    '  background: transparent !important;',
+    '  backdrop-filter: none !important;',
+    '  pointer-events: none !important;',
+    '}',
+  ].join('\n')
 
   interface Parts {
+    outer: HTMLElement
     host: HTMLElement
     arrow: SVGElement
     ring: HTMLElement
@@ -43,12 +67,106 @@ export function createCursor(): CursorTools {
   }
   let parts: Parts | null = null
   let position: Point = { x: 0, y: 0 }
+  let hasPosition = false
+  let lastLook: CursorLook | null = null
   let movement: Animation[] = []
   let stepTimer = 0
   let idleTimer = 0
+  let hidden = false
+  let promoting = false
+  let toggleWatched = false
+  let observedRoot: Element | null = null
+  let topLayerObserver: MutationObserver | null = null
 
   const at = ({ x, y }: Point): string => `translate(${x}px, ${y}px)`
   const calm = (): boolean => matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const isAttached = (target: Parts | null): target is Parts =>
+    target !== null && target.outer.isConnected && target.host.isConnected
+
+  const supportsPopover = (element: HTMLElement): boolean =>
+    'popover' in element &&
+    typeof Reflect.get(element, 'showPopover') === 'function' &&
+    typeof Reflect.get(element, 'hidePopover') === 'function'
+
+  const isOpenDialog = (node: Node): boolean =>
+    node instanceof Element && node.tagName === 'DIALOG' && node.hasAttribute('open')
+
+  function promote(target: Pick<Parts, 'outer' | 'host'>): void {
+    const { outer, host } = target
+    if (
+      promoting ||
+      hidden ||
+      !outer.isConnected ||
+      !host.isConnected ||
+      host.style.display === 'none'
+    ) {
+      return
+    }
+    if (!supportsPopover(host)) return
+    promoting = true
+    try {
+      if (host.matches(':popover-open')) host.hidePopover()
+      host.showPopover()
+    } catch {
+      // Never block the agent if the page or engine rejects popover state changes.
+    } finally {
+      promoting = false
+    }
+  }
+
+  function watchTopLayer(): void {
+    if (!toggleWatched) {
+      toggleWatched = true
+      document.addEventListener(
+        'toggle',
+        (event) => {
+          if (promoting || !parts) return
+          if (
+            !(event.target instanceof Element) ||
+            event.target === parts.host ||
+            event.target === parts.outer ||
+            event.target.localName === 'details'
+          ) {
+            return
+          }
+          if (!('newState' in event) || event.newState !== 'open') return
+          promote(parts)
+        },
+        true,
+      )
+    }
+    const root = document.documentElement
+    if (observedRoot === root) return
+    topLayerObserver?.disconnect()
+    observedRoot = root
+    if (typeof Reflect.get(globalThis, 'MutationObserver') !== 'function') return
+    topLayerObserver = new MutationObserver((records) => {
+      if (promoting || !parts) return
+      for (const record of records) {
+        if (record.target === parts.outer || record.target === parts.host) continue
+        if (record.type === 'attributes') {
+          if (isOpenDialog(record.target)) {
+            promote(parts)
+            return
+          }
+        } else if (record.type === 'childList') {
+          for (const added of record.addedNodes) {
+            if (added !== parts.outer && added !== parts.host && isOpenDialog(added)) {
+              promote(parts)
+              return
+            }
+          }
+        }
+      }
+    })
+    topLayerObserver.observe(root, {
+      attributes: true,
+      attributeFilter: ['open'],
+      childList: true,
+      subtree: true,
+    })
+  }
 
   function box(style: Partial<CSSStyleDeclaration>): HTMLElement {
     const element = document.createElement('span')
@@ -57,17 +175,29 @@ export function createCursor(): CursorTools {
   }
 
   function build(start: Point | null, color: string): Parts {
-    const host = document.createElement('div')
-    host.setAttribute('aria-hidden', 'true')
     position = start ?? { x: innerWidth / 2, y: innerHeight / 2 }
-    Object.assign(host.style, {
+    hasPosition = true
+    const outer = document.createElement('div')
+    outer.setAttribute('aria-hidden', 'true')
+    const shadow = outer.attachShadow({ mode: 'closed' })
+    const style = document.createElement('style')
+    style.textContent = SHEET
+    const host = document.createElement('div')
+    const topLayer = supportsPopover(host)
+    if (topLayer) host.popover = 'manual'
+    Object.assign(outer.style, {
       all: 'initial',
+      display: hidden ? 'none' : 'block',
       position: 'fixed',
-      left: '0',
-      top: '0',
-      zIndex: '2147483647',
+      inset: '0',
+      width: '0',
+      height: '0',
       pointerEvents: 'none',
-      transition: 'opacity 0.4s',
+      ...(topLayer ? { transform: at(position) } : {}),
+    })
+    Object.assign(host.style, {
+      display: hidden ? 'none' : 'block',
+      zIndex: '2147483647',
       transform: at(position),
     })
     const SVG = 'http://www.w3.org/2000/svg'
@@ -128,9 +258,13 @@ export function createCursor(): CursorTools {
       transition: 'top 0.2s',
     })
     const step = box({ fontWeight: '400', opacity: '0.72' })
-    host.attachShadow({ mode: 'closed' }).append(ring, arrow, label)
-    document.documentElement.append(host)
-    return { host, arrow, ring, label, step }
+    host.append(ring, arrow, label)
+    shadow.append(style, host)
+    document.documentElement.append(outer)
+    const built: Parts = { outer, host, arrow, ring, label, step }
+    watchTopLayer()
+    promote(built)
+    return built
   }
 
   /** The name slides back in when it would go past the right edge. */
@@ -147,37 +281,62 @@ export function createCursor(): CursorTools {
     label.style.top = `${isLow ? -height - EDGE : BELOW}px`
   }
 
-  function placeCursor(start: Point | null, { name, color, step }: CursorLook): void {
-    if (!parts?.host.isConnected) parts = build(start, color)
+  function syncCursor(start: Point | null, look: CursorLook): { shown: Parts; created: boolean } {
+    lastLook = { ...look }
+    let created = false
+    if (!isAttached(parts)) {
+      parts = build(start ?? (hasPosition ? position : null), look.color)
+      created = true
+    }
     const shown = parts
+    if (!created && start !== null) {
+      for (const part of movement) part.cancel()
+      movement = []
+      position = start
+      hasPosition = true
+      const target = at(start)
+      shown.host.style.transform = target
+      if (supportsPopover(shown.host)) shown.outer.style.transform = target
+    }
     shown.host.style.opacity = '1'
-    shown.step.textContent = step ? `  ${step}` : ''
+    shown.step.textContent = look.step ? `  ${look.step}` : ''
     shown.step.style.whiteSpace = 'pre'
-    shown.label.replaceChildren(name, shown.step)
+    shown.label.replaceChildren(look.name, shown.step)
     settleLabel(shown)
     clearTimeout(stepTimer)
     clearTimeout(idleTimer)
     stepTimer = window.setTimeout(() => {
       shown.step.textContent = ''
+      if (lastLook) lastLook = { ...lastLook, step: null }
       settleLabel(shown)
     }, STEP_SHOWN_FOR)
     idleTimer = window.setTimeout(() => {
       shown.host.style.opacity = '0'
     }, GONE_AFTER)
+    return { shown, created }
+  }
+
+  function placeCursor(start: Point | null, look: CursorLook, promoteTop = true): void {
+    const { shown, created } = syncCursor(start, look)
+    if (!created && promoteTop) promote(shown)
   }
 
   function moveCursor(to: Point, look: CursorLook, glide: boolean): number {
-    placeCursor(null, look)
-    if (!parts) return 0
-    const { host, label } = parts
+    const { shown, created } = syncCursor(null, look)
+    const { outer, host, label } = shown
     // A new movement starts from where the last one is now, even halfway.
     const { e, f } = new DOMMatrix(getComputedStyle(host).transform)
     const from = { x: e, y: f }
     for (const part of movement) part.cancel()
     movement = []
+    if (!created) promote(shown)
     position = to
-    settleLabel(parts)
-    host.style.transform = at(to)
+    hasPosition = true
+    settleLabel(shown)
+    const target = at(to)
+    host.style.transform = target
+    const topLayer = supportsPopover(host)
+    if (topLayer) outer.style.transform = target
     const across = to.x - from.x
     const down = to.y - from.y
     const distance = Math.hypot(across, down)
@@ -198,11 +357,10 @@ export function createCursor(): CursorTools {
     })
     const duration = Math.round(Math.min(850, 320 + distance * 0.55))
     const width = label.offsetWidth
+    const frames = path.map((point) => ({ transform: at(point) }))
     movement = [
-      host.animate(
-        path.map((point) => ({ transform: at(point) })),
-        { duration },
-      ),
+      host.animate(frames, { duration }),
+      ...(topLayer ? [outer.animate(frames, { duration })] : []),
       label.animate(
         path.map(({ x }) => ({ left: `${besideAt(x, width)}px` })),
         { duration },
@@ -212,7 +370,7 @@ export function createCursor(): CursorTools {
   }
 
   function tapCursor(): void {
-    if (!parts || calm()) return
+    if (!isAttached(parts) || calm()) return
     parts.arrow.animate(
       [{ transform: 'none' }, { transform: 'scale(0.78)' }, { transform: 'none' }],
       { duration: 260, easing: 'ease-out' },
@@ -227,7 +385,33 @@ export function createCursor(): CursorTools {
   }
 
   function showCursor(visible: boolean): void {
-    if (parts) parts.host.style.display = visible ? 'block' : 'none'
+    hidden = !visible
+    if (!visible) {
+      if (!parts) return
+      const { outer, host } = parts
+      if (supportsPopover(host)) {
+        promoting = true
+        try {
+          if (host.matches(':popover-open')) host.hidePopover()
+        } catch {
+          // Ignore popover state errors while hiding.
+        } finally {
+          promoting = false
+        }
+      }
+      outer.style.display = 'none'
+      host.style.display = 'none'
+      return
+    }
+    if (!isAttached(parts)) {
+      if (!lastLook) return
+      syncCursor(position, lastLook)
+      return
+    }
+    parts.outer.style.display = 'block'
+    parts.host.style.display = 'block'
+    promote(parts)
+    settleLabel(parts)
   }
 
   return {
@@ -235,6 +419,6 @@ export function createCursor(): CursorTools {
     moveCursor,
     tapCursor,
     showCursor,
-    isCursor: (node) => node === parts?.host,
+    isCursor: (node) => node === parts?.outer || node === parts?.host,
   }
 }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import {
   MAX_BOOKMARK_FOLDER_NAME,
+  MAX_BOOKMARK_TITLE,
   type BookmarkFolder,
   type BookmarkItem,
   type BookmarkLink,
@@ -14,12 +15,23 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
   const { bookmarks: words, common } = useText()
   const { run } = window.browser
   const [isNaming, setNaming] = useState(false)
+  const doneRef = useRef(false)
   const { url } = link
   const address = plainAddress(url)
   const title = link.title || address
-  const rename = (name: string): void => {
+  const rename = (raw: string): void => {
+    if (doneRef.current) return
+    doneRef.current = true
     setNaming(false)
-    if (name !== title) void run({ type: 'rename-bookmark', url, title: name })
+    const name = raw.trim()
+    if (name !== '' && name !== title) {
+      void run({ type: 'rename-bookmark', id: link.id, title: name })
+    }
+  }
+  const cancelNaming = (): void => {
+    if (doneRef.current) return
+    doneRef.current = true
+    setNaming(false)
   }
   if (isNaming) {
     return (
@@ -27,6 +39,7 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
         <BookmarkIcon bookmark={link} />
         <input
           aria-label={words.nameOf(title)}
+          maxLength={MAX_BOOKMARK_TITLE}
           autoFocus
           spellCheck={false}
           defaultValue={title}
@@ -38,7 +51,7 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') rename(event.currentTarget.value)
-            else if (event.key === 'Escape') setNaming(false)
+            else if (event.key === 'Escape') cancelNaming()
           }}
         />
       </li>
@@ -77,6 +90,7 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
         aria-label={words.renameNamed(title)}
         title={words.rename}
         onClick={() => {
+          doneRef.current = false
           setNaming(true)
         }}
       >

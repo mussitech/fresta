@@ -4,17 +4,19 @@ import { DownloadItemRow } from './DownloadItemRow.tsx'
 import { DOWNLOAD } from './icons.tsx'
 import { SearchField } from './SearchField.tsx'
 import { useText } from './text.ts'
-import { useDownloads } from './useDownloads.ts'
+import { useDownloads, useUnseenDownloads } from './useDownloads.ts'
 
 interface Props {
   version: number
   summary: DownloadsSummary
+  active?: boolean
 }
 
 /** Files saved by the person and their agents. `version` changes when the list updates. */
-export function DownloadsSection({ version, summary }: Props) {
+export function DownloadsSection({ version, summary, active = true }: Props) {
   const { downloads: words, history } = useText()
-  const downloads = useDownloads(version)
+  const downloads = useDownloads(version, active)
+  const { isUnseen, markRowSeen } = useUnseenDownloads(downloads, active)
   const [query, setQuery] = useState('')
   const hasFinished =
     downloads !== null
@@ -83,7 +85,12 @@ export function DownloadsSection({ version, summary }: Props) {
       {filtered !== null && filtered.length > 0 && (
         <ul className="card downloads-list">
           {filtered.map((item) => (
-            <DownloadItemRow key={item.id} item={item} />
+            <DownloadItemRow
+              key={item.id}
+              item={item}
+              isUnseen={isUnseen(item)}
+              onSeen={markRowSeen}
+            />
           ))}
         </ul>
       )}

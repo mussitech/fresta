@@ -34,7 +34,15 @@ reproduce it. Only the latest release gets fixes.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
-
+- **Built-in ad and tracker blocker stays local.** Common ad networks and trackers are blocked using a
+  curated list built into the app, with no remote filter fetches and no telemetry. Pausing blocking for a
+  site in a private tab lives in memory only and ends when that private session closes.
+- **Invalid-certificate exceptions are temporary and blocked for agents.** Choosing to continue past an
+  invalid TLS certificate keeps an exception in memory only, scoped to `(session, origin, fingerprint)`. It
+  ends when that session closes or when you revoke it from the site info card in the address bar. Agent tabs
+  are strictly blocked from loading any origin with an active invalid-certificate exception.
+- **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
+  `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
   SHA-512 published with them. The installers have no certificate, so whoever controls the repository
   controls the updates. No identifier of yours is sent.
@@ -49,15 +57,17 @@ reproduce it. Only the latest release gets fixes.
   it. In a screenshot, neither is one that a page splits or encodes.
 - **What a page shows about you.** An agent that reads a page sees what is on it, such as your email
   address or a 2FA code after it was typed.
-- **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account. A sign-in there
-  is also yours: the other tabs of that site share it.
+- **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account or in its own
+  temporary session (`open_tab` with `as` or `session`). A sign-in on an ordinary tab is also yours: the
+  other tabs of that site share it.
 - **A signed-in agent can act as you on that site.** Give it test accounts when you can.
 - **Sites without HTTPS.** Accounts can be saved for them, for local servers and routers, but the network
   can read what is typed there. Any program on your computer can answer on a `localhost` address.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
-- **History, bookmarks and open tabs**, with the pages each tab can go back to, are plain files in your
-  data folder. Those of private tabs are never written there.
+- **History, bookmarks, downloads (`downloads.json`) and open tabs**, with the pages each tab can go back
+  to, are plain files in your data folder. History and open tabs of private tabs are never written there;
+  downloads started in a private tab still record entries in `downloads.json` marked private.
 
 Fresta has not had an independent security review.

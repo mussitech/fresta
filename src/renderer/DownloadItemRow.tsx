@@ -10,20 +10,24 @@ import {
 } from '../shared/downloads.ts'
 import { CHECK, CLOSE, COPY, DOWNLOAD, FILE, FOLDER, PAUSE, PLAY } from './icons.tsx'
 import { useText } from './text.ts'
-import { TIME } from './time.ts'
+import { formatCompactTime, formatFullDateTime } from './time.ts'
 
 const COPIED_FOR = 2000
 
 interface Props {
   item: DownloadItemInfo
-  /** Compact layout for the toolbar popover (hides Settings-only copy, remove and timestamp). */
+  /** Compact layout for the toolbar popover (hides Settings-only copy and remove actions). */
   compact?: boolean
+  /** Marks this row as newly finished / not yet viewed in the current viewing session. */
+  isUnseen?: boolean
+  /** Notifies the parent viewing session immediately when the person interacts with the item. */
+  onSeen?: (id: number) => void
 }
 
 /** Single download row shared between the quick-access popover and Settings > Downloads. */
-export function DownloadItemRow({ item, compact = false }: Props) {
-  const { downloads: words } = useText()
-  const { run } = window.browser
+export function DownloadItemRow({ item, compact = false, isUnseen, onSeen }: Props) {
+  const { downloads: words, locale } = useText()
+  const { run, retryDownload } = window.browser
   const [isCopied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -46,7 +50,17 @@ export function DownloadItemRow({ item, compact = false }: Props) {
   const host = downloadHostOf(item.origin, item.url)
   const knownTotal = item.totalBytes > 0
   const percent = downloadPercent(item)
-  const timestamp = item.completedAt ?? item.startedAt
+  const timestamp =
+    item.completedAt !== null && Number.isFinite(item.completedAt) && item.completedAt > 0
+      ? item.completedAt
+      : item.startedAt
+  const validTimestamp = Number.isFinite(timestamp) && timestamp > 0
+  const showTimestamp = !inFlight && validTimestamp
+  const compactTime = showTimestamp ? formatCompactTime(timestamp, undefined, locale) : ''
+  const fullTime = showTimestamp ? formatFullDateTime(timestamp, locale) : ''
+  const isoTime =
+    showTimestamp && compactTime !== '' ? new Date(timestamp).toISOString() : undefined
+  const unseen = isUnseen ?? item.unseen === true
   const agentLabel = item.agent !== null ? words.byAgent(item.agent) : null
 
   const copyLink = (): void => {
@@ -64,12 +78,14 @@ export function DownloadItemRow({ item, compact = false }: Props) {
         .filter(Boolean)
         .join(' ')}
       data-state={item.state}
+      data-unseen={unseen ? 'true' : undefined}
     >
       <span className="download-mark" aria-hidden="true">
         {item.state === 'progressing' ? DOWNLOAD : FILE}
       </span>
       <div className="download-body">
         <div className="download-title">
+          {unseen && <span className="download-unseen-dot" aria-hidden="true" />}
           <strong className="label download-name" title={item.filename}>
             {item.filename}
           </strong>
@@ -108,12 +124,10 @@ export function DownloadItemRow({ item, compact = false }: Props) {
           {item.state === 'completed' && (
             <>
               <span>{formatBytes(item.totalBytes > 0 ? item.totalBytes : item.receivedBytes)}</span>
-              {isMissing ? (
+              {isMissing && (
                 <span className="download-status warning" title={words.missing}>
                   {words.missing}
                 </span>
-              ) : (
-                compact && <span>{words.completed}</span>
               )}
             </>
           )}
@@ -121,12 +135,16 @@ export function DownloadItemRow({ item, compact = false }: Props) {
           {item.state === 'interrupted' && (
             <span className="download-status warning">{words.interrupted}</span>
           )}
+          {showTimestamp && compactTime !== '' && (
+            <time className="download-time" dateTime={isoTime} title={fullTime}>
+              {compactTime}
+            </time>
+          )}
           {host !== '' && (
             <span className="label download-host" title={item.url || item.origin}>
               {host}
             </span>
           )}
-          {!compact && !inFlight && timestamp > 0 && <time>{TIME.format(timestamp)}</time>}
         </div>
       </div>
       <div className="download-actions">
@@ -179,7 +197,14 @@ export function DownloadItemRow({ item, compact = false }: Props) {
             <button
               type="button"
               className="secondary compact"
-              onClick={() => void run({ type: 'open-download', id: item.id })}
+              onClick={() => {
+                void run({ type: 'open-download', id: item.id }).then(
+                  () => {
+                    onSeen?.(item.id)
+                  },
+                  () => undefined,
+                )
+              }}
             >
               {words.open}
             </button>
@@ -188,7 +213,14 @@ export function DownloadItemRow({ item, compact = false }: Props) {
               className="icon small"
               aria-label={words.showInFolder}
               title={words.showInFolder}
-              onClick={() => void run({ type: 'show-download', id: item.id })}
+              onClick={() => {
+                void run({ type: 'show-download', id: item.id }).then(
+                  () => {
+                    onSeen?.(item.id)
+                  },
+                  () => undefined,
+                )
+              }}
             >
               {FOLDER}
             </button>
@@ -198,7 +230,14 @@ export function DownloadItemRow({ item, compact = false }: Props) {
           <button
             type="button"
             className="secondary compact"
-            onClick={() => void run({ type: 'retry-download', id: item.id })}
+            onClick={() => {
+              void retryDownload(item.id).then(
+                (started) => {
+                  if (started) onSeen?.(item.id)
+                },
+                () => undefined,
+              )
+            }}
           >
             {words.retry}
           </button>

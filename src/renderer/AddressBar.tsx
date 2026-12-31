@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isLocalHost } from '../shared/address.ts'
 import type { AgentState } from '../shared/agents.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
 import {
   badgeTextColorFor,
+  EXTENSIONS_ENABLED,
   isSafePngDataUrl,
   type ExtensionActionItem,
 } from '../shared/extensions.ts'
@@ -17,12 +18,11 @@ import {
   DOWNLOAD,
   FORWARD,
   MASK,
-  MORE,
+  MENU,
   PUZZLE,
   RELOAD,
   SHIELD,
   SHIELD_OFF,
-  SLIDERS,
   WARN,
 } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
@@ -30,11 +30,11 @@ import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
-import { IS_MAC } from './system.ts'
 import { useText } from './text.ts'
 
 const RING_RADIUS = 10
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+const COMPLETE_PULSE_MS = 1400
 
 interface Props {
   tab: TabState | undefined
@@ -42,6 +42,7 @@ interface Props {
   agents: AgentState[]
   panelOpen: boolean
   siteInfoOpen: boolean
+  bookmarkEditorOpen: boolean
   downloadsOpen: boolean
   menuOpen: boolean
   /** The area of the settings on screen, if they are. */
@@ -58,6 +59,7 @@ export function AddressBar({
   agents,
   panelOpen,
   siteInfoOpen,
+  bookmarkEditorOpen,
   downloadsOpen,
   menuOpen,
   settings,
@@ -104,8 +106,15 @@ export function AddressBar({
         title={pillHint}
         aria-label={pillHint}
         onClick={({ currentTarget }) => {
-          const { x, y, width, height } = currentTarget.getBoundingClientRect()
-          void run({ type: 'toggle-site-info', x, y, width, height })
+          const rect = currentTarget.getBoundingClientRect()
+          const bar = currentTarget.closest('form')?.getBoundingClientRect()
+          void run({
+            type: 'toggle-site-info',
+            x: rect.x,
+            y: bar?.y ?? rect.y,
+            width: rect.width,
+            height: bar?.height ?? rect.height,
+          })
         }}
       >
         {isSecure ? SHIELD : WARN}
@@ -162,10 +171,42 @@ export function AddressBar({
     )
   })()
   const hasActiveDownloads = downloadsSummary.active > 0
+  const hasUnseenDownloads = !hasActiveDownloads && downloadsSummary.unseen > 0
+  const unseenBadgeLabel = downloadsSummary.unseen > 9 ? '9+' : String(downloadsSummary.unseen)
   const downloadProgress = downloadsSummary.progress
-  const isIndeterminate = hasActiveDownloads && downloadProgress === null
+  const isIndeterminate =
+    hasActiveDownloads && (downloadProgress === null || downloadProgress === 0)
+  const visibleProgress =
+    downloadProgress === null ? 0 : Math.min(1, Math.max(0.08, downloadProgress))
+  const [completionPulse, setCompletionPulse] = useState<{ active: boolean; seq: number }>({
+    active: false,
+    seq: 0,
+  })
+  const lastCompletedRef = useRef<number | null>(downloadsSummary.latestCompletedAt)
+
+  useEffect(() => {
+    const latest = downloadsSummary.latestCompletedAt
+    if (latest === null) return
+    const previous = lastCompletedRef.current
+    if (previous !== null && latest <= previous) return
+    lastCompletedRef.current = latest
+    setCompletionPulse((prev) => ({ active: true, seq: prev.seq + 1 }))
+    const timer = setTimeout(() => {
+      setCompletionPulse((prev) => (prev.active ? { ...prev, active: false } : prev))
+    }, COMPLETE_PULSE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [downloadsSummary.latestCompletedAt])
+
+  const downloadsTitle =
+    downloadsSummary.unseen > 0 ? words.downloadsNew(downloadsSummary.unseen) : words.downloads
   const showExtensionActions =
-    settings === null && tab !== undefined && !tab.isPrivate && extensionActions.length > 0
+    EXTENSIONS_ENABLED &&
+    settings === null &&
+    tab !== undefined &&
+    !tab.isPrivate &&
+    extensionActions.length > 0
 
   useEffect(() => window.browser.onFocusAddress(() => input.current?.focus()), [])
 
@@ -202,33 +243,41 @@ export function AddressBar({
         >
           {tab?.loading ? CLOSE : RELOAD}
         </button>
-        {page !== null && (
-          <>
-            <span className="nav-divider" aria-hidden="true" />
+      </div>
+      <div className="address-center">
+        <div className="address-group">
+          {page !== null && (
             <button
               type="button"
-              className="icon star"
-              aria-label={isMarked ? words.removeBookmark : words.addBookmark}
+              className="icon bookmark-trigger"
+              data-bookmark-trigger=""
+              aria-label={isMarked ? words.editBookmark : words.addBookmark}
               aria-pressed={isMarked}
-              title={isMarked ? words.removeBookmark : words.addBookmark}
-              onClick={() => void run({ type: 'toggle-bookmark' })}
+              aria-expanded={bookmarkEditorOpen}
+              aria-haspopup="dialog"
+              title={isMarked ? words.editBookmark : words.addBookmark}
+              onMouseDown={(event) => {
+                event.preventDefault()
+              }}
+              onClick={({ currentTarget }) => {
+                const { x, y, width, height } = currentTarget.getBoundingClientRect()
+                void run({ type: 'open-bookmark-editor', x, y, width, height })
+              }}
             >
               {BOOKMARK}
             </button>
-          </>
-        )}
-      </div>
-      <div className="address-center">
-        <AddressInput
-          input={input}
-          address={address}
-          label={words.address}
-          placeholder={words.addressHint}
-          leading={securityPill}
-          trailing={adBlockPill}
-          hiddenPrefix={hasHttpsPrefix ? 'https://' : undefined}
-          autoFocus={tab?.url === ''}
-        />
+          )}
+          <AddressInput
+            input={input}
+            address={address}
+            label={words.address}
+            placeholder={words.addressHint}
+            leading={securityPill}
+            trailing={adBlockPill}
+            hiddenPrefix={hasHttpsPrefix ? 'https://' : undefined}
+            autoFocus={tab?.url === ''}
+          />
+        </div>
       </div>
       {tab?.isPrivate && (
         <span className="signed-as private" title={newTab.privateErased}>
@@ -320,6 +369,8 @@ export function AddressBar({
             'downloads-button',
             hasActiveDownloads ? 'active' : '',
             isIndeterminate ? 'indeterminate' : '',
+            hasUnseenDownloads ? 'has-unseen' : '',
+            completionPulse.active ? 'just-completed' : '',
             settings === 'downloads' ? 'on-page' : '',
           ]
             .filter(Boolean)
@@ -328,15 +379,29 @@ export function AddressBar({
           aria-label={words.downloads}
           aria-expanded={downloadsOpen}
           aria-haspopup="dialog"
-          title={words.downloads}
+          title={downloadsTitle}
           onMouseDown={(event) => {
             event.preventDefault()
           }}
           onClick={({ currentTarget }) => {
-            const { x, y, width, height } = currentTarget.getBoundingClientRect()
-            void run({ type: 'open-downloads-popover', x, y, width, height })
+            const rect = currentTarget.getBoundingClientRect()
+            const dock = currentTarget.closest('.dock')?.getBoundingClientRect()
+            void run({
+              type: 'open-downloads-popover',
+              x: rect.x,
+              y: dock?.y ?? rect.y,
+              width: rect.width,
+              height: dock?.height ?? rect.height,
+            })
           }}
         >
+          {completionPulse.active && (
+            <span
+              key={`ring-${completionPulse.seq}`}
+              className="downloads-done-ring"
+              aria-hidden="true"
+            />
+          )}
           {hasActiveDownloads && (
             <svg className="downloads-ring" viewBox="0 0 24 24" aria-hidden="true">
               <circle className="downloads-ring-track" cx="12" cy="12" r={RING_RADIUS} />
@@ -347,20 +412,32 @@ export function AddressBar({
                 r={RING_RADIUS}
                 transform="rotate(-90 12 12)"
                 strokeDasharray={isIndeterminate ? '18 45' : RING_CIRCUMFERENCE}
-                strokeDashoffset={
-                  downloadProgress === null ? 0 : RING_CIRCUMFERENCE * (1 - downloadProgress)
-                }
+                strokeDashoffset={isIndeterminate ? 0 : RING_CIRCUMFERENCE * (1 - visibleProgress)}
               />
             </svg>
           )}
-          {DOWNLOAD}
+          <span key={`glyph-${completionPulse.seq}`} className="downloads-glyph">
+            {DOWNLOAD}
+          </span>
           {hasActiveDownloads && (
             <span className="downloads-badge" aria-hidden="true">
               {downloadsSummary.active}
             </span>
           )}
+          {hasUnseenDownloads && (
+            <span
+              key={`unseen-${unseenBadgeLabel}`}
+              className="downloads-unseen-badge"
+              data-downloads-unseen={downloadsSummary.unseen}
+              data-overflow={downloadsSummary.unseen > 9 ? 'true' : undefined}
+              aria-hidden="true"
+            >
+              {unseenBadgeLabel}
+            </span>
+          )}
         </button>
         <button
+          type="button"
           className="icon"
           aria-label={words.devtools}
           title={words.devtools}
@@ -369,34 +446,24 @@ export function AddressBar({
           {CODE}
         </button>
         <button
-          className="icon"
-          aria-label={common.settings}
-          aria-pressed={settings !== null && settings !== 'downloads'}
-          title={common.settings}
-          onClick={() => void run({ type: 'open-settings' })}
+          type="button"
+          className="icon more"
+          data-menu-trigger=""
+          aria-label={words.menu}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title={words.menu}
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
+          onClick={({ currentTarget }) => {
+            const anchor = currentTarget.closest('.dock') ?? currentTarget
+            const { x, y, width, height } = anchor.getBoundingClientRect()
+            void run({ type: 'open-menu', x, y, width, height })
+          }}
         >
-          {SLIDERS}
+          {MENU}
         </button>
-        {!IS_MAC && (
-          <button
-            type="button"
-            className="icon more"
-            data-menu-trigger=""
-            aria-label={words.menu}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            title={words.menu}
-            onMouseDown={(event) => {
-              event.preventDefault()
-            }}
-            onClick={({ currentTarget }) => {
-              const { x, y, width, height } = currentTarget.getBoundingClientRect()
-              void run({ type: 'open-menu', x, y, width, height })
-            }}
-          >
-            {MORE}
-          </button>
-        )}
       </div>
     </div>
   )

@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
+  MAX_BOOKMARK_TITLE,
   reorderFolderLinks,
   type BookmarkDropPosition,
   type BookmarkFolder,
@@ -14,6 +15,7 @@ import {
 import type { BrowserState } from '../shared/types.ts'
 import { plainAddress } from '../shared/visits.ts'
 import { BookmarkIcon } from './BookmarkIcon.tsx'
+import { BookmarkInlineInput } from './BookmarkInlineInput.tsx'
 import { FOLDER, UP } from './icons.tsx'
 import { OverlayCard } from './OverlayCard.tsx'
 import { useText } from './text.ts'
@@ -105,6 +107,9 @@ function FolderCard({ folder }: { folder: BookmarkFolder }) {
   folderRef.current = folder
 
   const [drag, setDrag] = useState<DragVisual | null>(null)
+  const [renamingLinkId, setRenamingLinkId] = useState<string | null>(null)
+  const renamingLinkIdRef = useRef(renamingLinkId)
+  renamingLinkIdRef.current = renamingLinkId
   const sessionRef = useRef<DragSession | null>(null)
   const cancelSessionRef = useRef<
     ((waitForRelease?: boolean, updateState?: boolean) => void) | null
@@ -115,9 +120,30 @@ function FolderCard({ folder }: { folder: BookmarkFolder }) {
   useOverlayFit('bookmarks-folder-size', cardRef)
 
   useEffect(() => {
+    if (renamingLinkId !== null && !folder.items.some((link) => link.id === renamingLinkId)) {
+      setRenamingLinkId(null)
+    }
+  }, [folder.items, renamingLinkId])
+
+  useEffect(
+    () =>
+      window.browser.onBookmarkAction((action) => {
+        if (action.type !== 'rename-link' || action.folderId !== folderRef.current.id) return
+        if (!folderRef.current.items.some((link) => link.id === action.id)) return
+        cancelSessionRef.current?.(false, true)
+        setRenamingLinkId(action.id)
+      }),
+    [],
+  )
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.altKey || event.ctrlKey || event.metaKey) return
       event.preventDefault()
+      if (renamingLinkIdRef.current !== null) {
+        setRenamingLinkId(null)
+        return
+      }
       if (sessionRef.current?.active) {
         cancelSessionRef.current?.(true, true)
         return
@@ -165,7 +191,7 @@ function FolderCard({ folder }: { folder: BookmarkFolder }) {
     event: ReactPointerEvent<HTMLButtonElement>,
     link: BookmarkLink,
   ): void => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || renamingLinkId !== null) return
     cancelSessionRef.current?.(false, true)
     clearSuppressClick()
 
@@ -350,38 +376,59 @@ function FolderCard({ folder }: { folder: BookmarkFolder }) {
               .join(' ')
             return (
               <li key={link.id} className={itemClass} data-folder-link-id={link.id}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="bookmarks-folder-link"
-                  title={`${label}\n${link.url}`}
-                  onPointerDown={(event) => {
-                    onLinkPointerDown(event, link)
-                  }}
-                  onMouseDown={(event) => {
-                    if (event.button === 1) event.preventDefault()
-                  }}
-                  onContextMenu={(event) => {
-                    onLinkContextMenu(event, link)
-                  }}
-                  onAuxClick={(event) => {
-                    if (event.button !== 1) return
-                    event.preventDefault()
-                    void run({ type: 'close-bookmark-folder' })
-                    void run({ type: 'new-tab', url: link.url })
-                  }}
-                  onClick={(event) => {
-                    void run({ type: 'close-bookmark-folder' })
-                    if (event.metaKey || event.ctrlKey) {
+                {renamingLinkId === link.id ? (
+                  <BookmarkInlineInput
+                    className="bookmarks-folder-rename"
+                    folderLinkRenameId={link.id}
+                    leading={<BookmarkIcon bookmark={link} />}
+                    initialValue={label}
+                    ariaLabel={words.renameNamed(label)}
+                    placeholder={words.editorName}
+                    maxLength={MAX_BOOKMARK_TITLE}
+                    onSave={(title) => {
+                      setRenamingLinkId(null)
+                      if (title !== label && title !== link.title) {
+                        void run({ type: 'rename-bookmark', id: link.id, title })
+                      }
+                    }}
+                    onCancel={() => {
+                      setRenamingLinkId(null)
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="bookmarks-folder-link"
+                    title={`${label}\n${link.url}`}
+                    onPointerDown={(event) => {
+                      onLinkPointerDown(event, link)
+                    }}
+                    onMouseDown={(event) => {
+                      if (event.button === 1) event.preventDefault()
+                    }}
+                    onContextMenu={(event) => {
+                      onLinkContextMenu(event, link)
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button !== 1) return
+                      event.preventDefault()
+                      void run({ type: 'close-bookmark-folder' })
                       void run({ type: 'new-tab', url: link.url })
-                    } else {
-                      void run({ type: 'navigate', input: link.url })
-                    }
-                  }}
-                >
-                  <BookmarkIcon bookmark={link} />
-                  <span className="label">{label}</span>
-                </button>
+                    }}
+                    onClick={(event) => {
+                      void run({ type: 'close-bookmark-folder' })
+                      if (event.metaKey || event.ctrlKey) {
+                        void run({ type: 'new-tab', url: link.url })
+                      } else {
+                        void run({ type: 'navigate', input: link.url })
+                      }
+                    }}
+                  >
+                    <BookmarkIcon bookmark={link} />
+                    <span className="label">{label}</span>
+                  </button>
+                )}
               </li>
             )
           })}

@@ -2,8 +2,14 @@ import type { ReactNode } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { BookmarkItem } from '../shared/bookmarks.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
+import { EXTENSIONS_ENABLED } from '../shared/extensions.ts'
 import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
-import { SETTINGS_SECTIONS, type Settings, type SettingsSection } from '../shared/settings.ts'
+import {
+  activeSettingsSection,
+  VISIBLE_SETTINGS_SECTIONS,
+  type Settings,
+  type SettingsSection,
+} from '../shared/settings.ts'
 import { BookmarksSection } from './BookmarksSection.tsx'
 import { DownloadsSection } from './DownloadsSection.tsx'
 import { ExtensionsSection } from './ExtensionsSection.tsx'
@@ -67,7 +73,8 @@ export function SettingsScreen({
   update,
 }: Props) {
   const { common, settings: words } = useText()
-  const extensions = useExtensions(extensionsVersion)
+  const resolvedSection = activeSettingsSection(section)
+  const extensions = useExtensions(extensionsVersion, EXTENSIONS_ENABLED)
   const enabledExtensions = extensions?.filter((item) => item.enabled).length ?? 0
   const areas: Record<SettingsSection, Area> = {
     accounts: {
@@ -101,7 +108,9 @@ export function SettingsScreen({
       title: common.downloads,
       icon: DOWNLOAD,
       count: downloadsSummary.active,
-      show: () => <DownloadsSection version={downloadsVersion} summary={downloadsSummary} />,
+      show: () => (
+        <DownloadsSection version={downloadsVersion} summary={downloadsSummary} active={!hidden} />
+      ),
     },
     browsing: {
       group: 'browser',
@@ -135,7 +144,7 @@ export function SettingsScreen({
         {GROUPS.map((group) => (
           <section key={group} aria-label={words.groups[group]}>
             <h2 className="group-label">{words.groups[group]}</h2>
-            {SETTINGS_SECTIONS.filter((id) => areas[id].group === group).map((id) => {
+            {VISIBLE_SETTINGS_SECTIONS.filter((id) => areas[id].group === group).map((id) => {
               const { title, icon, count = 0 } = areas[id]
               return (
                 <button
@@ -143,7 +152,7 @@ export function SettingsScreen({
                   type="button"
                   title={title}
                   aria-label={title}
-                  aria-current={id === section ? 'page' : undefined}
+                  aria-current={id === resolvedSection ? 'page' : undefined}
                   onClick={() => void window.browser.run({ type: 'open-settings', section: id })}
                 >
                   <span className="app-icon">{icon}</span>
@@ -155,9 +164,11 @@ export function SettingsScreen({
           </section>
         ))}
       </nav>
-      {section !== 'accounts' && <main key={section}>{areas[section].show()}</main>}
+      {resolvedSection !== 'accounts' && (
+        <main key={resolvedSection}>{areas[resolvedSection].show()}</main>
+      )}
       {/* Always there: a form half filled in must survive a look at another section. */}
-      <main key="accounts" hidden={section !== 'accounts'}>
+      <main key="accounts" hidden={resolvedSection !== 'accounts'}>
         {areas.accounts.show()}
       </main>
     </div>

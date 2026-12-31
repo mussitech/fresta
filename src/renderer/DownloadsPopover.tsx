@@ -4,7 +4,7 @@ import type { BrowserState } from '../shared/types.ts'
 import { DownloadItemRow } from './DownloadItemRow.tsx'
 import { CLOSE, DOWNLOAD } from './icons.tsx'
 import { OverlayCard } from './OverlayCard.tsx'
-import { useDownloads } from './useDownloads.ts'
+import { useDownloads, useUnseenDownloads } from './useDownloads.ts'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useText } from './text.ts'
 
@@ -20,6 +20,7 @@ function PopoverCard({
   const { common, downloads: words } = useText()
   const { run } = window.browser
   const cardRef = useRef<HTMLElement>(null)
+  const { isUnseen, markRowSeen } = useUnseenDownloads(downloads)
 
   useOverlayFit('downloads-popover-size', cardRef)
 
@@ -71,7 +72,13 @@ function PopoverCard({
       {recent.length > 0 && (
         <ul className="downloads-popover-list">
           {recent.map((item) => (
-            <DownloadItemRow key={item.id} item={item} compact />
+            <DownloadItemRow
+              key={item.id}
+              item={item}
+              compact
+              isUnseen={isUnseen(item)}
+              onSeen={markRowSeen}
+            />
           ))}
         </ul>
       )}

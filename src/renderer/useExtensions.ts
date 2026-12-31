@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import type { ExtensionInfo } from '../shared/extensions.ts'
 
 /** Installed extensions, fetched again whenever `version` changes; null until loaded. */
-export function useExtensions(version: number): ExtensionInfo[] | null {
-  const [extensions, setExtensions] = useState<ExtensionInfo[] | null>(null)
+export function useExtensions(version: number, enabled = true): ExtensionInfo[] | null {
+  const [extensions, setExtensions] = useState<ExtensionInfo[] | null>(() => (enabled ? null : []))
   useEffect(() => {
+    if (!enabled) return
     let isCurrent = true
     void window.browser
       .extensions()
@@ -17,6 +18,6 @@ export function useExtensions(version: number): ExtensionInfo[] | null {
     return () => {
       isCurrent = false
     }
-  }, [version])
-  return extensions
+  }, [version, enabled])
+  return enabled ? extensions : []
 }

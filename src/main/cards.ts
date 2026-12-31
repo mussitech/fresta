@@ -1,4 +1,5 @@
 import { WebContentsView, type BrowserWindow, type Rectangle, type WebContents } from 'electron'
+import { bookmarkEditorBounds, type BookmarkEditorAnchor } from '../shared/bookmarks.ts'
 import { downloadsPopoverBounds, type PopoverAnchor } from '../shared/downloads.ts'
 import {
   clampHudPosition,
@@ -105,13 +106,12 @@ const SECURITY_GUTTER = 16
 const SECURITY_TOP_GUTTER = 12
 const SECURITY_GAP = 4
 const SECURITY_EDGE = 8
-/** Site security popover anchored below the address bar button, clamped to the window area. */
+/** Site security popover anchored directly below the address bar trigger, clamped to the window area. */
 export const securityPlace =
-  (anchor: () => Rectangle | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
+  (anchor: () => Rectangle | null): Place =>
   (window, height) => {
     const width = Math.min(SECURITY_WIDTH, Math.max(1, window.width - 2 * SECURITY_EDGE))
     const box = anchor()
-    const top = topHeight()
     const overhang = SECURITY_GUTTER - SECURITY_EDGE
     const hasFullWidth = window.width >= SECURITY_WIDTH
     const minX = hasFullWidth ? -overhang : SECURITY_EDGE
@@ -120,8 +120,9 @@ export const securityPlace =
       hasFullWidth ? window.width - width + overhang : window.width - width - SECURITY_EDGE,
     )
     const rawX = box ? box.x - SECURITY_GUTTER : minX
-    const minCardTop = top + SECURITY_GAP
-    const rawCardTop = box ? Math.max(box.y + box.height + SECURITY_GAP, minCardTop) : minCardTop
+    const rawCardTop = box
+      ? Math.max(0, box.y + box.height) + SECURITY_GAP
+      : TOOLBAR_HEIGHT + SECURITY_GAP
     const rawY = Math.max(0, rawCardTop - SECURITY_TOP_GUTTER)
     const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
     const y = Math.round(Math.min(rawY, Math.max(0, window.height - SECURITY_EDGE - 1)))
@@ -171,17 +172,23 @@ export const bookmarksFolderPlace =
     }
   }
 
-/** Quick-access downloads popover right-aligned below the dock button, clamped to the window area. */
-export const downloadsPlace =
-  (anchor: () => PopoverAnchor | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
+/** Bookmark editor popover anchored directly below the standalone toolbar bookmark button. */
+export const bookmarkEditorPlace =
+  (anchor: () => BookmarkEditorAnchor | null): Place =>
   (window, height) =>
-    downloadsPopoverBounds(window, height, topHeight(), anchor())
+    bookmarkEditorBounds(window, height, anchor())
 
-/** Flat browser menu popover anchored below the toolbar on the right edge of the window. */
-export const menuPlace =
-  (anchorRight: () => number | null, topHeight: () => number = () => TOOLBAR_HEIGHT): Place =>
+/** Quick-access downloads popover right-aligned directly below the dock button, clamped to the window area. */
+export const downloadsPlace =
+  (anchor: () => PopoverAnchor | null): Place =>
   (window, height) =>
-    menuBounds(window, height, anchorRight(), topHeight())
+    downloadsPopoverBounds(window, height, anchor())
+
+/** Browser menu popover anchored directly below the toolbar on the right edge of the window. */
+export const menuPlace =
+  (anchorRight: () => number | null, anchorBottom: () => number | null = () => null): Place =>
+  (window, height) =>
+    menuBounds(window, height, anchorRight(), anchorBottom())
 
 /** Cards on top of any page. */
 export class Cards {

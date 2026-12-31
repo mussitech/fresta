@@ -105,6 +105,7 @@ export const POWER = icon(
   </>,
 )
 export const MORE = icon(<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" />)
+export const MENU = icon(<path d="M4.5 7h15M4.5 12h15M4.5 17h15" />)
 export const MASK = icon(
   <>
     <path d="M3.5 8.2c3-1.4 5.6-1 8.5.6 2.9-1.6 5.5-2 8.5-.6 0 5.4-1.9 8.6-4.9 8.6-1.9 0-2.5-2-3.6-2s-1.7 2-3.6 2c-3 0-4.9-3.2-4.9-8.6z" />

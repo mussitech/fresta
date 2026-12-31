@@ -9,11 +9,14 @@ import {
 } from 'react'
 import {
   MAX_BOOKMARK_FOLDER_NAME,
+  MAX_BOOKMARK_TITLE,
   type BookmarkFolder,
   type BookmarkItem,
+  type BookmarkLink,
 } from '../shared/bookmarks.ts'
 import { plainAddress } from '../shared/visits.ts'
 import { BookmarkIcon } from './BookmarkIcon.tsx'
+import { BookmarkInlineInput } from './BookmarkInlineInput.tsx'
 import { DOWN, FOLDER, FOLDER_PLUS } from './icons.tsx'
 import {
   computeHorizontalDragFrame,
@@ -96,79 +99,6 @@ function captureBookmarkSnapshot(
   return createHorizontalDragSnapshot(rawBoxes, draggedId, BOOKMARK_GAP)
 }
 
-function FolderInlineInput({
-  initialValue,
-  ariaLabel,
-  placeholder,
-  dataAttr,
-  onSave,
-  onCancel,
-}: {
-  initialValue: string
-  ariaLabel: string
-  placeholder: string
-  dataAttr: 'create' | 'rename'
-  onSave: (name: string) => void
-  onCancel: () => void
-}) {
-  const [value, setValue] = useState(initialValue)
-  const doneRef = useRef(false)
-  const commit = (raw: string): void => {
-    if (doneRef.current) return
-    doneRef.current = true
-    const trimmed = raw.trim()
-    if (trimmed === '') onCancel()
-    else onSave(trimmed)
-  }
-  const cancel = (): void => {
-    if (doneRef.current) return
-    doneRef.current = true
-    onCancel()
-  }
-  return (
-    <form
-      className="bookmark-inline-form"
-      data-bookmark-folder-input={dataAttr}
-      onPointerDown={(event) => {
-        event.stopPropagation()
-      }}
-      onContextMenu={(event) => {
-        event.stopPropagation()
-      }}
-      onSubmit={(event) => {
-        event.preventDefault()
-        commit(value)
-      }}
-    >
-      <input
-        type="text"
-        aria-label={ariaLabel}
-        placeholder={placeholder}
-        maxLength={MAX_BOOKMARK_FOLDER_NAME}
-        autoFocus
-        spellCheck={false}
-        value={value}
-        onFocus={(event) => {
-          event.target.select()
-        }}
-        onChange={(event) => {
-          setValue(event.target.value)
-        }}
-        onBlur={(event) => {
-          commit(event.target.value)
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            cancel()
-          }
-        }}
-      />
-    </form>
-  )
-}
-
 interface Props {
   items: BookmarkItem[]
   openFolderId: string | null
@@ -186,6 +116,7 @@ export function BookmarksBar({ items, openFolderId }: Props) {
   const orderKey = bookmarkOrderKey(items)
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null)
+  const [renamingLinkId, setRenamingLinkId] = useState<string | null>(null)
   const [drag, setDrag] = useState<DragVisual | null>(null)
   const [settling, setSettling] = useState<SettlingVisual | null>(null)
   const settleTimerRef = useRef(0)
@@ -222,6 +153,21 @@ export function BookmarksBar({ items, openFolderId }: Props) {
     }
   }, [settling, orderKey])
 
+  useEffect(() => {
+    if (
+      renamingFolderId !== null &&
+      !items.some((item) => item.type === 'folder' && item.id === renamingFolderId)
+    ) {
+      setRenamingFolderId(null)
+    }
+    if (
+      renamingLinkId !== null &&
+      !items.some((item) => item.type === 'link' && item.id === renamingLinkId)
+    ) {
+      setRenamingLinkId(null)
+    }
+  }, [items, renamingFolderId, renamingLinkId])
+
   useEffect(
     () => () => {
       cancelSessionRef.current?.(false)
@@ -236,14 +182,25 @@ export function BookmarksBar({ items, openFolderId }: Props) {
         cancelSessionRef.current?.()
         if (action.type === 'new-folder') {
           setRenamingFolderId(null)
+          setRenamingLinkId(null)
           setCreatingFolder(true)
-        } else {
+        } else if (action.type === 'rename-folder') {
           const exists = liveItemsRef.current.some(
             (item): item is BookmarkFolder => item.type === 'folder' && item.id === action.id,
           )
           if (exists) {
             setCreatingFolder(false)
+            setRenamingLinkId(null)
             setRenamingFolderId(action.id)
+          }
+        } else if (action.folderId === undefined) {
+          const exists = liveItemsRef.current.some(
+            (item): item is BookmarkLink => item.type === 'link' && item.id === action.id,
+          )
+          if (exists) {
+            setCreatingFolder(false)
+            setRenamingFolderId(null)
+            setRenamingLinkId(action.id)
           }
         }
       }),
@@ -273,7 +230,13 @@ export function BookmarksBar({ items, openFolderId }: Props) {
     event: ReactPointerEvent<HTMLButtonElement>,
     item: BookmarkItem,
   ): void => {
-    if (event.button !== 0 || creatingFolder || renamingFolderId !== null) return
+    if (
+      event.button !== 0 ||
+      creatingFolder ||
+      renamingFolderId !== null ||
+      renamingLinkId !== null
+    )
+      return
     cancelSessionRef.current?.()
     clearSettling()
     clearSuppressClick()
@@ -513,12 +476,14 @@ export function BookmarksBar({ items, openFolderId }: Props) {
           if (item.type === 'folder') {
             if (renamingFolderId === item.id) {
               return (
-                <FolderInlineInput
+                <BookmarkInlineInput
                   key={item.id}
+                  className="bookmark-inline-form"
                   initialValue={item.name}
                   ariaLabel={words.renameNamed(item.name)}
                   placeholder={words.folderNamePlaceholder}
-                  dataAttr="rename"
+                  folderInputKind="rename"
+                  maxLength={MAX_BOOKMARK_FOLDER_NAME}
                   onSave={(name) => {
                     setRenamingFolderId(null)
                     if (name !== item.name) {
@@ -571,6 +536,28 @@ export function BookmarksBar({ items, openFolderId }: Props) {
           }
 
           const label = item.title || plainAddress(item.url)
+          if (renamingLinkId === item.id) {
+            return (
+              <BookmarkInlineInput
+                key={item.id}
+                className="bookmark-inline-form"
+                initialValue={label}
+                ariaLabel={words.renameNamed(label)}
+                placeholder={words.editorName}
+                linkInputKind="rename"
+                maxLength={MAX_BOOKMARK_TITLE}
+                onSave={(title) => {
+                  setRenamingLinkId(null)
+                  if (title !== label && title !== item.title) {
+                    void run({ type: 'rename-bookmark', id: item.id, title })
+                  }
+                }}
+                onCancel={() => {
+                  setRenamingLinkId(null)
+                }}
+              />
+            )
+          }
           return (
             <button
               key={item.id}
@@ -609,11 +596,13 @@ export function BookmarksBar({ items, openFolderId }: Props) {
           )
         })}
         {creatingFolder && (
-          <FolderInlineInput
+          <BookmarkInlineInput
+            className="bookmark-inline-form"
             initialValue=""
             ariaLabel={words.newFolder}
             placeholder={words.folderNamePlaceholder}
-            dataAttr="create"
+            folderInputKind="create"
+            maxLength={MAX_BOOKMARK_FOLDER_NAME}
             onSave={(name) => {
               setCreatingFolder(false)
               void run({ type: 'create-bookmark-folder', name })
@@ -624,6 +613,7 @@ export function BookmarksBar({ items, openFolderId }: Props) {
           />
         )}
       </div>
+      {items.length > 0 && <span className="bookmarks-bar-sep" aria-hidden="true" />}
       <button
         type="button"
         className="icon small bookmarks-add-folder"
@@ -633,6 +623,7 @@ export function BookmarksBar({ items, openFolderId }: Props) {
         onClick={() => {
           void run({ type: 'close-bookmark-folder' })
           setRenamingFolderId(null)
+          setRenamingLinkId(null)
           setCreatingFolder(true)
         }}
       >

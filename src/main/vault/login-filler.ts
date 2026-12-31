@@ -233,6 +233,13 @@ export class LoginFiller {
       ) {
         this.close()
       }
+      if (
+        this.#pendingFill &&
+        event.sender === this.#pendingFill.page &&
+        isAncestorOf(frame, this.#pendingFill.frame)
+      ) {
+        this.#cancelPendingFill()
+      }
     })
 
     ipcMain.on('page-frame-dismiss', (event) => {
@@ -459,6 +466,13 @@ export class LoginFiller {
       }
       if (this.#offered && this.#offered.page === page && this.#offered.frame === frame) {
         this.close()
+      }
+      if (
+        this.#pendingFill &&
+        this.#pendingFill.page === page &&
+        this.#pendingFill.frame === frame
+      ) {
+        this.#cancelPendingFill()
       }
       return
     }

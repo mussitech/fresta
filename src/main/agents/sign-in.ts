@@ -279,13 +279,14 @@ class Flow {
   async #send({ frame }: Form, step: LoginStep): Promise<void> {
     const { frames } = this.#hands
     const deadline = this.#now() + 2000
-    while (this.#now() < deadline) {
-      await this.#wait(100)
+    for (;;) {
       const button = await frames.inPage(frame, await frames.call(frame, 'loginButton', step))
       if (button) {
         await this.#hands.clickAt(button.x, button.y)
         return
       }
+      if (this.#now() >= deadline) break
+      await this.#wait(100)
     }
     // Some send themselves once the last digit is in.
     if (step !== 'use-password') await this.#hands.press('Enter')
@@ -298,7 +299,7 @@ class Flow {
     let last = before
     let stable = 0
     while (this.#now() < deadline) {
-      await this.#wait(200)
+      await this.#wait(100)
       if (this.#hands.isClosed()) return null
       // Between two pages there is a moment with no page to ask.
       const now = await this.#look().catch(() => null)
@@ -317,7 +318,7 @@ class Flow {
       if (
         !waitingOnMfa &&
         keyOf(now) !== keyOf(before) &&
-        stable >= (asksAnything(now) || now.view.alert !== '' ? 2 : 6)
+        stable >= (asksAnything(now) || now.view.alert !== '' ? 4 : 11)
       ) {
         return now
       }

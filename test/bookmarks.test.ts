@@ -6,17 +6,29 @@ import { test } from 'node:test'
 import { Bookmarks } from '../src/main/bookmarks.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import {
+  BOOKMARK_EDITOR_EDGE,
+  BOOKMARK_EDITOR_GAP,
+  BOOKMARK_EDITOR_GUTTER,
+  BOOKMARK_EDITOR_TOP_GUTTER,
+  BOOKMARK_EDITOR_WIDTH,
+  bookmarkEditorBounds,
+  findBookmarkById,
+  findBookmarkByUrl,
   flattenBookmarks,
   hasBookmarkUrl,
+  MAX_BOOKMARK_FOLDER_NAME,
   MAX_BOOKMARK_ICON_CHARS,
+  MAX_BOOKMARK_TITLE,
   moveLinkToFolder,
   moveLinkToRoot,
   parseBookmarkItems,
   reorderFolderLinks,
   reorderRootItems,
+  updateBookmarkLink,
   type BookmarkItem,
 } from '../src/shared/bookmarks.ts'
 import { DEFAULT_SETTINGS, parseSettings } from '../src/shared/settings.ts'
+import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const seqIds = (): (() => string) => {
   let n = 0
@@ -276,6 +288,242 @@ void test('showBookmarksBar setting validates and persists safely', () => {
     const file = join(dir, 'settings.json')
     writeSettings(file, enabled)
     assert.equal(readSettings(file).showBookmarksBar, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+void test('updateBookmark and createFolder(moveBookmarkId) atomically rename, move root/folder/folder, and persist', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-bm-editor-'))
+  try {
+    const file = join(dir, 'bookmarks.json')
+    let changes = 0
+    const store = new Bookmarks(file, () => {
+      changes++
+    })
+    const alpha = store.add({ url: 'https://alpha.test/', title: 'Alpha', icon: '' })
+    const beta = store.add({ url: 'https://beta.test/', title: 'Beta', icon: '' })
+    const work = store.createFolder('Work')
+    assert.ok(alpha && beta && work)
+
+    assert.equal(store.findByUrl('https://alpha.test/')?.folderId, null)
+    assert.equal(store.findLocation(alpha.id)?.link.title, 'Alpha')
+
+    // Rename in place preserves root order.
+    assert.equal(store.updateBookmark(alpha.id, '  Alpha Docs  ', null), true)
+    assert.equal(store.items[0]?.type === 'link' && store.items[0].title === 'Alpha Docs', true)
+
+    // Move root -> folder + rename in one atomic change.
+    const beforeAtomic = changes
+    assert.equal(store.updateBookmark(alpha.id, 'Alpha Work', work.id), true)
+    assert.equal(changes, beforeAtomic + 1)
+    assert.equal(store.findByUrl('https://alpha.test/')?.folderId, work.id)
+    assert.equal(store.findLocation(alpha.id)?.link.title, 'Alpha Work')
+
+    // Create a new folder and immediately assign the bookmark into it in one save.
+    const beforeCreateMove = changes
+    const reading = store.createFolder('Reading', alpha.id)
+    assert.ok(reading)
+    assert.equal(changes, beforeCreateMove + 1)
+    assert.equal(store.findLocation(alpha.id)?.folderId, reading.id)
+    assert.equal(store.findFolder(work.id)?.items.length, 0)
+    assert.deepEqual(
+      store.findFolder(reading.id)?.items.map((link) => link.id),
+      [alpha.id],
+    )
+
+    // Blank title keeps existing title; unknown folder preserves current folder while applying rename.
+    assert.equal(store.updateBookmark(alpha.id, '   ', reading.id), false)
+    assert.equal(store.updateBookmark(alpha.id, 'Alpha Keep', 'missing-folder'), true)
+    assert.equal(store.findLocation(alpha.id)?.folderId, reading.id)
+    assert.equal(store.findLocation(alpha.id)?.link.title, 'Alpha Keep')
+
+    // Move folder -> root + rename, and verify persistence across restart.
+    assert.equal(store.updateBookmark(alpha.id, 'Alpha Root', null), true)
+    assert.equal(store.findLocation(alpha.id)?.folderId, null)
+
+    const reloaded = new Bookmarks(file, () => undefined)
+    const loc = findBookmarkById(reloaded.items, alpha.id)
+    assert.ok(loc)
+    assert.equal(loc.folderId, null)
+    assert.equal(loc.link.title, 'Alpha Root')
+    assert.equal(findBookmarkByUrl(reloaded.items, 'https://beta.test/')?.link.id, beta.id)
+    assert.deepEqual(updateBookmarkLink(reloaded.items, 'nonexistent', 'X', null), [
+      ...reloaded.items,
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+void test('bookmarkEditorBounds anchors directly below trigger and clamps cleanly', () => {
+  const wide = { width: 1360, height: 880 }
+  const overhang = BOOKMARK_EDITOR_GUTTER - BOOKMARK_EDITOR_EDGE
+  const triggerBottom = 49 + 32
+
+  // Anchored directly 4px below the bookmark trigger button (never pushed below the bookmarks bar).
+  const anchored = bookmarkEditorBounds(wide, 280, {
+    x: 180,
+    y: 49,
+    width: 32,
+    height: 32,
+  })
+  assert.deepEqual(anchored, {
+    x: 180 - BOOKMARK_EDITOR_GUTTER,
+    y: triggerBottom + BOOKMARK_EDITOR_GAP - BOOKMARK_EDITOR_TOP_GUTTER,
+    width: BOOKMARK_EDITOR_WIDTH,
+    height: 280,
+  })
+  assert.equal(anchored.y + BOOKMARK_EDITOR_TOP_GUTTER, triggerBottom + BOOKMARK_EDITOR_GAP)
+
+  // Clamps inside left/right window edges and narrow 640x480 viewport height.
+  const pastLeft = bookmarkEditorBounds(wide, 280, { x: 2, y: 49, height: 32 })
+  assert.equal(pastLeft.x, -overhang)
+  const pastRight = bookmarkEditorBounds(wide, 280, { x: 1320, y: 49, height: 32 })
+  assert.equal(pastRight.x, wide.width - BOOKMARK_EDITOR_WIDTH + overhang)
+
+  const narrow = bookmarkEditorBounds({ width: 640, height: 480 }, 520, {
+    x: 112,
+    y: 49,
+    width: 32,
+    height: 32,
+  })
+  assert.equal(narrow.width, BOOKMARK_EDITOR_WIDTH)
+  assert.equal(narrow.y, triggerBottom + BOOKMARK_EDITOR_GAP - BOOKMARK_EDITOR_TOP_GUTTER)
+  assert.equal(narrow.y + narrow.height, 480)
+
+  // Missing height or non-finite anchor falls back safely to TOOLBAR_HEIGHT + gap.
+  const missingHeight = bookmarkEditorBounds(wide, 280, { x: 180, y: 49 })
+  assert.equal(missingHeight.y, TOOLBAR_HEIGHT + BOOKMARK_EDITOR_GAP - BOOKMARK_EDITOR_TOP_GUTTER)
+
+  const fallback = bookmarkEditorBounds(wide, Number.NaN, {
+    x: Number.NaN,
+    y: Number.POSITIVE_INFINITY,
+  })
+  assert.equal(fallback.width, BOOKMARK_EDITOR_WIDTH)
+  assert.equal(fallback.height, 1)
+  assert.equal(fallback.y, TOOLBAR_HEIGHT + BOOKMARK_EDITOR_GAP - BOOKMARK_EDITOR_TOP_GUTTER)
+})
+
+void test('updateBookmark(newFolderName), ID-based deleteItem with stale/omitted folderId, MAX_BOOKMARK_TITLE clamping, and renameById', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-bm-atomic-'))
+  try {
+    const file = join(dir, 'bookmarks.json')
+    let changes = 0
+    const store = new Bookmarks(file, () => {
+      changes++
+    })
+
+    // MAX_BOOKMARK_TITLE clamping on parseBookmarkItems (structured + legacy) and store.add.
+    const longTitle = 'T'.repeat(MAX_BOOKMARK_TITLE + 40)
+    const longFolder = 'F'.repeat(MAX_BOOKMARK_FOLDER_NAME + 30)
+    const parsedStructured = parseBookmarkItems(
+      { items: [{ type: 'link', id: 'p1', url: 'https://parsed.test/', title: longTitle }] },
+      seqIds(),
+    )
+    assert.equal(
+      parsedStructured[0]?.type === 'link' ? parsedStructured[0].title.length : 0,
+      MAX_BOOKMARK_TITLE,
+    )
+    const parsedLegacy = parseBookmarkItems(
+      [{ url: 'https://legacy.test/', title: longTitle, icon: '' }],
+      seqIds(),
+    )
+    assert.equal(
+      parsedLegacy[0]?.type === 'link' ? parsedLegacy[0].title.length : 0,
+      MAX_BOOKMARK_TITLE,
+    )
+
+    const alpha = store.add({ url: 'https://alpha.test/', title: longTitle, icon: '' })
+    const beta = store.add({ url: 'https://beta.test/', title: 'Beta', icon: '' })
+    assert.ok(alpha && beta)
+    assert.equal(alpha.title.length, MAX_BOOKMARK_TITLE)
+
+    // Atomic updateBookmark with newFolderName creates folder + renames + moves in ONE save.
+    const beforeAtomic = changes
+    const versionBefore = store.version
+    assert.equal(
+      store.updateBookmark(alpha.id, `  ${longTitle}  `, null, `  ${longFolder}  `),
+      true,
+    )
+    assert.equal(changes, beforeAtomic + 1)
+    assert.equal(store.version, versionBefore + 1)
+    const alphaLoc = store.findLocation(alpha.id)
+    assert.ok(alphaLoc && alphaLoc.folderId !== null)
+    const createdFolder = store.findFolder(alphaLoc.folderId)
+    assert.ok(createdFolder)
+    assert.equal(createdFolder.name, 'F'.repeat(MAX_BOOKMARK_FOLDER_NAME))
+    assert.equal(alphaLoc.link.title, 'T'.repeat(MAX_BOOKMARK_TITLE))
+
+    // Atomic updateBookmark moving from existing folder into another new folder in ONE save.
+    const beforeSecondMove = changes
+    assert.equal(store.updateBookmark(alpha.id, 'Alpha Reading', null, '  Reading  '), true)
+    assert.equal(changes, beforeSecondMove + 1)
+    const readingLoc = store.findLocation(alpha.id)
+    assert.ok(readingLoc && readingLoc.folderId !== null)
+    assert.notEqual(readingLoc.folderId, createdFolder.id)
+    assert.equal(store.findFolder(createdFolder.id)?.items.length, 0)
+    assert.equal(store.findFolder(readingLoc.folderId)?.name, 'Reading')
+    assert.equal(readingLoc.link.title, 'Alpha Reading')
+
+    // Missing bookmark with newFolderName must not create an orphan folder.
+    const countBeforeMissing = store.items.length
+    assert.equal(store.updateBookmark('missing-id', 'Nope', null, 'Orphan'), false)
+    assert.equal(store.items.length, countBeforeMissing)
+
+    // Whitespace-only newFolderName falls back to target folderId without creating a folder.
+    assert.equal(store.updateBookmark(beta.id, 'Beta In Reading', readingLoc.folderId, '   '), true)
+    assert.equal(store.findLocation(beta.id)?.folderId, readingLoc.folderId)
+
+    // ID-based link rename works on both folder children and root links, clamping to MAX_BOOKMARK_TITLE.
+    const beforeRename = changes
+    assert.equal(store.renameById(alpha.id, `  ${'R'.repeat(MAX_BOOKMARK_TITLE + 25)}  `), true)
+    assert.equal(changes, beforeRename + 1)
+    assert.equal(store.findLocation(alpha.id)?.link.title, 'R'.repeat(MAX_BOOKMARK_TITLE))
+    assert.equal(store.renameById(alpha.id, '   '), false)
+    assert.equal(store.renameById('missing-id', 'Ghost'), false)
+
+    // URL-based rename also clamps to MAX_BOOKMARK_TITLE.
+    store.rename('https://beta.test/', `  ${'U'.repeat(MAX_BOOKMARK_TITLE + 10)}  `)
+    assert.equal(store.findLocation(beta.id)?.link.title, 'U'.repeat(MAX_BOOKMARK_TITLE))
+
+    // Root link rename by ID.
+    const gamma = store.add({ url: 'https://gamma.test/', title: 'Gamma', icon: '' })
+    assert.ok(gamma)
+    assert.equal(store.renameById(gamma.id, '  Gamma Root  '), true)
+    assert.equal(store.findLocation(gamma.id)?.link.title, 'Gamma Root')
+
+    // deleteItem with omitted folderId removes a bookmark inside a folder.
+    assert.equal(store.deleteItem(alpha.id), true)
+    assert.equal(store.findLocation(alpha.id), null)
+
+    // deleteItem with stale folderId removes a bookmark moved to another folder.
+    const staleFolderId = readingLoc.folderId
+    assert.equal(store.updateBookmark(beta.id, 'Beta Moved', createdFolder.id), true)
+    assert.equal(store.findLocation(beta.id)?.folderId, createdFolder.id)
+    assert.equal(store.deleteItem(beta.id, staleFolderId), true)
+    assert.equal(store.findLocation(beta.id), null)
+
+    // deleteItem with stale folderId removes a bookmark moved back to root.
+    assert.equal(store.updateBookmark(gamma.id, 'Gamma Folder', createdFolder.id), true)
+    assert.equal(store.updateBookmark(gamma.id, 'Gamma Back', null), true)
+    assert.equal(store.findLocation(gamma.id)?.folderId, null)
+    assert.equal(store.deleteItem(gamma.id, createdFolder.id), true)
+    assert.equal(store.findLocation(gamma.id), null)
+
+    // Stale folderId never deletes a folder itself; omitting folderId deletes the folder.
+    assert.equal(store.deleteItem(createdFolder.id, staleFolderId), false)
+    assert.notEqual(store.findFolder(createdFolder.id), null)
+    assert.equal(store.deleteItem(createdFolder.id), true)
+    assert.equal(store.findFolder(createdFolder.id), null)
+
+    // Reload verifies persistence of atomic changes and deletions.
+    const reloaded = new Bookmarks(file, () => undefined)
+    assert.equal(reloaded.list.length, 0)
+    assert.deepEqual(
+      reloaded.items.map((item) => (item.type === 'folder' ? item.name : item.url)),
+      ['Reading'],
+    )
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

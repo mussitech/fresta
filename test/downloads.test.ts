@@ -14,10 +14,12 @@ import { test } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
 import {
   Downloads,
+  isViewingDownloads,
   type DownloadAgent,
   type DownloadDeps,
   type DownloadPage,
   type DownloadSession,
+  type DownloadsViewWindow,
   type LiveDownload,
 } from '../src/main/downloads.ts'
 import {
@@ -31,8 +33,9 @@ import {
   sanitizeDownloadUrl,
 } from '../src/shared/downloads.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
+import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
 import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
-import { BOOKMARKS_BAR_HEIGHT, TOOLBAR_HEIGHT, toolbarHeightOf } from '../src/shared/types.ts'
+import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 class FakeDownload implements LiveDownload {
   filename: string
@@ -197,6 +200,7 @@ function makeDeps(
   options?: {
     userDownloadsFolder?: string
     askWhereToSave?: boolean
+    isViewingDownloads?: () => boolean
   },
 ): {
   deps: DownloadDeps
@@ -220,6 +224,7 @@ function makeDeps(
       agentFolder: () => agentFolder,
       userDownloadsFolder: () => userDownloadsFolder,
       askWhereToSave: () => ask,
+      ...(options?.isViewingDownloads ? { isViewingDownloads: options.isViewingDownloads } : {}),
       onHumanDownloadStart: (pageId) => {
         humanStarted.push(pageId)
       },
@@ -401,7 +406,15 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   assert.equal(downloads.list().length, 200)
   assert.equal(downloads.list()[0]?.filename, 'file-205.txt')
   assert.equal(downloads.list().at(-1)?.filename, 'file-6.txt')
-  assert.deepEqual(downloads.summary(), { active: 0, progress: null, count: 200 })
+  const completedAt = downloads.summary().latestCompletedAt
+  assert.equal(typeof completedAt, 'number')
+  assert.deepEqual(downloads.summary(), {
+    active: 0,
+    progress: null,
+    count: 200,
+    unseen: 200,
+    latestCompletedAt: completedAt,
+  })
 
   const dlA = new FakeDownload({
     filename: 'a.bin',
@@ -417,7 +430,13 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   })
   session.emit(dlA, null)
   session.emit(dlB, null)
-  assert.deepEqual(downloads.summary(), { active: 2, progress: 0.5, count: 200 })
+  assert.deepEqual(downloads.summary(), {
+    active: 2,
+    progress: 0.5,
+    count: 200,
+    unseen: 198,
+    latestCompletedAt: completedAt,
+  })
 
   const idB = downloads.list()[0]?.id ?? -1
   const idA = downloads.list()[1]?.id ?? -1
@@ -441,7 +460,13 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
     totalBytes: 0,
   })
   session.emit(dlUnknown, null)
-  assert.deepEqual(downloads.summary(), { active: 3, progress: null, count: 200 })
+  assert.deepEqual(downloads.summary(), {
+    active: 3,
+    progress: null,
+    count: 200,
+    unseen: 197,
+    latestCompletedAt: completedAt,
+  })
   const idUnknown = downloads.list()[0]?.id ?? -1
 
   // Retry is refused while a download is active/live; remove() cancels live item.
@@ -471,7 +496,13 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
     remaining.map((item) => item.id),
     [idB, idA],
   )
-  assert.deepEqual(downloads.summary(), { active: 2, progress: 0.5, count: 2 })
+  assert.deepEqual(downloads.summary(), {
+    active: 2,
+    progress: 0.5,
+    count: 2,
+    unseen: 0,
+    latestCompletedAt: completedAt,
+  })
 
   // Person download: never calls setSavePath, tracks savePath on updated and live exists on done.
   const savedFile = join(folder, 'renamed-a.bin')
@@ -888,7 +919,13 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   assert.equal(blockedAgentLogs.length, 1)
   assert.match(blockedAgentLogs[0] ?? '', /secret\.csv/)
   assert.equal(blockedAgentDownloads.list()[0]?.state, 'cancelled')
-  assert.deepEqual(blockedAgentDownloads.summary(), { active: 0, progress: null, count: 1 })
+  assert.deepEqual(blockedAgentDownloads.summary(), {
+    active: 0,
+    progress: null,
+    count: 1,
+    unseen: 0,
+    latestCompletedAt: null,
+  })
   blockedAgentDownloads.flush()
 
   // Synchronous cancel inside onChange releases #reserved because listeners attach first.
@@ -942,34 +979,35 @@ void test('parseSettings validates and persists askWhereToSave with false defaul
   assert.equal(readSettings(file).askWhereToSave, true)
 })
 
-void test('downloadsPopoverBounds right-aligns the visible card to dock anchor and clamps cleanly inside small windows', () => {
+void test('downloadsPopoverBounds right-aligns directly below dock anchor and clamps cleanly inside small windows', () => {
   const overhang = DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_EDGE
-  const toolbarY = TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
+  const fallbackY = TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
+  const anchoredY = 49 + 32 + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
 
-  // Normal 1360x880 window anchored to dock button: visible card right aligns to anchor right and top sits 4px below toolbar.
-  const anchored = downloadsPopoverBounds({ width: 1360, height: 880 }, 260, TOOLBAR_HEIGHT, {
+  // Normal 1360x880 window anchored to dock button: visible card right aligns to anchor right and top sits 4px below dock bottom.
+  const anchored = downloadsPopoverBounds({ width: 1360, height: 880 }, 260, {
     x: 1220,
-    y: 50,
-    width: 28,
-    height: 28,
+    y: 49,
+    width: 30,
+    height: 32,
   })
   assert.deepEqual(anchored, {
-    x: 1220 + 28 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH,
-    y: toolbarY,
+    x: 1220 + 30 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH,
+    y: anchoredY,
     width: DOWNLOADS_POPOVER_WIDTH,
     height: 260,
   })
-  assert.equal(anchored.x + anchored.width - DOWNLOADS_POPOVER_GUTTER, 1220 + 28)
-  assert.equal(anchored.y + DOWNLOADS_POPOVER_TOP_GUTTER, TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP)
+  assert.equal(anchored.x + anchored.width - DOWNLOADS_POPOVER_GUTTER, 1220 + 30)
+  assert.equal(anchored.y + DOWNLOADS_POPOVER_TOP_GUTTER, 49 + 32 + DOWNLOADS_POPOVER_GAP)
 
-  // Missing or non-finite anchor defaults to right window edge below toolbar.
-  const fallback = downloadsPopoverBounds({ width: 1360, height: 880 }, 600, TOOLBAR_HEIGHT, {
+  // Missing or non-finite anchor defaults to right window edge below TOOLBAR_HEIGHT.
+  const fallback = downloadsPopoverBounds({ width: 1360, height: 880 }, 600, {
     x: Number.NaN,
     y: Number.POSITIVE_INFINITY,
   })
   assert.deepEqual(fallback, {
     x: 1360 - DOWNLOADS_POPOVER_WIDTH + overhang,
-    y: toolbarY,
+    y: fallbackY,
     width: DOWNLOADS_POPOVER_WIDTH,
     height: DOWNLOADS_POPOVER_MAX_HEIGHT,
   })
@@ -978,51 +1016,307 @@ void test('downloadsPopoverBounds right-aligns the visible card to dock anchor a
     1360 - DOWNLOADS_POPOVER_EDGE,
   )
 
-  // Minimum window 640x480 clamps height to window bottom while keeping visible card inside edges.
-  const small = downloadsPopoverBounds({ width: 640, height: 480 }, 500, TOOLBAR_HEIGHT, {
-    x: 560,
-    y: 50,
-    width: 28,
-    height: 28,
+  // Missing anchor.height falls back safely to TOOLBAR_HEIGHT + gap instead of overlapping the button.
+  const missingHeight = downloadsPopoverBounds({ width: 1360, height: 880 }, 260, {
+    x: 1220,
+    y: 49,
+    width: 30,
   })
-  assert.equal(small.x, 560 + 28 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH)
+  assert.equal(missingHeight.y, fallbackY)
+
+  // Minimum window 640x480 clamps height to window bottom while keeping visible card inside edges.
+  const small = downloadsPopoverBounds({ width: 640, height: 480 }, 500, {
+    x: 560,
+    y: 49,
+    width: 30,
+    height: 32,
+  })
+  assert.equal(small.x, 560 + 30 + DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_WIDTH)
   assert.ok(small.x + DOWNLOADS_POPOVER_GUTTER >= DOWNLOADS_POPOVER_EDGE)
   assert.ok(small.x + small.width - DOWNLOADS_POPOVER_GUTTER <= 640 - DOWNLOADS_POPOVER_EDGE)
-  assert.equal(small.y, toolbarY)
-  assert.equal(small.height, 480 - toolbarY)
+  assert.equal(small.y, anchoredY)
+  assert.equal(small.height, 480 - anchoredY)
   assert.equal(small.y + small.height, 480)
 
   // Extreme left/right anchors keep visible card strictly within window margins (allowing shadow overhang).
-  const farLeft = downloadsPopoverBounds({ width: 640, height: 480 }, 200, TOOLBAR_HEIGHT, {
+  const farLeft = downloadsPopoverBounds({ width: 640, height: 480 }, 200, {
     x: 4,
-    y: 50,
+    y: 49,
     width: 20,
-    height: 28,
+    height: 32,
   })
   assert.equal(farLeft.x, -overhang)
   assert.equal(farLeft.x + DOWNLOADS_POPOVER_GUTTER, DOWNLOADS_POPOVER_EDGE)
 
-  const farRight = downloadsPopoverBounds({ width: 640, height: 480 }, 200, TOOLBAR_HEIGHT, {
+  const farRight = downloadsPopoverBounds({ width: 640, height: 480 }, 200, {
     x: 900,
-    y: 50,
-    width: 28,
-    height: 28,
+    y: 49,
+    width: 30,
+    height: 32,
   })
   assert.equal(farRight.x, 640 - DOWNLOADS_POPOVER_WIDTH + overhang)
   assert.equal(farRight.x + farRight.width - DOWNLOADS_POPOVER_GUTTER, 640 - DOWNLOADS_POPOVER_EDGE)
+})
 
-  // Expanded chrome (bookmarks bar visible) pushes popover below the bar and clamps maxHeight.
-  const expandedTop = toolbarHeightOf(true)
-  const expectedExpandedY = expandedTop + DOWNLOADS_POPOVER_GAP - DOWNLOADS_POPOVER_TOP_GUTTER
-  assert.equal(expandedTop, TOOLBAR_HEIGHT + BOOKMARKS_BAR_HEIGHT)
-  const belowBar = downloadsPopoverBounds({ width: 640, height: 480 }, 500, expandedTop, {
-    x: 560,
-    y: 50,
-    width: 28,
-    height: 28,
+void test('tracks unseen downloads, monotonic latestCompletedAt, and respects isViewingDownloads', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date', 'setTimeout'],
+    now: new Date(2026, 11, 31, 12, 8, 0).getTime(),
   })
-  assert.equal(belowBar.y, expectedExpandedY)
-  assert.equal(belowBar.y + DOWNLOADS_POPOVER_TOP_GUTTER, expandedTop + DOWNLOADS_POPOVER_GAP)
-  assert.equal(belowBar.height, 480 - expectedExpandedY)
-  assert.equal(belowBar.y + belowBar.height, 480)
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-dl-unseen-'))
+  t.after(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+  const storePath = join(folder, 'downloads.json')
+  let viewing = false
+  let notifications = 0
+  const { deps } = makeDeps(join(folder, 'agent'), {
+    userDownloadsFolder: join(folder, 'Downloads'),
+    isViewingDownloads: () => viewing,
+  })
+  const session = new FakeSession(true)
+  const downloads = new Downloads(
+    storePath,
+    () => {
+      notifications++
+    },
+    deps,
+  )
+  downloads.watch(session, () => undefined, 'persist:default')
+
+  assert.equal(downloads.summary().unseen, 0)
+  assert.equal(downloads.summary().latestCompletedAt, null)
+
+  // Two fast completions in the same millisecond both mark unseen and strictly advance latestCompletedAt.
+  const img1 = new FakeDownload({ filename: 'photo-1.png', url: 'https://img.test/1.png' })
+  const img2 = new FakeDownload({ filename: 'photo-2.png', url: 'https://img.test/2.png' })
+  session.emit(img1, null)
+  writeFileSync(img1.savePath, 'png-1')
+  img1.finish('completed')
+  const firstCompletedAt = downloads.summary().latestCompletedAt
+  assert.equal(typeof firstCompletedAt, 'number')
+  assert.equal(downloads.summary().unseen, 1)
+
+  session.emit(img2, null)
+  writeFileSync(img2.savePath, 'png-2')
+  img2.finish('completed')
+  const secondCompletedAt = downloads.summary().latestCompletedAt
+  assert.ok(secondCompletedAt !== null && firstCompletedAt !== null)
+  assert.ok(secondCompletedAt > firstCompletedAt)
+  assert.equal(downloads.summary().unseen, 2)
+
+  // Interrupted marks unseen without advancing latestCompletedAt; cancelled marks neither.
+  const failed = new FakeDownload({ filename: 'broken.zip', url: 'https://img.test/broken.zip' })
+  session.emit(failed, null)
+  failed.finish('interrupted')
+  assert.equal(downloads.summary().unseen, 3)
+  assert.equal(downloads.summary().latestCompletedAt, secondCompletedAt)
+
+  const cancelled = new FakeDownload({ filename: 'skip.zip', url: 'https://img.test/skip.zip' })
+  session.emit(cancelled, null)
+  cancelled.finish('cancelled')
+  assert.equal(downloads.summary().unseen, 3)
+  assert.equal(downloads.summary().latestCompletedAt, secondCompletedAt)
+
+  // When already viewing Downloads, completions stay unseen=false while still updating latestCompletedAt.
+  viewing = true
+  const live = new FakeDownload({ filename: 'live.png', url: 'https://img.test/live.png' })
+  session.emit(live, null)
+  writeFileSync(live.savePath, 'png-live')
+  live.finish('completed')
+  const liveItem = downloads.list().find((item) => item.filename === 'live.png')
+  assert.equal(liveItem?.unseen, false)
+  assert.equal(downloads.summary().unseen, 3)
+  const thirdCompletedAt = downloads.summary().latestCompletedAt
+  assert.ok(thirdCompletedAt !== null && thirdCompletedAt > secondCompletedAt)
+
+  // open(), showInFolder(), and successful retry() clear unseen; markAllSeen() is idempotent.
+  viewing = false
+  const id1 = downloads.list().find((item) => item.filename === 'photo-1.png')?.id ?? -1
+  const id2 = downloads.list().find((item) => item.filename === 'photo-2.png')?.id ?? -1
+  const idFailed = downloads.list().find((item) => item.filename === 'broken.zip')?.id ?? -1
+  await downloads.open(id1)
+  assert.equal(downloads.list().find((item) => item.id === id1)?.unseen, false)
+  assert.equal(downloads.summary().unseen, 2)
+
+  downloads.showInFolder(id2)
+  assert.equal(downloads.list().find((item) => item.id === id2)?.unseen, false)
+  assert.equal(downloads.summary().unseen, 1)
+
+  // Persisted unseen survives restart; latestCompletedAt resets to null on fresh startup.
+  downloads.flush()
+  const restarted = new Downloads(storePath, () => undefined, deps)
+  assert.equal(restarted.summary().unseen, 1)
+  assert.equal(restarted.summary().latestCompletedAt, null)
+  assert.equal(restarted.list().find((item) => item.id === idFailed)?.unseen, true)
+  assert.equal(restarted.list().find((item) => item.id === id1)?.unseen, false)
+
+  // A failed retry keeps unseen intact; a successful retry clears unseen and notifies once.
+  assert.equal(
+    restarted.retry(idFailed, () => undefined),
+    false,
+  )
+  assert.equal(restarted.list().find((item) => item.id === idFailed)?.unseen, true)
+  assert.equal(restarted.summary().unseen, 1)
+
+  const beforeRetry = notifications
+  assert.equal(
+    downloads.retry(idFailed, () => session),
+    true,
+  )
+  assert.equal(downloads.list().find((item) => item.id === idFailed)?.unseen, false)
+  assert.equal(downloads.summary().unseen, 0)
+  assert.equal(notifications, beforeRetry + 1)
+
+  // Re-calling markAllSeen when nothing is unseen does not notify.
+  const quietCount = notifications
+  downloads.markAllSeen()
+  assert.equal(notifications, quietCount)
+
+  // markAllSeen clears multiple unseen entries and persists cleanly.
+  const extraA = new FakeDownload({ filename: 'a.png', url: 'https://img.test/a.png' })
+  const extraB = new FakeDownload({ filename: 'b.png', url: 'https://img.test/b.png' })
+  session.emit(extraA, null)
+  extraA.finish('completed')
+  session.emit(extraB, null)
+  extraB.finish('completed')
+  assert.equal(downloads.summary().unseen, 2)
+  downloads.markAllSeen()
+  assert.equal(downloads.summary().unseen, 0)
+  downloads.flush()
+  assert.equal(new Downloads(storePath, () => undefined, deps).summary().unseen, 0)
+
+  // parseDownloads keeps unseen only on completed/interrupted records and strips it from cancelled/active.
+  writeFileSync(
+    storePath,
+    JSON.stringify([
+      { id: 10, filename: 'legacy.pdf', state: 'completed', completedAt: 1700000000000 },
+      { id: 11, filename: 'stale.bin', state: 'progressing', unseen: true },
+      { id: 12, filename: 'aborted.bin', state: 'cancelled', unseen: true },
+      { id: 13, filename: 'failed.bin', state: 'interrupted', unseen: true },
+      { id: 14, filename: 'fresh.pdf', state: 'completed', unseen: true },
+    ]),
+  )
+  const legacy = new Downloads(storePath, () => undefined, deps)
+  assert.equal(legacy.summary().unseen, 2)
+  assert.equal(legacy.list().find((item) => item.id === 10)?.unseen, false)
+  assert.equal(legacy.list().find((item) => item.id === 11)?.unseen, false)
+  assert.equal(legacy.list().find((item) => item.id === 12)?.unseen, false)
+  assert.equal(legacy.list().find((item) => item.id === 13)?.unseen, true)
+  assert.equal(legacy.list().find((item) => item.id === 14)?.unseen, true)
+})
+
+void test('isViewingDownloads requires an attended window unless running --hidden', () => {
+  const makeWindow = (
+    overrides: Partial<{
+      destroyed: boolean
+      visible: boolean
+      minimized: boolean
+      focused: boolean
+    }> = {},
+  ): DownloadsViewWindow => ({
+    isDestroyed: () => overrides.destroyed ?? false,
+    isVisible: () => overrides.visible ?? true,
+    isMinimized: () => overrides.minimized ?? false,
+    isFocused: () => overrides.focused ?? true,
+  })
+
+  // Focused, visible, unminimized window viewing either downloads popover or Settings > Downloads.
+  assert.equal(
+    isViewingDownloads({
+      hidden: false,
+      window: makeWindow(),
+      downloadsOpen: true,
+      settingsDownloadsActive: false,
+    }),
+    true,
+  )
+  assert.equal(
+    isViewingDownloads({
+      hidden: false,
+      window: makeWindow(),
+      downloadsOpen: false,
+      settingsDownloadsActive: true,
+    }),
+    true,
+  )
+  assert.equal(
+    isViewingDownloads({
+      hidden: false,
+      window: makeWindow(),
+      downloadsOpen: false,
+      settingsDownloadsActive: false,
+    }),
+    false,
+  )
+
+  // Unfocused, minimized, invisible, destroyed, or missing windows are never considered viewing.
+  for (const win of [
+    makeWindow({ focused: false }),
+    makeWindow({ minimized: true }),
+    makeWindow({ visible: false }),
+    makeWindow({ destroyed: true }),
+    null,
+  ]) {
+    assert.equal(
+      isViewingDownloads({
+        hidden: false,
+        window: win,
+        downloadsOpen: true,
+        settingsDownloadsActive: false,
+      }),
+      false,
+    )
+    assert.equal(
+      isViewingDownloads({
+        hidden: false,
+        window: win,
+        downloadsOpen: false,
+        settingsDownloadsActive: true,
+      }),
+      false,
+    )
+  }
+
+  // Headless --hidden mode counts as attended when a downloads surface is active.
+  assert.equal(
+    isViewingDownloads({
+      hidden: true,
+      window: makeWindow({ focused: false, visible: false }),
+      downloadsOpen: false,
+      settingsDownloadsActive: true,
+    }),
+    true,
+  )
+  assert.equal(
+    isViewingDownloads({
+      hidden: true,
+      window: makeWindow({ focused: false, visible: false }),
+      downloadsOpen: false,
+      settingsDownloadsActive: false,
+    }),
+    false,
+  )
+})
+
+void test('formatCompactTime formats today as HH:MM and older dates with short date + time', () => {
+  const now = new Date(2026, 11, 31, 14, 30, 0).getTime()
+  const earlierToday = new Date(2026, 11, 31, 9, 5, 0).getTime()
+  const yesterday = new Date(2026, 11, 30, 18, 40, 0).getTime()
+  const lastYear = new Date(2025, 11, 30, 18, 40, 0).getTime()
+
+  assert.equal(formatCompactTime(earlierToday, now, 'en-GB'), '09:05')
+  const yesterdayText = formatCompactTime(yesterday, now, 'en-US')
+  assert.match(yesterdayText, /Dec 30/)
+  assert.doesNotMatch(yesterdayText, /2026/)
+  const lastYearText = formatCompactTime(lastYear, now, 'en-US')
+  assert.match(lastYearText, /Dec 30/)
+  assert.match(lastYearText, /2025/)
+
+  const fullToday = formatFullDateTime(earlierToday, 'en-US')
+  assert.match(fullToday, /Dec 31/)
+  assert.match(fullToday, /2026/)
+
+  assert.equal(formatCompactTime(Number.NaN, now, 'en-US'), '')
+  assert.equal(formatFullDateTime(Number.NaN, 'en-US'), '')
 })

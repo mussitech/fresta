@@ -106,6 +106,7 @@ export function openTabContextMenu(
 export interface BookmarkContextMenuHandlers {
   kind: 'bar' | 'link' | 'folder' | 'folder-link'
   onOpenInNewTab?: () => void
+  onRenameLink?: () => void
   onMoveToBar?: () => void
   onRenameFolder?: () => void
   onNewFolder?: () => void
@@ -130,6 +131,15 @@ export function openBookmarkContextMenu(
       label: menu.openInNewTab,
       click: () => {
         openInNewTab()
+      },
+    })
+  }
+  if ((handlers.kind === 'link' || handlers.kind === 'folder-link') && handlers.onRenameLink) {
+    const renameLink = handlers.onRenameLink
+    template.push({
+      label: menu.renameBookmark,
+      click: () => {
+        renameLink()
       },
     })
   }
@@ -267,7 +277,7 @@ export function installMenu({ run, closeTab, focusAddress, showBookmarksBar }: M
           command(toolbar.back, 'CmdOrCtrl+[', { type: 'back' }),
           command(toolbar.forward, 'CmdOrCtrl+]', { type: 'forward' }),
           { type: 'separator' },
-          command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'toggle-bookmark' }),
+          command(menu.bookmarkPage, 'CmdOrCtrl+D', { type: 'open-bookmark-editor' }),
           {
             label: menu.showBookmarksBar,
             type: 'checkbox',

@@ -1,11 +1,41 @@
+import { randomBytes } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { isWebOrigin } from '../../shared/address.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError } from './agent-error.ts'
+import {
+  dropPointFor,
+  formatActionFeedback,
+  pngDimensions,
+  type ClickResult,
+  type DragResult,
+  type DropAxis,
+  type DropPosition,
+  type Screenshot,
+  type TypeResult,
+} from './click-screenshot.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
+import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
 import { parseKey } from './keys.ts'
-import { PageFrames, type Frame } from './page-frames.ts'
-import type { PageTools, Target } from './page-script.ts'
+import {
+  isBlankOrSrcdocUrl,
+  mapPointInBox,
+  PageFrames,
+  type Frame,
+  type FramePolicyConfig,
+} from './page-frames.ts'
+import type {
+  ActionContext,
+  FrameReadLine,
+  FrameReadOptions,
+  FrameReadResult,
+  LocateScroll,
+  NewPasswordView,
+  PageTools,
+  ReadOptions,
+  Target,
+} from './page-script.ts'
 import { fillNewPassword, newPasswordForm, type NewPassword } from './new-password.ts'
-import type { NewPasswordView } from './page-script.ts'
 import { signIn, signInSites, type Credentials, type Hands, type SignIn } from './sign-in.ts'
 import { TYPING_PAUSE, typedSteps } from './typing.ts'
 
@@ -16,10 +46,22 @@ const LONGEST_PROBLEM = 8000
 /** Long enough to see the press before the page reacts to it. */
 const TAP = 110
 const SCROLL_STEPS = 18
+const ANCESTOR_SCROLL_PAUSE = 80
+
+const MAX_FRAMES = 8
+const MAX_FRAME_DEPTH = 3
+const MAX_ROOT_NODES = 6000
+const MAX_FRAME_NODES = 1500
+const FRAME_READ_TIMEOUT = 1500
+const MAX_FRAME_CHARS = 8000
+const MAX_TOTAL_CHARS = 48_000
 
 export interface PageDebugger {
   on(event: 'detach', listener: () => void): unknown
-  on(event: 'message', listener: (event: unknown, method: string, params: unknown) => void): unknown
+  on(
+    event: 'message',
+    listener: (event: unknown, method: string, params: unknown, sessionId?: string) => void,
+  ): unknown
   attach(protocolVersion?: string): void
   isAttached(): boolean
   sendCommand(method: string, params?: object, sessionId?: string): Promise<unknown>
@@ -33,6 +75,11 @@ export interface AgentWebContents {
   isLoadingMainFrame(): boolean
 }
 
+export interface AgentReadOptions extends ReadOptions {
+  /** Redacts secrets BEFORE whole-line character truncation so partial secrets never leak. */
+  hideSecrets?: (text: string) => string
+}
+
 interface Driver {
   readonly title: string
   readonly color: string
@@ -42,7 +89,17 @@ interface Driver {
 
 interface ProtocolEvents {
   'Page.javascriptDialogOpening': { type: string; message: string; defaultPrompt?: string }
-  'Page.fileChooserOpened': { backendNodeId?: number }
+  'Page.fileChooserOpened': { backendNodeId?: number; frameId?: string }
+  'Page.frameNavigated': {
+    frame?: {
+      id?: string
+      parentId?: string
+      url?: string
+      securityOrigin?: string
+      loaderId?: string
+    }
+  }
+  'Page.frameDetached': { frameId?: string }
   'Runtime.exceptionThrown': {
     exceptionDetails: { text: string; exception?: { description?: string } }
   }
@@ -50,10 +107,75 @@ interface ProtocolEvents {
     type: string
     args: { value?: string | number | boolean | null; description?: string }[]
   }
+  'Runtime.executionContextDestroyed': { executionContextId?: number }
+  'Runtime.executionContextsCleared': object
   'Target.attachedToTarget': { sessionId: string }
   'Target.detachedFromTarget': { sessionId: string }
   'Network.responseReceived': { response: { url: string; status: number } }
 }
+
+interface FileChooserEvent {
+  backendNodeId: number
+  sessionId: string | undefined
+  frameId: string | undefined
+}
+
+interface PendingFileChooser {
+  watchedFrameIds: ReadonlySet<string>
+  watchedSessions: ReadonlySet<string>
+  onEvent: (event: FileChooserEvent) => void
+  abort: (reason: string) => void
+}
+
+interface FrameChainStep {
+  frameId: string
+  session: string | undefined
+}
+
+interface RefEntry {
+  frameId: string
+  session: string | undefined
+  localRef: number
+  origin: string
+  loaderId: string | undefined
+  frameChain: FrameChainStep[]
+}
+
+interface ResolvedRef {
+  entry: RefEntry
+  frame: Frame
+  policy: Extract<FramePolicy, { action: 'allow' }>
+}
+
+interface LayoutMetrics {
+  cssLayoutViewport?: {
+    pageX?: number
+    pageY?: number
+    clientWidth?: number
+    clientHeight?: number
+  }
+  layoutViewport?: { pageX?: number; pageY?: number; clientWidth?: number; clientHeight?: number }
+  cssVisualViewport?: { pageX?: number; pageY?: number }
+  visualViewport?: { pageX?: number; pageY?: number }
+  cssContentSize?: { width?: number; height?: number }
+  contentSize?: { width?: number; height?: number }
+}
+
+const wholePx = (value: number | undefined): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(value) || 0 : 0
+
+export interface DragOptions {
+  fromRef?: number
+  toRef?: number
+  position?: DropPosition
+  fromX?: number
+  fromY?: number
+  toX?: number
+  toY?: number
+  steps?: number
+}
+
+export { pngDimensions, type ClickResult, type DragResult, type Screenshot, type TypeResult }
 
 /** How far a scroll has gone after each step, slow at both ends. */
 function easedSteps(distance: number): number[] {
@@ -63,13 +185,83 @@ function easedSteps(distance: number): number[] {
   })
 }
 
+function staleRefError(ref: number): AgentError {
+  return new AgentError(`[${ref}] is no longer on the page: call read_page again.`)
+}
+
+function normalizeSession(sessionId?: string): string | undefined {
+  return typeof sessionId === 'string' && sessionId !== '' ? sessionId : undefined
+}
+
+function isFrameReadResult(value: unknown): value is FrameReadResult {
+  if (typeof value !== 'object' || value === null) return false
+  const text: unknown = Reflect.get(value, 'text')
+  const lines: unknown = Reflect.get(value, 'lines')
+  const refCount: unknown = Reflect.get(value, 'refCount')
+  const frames: unknown = Reflect.get(value, 'frames')
+  return (
+    typeof text === 'string' &&
+    Array.isArray(lines) &&
+    typeof refCount === 'number' &&
+    Array.isArray(frames)
+  )
+}
+
+function truncateLines(
+  lines: readonly FrameReadLine[],
+  maxChars: number,
+  marker?: string,
+): { lines: FrameReadLine[]; droppedRefs: number[]; truncated: boolean } {
+  const kept: FrameReadLine[] = []
+  const droppedRefs: number[] = []
+  let total = 0
+  let truncated = false
+  for (const line of lines) {
+    const nextLen = total + (kept.length > 0 ? 1 : 0) + line.text.length
+    if (!truncated && nextLen <= maxChars) {
+      kept.push(line)
+      total = nextLen
+    } else {
+      truncated = true
+      for (const ref of line.refs) droppedRefs.push(ref)
+    }
+  }
+  if (truncated && marker !== undefined) {
+    kept.push({ text: marker, refs: [] })
+  }
+  return { lines: kept, droppedRefs, truncated }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined
+  const tooLate = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(null)
+    }, ms)
+  })
+  return Promise.race([promise.catch(() => null), tooLate]).finally(() => {
+    clearTimeout(timer)
+  })
+}
+
+function frameChainOf(frame: Frame): Frame[] {
+  const chain: Frame[] = []
+  for (let current: Frame | null = frame; current !== null; current = current.parent) {
+    chain.push(current)
+  }
+  chain.reverse()
+  return chain
+}
+
 /** Drives one tab from inside the browser: no system mouse, no keyboard, no focus. */
 export class AgentPage {
   readonly #page: AgentWebContents
   readonly #driver: Driver
   readonly #isWatched: () => boolean
-  readonly #frames = new PageFrames((...command) => this.#send(...command))
+  readonly #frames: PageFrames
+  #refs = new Map<number, RefEntry>()
   #cursor: Point | null = null
+  #cursorShown = false
   #ready: Promise<void> | null = null
   #queue: Promise<unknown> = Promise.resolve()
   #notes: string[] = []
@@ -77,25 +269,42 @@ export class AgentPage {
   #acceptDialogs = true
   #acting = 0
   #resting = false
-  #onFileChooser: ((backendNodeId: number) => void) | null = null
+  #fileChooser: PendingFileChooser | null = null
+  readonly #enablingSessions = new Set<Promise<void>>()
+  #pendingCursor: Promise<void> | null = null
 
   /** `isWatched` tells whether the person sees the page: only then is movement worth its time. */
-  constructor(page: AgentWebContents, driver: Driver, isWatched: () => boolean) {
+  constructor(
+    page: AgentWebContents,
+    driver: Driver,
+    isWatched: () => boolean,
+    policy: FramePolicyConfig = {},
+  ) {
     this.#page = page
     this.#letPersonAnswer()
     this.#driver = driver
     this.#isWatched = isWatched
+    this.#frames = new PageFrames((...command) => this.#send(...command), policy)
     page.debugger.on('detach', () => {
       this.#ready = null
+      this.#cursorShown = false
+      this.#frames.reset()
+      this.#refs.clear()
+      this.#fileChooser?.abort('Upload cancelled: the tab disconnected before selecting a file.')
     })
-    page.debugger.on('message', (_event, method, params: unknown) => {
-      this.#onEvent(method, params)
+    page.debugger.on('message', (_event, method, params: unknown, sessionId?: string) => {
+      this.#onEvent(method, params, normalizeSession(sessionId))
     })
   }
 
   /** Whether input reaching the page now comes from the agent and not from the person. */
   get acting(): boolean {
     return this.#acting > 0
+  }
+
+  /** Clears active ref bindings (e.g. after history navigation or reload). */
+  clearRefs(): void {
+    this.#refs.clear()
   }
 
   /** Runs one step at a time, and adds what happened on the page to its answer. */
@@ -127,15 +336,20 @@ export class AgentPage {
   }
 
   async navigate(url: string): Promise<void> {
+    this.#refs.clear()
+    this.#cursorShown = false
+    this.#frames.clearWorlds()
     void this.#page.loadURL(url).catch(() => {
       // The tab records why; `summary` reports it.
     })
     await this.settle()
+    this.#frames.clearWorlds()
+    await this.#showCursor()
   }
 
   /** Waits for the page to stop loading, within a limit: some pages never do. */
-  async settle(): Promise<void> {
-    await sleep(150)
+  async settle(initialMs = 150): Promise<void> {
+    await sleep(initialMs)
     const deadline = Date.now() + LOAD_TIMEOUT
     while (!this.#page.isDestroyed() && this.#page.isLoadingMainFrame() && Date.now() < deadline) {
       await sleep(100)
@@ -145,15 +359,41 @@ export class AgentPage {
   /** While its agent is away the page is an ordinary one for the person. */
   rest(): Promise<void> {
     this.#resting = true
-    return this.#enqueue(async () => {
-      await this.#call('showCursor', false)
+    this.#ready = null
+    const run = this.#queue.then(async () => {
+      while (this.#enablingSessions.size > 0) {
+        await Promise.all([...this.#enablingSessions])
+      }
+      if (this.#pendingCursor) {
+        await this.#pendingCursor
+      }
+      if (this.#page.isDestroyed() || !this.#page.debugger.isAttached()) {
+        this.#ready = null
+        return
+      }
+      if (this.#cursorShown) {
+        await this.#call('showCursor', false).catch(() => undefined)
+        this.#cursorShown = false
+      }
+      const sessions: (string | undefined)[] = [undefined, ...this.#frames.sessions()]
       await Promise.all([
-        this.#send('Page.setInterceptFileChooserDialog', { enabled: false }),
-        this.#send('Emulation.setFocusEmulationEnabled', { enabled: false }),
-        this.#send('Network.disable'),
-        this.#send('Runtime.disable'),
+        ...sessions.flatMap((session) => [
+          this.#send('Page.setInterceptFileChooserDialog', { enabled: false }, session).catch(
+            () => undefined,
+          ),
+          this.#send('Emulation.setFocusEmulationEnabled', { enabled: false }, session).catch(
+            () => undefined,
+          ),
+          this.#send('DOM.disable', {}, session).catch(() => undefined),
+          this.#send('Runtime.disable', {}, session).catch(() => undefined),
+        ]),
+        this.#send('Network.disable').catch(() => undefined),
       ])
+      this.#frames.clearWorlds()
+      this.#ready = null
     })
+    this.#queue = run.catch(() => undefined)
+    return run
   }
 
   resume(): void {
@@ -162,27 +402,220 @@ export class AgentPage {
     this.#ready = null
   }
 
-  read(): Promise<string> {
-    return this.#call('read')
+  /** Resolves the effective security origin of the frame that owns `ref`. */
+  async originOf(ref: number): Promise<string> {
+    const { policy } = await this.#resolveRef(ref)
+    return policy.effectiveOrigin
   }
 
-  async click(ref: number, { double = false, acceptDialogs = true } = {}): Promise<string> {
-    const target = await this.#locate(ref)
+  async read(options?: AgentReadOptions): Promise<string> {
+    const preserveRefs = options?.preserveRefs === true
+    const redact = options?.hideSecrets ?? ((text: string) => text)
+    const nonce = randomBytes(8).toString('hex')
+    const markerPrefix = `\0FRESTA_FRAME_${nonce}:`
+
+    const allFrames = await this.#frames.all()
+    const root = allFrames.find((frame) => frame.parent === null)
+    if (!root) {
+      if (!preserveRefs) this.#refs.clear()
+      return ''
+    }
+
+    const rootPolicy = this.#frames.classify(root)
+    if (rootPolicy.action !== 'allow') {
+      if (!preserveRefs) this.#refs.clear()
+      return rootPolicy.action === 'captcha' ? '[captcha frame — call ask_human]' : ''
+    }
+
+    const childrenByParent = new Map<string, Frame[]>()
+    for (const frame of allFrames) {
+      if (!frame.parent) continue
+      const list = childrenByParent.get(frame.parent.id)
+      if (list) list.push(frame)
+      else childrenByParent.set(frame.parent.id, [frame])
+    }
+
+    let nextRef = 1
+    let visibleFrameCount = 0
+    const pendingRefs = preserveRefs ? null : new Map<number, RefEntry>()
+
+    const readSubtree = async (
+      frame: Frame,
+      policy: Extract<FramePolicy, { action: 'allow' }>,
+      depth: number,
+      chain: FrameChainStep[],
+    ): Promise<FrameReadLine[] | null> => {
+      const indent = '  '.repeat(depth)
+      const directChildren = childrenByParent.get(frame.id) ?? []
+      const directChildMap = new Map(directChildren.map((child) => [child.id, child]))
+
+      if (directChildren.length > 0) {
+        const tagPromise = this.#frames.tagFrameOwners(
+          frame,
+          directChildren.map((child) => child.id),
+        )
+        if (depth > 0) {
+          await withTimeout(tagPromise, FRAME_READ_TIMEOUT)
+        } else {
+          await tagPromise.catch(() => undefined)
+        }
+      }
+
+      const startRef = nextRef
+      const readArgs: FrameReadOptions = {
+        scope: depth === 0 ? (options?.scope ?? 'auto') : 'page',
+        includeUrls: options?.includeUrls ?? false,
+        preserveRefs,
+        startRef,
+        deferFrames: true,
+        frameNonce: nonce,
+        maxNodes: depth === 0 ? MAX_ROOT_NODES : MAX_FRAME_NODES,
+      }
+
+      const rawResult =
+        depth > 0
+          ? await withTimeout(this.#frames.call(frame, 'readFrame', readArgs), FRAME_READ_TIMEOUT)
+          : await this.#frames.call(frame, 'readFrame', readArgs)
+      if (!isFrameReadResult(rawResult)) return null
+
+      nextRef = startRef + rawResult.refCount
+      if (pendingRefs !== null) {
+        for (let localRef = 1; localRef <= rawResult.refCount; localRef++) {
+          pendingRefs.set(startRef + localRef - 1, {
+            frameId: frame.id,
+            session: frame.session,
+            localRef,
+            origin: policy.effectiveOrigin,
+            loaderId: frame.loaderId,
+            frameChain: chain,
+          })
+        }
+      }
+
+      const output: FrameReadLine[] = []
+      const seenChildren = new Set<string>()
+
+      for (const line of rawResult.lines) {
+        if (line.text.startsWith(markerPrefix) && line.text.endsWith('\0')) {
+          const childId = line.text.slice(markerPrefix.length, -1)
+          if (seenChildren.has(childId)) continue
+          seenChildren.add(childId)
+          const child = directChildMap.get(childId)
+          if (!child) continue
+
+          const owner =
+            depth > 0
+              ? await withTimeout(this.#frames.ownerInfoIn(frame, child.id), FRAME_READ_TIMEOUT)
+              : await this.#frames.ownerInfoIn(frame, child.id).catch(() => null)
+          if (!owner || !owner.visible) continue
+
+          const childPolicy = this.#frames.classify(child, {
+            ownerSrc: owner.src,
+            ownerSandboxed: owner.sandboxed,
+            parentOrigin: policy.effectiveOrigin,
+            parentAllowed: true,
+          })
+
+          if (childPolicy.action === 'skip') continue
+          if (childPolicy.action === 'captcha') {
+            output.push({ text: `${indent}[captcha frame — call ask_human]`, refs: [] })
+            continue
+          }
+
+          if (depth >= MAX_FRAME_DEPTH || visibleFrameCount >= MAX_FRAMES) {
+            output.push({
+              text: `${indent}[frame skipped: limit reached — ${childPolicy.display}]`,
+              refs: [],
+            })
+            continue
+          }
+
+          visibleFrameCount++
+          const childChain: FrameChainStep[] = [
+            ...chain,
+            { frameId: child.id, session: child.session },
+          ]
+          const childLines = await readSubtree(child, childPolicy, depth + 1, childChain)
+          if (childLines === null) {
+            output.push({
+              text: `${indent}[frame unavailable: ${childPolicy.display}]`,
+              refs: [],
+            })
+            continue
+          }
+
+          const truncatedChild = truncateLines(
+            childLines,
+            MAX_FRAME_CHARS,
+            `${indent}  [frame truncated]`,
+          )
+          if (pendingRefs !== null) {
+            for (const dropped of truncatedChild.droppedRefs) pendingRefs.delete(dropped)
+          }
+
+          output.push({ text: `${indent}[frame: ${childPolicy.display}]`, refs: [] })
+          for (const childLine of truncatedChild.lines) output.push(childLine)
+          output.push({ text: `${indent}[/frame]`, refs: [] })
+          continue
+        }
+
+        output.push({
+          text: `${indent}${redact(line.text)}`,
+          refs: line.refs,
+        })
+      }
+
+      return output
+    }
+
+    const rootLines = await readSubtree(root, rootPolicy, 0, [
+      { frameId: root.id, session: root.session },
+    ])
+    if (rootLines === null) {
+      if (!preserveRefs) this.#refs.clear()
+      return ''
+    }
+
+    const finalResult = truncateLines(rootLines, MAX_TOTAL_CHARS, '[page truncated]')
+    if (!preserveRefs && pendingRefs !== null) {
+      for (const dropped of finalResult.droppedRefs) pendingRefs.delete(dropped)
+      this.#refs = pendingRefs
+    }
+    return finalResult.lines.map((line) => line.text).join('\n')
+  }
+
+  async click(ref: number, { double = false, acceptDialogs = true } = {}): Promise<ClickResult> {
+    const { target, resolved } = await this.#locateTarget(ref)
     if (target.kind === 'select') throw new AgentError('This is a list: use select_option.')
     if (target.kind === 'file') throw new AgentError('This is a file field: use upload_files.')
+    const before = await this.#actionContext(resolved)
     await this.clickAt(target.x, target.y, { double, acceptDialogs })
-    return target.label
+    const after = await this.#actionContext(resolved)
+    const feedback = formatActionFeedback(before, after, 'click')
+    if (!double && target.toggle !== null) {
+      const toggled = this.#page.isDestroyed()
+        ? null
+        : await this.#frames
+            .call(resolved.frame, 'toggleState', resolved.entry.localRef)
+            .catch(() => null)
+      return {
+        label: target.label,
+        toggle: { before: target.toggle, after: toggled },
+        ...(feedback.length > 0 ? { feedback } : {}),
+      }
+    }
+    return { label: target.label, ...(feedback.length > 0 ? { feedback } : {}) }
   }
 
   async clickAt(
     x: number,
     y: number,
-    { double = false, acceptDialogs = true } = {},
+    { double = false, acceptDialogs = true, settleMs = 150 } = {},
   ): Promise<void> {
     this.#acceptDialogs = acceptDialogs
     await this.#point(x, y)
     if (this.#isWatched()) {
-      await this.#call('tapCursor')
+      await this.#call('tapCursor').catch(() => undefined)
       await sleep(TAP)
     }
     this.#mustDrive()
@@ -191,24 +624,327 @@ export class AgentPage {
       await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button })
       await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
     }
-    await this.settle()
+    if (settleMs < 150) {
+      await sleep(settleMs)
+      if (!this.#page.isDestroyed() && this.#page.isLoadingMainFrame()) {
+        await this.settle()
+      }
+    } else {
+      await this.settle(settleMs)
+    }
   }
 
-  async type(ref: number, text: string, { submit = false } = {}): Promise<string> {
-    const label = await this.click(ref)
-    await this.#call('selectText')
+  async drag({
+    fromRef,
+    toRef,
+    position = 'center',
+    fromX,
+    fromY,
+    toX,
+    toY,
+    steps = 16,
+  }: DragOptions): Promise<DragResult> {
+    this.#acceptDialogs = true
+
+    if (fromRef !== undefined && (fromX !== undefined || fromY !== undefined)) {
+      throw new AgentError('Provide either from_ref or from_x/from_y, not both.')
+    }
+    if (toRef !== undefined && (toX !== undefined || toY !== undefined)) {
+      throw new AgentError('Provide either to_ref or to_x/to_y, not both.')
+    }
+
+    const parseCoord = (
+      x: number | undefined,
+      y: number | undefined,
+      names: readonly [string, string],
+      refName: string,
+    ): Point => {
+      if (x === undefined || y === undefined) {
+        throw new AgentError(`Provide either ${refName} or both ${names[0]} and ${names[1]}.`)
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        throw new AgentError(`${names[0]} and ${names[1]} must be finite CSS viewport coordinates.`)
+      }
+      return { x, y }
+    }
+
+    const fromSpec: { kind: 'ref'; ref: number } | { kind: 'point'; point: Point } =
+      fromRef !== undefined
+        ? { kind: 'ref', ref: fromRef }
+        : { kind: 'point', point: parseCoord(fromX, fromY, ['from_x', 'from_y'], 'from_ref') }
+    const toSpec: { kind: 'ref'; ref: number } | { kind: 'point'; point: Point } =
+      toRef !== undefined
+        ? { kind: 'ref', ref: toRef }
+        : { kind: 'point', point: parseCoord(toX, toY, ['to_x', 'to_y'], 'to_ref') }
+
+    const viewport = await this.#viewport()
+    const checkViewportPoint = (point: Point, label: string): void => {
+      if (viewport !== null) {
+        if (point.x < 0 || point.x > viewport.width || point.y < 0 || point.y > viewport.height) {
+          throw new AgentError(
+            `${label} (${point.x}, ${point.y}) is outside the viewport (0..${viewport.width}, 0..${viewport.height}).`,
+          )
+        }
+      } else if (point.x < 0 || point.y < 0) {
+        throw new AgentError(`${label} (${point.x}, ${point.y}) cannot be negative.`)
+      }
+    }
+    if (fromSpec.kind === 'point') checkViewportPoint(fromSpec.point, 'from_x/from_y')
+    if (toSpec.kind === 'point') checkViewportPoint(toSpec.point, 'to_x/to_y')
+
+    const clampDropPoint = (point: Point): Point => {
+      if (viewport === null || viewport.width < 2 || viewport.height < 2) return point
+      return {
+        x: Math.min(viewport.width - 1, Math.max(1, point.x)),
+        y: Math.min(viewport.height - 1, Math.max(1, point.y)),
+      }
+    }
+
+    let start: Point
+    let fromLabel: string
+    let fromResolved: ResolvedRef | undefined
+    if (fromSpec.kind === 'ref') {
+      const located = await this.#locateTarget(fromSpec.ref)
+      fromResolved = located.resolved
+      start = { x: located.target.x, y: located.target.y }
+      fromLabel = located.target.label
+    } else {
+      start = fromSpec.point
+      fromLabel = `${Math.round(fromSpec.point.x)}, ${Math.round(fromSpec.point.y)}`
+    }
+    const before = await this.#actionContext(fromResolved)
+
+    let toLabel: string
+    let previewEnd: Point
+    let dragAxis: DropAxis | undefined
+    if (toSpec.kind === 'ref') {
+      const { target: dest } = await this.#locateTarget(toSpec.ref, {
+        scroll: false,
+        allowLocalCovered: true,
+        allowAncestorCovered: true,
+      })
+      toLabel = dest.label
+      const previewCenterX = dest.rect.left + dest.rect.width / 2
+      const previewCenterY = dest.rect.top + dest.rect.height / 2
+      dragAxis =
+        Math.abs(previewCenterY - start.y) >= Math.abs(previewCenterX - start.x)
+          ? 'vertical'
+          : 'horizontal'
+      previewEnd = dropPointFor(start, dest.rect, position, dragAxis)
+    } else {
+      toLabel = `${Math.round(toSpec.point.x)}, ${Math.round(toSpec.point.y)}`
+      previewEnd = toSpec.point
+    }
+
+    await this.#glide(start)
+    this.#mustDrive()
+    await this.#send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: start.x,
+      y: start.y,
+      buttons: 0,
+    })
+    await this.#send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: start.x,
+      y: start.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    })
+
+    let pressed = true
+    let last = start
+    try {
+      const dx = previewEnd.x - start.x
+      const dy = previewEnd.y - start.y
+      const distance = Math.hypot(dx, dy)
+      const nudge: Point =
+        distance > 0
+          ? {
+              x: start.x + (dx / distance) * Math.min(8, distance),
+              y: start.y + (dy / distance) * Math.min(8, distance),
+            }
+          : { x: start.x + 8, y: start.y }
+
+      await this.#send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: nudge.x,
+        y: nudge.y,
+        button: 'left',
+        buttons: 1,
+      })
+      last = nudge
+      this.#cursor = nudge
+      await sleep(40)
+
+      let end = previewEnd
+      if (toSpec.kind === 'ref') {
+        const { target: dest } = await this.#locateTarget(toSpec.ref, {
+          scroll: 'offscreen',
+          allowLocalCovered: true,
+          allowAncestorCovered: true,
+        })
+        toLabel = dest.label
+        end = clampDropPoint(dropPointFor(start, dest.rect, position, dragAxis))
+      }
+
+      const totalSteps = Number.isFinite(steps) ? Math.min(40, Math.max(4, Math.round(steps))) : 16
+      for (let index = 1; index <= totalSteps; index++) {
+        this.#mustDrive()
+        const t = index / totalSteps
+        const point: Point = {
+          x: nudge.x + (end.x - nudge.x) * t,
+          y: nudge.y + (end.y - nudge.y) * t,
+        }
+        await this.#send('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: point.x,
+          y: point.y,
+          button: 'left',
+          buttons: 1,
+        })
+        last = point
+        this.#cursor = point
+        if (this.#isWatched() && (index === 1 || index === totalSteps || index % 2 === 0)) {
+          this.#cursorShown = true
+          const promote = index === 1 || index === totalSteps || index % 4 === 0
+          await this.#call('placeCursor', point, this.#look, promote).catch(() => undefined)
+        }
+        await sleep(16)
+      }
+
+      await sleep(80)
+      await this.#send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: end.x,
+        y: end.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      })
+      pressed = false
+    } finally {
+      if (pressed && !this.#page.isDestroyed()) {
+        await this.#send('Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x: last.x,
+          y: last.y,
+          button: 'left',
+          buttons: 0,
+          clickCount: 1,
+        }).catch(() => undefined)
+      }
+    }
+
+    await this.settle()
+    const after = await this.#actionContext(fromResolved)
+    const feedback = formatActionFeedback(before, after, 'drag')
+    return {
+      fromLabel,
+      toLabel,
+      position,
+      ...(feedback.length > 0 ? { feedback } : {}),
+    }
+  }
+
+  async type(ref: number, text: string, { submit = false } = {}): Promise<TypeResult> {
+    const { target, resolved } = await this.#locateTarget(ref)
+    if (target.kind === 'select') throw new AgentError('This is a list: use select_option.')
+    if (target.kind === 'file') throw new AgentError('This is a file field: use upload_files.')
+    const before = await this.#actionContext(resolved)
+    await this.clickAt(target.x, target.y, { settleMs: 30 })
+    if (resolved.frame.parent !== null) {
+      await this.#frames
+        .call(resolved.frame, 'selectText', resolved.entry.localRef)
+        .catch(() => false)
+      let focused = await this.#frames
+        .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
+        .catch(() => false)
+      if (!focused) {
+        await this.clickAt(target.x, target.y, { settleMs: 30 })
+        await this.#frames
+          .call(resolved.frame, 'selectText', resolved.entry.localRef)
+          .catch(() => false)
+        focused = await this.#frames
+          .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
+          .catch(() => false)
+      }
+      if (!focused) {
+        throw new AgentError(
+          `Could not focus "${target.label}" inside its frame: call read_page again.`,
+        )
+      }
+    } else {
+      await this.#frames.call(resolved.frame, 'selectText', resolved.entry.localRef)
+    }
     if (text === '') await this.press('Backspace')
     else {
+      const useSteps =
+        this.#isWatched() && text.length <= 120 && !text.includes('\n') && !text.includes('\r')
       let typed = ''
-      for (const now of this.#isWatched() ? typedSteps(text) : [text]) {
+      for (const now of useSteps ? typedSteps(text) : [text]) {
         if (typed !== '') await sleep(TYPING_PAUSE)
         this.#mustDrive()
         await this.#send('Input.insertText', { text: now.slice(typed.length) })
         typed = now
       }
     }
-    if (submit) await this.press('Enter')
-    return label
+    let valueMismatch: { actualLength: number; expectedLength: number } | undefined
+    if (submit) {
+      await this.press('Enter')
+    } else {
+      if (text !== '') await this.settle(50)
+      const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
+      const readFieldValue = async (): Promise<string | null> => {
+        if (this.#page.isDestroyed()) return null
+        const raw = await this.#frames
+          .call(resolved.frame, 'fieldValue', resolved.entry.localRef)
+          .catch(() => null)
+        return typeof raw === 'string' ? raw : null
+      }
+      const expected = normalize(text)
+      let actual = await readFieldValue()
+      if (actual !== null && normalize(actual) !== expected) {
+        this.#mustDrive()
+        const selected = await this.#frames.call(
+          resolved.frame,
+          'selectText',
+          resolved.entry.localRef,
+        )
+        const stillFocused =
+          selected &&
+          (resolved.frame.parent === null ||
+            (await this.#frames
+              .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
+              .catch(() => false)))
+        if (stillFocused) {
+          if (text === '') {
+            await this.press('Backspace')
+          } else {
+            await this.#send('Input.insertText', { text })
+            await this.settle(50)
+          }
+          actual = await readFieldValue()
+        }
+      }
+      if (actual !== null) {
+        const normalizedActual = normalize(actual)
+        if (normalizedActual !== expected) {
+          valueMismatch = {
+            actualLength: normalizedActual.length,
+            expectedLength: expected.length,
+          }
+        }
+      }
+    }
+    const after = await this.#actionContext(resolved)
+    const feedback = formatActionFeedback(before, after, submit ? 'type-submit' : 'type')
+    return {
+      label: target.label,
+      ...(feedback.length > 0 ? { feedback } : {}),
+      ...(valueMismatch !== undefined ? { valueMismatch } : {}),
+    }
   }
 
   async press(key: string): Promise<void> {
@@ -229,24 +965,33 @@ export class AgentPage {
   }
 
   async selectOption(ref: number, option: string): Promise<string> {
+    const resolved = await this.#resolveRef(ref)
     if (this.#isWatched()) {
-      const list = await this.#locate(ref, true)
+      const { target: list } = await this.#locateTarget(ref, {
+        allowLocalCovered: true,
+        allowAncestorCovered: true,
+      })
       await this.#glide(list)
     }
-    const label = await this.#call('choose', ref, option)
+    const label = await this.#frames.call(resolved.frame, 'choose', resolved.entry.localRef, option)
     if (label === null) throw new AgentError(`No list [${ref}] with the option "${option}".`)
     await this.settle()
     return label
   }
 
   async scroll(deltaY: number, ref?: number): Promise<void> {
-    const target = ref === undefined ? undefined : await this.#locate(ref, true)
-    const size = await this.#send<{
-      cssLayoutViewport: { clientWidth: number; clientHeight: number }
-    }>('Page.getLayoutMetrics')
-    const { clientWidth, clientHeight } = size.cssLayoutViewport
-    const x = target?.x ?? clientWidth / 2
-    const y = target?.y ?? clientHeight / 2
+    const target =
+      ref === undefined
+        ? undefined
+        : (
+            await this.#locateTarget(ref, {
+              allowLocalCovered: true,
+              allowAncestorCovered: true,
+            })
+          ).target
+    const viewport = target ? null : await this.#viewport()
+    const x = target?.x ?? (viewport ? viewport.width / 2 : 0)
+    const y = target?.y ?? (viewport ? viewport.height / 2 : 0)
     const watched = this.#isWatched()
     if (watched && target) await this.#glide(target)
     let scrolled = 0
@@ -260,51 +1005,258 @@ export class AgentPage {
       })
       scrolled = part
     }
-    await sleep(250)
+    await sleep(watched ? 250 : 100)
   }
 
-  async upload(ref: number, files: string[]): Promise<string> {
-    const target = await this.#locate(ref, true)
-    const chosen = new Promise<number>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new AgentError('The page did not ask for a file after the click.'))
-      }, 5000)
-      this.#onFileChooser = (node) => {
-        clearTimeout(timer)
-        resolve(node)
-      }
+  async upload(ref: number, files: string[], expectedOrigin: string): Promise<string> {
+    if (!isWebOrigin(expectedOrigin)) {
+      throw new AgentError(
+        'That field is in a frame that does not say which site it is, so no files go there.',
+      )
+    }
+    const { target, resolved } = await this.#locateTarget(ref, {
+      allowLocalCovered: true,
+      allowAncestorCovered: false,
     })
-    const [backendNodeId] = await Promise.all([chosen, this.clickAt(target.x, target.y)]).finally(
-      () => {
-        this.#onFileChooser = null
+    if (!isWebOrigin(resolved.policy.effectiveOrigin)) {
+      throw new AgentError(
+        'That field is in a frame that does not say which site it is, so no files go there.',
+      )
+    }
+    if (
+      resolved.entry.origin !== expectedOrigin ||
+      resolved.policy.effectiveOrigin !== expectedOrigin
+    ) {
+      throw new AgentError(
+        `Upload target origin changed from ${expectedOrigin}: call read_page again.`,
+      )
+    }
+    const expectedSession = resolved.frame.session
+    const expectedFrameId = resolved.frame.id
+    const expectedLoaderId = resolved.frame.loaderId ?? resolved.entry.loaderId
+    const watchedFrameIds = new Set([
+      expectedFrameId,
+      ...resolved.entry.frameChain.map((step) => step.frameId),
+    ])
+    const watchedSessions = new Set(
+      [expectedSession, ...resolved.entry.frameChain.map((step) => step.session)].filter(
+        (session): session is string => session !== undefined,
+      ),
+    )
+    const isSessionRoot =
+      resolved.frame.parent === null || resolved.frame.parent.session !== expectedSession
+    const verifyLiveFrame = (): boolean =>
+      this.#frames.matchesFrame(expectedFrameId, expectedSession, expectedOrigin, expectedLoaderId)
+    let timer: NodeJS.Timeout | undefined
+    const chosen = new Promise<{ backendNodeId: number; sessionId: string | undefined }>(
+      (resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new AgentError('The page did not ask for a file after the click.'))
+        }, 5000)
+        this.#fileChooser = {
+          watchedFrameIds,
+          watchedSessions,
+          abort: (reason) => {
+            clearTimeout(timer)
+            reject(new AgentError(reason))
+          },
+          onEvent: (event) => {
+            if (event.sessionId !== expectedSession) return
+            if (event.frameId !== undefined) {
+              if (event.frameId !== expectedFrameId) return
+            } else if (!isSessionRoot) {
+              return
+            }
+            if (!verifyLiveFrame()) {
+              clearTimeout(timer)
+              reject(
+                new AgentError(
+                  `Upload target navigated away from ${expectedOrigin}: call read_page again.`,
+                ),
+              )
+              return
+            }
+            clearTimeout(timer)
+            resolve({ backendNodeId: event.backendNodeId, sessionId: event.sessionId })
+          },
+        }
       },
     )
-    await this.#send('DOM.setFileInputFiles', { files, backendNodeId })
+    const [chooser] = await Promise.all([chosen, this.clickAt(target.x, target.y)]).finally(() => {
+      clearTimeout(timer)
+      this.#fileChooser = null
+    })
+    for (const file of files) {
+      const info = await lstat(file).catch(() => null)
+      if (!info?.isFile()) {
+        throw new AgentError(`"${file}" is no longer a regular file.`)
+      }
+    }
+    if (!verifyLiveFrame()) {
+      throw new AgentError(
+        `Upload target navigated away from ${expectedOrigin}: call read_page again.`,
+      )
+    }
+    await this.#send(
+      'DOM.setFileInputFiles',
+      { files, backendNodeId: chooser.backendNodeId },
+      chooser.sessionId,
+    )
     await this.settle()
     return target.label
   }
 
   /** What each site already has, as `secretsOf` tells, comes out as dots. */
-  async screenshot(fullPage: boolean, secretsOf: (origin: string) => string[]): Promise<string> {
-    await this.#call('showCursor', false)
-    let veiled: Frame[] = []
+  async screenshot(
+    fullPage: boolean,
+    secretsOf: (origin: string) => string[],
+  ): Promise<Screenshot> {
+    const hideCursor = this.#cursorShown
+    if (hideCursor) await this.#call('showCursor', false).catch(() => undefined)
+    const veiled: {
+      frame: Frame
+      secrets: string[]
+      expectedOrigin: string
+      includeSecretVeil: boolean
+    }[] = []
     try {
-      veiled = (await this.#frames.all()).filter(
-        ({ parent, origin }) => !parent || secretsOf(origin).length > 0,
-      )
+      const allFrames = await this.#frames.all()
+      const depthOf = (frame: Frame): number => {
+        let depth = 0
+        for (let cur = frame.parent; cur !== null; cur = cur.parent) depth++
+        return depth
+      }
+      const orderedFrames = [...allFrames].sort((a, b) => depthOf(a) - depthOf(b))
+      const blockedIds = new Set<string>()
+      for (const frame of orderedFrames) {
+        if (frame.parent !== null && blockedIds.has(frame.parent.id)) {
+          blockedIds.add(frame.id)
+          continue
+        }
+        let blockedAncestor = false
+        for (let current: Frame | null = frame; current !== null; current = current.parent) {
+          if (isInternalNonWebUrl(current.url) || isCaptchaUrl(current.url)) {
+            blockedAncestor = true
+            break
+          }
+        }
+        if (blockedAncestor) {
+          blockedIds.add(frame.id)
+          continue
+        }
+
+        let policy = this.#frames.classifyChain(frame)
+        if (policy.action === 'captcha' || (policy.action === 'skip' && policy.reason !== 'ad')) {
+          blockedIds.add(frame.id)
+          continue
+        }
+        if (frame.parent !== null && isBlankOrSrcdocUrl(frame.url) && policy.action === 'allow') {
+          const owner = await withTimeout(
+            this.#frames.ownerInfoIn(frame.parent, frame.id),
+            FRAME_READ_TIMEOUT,
+          )
+          if (!owner) {
+            blockedIds.add(frame.id)
+            continue
+          }
+          policy = this.#frames.classifyChain(frame, {
+            src: owner.src,
+            sandboxed: owner.sandboxed,
+          })
+          if (policy.action === 'captcha' || (policy.action === 'skip' && policy.reason !== 'ad')) {
+            blockedIds.add(frame.id)
+            continue
+          }
+        }
+
+        if (policy.action === 'allow') {
+          veiled.push({
+            frame,
+            secrets: secretsOf(policy.effectiveOrigin),
+            expectedOrigin: policy.effectiveOrigin,
+            includeSecretVeil: false,
+          })
+        } else if (policy.reason === 'ad') {
+          const secrets = secretsOf(frame.origin)
+          if (secrets.length > 0) {
+            veiled.push({
+              frame,
+              secrets,
+              expectedOrigin: frame.origin,
+              includeSecretVeil: true,
+            })
+          }
+        }
+      }
       // A frame that cannot be covered means no picture.
       await Promise.all(
-        veiled.map((frame) => this.#frames.call(frame, 'veil', secretsOf(frame.origin))),
+        veiled.map(({ frame, secrets, expectedOrigin, includeSecretVeil }) =>
+          this.#frames.callForVeil(
+            frame,
+            'veil',
+            {
+              includeSecretVeil,
+              expectedOrigin,
+              ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
+            },
+            secrets,
+            expectedOrigin,
+          ),
+        ),
       )
+      const metrics = await this.#send<LayoutMetrics>('Page.getLayoutMetrics')
+      const clip = fullPage ? this.#wholePageClip(metrics) : undefined
       const { data } = await this.#send<{ data: string }>('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: fullPage,
-        ...(fullPage && { clip: await this.#wholePage() }),
+        ...(clip && { clip }),
       })
-      return data
+      const png = Buffer.from(data, 'base64')
+      const viewport = {
+        width: wholePx(
+          metrics.cssLayoutViewport?.clientWidth ?? metrics.layoutViewport?.clientWidth,
+        ),
+        height: wholePx(
+          metrics.cssLayoutViewport?.clientHeight ?? metrics.layoutViewport?.clientHeight,
+        ),
+      }
+      const scroll = {
+        x: wholePx(
+          metrics.cssVisualViewport?.pageX ??
+            metrics.visualViewport?.pageX ??
+            metrics.cssLayoutViewport?.pageX ??
+            metrics.layoutViewport?.pageX,
+        ),
+        y: wholePx(
+          metrics.cssVisualViewport?.pageY ??
+            metrics.visualViewport?.pageY ??
+            metrics.cssLayoutViewport?.pageY ??
+            metrics.layoutViewport?.pageY,
+        ),
+      }
+      return {
+        png,
+        mime: 'image/png',
+        viewport,
+        image: pngDimensions(png),
+        scroll,
+        fullPage,
+      }
     } finally {
-      await this.#frames.callEach(veiled, 'unveil')
-      await this.#call('showCursor', true)
+      const secretVeilSet = new Set(
+        veiled.filter((entry) => entry.includeSecretVeil).map((entry) => entry.frame),
+      )
+      await this.#frames.unveilEach(
+        veiled.map((entry) => entry.frame),
+        (frame) => secretVeilSet.has(frame),
+      )
+      if (hideCursor) {
+        if (!this.#resting && this.#isWatched()) {
+          await this.#call('showCursor', true).catch(() => undefined)
+        } else {
+          this.#cursorShown = false
+        }
+      }
     }
   }
 
@@ -321,7 +1273,7 @@ export class AgentPage {
     for (;;) {
       this.#mustDrive()
       if (
-        asShown(await this.read())
+        asShown(await this.read({ scope: 'page', preserveRefs: true, hideSecrets: asShown }))
           .toLowerCase()
           .includes(text.toLowerCase()) !== gone
       )
@@ -360,8 +1312,10 @@ export class AgentPage {
       isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
       pointAt: async (place) => {
         await this.#glide(place)
-        await this.#call('tapCursor')
-        await sleep(TAP)
+        if (this.#isWatched()) {
+          await this.#call('tapCursor').catch(() => undefined)
+          await sleep(TAP)
+        }
       },
       clickAt: (x, y) => this.clickAt(x, y),
       press: (key) => this.press(key),
@@ -382,14 +1336,215 @@ export class AgentPage {
     return notes
   }
 
-  async #locate(ref: number, allowCovered = false): Promise<Target> {
-    if (this.#isWatched()) await this.#scrollTo(ref)
-    const target = await this.#call('locate', ref)
-    if (!target) throw new AgentError(`[${ref}] is no longer on the page: call read_page again.`)
-    if (target.coveredBy !== null && !allowCovered) {
-      throw new AgentError(`"${target.label}" cannot be clicked: covered by ${target.coveredBy}.`)
+  async #resolveRef(ref: number): Promise<ResolvedRef> {
+    const entry = this.#refs.get(ref)
+    if (!entry) throw staleRefError(ref)
+
+    const allFrames = await this.#frames.all()
+    const liveFrame = allFrames.find((frame) => frame.id === entry.frameId)
+    if (!liveFrame || liveFrame.session !== entry.session) throw staleRefError(ref)
+    if (entry.loaderId !== undefined && liveFrame.loaderId !== entry.loaderId) {
+      throw staleRefError(ref)
     }
-    return target
+
+    const chain = frameChainOf(liveFrame)
+    if (chain.length !== entry.frameChain.length) throw staleRefError(ref)
+    for (let index = 0; index < chain.length; index++) {
+      const actual = chain[index]
+      const expected = entry.frameChain[index]
+      if (
+        !actual ||
+        !expected ||
+        actual.id !== expected.frameId ||
+        actual.session !== expected.session
+      ) {
+        throw staleRefError(ref)
+      }
+    }
+
+    let parentOrigin: string | undefined
+    let parentAllowed: boolean | undefined
+    let finalPolicy: FramePolicy = { action: 'skip', reason: 'non-web' }
+
+    for (let index = 0; index < chain.length; index++) {
+      const node = chain[index]
+      if (!node) throw staleRefError(ref)
+      if (index === 0) {
+        finalPolicy = this.#frames.classify(node)
+      } else {
+        const parent = chain[index - 1]
+        if (!parent) throw staleRefError(ref)
+        const owner = await this.#frames.ownerInfoIn(parent, node.id).catch(() => null)
+        if (
+          !owner ||
+          !owner.visible ||
+          owner.displayHidden ||
+          owner.opacityHidden ||
+          owner.inertOrHidden ||
+          owner.clippedOut ||
+          owner.isOffscreenTracker ||
+          owner.width < 24 ||
+          owner.height < 24
+        ) {
+          throw staleRefError(ref)
+        }
+        finalPolicy = this.#frames.classify(node, {
+          ownerSrc: owner.src,
+          ownerSandboxed: owner.sandboxed,
+          parentOrigin,
+          parentAllowed,
+        })
+      }
+      if (finalPolicy.action !== 'allow') throw staleRefError(ref)
+      parentAllowed = true
+      parentOrigin = finalPolicy.effectiveOrigin
+    }
+
+    if (finalPolicy.action !== 'allow' || finalPolicy.effectiveOrigin !== entry.origin) {
+      throw staleRefError(ref)
+    }
+
+    return { entry, frame: liveFrame, policy: finalPolicy }
+  }
+
+  async #locateTarget(
+    ref: number,
+    {
+      scroll = true,
+      allowLocalCovered = false,
+      allowAncestorCovered = false,
+    }: {
+      scroll?: LocateScroll
+      allowLocalCovered?: boolean
+      allowAncestorCovered?: boolean
+    } = {},
+  ): Promise<{ target: Target; resolved: ResolvedRef }> {
+    const resolved = await this.#resolveRef(ref)
+
+    if (!resolved.frame.parent) {
+      if (scroll === true && this.#isWatched()) await this.#scrollTo(resolved)
+      const target = await this.#frames.call(
+        resolved.frame,
+        'locate',
+        resolved.entry.localRef,
+        scroll,
+      )
+      if (!target) throw staleRefError(ref)
+      if (target.coveredBy !== null && !allowLocalCovered) {
+        throw new AgentError(`"${target.label}" cannot be clicked: covered by ${target.coveredBy}.`)
+      }
+      return { target, resolved }
+    }
+
+    // Inside child frames, scroll ONLY local overflow containers + child window (no cross-process scrollIntoView).
+    let localTarget = await this.#frames.call(
+      resolved.frame,
+      'locate',
+      resolved.entry.localRef,
+      scroll,
+      true,
+    )
+    if (!localTarget) throw staleRefError(ref)
+
+    if (scroll !== false) {
+      let scrolledAny = false
+      let pt: Point = { x: localTarget.x, y: localTarget.y }
+      for (let inner = resolved.frame; inner.parent !== null; inner = inner.parent) {
+        const isSessionRoot =
+          inner.parent.parent === null || inner.parent.parent.session !== inner.parent.session
+        const box = await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot)
+        if (!box) throw staleRefError(ref)
+        const ptInParent = mapPointInBox(box, pt)
+        const didScroll = await this.#frames.scrollOwnerToPoint(inner.parent, inner.id, ptInParent)
+        if (didScroll) {
+          scrolledAny = true
+          const updatedBox = await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot)
+          if (!updatedBox) throw staleRefError(ref)
+          pt = mapPointInBox(updatedBox, pt)
+        } else {
+          pt = ptInParent
+        }
+      }
+      if (scrolledAny) {
+        await sleep(ANCESTOR_SCROLL_PAUSE)
+        localTarget = await this.#frames.call(
+          resolved.frame,
+          'locate',
+          resolved.entry.localRef,
+          false,
+          true,
+        )
+        if (!localTarget) throw staleRefError(ref)
+      }
+    }
+
+    if (localTarget.coveredBy !== null && !allowLocalCovered) {
+      throw new AgentError(
+        `"${localTarget.label}" cannot be clicked: covered by ${localTarget.coveredBy}.`,
+      )
+    }
+
+    // Verify every ancestor frame owner is unhidden, unclipped and topmost at the target point.
+    let ptForHit: Point = { x: localTarget.x, y: localTarget.y }
+    for (let inner = resolved.frame; inner.parent !== null; inner = inner.parent) {
+      const isSessionRoot =
+        inner.parent.parent === null || inner.parent.parent.session !== inner.parent.session
+      const box = await this.#frames.frameBoxIn(inner.parent, inner.id, isSessionRoot)
+      if (!box) throw staleRefError(ref)
+      const ptInParent = mapPointInBox(box, ptForHit)
+      const hit = await this.#frames.hitCheckOwner(inner.parent, inner.id, ptInParent)
+      if (!hit || hit.hidden) throw staleRefError(ref)
+      if (!hit.ok && !allowAncestorCovered) {
+        throw new AgentError(
+          `"${localTarget.label}" cannot be clicked: covered by ${hit.coveredBy ?? 'overlay'}.`,
+        )
+      }
+      ptForHit = ptInParent
+    }
+
+    const pagePoint = await this.#frames.mapPointToPage(resolved.frame, {
+      x: localTarget.x,
+      y: localTarget.y,
+    })
+    const pageRect = await this.#frames.mapBoxToPage(resolved.frame, localTarget.rect)
+    if (!pagePoint || !pageRect) throw staleRefError(ref)
+
+    return {
+      target: {
+        ...localTarget,
+        x: pagePoint.x,
+        y: pagePoint.y,
+        rect: pageRect,
+      },
+      resolved,
+    }
+  }
+
+  async #viewport(): Promise<{ width: number; height: number } | null> {
+    const metrics = await this.#send<LayoutMetrics>('Page.getLayoutMetrics')
+    const width = metrics.cssLayoutViewport?.clientWidth ?? metrics.layoutViewport?.clientWidth
+    const height = metrics.cssLayoutViewport?.clientHeight ?? metrics.layoutViewport?.clientHeight
+    if (
+      typeof width !== 'number' ||
+      typeof height !== 'number' ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width < 0 ||
+      height < 0
+    ) {
+      return null
+    }
+    return { width, height }
+  }
+
+  async #actionContext(resolved?: ResolvedRef): Promise<ActionContext | null> {
+    if (this.#page.isDestroyed()) return null
+    const context = resolved
+      ? await this.#frames
+          .call(resolved.frame, 'actionContext', resolved.entry.localRef)
+          .catch(() => null)
+      : await this.#call('actionContext').catch(() => null)
+    return typeof context === 'object' && context !== null ? context : null
   }
 
   async #point(x: number, y: number): Promise<void> {
@@ -403,34 +1558,77 @@ export class AgentPage {
 
   async #glide({ x, y }: Point): Promise<void> {
     this.#cursor = { x, y }
-    await sleep(await this.#call('moveCursor', { x, y }, this.#look, this.#isWatched()))
+    if (!this.#isWatched()) return
+    this.#cursorShown = true
+    const wait = await this.#call('moveCursor', { x, y }, this.#look, true).catch(() => 0)
+    await sleep(wait)
   }
 
-  async #showCursor(): Promise<void> {
-    if (this.#resting || !this.#isWatched()) return
+  #showCursor(): Promise<void> {
+    if (this.#resting || !this.#isWatched()) return Promise.resolve()
     // Only decoration: a page that cannot show it must not stop the agent.
-    await this.#call('placeCursor', this.#cursor, this.#look).catch(() => undefined)
+    const task = this.#call('placeCursor', this.#cursor, this.#look).then(
+      () => {
+        this.#cursorShown = true
+      },
+      () => undefined,
+    )
+    this.#pendingCursor = task
+    void task.finally(() => {
+      if (this.#pendingCursor === task) this.#pendingCursor = null
+    })
+    return task
   }
 
   /** Scrolls to an element at a pace the eye can follow. */
-  async #scrollTo(ref: number): Promise<void> {
+  async #scrollTo(resolved: ResolvedRef): Promise<void> {
     const deadline = Date.now() + 1500
-    let last = await this.#call('reveal', ref, true)
+    let last = await this.#frames.call(resolved.frame, 'reveal', resolved.entry.localRef, true)
     while (Date.now() < deadline) {
       await sleep(60)
-      const now = await this.#call('reveal', ref, false)
+      const now = await this.#frames.call(resolved.frame, 'reveal', resolved.entry.localRef, false)
       if (now === last) return
       last = now
     }
   }
 
-  async #wholePage(): Promise<object> {
-    const { cssContentSize } = await this.#send<{
-      cssContentSize: { width: number; height: number }
-    }>('Page.getLayoutMetrics')
+  #wholePageClip(metrics: LayoutMetrics): object | undefined {
+    const content = metrics.cssContentSize ?? metrics.contentSize
+    if (
+      content?.width === undefined ||
+      content.height === undefined ||
+      !Number.isFinite(content.width) ||
+      !Number.isFinite(content.height) ||
+      content.width <= 0 ||
+      content.height <= 0
+    ) {
+      return undefined
+    }
     // Chromium cannot draw a picture taller than this.
-    const height = Math.min(cssContentSize.height, 16_000)
-    return { x: 0, y: 0, width: cssContentSize.width, height, scale: 1 }
+    const height = Math.min(content.height, 16_000)
+    return { x: 0, y: 0, width: content.width, height, scale: 1 }
+  }
+
+  #enableChildSession(session: string): Promise<void> {
+    if (this.#resting) return Promise.resolve()
+    const task = (async () => {
+      const commands: readonly [string, object][] = [
+        ['Page.enable', {}],
+        ['DOM.enable', {}],
+        ['Runtime.enable', {}],
+        ['Page.setInterceptFileChooserDialog', { enabled: true }],
+        ['Emulation.setFocusEmulationEnabled', { enabled: true }],
+      ]
+      for (const [method, params] of commands) {
+        if (this.#resting) return
+        await this.#send(method, params, session).catch(() => undefined)
+      }
+    })()
+    this.#enablingSessions.add(task)
+    void task.finally(() => {
+      this.#enablingSessions.delete(task)
+    })
+    return task
   }
 
   #attach(): Promise<void> {
@@ -438,12 +1636,14 @@ export class AgentPage {
       if (!this.#page.debugger.isAttached()) this.#page.debugger.attach('1.3')
       await Promise.all([
         this.#send('Page.enable'),
-        this.#send('Runtime.enable'),
+        this.#send('DOM.enable'),
+        this.#send('Runtime.enable').catch(() => undefined),
         this.#send('Network.enable'),
         this.#frames.watch(),
         this.#send('Page.setInterceptFileChooserDialog', { enabled: true }),
         // The page behaves as if it were in use, without ever taking the person's focus.
         this.#send('Emulation.setFocusEmulationEnabled', { enabled: true }),
+        ...this.#frames.sessions().map((session) => this.#enableChildSession(session)),
       ])
     })().catch((error: unknown) => {
       this.#ready = null
@@ -507,7 +1707,26 @@ export class AgentPage {
     if (this.#problems.length > KEPT_PROBLEMS) this.#problems.shift()
   }
 
-  #onEvent(method: string, params: unknown): void {
+  #pruneRefsForSession(sessionId: string): void {
+    for (const [ref, entry] of this.#refs) {
+      if (
+        entry.session === sessionId ||
+        entry.frameChain.some((step) => step.session === sessionId)
+      ) {
+        this.#refs.delete(ref)
+      }
+    }
+  }
+
+  #pruneRefsForFrame(frameId: string): void {
+    for (const [ref, entry] of this.#refs) {
+      if (entry.frameId === frameId || entry.frameChain.some((step) => step.frameId === frameId)) {
+        this.#refs.delete(ref)
+      }
+    }
+  }
+
+  #onEvent(method: string, params: unknown, eventSession: string | undefined): void {
     const on = <Name extends keyof ProtocolEvents>(
       name: Name,
       handle: (event: ProtocolEvents[Name]) => void,
@@ -520,20 +1739,68 @@ export class AgentPage {
       this.#notes.push(
         `The page asked (${type}) "${message}": ${accept ? 'accepted' : 'dismissed'}`,
       )
-      this.#send('Page.handleJavaScriptDialog', { accept, promptText: defaultPrompt ?? '' }).catch(
-        (error: unknown) => {
-          this.#problem(`dialog: ${String(error)}`)
-        },
-      )
+      this.#send(
+        'Page.handleJavaScriptDialog',
+        { accept, promptText: defaultPrompt ?? '' },
+        eventSession,
+      ).catch((error: unknown) => {
+        this.#problem(`dialog: ${String(error)}`)
+      })
     })
     on('Target.attachedToTarget', ({ sessionId }) => {
       this.#frames.onAttached(sessionId)
+      if (!this.#resting) {
+        void this.#enableChildSession(sessionId)
+      }
     })
     on('Target.detachedFromTarget', ({ sessionId }) => {
       this.#frames.onDetached(sessionId)
+      this.#pruneRefsForSession(sessionId)
+      if (this.#fileChooser?.watchedSessions.has(sessionId)) {
+        this.#fileChooser.abort('Upload cancelled: the frame disconnected before selecting a file.')
+      }
     })
-    on('Page.fileChooserOpened', ({ backendNodeId }) => {
-      if (backendNodeId !== undefined) this.#onFileChooser?.(backendNodeId)
+    on('Page.fileChooserOpened', ({ backendNodeId, frameId }) => {
+      if (backendNodeId !== undefined) {
+        this.#fileChooser?.onEvent({ backendNodeId, sessionId: eventSession, frameId })
+      }
+    })
+    on('Page.frameNavigated', ({ frame }) => {
+      if (typeof frame?.id !== 'string') return
+      const isRoot = eventSession === undefined && frame.parentId === undefined
+      if (isRoot) {
+        this.#cursorShown = false
+        this.#refs.clear()
+      } else {
+        this.#pruneRefsForFrame(frame.id)
+      }
+      this.#frames.onFrameNavigated(frame.id, eventSession, isRoot, {
+        ...(typeof frame.url === 'string' ? { url: frame.url } : {}),
+        ...(typeof frame.securityOrigin === 'string'
+          ? { securityOrigin: frame.securityOrigin }
+          : {}),
+        ...(typeof frame.loaderId === 'string' ? { loaderId: frame.loaderId } : {}),
+      })
+      if (this.#fileChooser?.watchedFrameIds.has(frame.id)) {
+        this.#fileChooser.abort('Upload cancelled: the frame navigated before selecting a file.')
+      }
+    })
+    on('Page.frameDetached', ({ frameId }) => {
+      if (typeof frameId === 'string') {
+        this.#frames.onFrameDetached(frameId, eventSession)
+        this.#pruneRefsForFrame(frameId)
+        if (this.#fileChooser?.watchedFrameIds.has(frameId)) {
+          this.#fileChooser.abort('Upload cancelled: the frame detached before selecting a file.')
+        }
+      }
+    })
+    on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
+      if (typeof executionContextId === 'number') {
+        this.#frames.onExecutionContextDestroyed(executionContextId, eventSession)
+      }
+    })
+    on('Runtime.executionContextsCleared', () => {
+      this.#frames.onExecutionContextsCleared(eventSession)
     })
     on('Runtime.exceptionThrown', ({ exceptionDetails }) => {
       this.#problem(`error: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)

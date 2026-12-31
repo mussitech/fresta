@@ -22,6 +22,7 @@ const api: BrowserApi = {
   history: (text, by) => ipcRenderer.invoke('history', text, by) as Promise<Visit[]>,
   bookmarks: () => ipcRenderer.invoke('bookmarks') as Promise<Bookmark[]>,
   downloads: () => ipcRenderer.invoke('downloads') as Promise<DownloadItemInfo[]>,
+  retryDownload: (id) => ipcRenderer.invoke('retry-download', id) as Promise<boolean>,
   extensions: () => ipcRenderer.invoke('extensions') as Promise<ExtensionInfo[]>,
   installExtension: (input) =>
     ipcRenderer.invoke('install-extension', input) as Promise<InstallExtensionResult>,

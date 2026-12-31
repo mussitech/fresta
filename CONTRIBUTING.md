@@ -15,19 +15,21 @@ keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
 
 ## Where things are
 
-| Folder                  | What it holds                                                         |
-| ----------------------- | --------------------------------------------------------------------- |
-| `src/main`              | The browser: windows, tabs, history, permissions                      |
-| `src/main/agents`       | The tools agents use, and the setup of each agent program (`apps.ts`) |
-| `src/main/vault`        | Accounts, 2FA codes and who may use them                              |
-| `src/main/connector.ts` | The MCP server that agents start; it runs outside the browser         |
-| `src/renderer`          | The browser's own screens, in React                                   |
-| `src/preload`           | The bridges to those screens and to web pages                         |
-| `src/shared`            | Types and rules that both sides use, with no Electron in them         |
+| Folder                  | What it holds                                                                                                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main`              | The browser: windows, tabs, history, permissions, ad blocker (`ad-block.ts`), bookmarks (`bookmarks.ts`), TLS certificates (`certificates.ts`) and downloads (`downloads.ts`) |
+| `src/main/agents`       | The tools agents use, and the setup of each agent program (`apps.ts`)                                                                                                         |
+| `src/main/vault`        | Accounts, 2FA codes and who may use them                                                                                                                                      |
+| `src/main/connector.ts` | The MCP server that agents start; it runs outside the browser                                                                                                                 |
+| `src/renderer`          | The browser's own screens, in React                                                                                                                                           |
+| `src/preload`           | The bridges to those screens and to web pages                                                                                                                                 |
+| `src/shared`            | Types and rules that both sides use, with no Electron in them                                                                                                                 |
 
 ## Rules
 
-- A password must never reach an agent, a log, an error message or the browser's own screens.
+- A saved password must never reach an agent, a log or an error message, and reaches the browser's own
+  screens only when the owner authenticates with the system to reveal or copy it (hiding again after 30
+  seconds).
 - Nothing an agent does may take the focus, the mouse or the keyboard of the person.
 - Do not disguise the browser or get around captchas.
 - No `any`, casts to silence the compiler, disabled lint rules or skipped tests.

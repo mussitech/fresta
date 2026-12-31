@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { SUPPORT_EMAIL } from '../shared/support.ts'
 import type { Texts } from '../shared/i18n/en.ts'
-import { LANGUAGES } from '../shared/i18n/languages.ts'
+import { languageFrom, LANGUAGES } from '../shared/i18n/languages.ts'
 import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings.ts'
 import type { SiteRule } from '../shared/permissions.ts'
 import { SHIELD, TRASH } from './icons.tsx'
@@ -249,9 +249,18 @@ function statusOf(update: UpdateState, { about, update: words }: Texts): string 
   }
 }
 
+const DOCS_HOST = 'docs.mussi.tech'
+
+const docsUrlFor = (locale: string): string =>
+  languageFrom(locale) === 'pt'
+    ? `https://${DOCS_HOST}/pt/fresta/`
+    : `https://${DOCS_HOST}/en/fresta/`
+
 export function About({ settings, update }: { settings: Settings; update: UpdateState }) {
   const texts = useText()
-  const { about: words, common } = texts
+  const { about: words, common, newTab } = texts
+  const docsUrl = docsUrlFor(texts.locale)
+  const openDocs = newTab.openSite(DOCS_HOST)
   return (
     <>
       <header>
@@ -298,6 +307,18 @@ export function About({ settings, update }: { settings: Settings; update: Update
             onClick={() => void window.browser.run({ type: 'write-to-support' })}
           >
             {SUPPORT_EMAIL}
+          </button>
+        </div>
+        <div className="setting">
+          <span>{words.documentation}</span>
+          <button
+            type="button"
+            className="secondary compact"
+            aria-label={openDocs}
+            title={openDocs}
+            onClick={() => void window.browser.run({ type: 'navigate', input: docsUrl })}
+          >
+            {DOCS_HOST}
           </button>
         </div>
         <div className="setting">

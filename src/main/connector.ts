@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { connect, type Socket } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { homepage, version } from '../../package.json'
 import { onMessages } from '../shared/lines.ts'
 import {
@@ -14,6 +15,7 @@ import {
   type FromBrowser,
   type ToBrowser,
   type ToolResult,
+  type ToolSpec,
 } from '../shared/tools.ts'
 import { addressIn } from './agents/address.ts'
 import { sessionName } from './agents/session-name.ts'
@@ -124,11 +126,28 @@ async function reachBrowser(path: string): Promise<Socket> {
   }
 }
 
-for (const [name, { title, description, input, ...tool }] of Object.entries(TOOLS)) {
-  const annotations = { title, readOnlyHint: 'readOnly' in tool, openWorldHint: true }
+for (const [name, entry] of Object.entries(TOOLS)) {
+  const spec: ToolSpec = entry
+  const readOnlyHint = spec.readOnly === true
+  const annotations: ToolAnnotations = {
+    title: spec.title,
+    readOnlyHint,
+    ...(readOnlyHint
+      ? {}
+      : {
+          destructiveHint: spec.destructive ?? true,
+          idempotentHint: spec.idempotent ?? false,
+        }),
+    openWorldHint: spec.openWorld ?? true,
+  }
   server.registerTool(
     name,
-    { title, description, inputSchema: input.shape, annotations },
+    {
+      title: spec.title,
+      description: spec.description,
+      inputSchema: entry.input.shape,
+      annotations,
+    },
     async (args: unknown) => {
       const socket = await reachBrowser(socketPath).catch((error: unknown) => {
         throw new Error(`Could not open Fresta: ${String(error)}`)

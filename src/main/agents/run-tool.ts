@@ -15,6 +15,12 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage } from './agent-page.ts'
+import {
+  formatClickResult,
+  formatDragResult,
+  formatScreenshotGeometry,
+  formatTypeResult,
+} from './click-screenshot.ts'
 import { HUMAN_WAIT, mustBeYes } from './consent.ts'
 import { NewPasswords } from './new-passwords.ts'
 import type { SignIn } from './sign-in.ts'
@@ -84,9 +90,9 @@ async function fileAt(path: string): Promise<string> {
   throw new AgentError(`"${path}" is not the absolute path of a file.`)
 }
 
-async function savePicture(path: string, data: string): Promise<void> {
+async function savePicture(path: string, png: Buffer): Promise<void> {
   try {
-    await writeFile(path, Buffer.from(data, 'base64'), { flag: 'wx' })
+    await writeFile(path, png, { flag: 'wx' })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     throw new AgentError(`There is already a file at ${path}: choose another name.`)
@@ -123,6 +129,7 @@ export class ToolRunner {
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
+  readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
   readonly #newPasswords: NewPasswords
 
@@ -132,10 +139,12 @@ export class ToolRunner {
       vault,
       desk,
       onClockSkew = () => undefined,
+      isAdBlockEnabled = () => true,
     }: {
       vault: Vault
       desk: LoginDesk
       onClockSkew?: (warning: ClockWarning | null) => void
+      isAdBlockEnabled?: () => boolean
     },
     notify: (agent: Agent, request: string, tab: number | null) => void,
   ) {
@@ -143,6 +152,7 @@ export class ToolRunner {
     this.#vault = vault
     this.#desk = desk
     this.#onClockSkew = onClockSkew
+    this.#isAdBlockEnabled = isAdBlockEnabled
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
     this.#notify = notify
   }
@@ -423,7 +433,21 @@ export class ToolRunner {
     if (known) return known
     const contents = this.#tabs.contentsOf(id)
     if (!contents) throw new AgentError(`Tab ${id} is closed.`)
-    const page = new AgentPage(contents, agent, () => this.#tabs.isOnScreen(id))
+    const isHostAllowed = (host: string): boolean => {
+      const current = this.#tabs.contentsOf(id)
+      if (this.#tabs.isPrivate(id)) {
+        return (
+          current !== undefined &&
+          !current.isDestroyed() &&
+          this.#tabs.privateAdBlock.has(current.session, host)
+        )
+      }
+      return this.#tabs.isAdBlockAllowlisted(host)
+    }
+    const page = new AgentPage(contents, agent, () => this.#tabs.isOnScreen(id), {
+      adBlockEnabled: this.#isAdBlockEnabled,
+      isHostAllowed,
+    })
     this.#pages.set(id, page)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
@@ -628,6 +652,7 @@ export class ToolRunner {
           const step = to === 'back' ? -1 : 1
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#tabs.blockAgentCertificate(id, target.url)) {
+            page.clearRefs()
             if (to === 'back') history?.goBack()
             else history?.goForward()
             await page.settle()
@@ -638,6 +663,7 @@ export class ToolRunner {
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
+            page.clearRefs()
             this.#tabs.contentsOf(id)?.reload()
             await page.settle()
           }
@@ -650,17 +676,23 @@ export class ToolRunner {
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
       }),
-    read_page: async (agent, { tab }) => {
+    read_page: async (agent, { scope, include_urls: includeUrls, tab }) => {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const text = await page.do(() => page.read())
+      const text = await page.do(() =>
+        page.read({
+          scope,
+          includeUrls,
+          hideSecrets: (raw) => this.#asShown(agent, raw),
+        }),
+      )
       agent.log('action', texts().log.read)
       return [...page.takeNotes(), this.#describe(id), '', text || '(empty page)'].join('\n')
     },
     click: (agent, { ref, double, accept_dialogs: acceptDialogs, tab }) =>
       this.#act(agent, tab, async (page) => {
-        const label = await page.click(ref, { double, acceptDialogs })
-        return { told: `Clicked "${label}"`, shown: texts().log.clicked(label) }
+        const result = await page.click(ref, { double, acceptDialogs })
+        return { told: formatClickResult(result), shown: texts().log.clicked(result.label) }
       }),
     click_at: (agent, { x, y, tab }) =>
       this.#act(agent, tab, async (page) => {
@@ -668,11 +700,41 @@ export class ToolRunner {
         const at = [Math.round(x), Math.round(y)] as const
         return { told: `Clicked at ${at.join(', ')}`, shown: texts().log.clickedAt(...at) }
       }),
+    drag: (
+      agent,
+      {
+        from_ref: fromRef,
+        to_ref: toRef,
+        position,
+        from_x: fromX,
+        from_y: fromY,
+        to_x: toX,
+        to_y: toY,
+        steps,
+        tab,
+      },
+    ) =>
+      this.#act(agent, tab, async (page) => {
+        const result = await page.drag({
+          fromRef,
+          toRef,
+          position,
+          fromX,
+          fromY,
+          toX,
+          toY,
+          steps,
+        })
+        return {
+          told: formatDragResult(result),
+          shown: texts().log.dragged(result.fromLabel, result.toLabel),
+        }
+      }),
     type_text: (agent, { ref, text, submit, tab }) =>
       // The text itself is not shown: it can be private.
       this.#act(agent, tab, async (page) => {
-        const label = await page.type(ref, text, { submit })
-        return { told: `Typed in "${label}"`, shown: texts().log.typed(label) }
+        const result = await page.type(ref, text, { submit })
+        return { told: formatTypeResult(result), shown: texts().log.typed(result.label) }
       }),
     press_key: (agent, { key, tab }) =>
       this.#act(agent, tab, async (page) => {
@@ -693,10 +755,16 @@ export class ToolRunner {
           : { told: 'Scrolled down', shown: scrolledDown }
       }),
     upload_files: (agent, { ref, paths, tab }) =>
-      this.#act(agent, tab, async (page, id) => {
+      this.#act(agent, tab, async (page) => {
         const files = await Promise.all(paths.map(fileAt))
-        await this.#maySend(agent, this.#originOf(id), files)
-        const label = await page.upload(ref, files)
+        const origin = await page.originOf(ref)
+        if (!isWebOrigin(origin)) {
+          throw new AgentError(
+            'That field is in a frame that does not say which site it is, so no files go there.',
+          )
+        }
+        await this.#maySend(agent, origin, files)
+        const label = await page.upload(ref, files, origin)
         return {
           told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,
           shown: texts().log.gaveFiles(paths.length, label),
@@ -708,15 +776,20 @@ export class ToolRunner {
       }
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const data = await page.do(() =>
-        page.screenshot(fullPage, (origin) => this.#secretsAt(origin)),
+      const shot = await page.do(() =>
+        page.screenshot(fullPage, (origin) => (isWebOrigin(origin) ? this.#secretsAt(origin) : [])),
       )
-      if (path !== undefined) await savePicture(path, data)
+      if (path !== undefined) await savePicture(path, shot.png)
       agent.log('action', texts().log.screenshot)
+      const lines = [
+        this.#describe(id),
+        ...(path !== undefined ? [`Saved to ${path}`] : []),
+        formatScreenshotGeometry(shot),
+      ]
       return {
         content: [
-          { type: 'text', text: this.#describe(id) + (path ? `\nSaved to ${path}` : '') },
-          { type: 'image', data, mimeType: 'image/png' },
+          { type: 'text', text: lines.join('\n') },
+          { type: 'image', data: shot.png.toString('base64'), mimeType: shot.mime },
         ],
       }
     },

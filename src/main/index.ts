@@ -20,12 +20,18 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
+import { keptAddress, type BookmarkEditorAnchor } from '../shared/bookmarks.ts'
 import type { PopoverAnchor } from '../shared/downloads.ts'
 import { isLocalHost, resolveAddress } from '../shared/address.ts'
-import { CHROME_WEB_STORE_URL } from '../shared/extensions.ts'
+import {
+  CHROME_WEB_STORE_URL,
+  EXTENSIONS_DISABLED_ERROR,
+  EXTENSIONS_ENABLED,
+} from '../shared/extensions.ts'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { isAgentPrompt } from '../shared/logins.ts'
 import {
+  activeSettingsSection,
   normalizeAdBlockHost,
   parseAdBlockAllow,
   parseSettings,
@@ -54,11 +60,12 @@ import { socketPathFor } from './agents/address.ts'
 import { listenForAgents } from './agents/server.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { toSiteCertificate } from './certificates.ts'
-import { Downloads } from './downloads.ts'
+import { Downloads, isViewingDownloads as checkViewingDownloads } from './downloads.ts'
 import { ExtensionManager, isEscapeInputEvent } from './extensions.ts'
 import { History } from './history.ts'
 import {
   askPlace,
+  bookmarkEditorPlace,
   bookmarksFolderPlace,
   Cards,
   downloadsPlace,
@@ -173,13 +180,14 @@ const WHILE_SETTINGS: readonly BrowserCommand['type'][] = [
 const RELEASES = 'https://github.com/mussitech/fresta/releases'
 
 const BACKGROUND = '#0e0e11'
+const CHROME_TABSTRIP = '#0d0d10'
 /** The tabs are the title bar. Outside macOS the system draws its buttons at their end. */
 const FRAME: BrowserWindowConstructorOptions =
   process.platform === 'darwin'
     ? { titleBarStyle: 'hiddenInset' }
     : {
         titleBarStyle: 'hidden',
-        titleBarOverlay: { color: BACKGROUND, symbolColor: '#ececf0', height: TAB_ROW_HEIGHT },
+        titleBarOverlay: { color: CHROME_TABSTRIP, symbolColor: '#ececf0', height: TAB_ROW_HEIGHT },
       }
 
 interface OpenSiteInfo {
@@ -197,8 +205,18 @@ interface OpenBookmarkFolder {
   page: WebContents | null
 }
 
+interface OpenBookmarkEditor {
+  mode: 'added' | 'edit'
+  id: string
+  tabId: number
+  tabUrl: string
+  page: WebContents | null
+  anchor: BookmarkEditorAnchor | null
+}
+
 interface OpenMenu {
   anchorRight: number | null
+  anchorBottom: number | null
   page: WebContents | null
   activeTabId: number | null
   settingsActive: boolean
@@ -223,7 +241,7 @@ function createWindow(): void {
     },
   })
   // Fixed per-window overlays (Cards, DropLists, Tabs, popover dismiss, extensions) listen on window events.
-  window.setMaxListeners(24)
+  window.setMaxListeners(28)
   if (STARTED_BY_AGENT && !HIDDEN) {
     window.once('ready-to-show', () => {
       window.showInactive()
@@ -275,7 +293,7 @@ function createWindow(): void {
   const securityCard = new Cards(
     window,
     preload,
-    securityPlace(() => siteInfoOpen?.anchor ?? null, topHeight),
+    securityPlace(() => siteInfoOpen?.anchor ?? null),
   )
   securityCard.setAllowed(false)
   let bookmarkFolderOpen: OpenBookmarkFolder | null = null
@@ -285,6 +303,14 @@ function createWindow(): void {
     bookmarksFolderPlace(() => bookmarkFolderOpen?.anchor ?? null, topHeight),
   )
   bookmarksFolderCard.setAllowed(false)
+  let bookmarkEditorOpen: OpenBookmarkEditor | null = null
+  let bookmarkEditorNeedsFocus = false
+  const bookmarkEditorCard = new Cards(
+    window,
+    preload,
+    bookmarkEditorPlace(() => bookmarkEditorOpen?.anchor ?? null),
+  )
+  bookmarkEditorCard.setAllowed(false)
   let downloadsOpen = false
   let downloadsAnchor: PopoverAnchor | null = null
   let downloadsOpenedTabId: number | null = null
@@ -295,7 +321,7 @@ function createWindow(): void {
   const downloadsCard = new Cards(
     window,
     preload,
-    downloadsPlace(() => downloadsAnchor, topHeight),
+    downloadsPlace(() => downloadsAnchor),
   )
   downloadsCard.setAllowed(false)
   let menuOpen: OpenMenu | null = null
@@ -303,7 +329,10 @@ function createWindow(): void {
   const menuCard = new Cards(
     window,
     preload,
-    menuPlace(() => menuOpen?.anchorRight ?? null, topHeight),
+    menuPlace(
+      () => menuOpen?.anchorRight ?? null,
+      () => menuOpen?.anchorBottom ?? null,
+    ),
   )
   menuCard.setAllowed(false)
   const suggestions = new DropList(window, preload)
@@ -316,6 +345,7 @@ function createWindow(): void {
     find: find.contents,
     security: securityCard.contents,
     'bookmarks-folder': bookmarksFolderCard.contents,
+    'bookmark-editor': bookmarkEditorCard.contents,
     downloads: downloadsCard.contents,
     menu: menuCard.contents,
     suggestions: suggestions.contents,
@@ -366,14 +396,30 @@ function createWindow(): void {
     bookmarksVersion: bookmarks.version,
     bookmarkItems: [...bookmarks.items],
     openBookmarkFolder: bookmarkFolderOpen ? bookmarks.findFolder(bookmarkFolderOpen.id) : null,
+    bookmarkEditor: (() => {
+      if (!bookmarkEditorOpen) return null
+      const loc = bookmarks.findLocation(bookmarkEditorOpen.id)
+      if (!loc) return null
+      return {
+        mode: bookmarkEditorOpen.mode,
+        id: loc.link.id,
+        url: loc.link.url,
+        title: loc.link.title,
+        ...(loc.link.icon !== undefined ? { icon: loc.link.icon } : {}),
+        folderId: loc.folderId,
+        tabId: bookmarkEditorOpen.tabId,
+      }
+    })(),
     downloadsVersion: downloads.version,
     downloadsSummary: downloads.summary(),
     downloadsOpen,
-    extensionsVersion: extensions.version,
-    extensionActions: extensions.actionsFor(
-      tabs.activeId === null ? undefined : tabs.contentsOf(tabs.activeId),
-      settingsTab?.active === true,
-    ),
+    extensionsVersion: extensions?.version ?? 0,
+    extensionActions: extensions
+      ? extensions.actionsFor(
+          tabs.activeId === null ? undefined : tabs.contentsOf(tabs.activeId),
+          settingsTab?.active === true,
+        )
+      : [],
     panelOpen,
     isFullScreen: window.isFullScreen(),
     update: updates.state,
@@ -412,6 +458,18 @@ function createWindow(): void {
             (tabs.onScreen !== undefined && tabs.onScreen !== bookmarkFolderOpen.page))))
     ) {
       detachBookmarkFolder()
+    }
+    if (
+      bookmarkEditorOpen &&
+      (settingsTab?.active ||
+        tabs.activeId !== bookmarkEditorOpen.tabId ||
+        (tabs.stateOf(bookmarkEditorOpen.tabId)?.url ?? '') !== bookmarkEditorOpen.tabUrl ||
+        bookmarks.findLocation(bookmarkEditorOpen.id) === null ||
+        (bookmarkEditorOpen.page !== null &&
+          (bookmarkEditorOpen.page.isDestroyed() ||
+            (tabs.onScreen !== undefined && tabs.onScreen !== bookmarkEditorOpen.page))))
+    ) {
+      detachBookmarkEditor()
     }
     if (downloadsOpen) {
       const currentSettings = settingsTab?.active === true
@@ -467,6 +525,7 @@ function createWindow(): void {
     securityCard.layout()
     news.layout()
     bookmarksFolderCard.layout()
+    bookmarkEditorCard.layout()
     downloadsCard.layout()
     menuCard.layout()
   }
@@ -493,10 +552,11 @@ function createWindow(): void {
   window.on('closed', () => {
     hud.dispose()
     bookmarksFolderCard.dispose()
+    bookmarkEditorCard.dispose()
     downloadsCard.dispose()
     menuCard.dispose()
     dismissToolbarPopovers()
-    extensions.dispose()
+    extensions?.dispose()
     tabs.adBlock.dispose()
     app.off('certificate-error', onCertificateError)
   })
@@ -524,6 +584,7 @@ function createWindow(): void {
     ask.view,
     securityCard.view,
     bookmarksFolderCard.view,
+    bookmarkEditorCard.view,
     downloadsCard.view,
     menuCard.view,
   ]
@@ -615,6 +676,58 @@ function createWindow(): void {
   }
   const closeBookmarkFolder = (): void => {
     if (detachBookmarkFolder()) publish()
+  }
+  const onBookmarkEditorKey = (event: { preventDefault: () => void }, input: Input): void => {
+    if (!bookmarkEditorOpen || !isPlainEscape(input)) return
+    event.preventDefault()
+    closeBookmarkEditor()
+  }
+  const onBookmarkEditorPageMouse = (_event: ElectronEvent, { type }: MouseInputEvent): void => {
+    if (bookmarkEditorOpen && type === 'mouseDown') closeBookmarkEditor(false)
+  }
+  const onBookmarkEditorPageFocus = (): void => {
+    closeBookmarkEditor(false)
+  }
+  const onBookmarkEditorPageNavigate = (): void => {
+    closeBookmarkEditor()
+  }
+  const onBookmarkEditorInPageNavigate = (
+    _event: ElectronEvent,
+    _url: string,
+    isMainFrame: boolean,
+  ): void => {
+    if (isMainFrame) closeBookmarkEditor()
+  }
+  const detachBookmarkEditor = (): boolean => {
+    const open = bookmarkEditorOpen
+    if (!open) return false
+    bookmarkEditorOpen = null
+    bookmarkEditorNeedsFocus = false
+    if (open.page && !open.page.isDestroyed()) {
+      open.page.off('did-navigate', onBookmarkEditorPageNavigate)
+      open.page.off('did-navigate-in-page', onBookmarkEditorInPageNavigate)
+      open.page.off('focus', onBookmarkEditorPageFocus)
+      open.page.off('before-mouse-event', onBookmarkEditorPageMouse)
+      open.page.off('before-input-event', onBookmarkEditorKey)
+    }
+    bookmarkEditorCard.setAllowed(false)
+    return true
+  }
+  const closeBookmarkEditor = (restoreFocus = true): void => {
+    if (!detachBookmarkEditor()) return
+    publish()
+    if (restoreFocus && !window.isDestroyed() && (window.isFocused() || HIDDEN)) {
+      tabs.focusActive()
+    }
+  }
+  const focusBookmarkEditorIfReady = (): void => {
+    if (!bookmarkEditorOpen || !bookmarkEditorNeedsFocus || bookmarkEditorCard.visibleHeight <= 0) {
+      return
+    }
+    bookmarkEditorNeedsFocus = false
+    if (!window.isDestroyed() && window.isFocused() && !bookmarkEditorCard.contents.isDestroyed()) {
+      bookmarkEditorCard.contents.focus()
+    }
   }
   const onDownloadsKey = (event: { preventDefault: () => void }, input: Input): void => {
     if (!downloadsOpen || !isPlainEscape(input)) return
@@ -723,14 +836,16 @@ function createWindow(): void {
     }
   }
   const dismissToolbarPopovers = (
-    except?: 'security' | 'bookmarks-folder' | 'downloads' | 'menu' | 'extensions',
+    except?:
+      'security' | 'bookmarks-folder' | 'bookmark-editor' | 'downloads' | 'menu' | 'extensions',
   ): boolean => {
     let closed = false
     if (except !== 'security') closed = detachSiteInfo() || closed
     if (except !== 'bookmarks-folder') closed = detachBookmarkFolder() || closed
+    if (except !== 'bookmark-editor') closed = detachBookmarkEditor() || closed
     if (except !== 'downloads') closed = detachDownloadsPopover() || closed
     if (except !== 'menu') closed = detachMenu() || closed
-    if (except !== 'extensions') extensions.closePopup()
+    if (except !== 'extensions') extensions?.closePopup()
     return closed
   }
   const closeMainFiller = (): void => {
@@ -778,6 +893,33 @@ function createWindow(): void {
     bookmarksFolderCard.layout()
     publish()
   }
+  const openBookmarkEditor = (
+    mode: 'added' | 'edit',
+    id: string,
+    tabId: number,
+    tabUrl: string,
+    page: WebContents | null,
+    anchor: BookmarkEditorAnchor | null,
+  ): void => {
+    if (window.isDestroyed()) return
+    dismissToolbarPopovers()
+    dismissSuggestions()
+    closeMainFiller()
+    bookmarkEditorOpen = { mode, id, tabId, tabUrl, page, anchor }
+    bookmarkEditorNeedsFocus = true
+    if (page && !page.isDestroyed()) {
+      page.on('did-navigate', onBookmarkEditorPageNavigate)
+      page.on('did-navigate-in-page', onBookmarkEditorInPageNavigate)
+      page.on('focus', onBookmarkEditorPageFocus)
+      page.on('before-mouse-event', onBookmarkEditorPageMouse)
+      page.on('before-input-event', onBookmarkEditorKey)
+    }
+    window.contentView.addChildView(bookmarkEditorCard.view)
+    bookmarkEditorCard.setAllowed(true)
+    bookmarkEditorCard.layout()
+    publish()
+    focusBookmarkEditorIfReady()
+  }
   const openDownloadsPopover = (anchor: PopoverAnchor | null): void => {
     if (window.isDestroyed()) return
     dismissToolbarPopovers()
@@ -810,7 +952,7 @@ function createWindow(): void {
       downloadsCard.contents.focus()
     }
   }
-  const openMenuOverlay = (anchorRight: number | null): void => {
+  const openMenuOverlay = (anchorRight: number | null, anchorBottom: number | null): void => {
     if (window.isDestroyed()) return
     dismissToolbarPopovers()
     dismissSuggestions()
@@ -819,7 +961,7 @@ function createWindow(): void {
     const activeTabId = tabs.activeId
     const page =
       !settingsActive && activeTabId !== null ? (tabs.contentsOf(activeTabId) ?? null) : null
-    menuOpen = { anchorRight, page, activeTabId, settingsActive }
+    menuOpen = { anchorRight, anchorBottom, page, activeTabId, settingsActive }
     menuNeedsFocus = true
     if (page && !page.isDestroyed()) {
       page.on('did-navigate', onMenuPageNavigate)
@@ -835,21 +977,21 @@ function createWindow(): void {
   }
   ui.on('before-input-event', onSiteInfoKey)
   ui.on('before-input-event', (event, input) => {
-    if (isEscapeInputEvent(input) && extensions.hasOpenPopup()) {
+    if (extensions && isEscapeInputEvent(input) && extensions.hasOpenPopup()) {
       event.preventDefault()
       extensions.closePopup()
     }
   })
   ui.on('input-event', (_event, inputEvent) => {
-    if (isEscapeInputEvent(inputEvent) && extensions.hasOpenPopup()) {
+    if (extensions && isEscapeInputEvent(inputEvent) && extensions.hasOpenPopup()) {
       extensions.closePopup()
     }
   })
   securityCard.contents.on('before-input-event', onSiteInfoKey)
   ui.on('before-input-event', onBookmarkFolderKey)
+  ui.on('before-input-event', onBookmarkEditorKey)
   ui.on('before-input-event', onDownloadsKey)
   ui.on('before-input-event', onMenuKey)
-  menuCard.contents.on('before-input-event', onMenuKey)
   for (const overlay of [
     hud.contents,
     news.contents,
@@ -857,6 +999,7 @@ function createWindow(): void {
     find.contents,
     securityCard.contents,
     bookmarksFolderCard.contents,
+    bookmarkEditorCard.contents,
     downloadsCard.contents,
     suggestions.contents,
     accounts.contents,
@@ -868,13 +1011,20 @@ function createWindow(): void {
     closeMainFiller()
     const closedSiteInfo = detachSiteInfo()
     const closedBookmarkFolder = detachBookmarkFolder()
+    const closedBookmarkEditor = detachBookmarkEditor()
     const closedDownloads = detachDownloadsPopover()
     const closedMenu = detachMenu()
-    if (closedSiteInfo || closedBookmarkFolder || closedDownloads || closedMenu) {
+    if (
+      closedSiteInfo ||
+      closedBookmarkFolder ||
+      closedBookmarkEditor ||
+      closedDownloads ||
+      closedMenu
+    ) {
       publish()
       if (
         restoreFocus &&
-        (closedMenu || closedDownloads) &&
+        (closedMenu || closedDownloads || closedBookmarkEditor) &&
         !window.isDestroyed() &&
         (window.isFocused() || HIDDEN)
       ) {
@@ -892,15 +1042,15 @@ function createWindow(): void {
   window.on('leave-full-screen', onFullScreenChange)
   window.on('blur', () => {
     closePopovers(false)
-    extensions.scheduleBlurClose()
+    extensions?.scheduleBlurClose()
   })
   window.on('move', () => {
     closePopovers(false)
-    extensions.closePopup()
+    extensions?.closePopup()
   })
   window.on('resize', () => {
     closePopovers(true)
-    extensions.closePopup()
+    extensions?.closePopup()
   })
   tabs.onPopup = (popup) => {
     const popupPage = popup.webContents
@@ -929,10 +1079,18 @@ function createWindow(): void {
     if (override !== undefined && override !== '' && isAbsolute(override)) return override
     return app.getPath('downloads')
   }
+  const isViewingDownloads = (): boolean =>
+    checkViewingDownloads({
+      hidden: HIDDEN,
+      window,
+      downloadsOpen,
+      settingsDownloadsActive: settingsTab?.active === true && settingsTab.section === 'downloads',
+    })
   const downloads = new Downloads(join(app.getPath('userData'), 'downloads.json'), publish, {
     agentFolder: () => join(downloadsRoot(), 'Fresta'),
     userDownloadsFolder: () => downloadsRoot(),
     askWhereToSave: () => settings.askWhereToSave,
+    isViewingDownloads,
     onHumanDownloadStart: (pageId) => {
       tabs.closeBlankDownloadTab(pageId)
     },
@@ -942,45 +1100,47 @@ function createWindow(): void {
     },
     writeClipboard: (text) => clipboard.writeText(text),
   })
-  const extensions = new ExtensionManager(window, app.getPath('userData'), publish, {
-    createTab: (url, partition, activate) => {
-      if (activate && settingsTab?.active) leaveSettings()
-      const accountId = partition.startsWith('persist:account-')
-        ? partition.slice('persist:account-'.length)
-        : null
-      const account =
-        accountId === null
-          ? undefined
-          : (vault.list().find((item) => item.id === accountId) ?? {
-              id: accountId,
-              name: texts().common.account,
-            })
-      return tabs.openInPartition(url, account, activate)
-    },
-    selectTab: (tab) => {
-      const id = tabs.idOf(tab)
-      if (id === undefined || settingsTab?.active) return
-      tabs.run({ type: 'select-tab', id })
-    },
-    removeTab: (tab) => {
-      const id = tabs.idOf(tab)
-      if (id === undefined || tabs.isPinned(id) || tabs.ownerOf(id) !== undefined) return
-      tabs.close(id)
-    },
-    canRemoveTab: (tab) => {
-      const id = tabs.idOf(tab)
-      return id !== undefined && !tabs.isPinned(id) && tabs.ownerOf(id) === undefined
-    },
-    blockAgentCertificate: (tabId, url) => tabs.blockAgentCertificate(tabId, url),
-    openOptions: (url) => {
-      leaveSettings()
-      tabs.open(url)
-    },
-    openExtensionsSettings: () => {
-      void run({ type: 'open-settings', section: 'extensions' })
-    },
-    isPinnedTab: (tabId) => tabs.isPinned(tabId),
-  })
+  const extensions = EXTENSIONS_ENABLED
+    ? new ExtensionManager(window, app.getPath('userData'), publish, {
+        createTab: (url, partition, activate) => {
+          if (activate && settingsTab?.active) leaveSettings()
+          const accountId = partition.startsWith('persist:account-')
+            ? partition.slice('persist:account-'.length)
+            : null
+          const account =
+            accountId === null
+              ? undefined
+              : (vault.list().find((item) => item.id === accountId) ?? {
+                  id: accountId,
+                  name: texts().common.account,
+                })
+          return tabs.openInPartition(url, account, activate)
+        },
+        selectTab: (tab) => {
+          const id = tabs.idOf(tab)
+          if (id === undefined || settingsTab?.active) return
+          tabs.run({ type: 'select-tab', id })
+        },
+        removeTab: (tab) => {
+          const id = tabs.idOf(tab)
+          if (id === undefined || tabs.isPinned(id) || tabs.ownerOf(id) !== undefined) return
+          tabs.close(id)
+        },
+        canRemoveTab: (tab) => {
+          const id = tabs.idOf(tab)
+          return id !== undefined && !tabs.isPinned(id) && tabs.ownerOf(id) === undefined
+        },
+        blockAgentCertificate: (tabId, url) => tabs.blockAgentCertificate(tabId, url),
+        openOptions: (url) => {
+          leaveSettings()
+          tabs.open(url)
+        },
+        openExtensionsSettings: () => {
+          void run({ type: 'open-settings', section: 'extensions' })
+        },
+        isPinnedTab: (tabId) => tabs.isPinned(tabId),
+      })
+    : null
   window.on('close', () => {
     closingMain = true
     filler.close()
@@ -1042,7 +1202,12 @@ function createWindow(): void {
   )
   const tools = new ToolRunner(
     tabs,
-    { vault, desk, onClockSkew: setClockWarning },
+    {
+      vault,
+      desk,
+      onClockSkew: setClockWarning,
+      isAdBlockEnabled: () => settings.adBlock,
+    },
     (agent, request, tab) => {
       notify(agent, request, () => {
         showPanel(true)
@@ -1070,30 +1235,32 @@ function createWindow(): void {
     agent.setPaused(true)
     agent.log('action', texts().log.tookControl)
   }
-  tabs.beforeFirstLoad = (own) => extensions.pendingSessionLoad(own)
-  tabs.onTabAdded = (page, win, isActive) => {
-    extensions.addTab(page, win, isActive)
-    page.on('before-input-event', (event, input) => {
-      if (isEscapeInputEvent(input) && page === tabs.onScreen && extensions.hasOpenPopup()) {
-        event.preventDefault()
-        extensions.closePopup()
-      }
-    })
-    page.on('input-event', (_event, inputEvent) => {
-      if (isEscapeInputEvent(inputEvent) && page === tabs.onScreen && extensions.hasOpenPopup()) {
-        extensions.closePopup()
-      }
-    })
-  }
-  tabs.onTabSelected = (page) => {
-    extensions.selectTab(page)
-  }
-  tabs.onTabRemoved = (page) => {
-    extensions.removeTab(page)
+  if (extensions) {
+    tabs.beforeFirstLoad = (own) => extensions.pendingSessionLoad(own)
+    tabs.onTabAdded = (page, win, isActive) => {
+      extensions.addTab(page, win, isActive)
+      page.on('before-input-event', (event, input) => {
+        if (isEscapeInputEvent(input) && page === tabs.onScreen && extensions.hasOpenPopup()) {
+          event.preventDefault()
+          extensions.closePopup()
+        }
+      })
+      page.on('input-event', (_event, inputEvent) => {
+        if (isEscapeInputEvent(inputEvent) && page === tabs.onScreen && extensions.hasOpenPopup()) {
+          extensions.closePopup()
+        }
+      })
+    }
+    tabs.onTabSelected = (page) => {
+      extensions.selectTab(page)
+    }
+    tabs.onTabRemoved = (page) => {
+      extensions.removeTab(page)
+    }
   }
   tabs.onSession = (own, partition) => {
     const isPrivate = tabs.isPrivateSession(own)
-    if (!isPrivate) extensions.attachSession(own, partition)
+    if (!isPrivate && extensions) extensions.attachSession(own, partition)
     permissions.watch(own)
     refusePasskeys(own)
     downloads.watch(own, agentOf, partition)
@@ -1209,7 +1376,7 @@ function createWindow(): void {
         dismissToolbarPopovers()
         filler.close()
         showSettings({
-          section: command.section ?? settingsTab?.section ?? 'accounts',
+          section: activeSettingsSection(command.section ?? settingsTab?.section ?? 'accounts'),
           active: true,
         })
         if (!HIDDEN && !window.isFocused()) {
@@ -1229,14 +1396,22 @@ function createWindow(): void {
           closeMenu()
           return
         }
-        const { x, width } = command
+        const { x, y, width, height } = command
         const anchorRight =
           typeof x === 'number' && Number.isFinite(x)
             ? typeof width === 'number' && Number.isFinite(width) && width >= 0
               ? x + width
               : x
             : null
-        openMenuOverlay(anchorRight)
+        const anchorBottom =
+          typeof y === 'number' &&
+          Number.isFinite(y) &&
+          typeof height === 'number' &&
+          Number.isFinite(height) &&
+          height >= 0
+            ? y + height
+            : null
+        openMenuOverlay(anchorRight, anchorBottom)
         return
       }
       case 'close-menu':
@@ -1386,8 +1561,63 @@ function createWindow(): void {
         bookmarks.toggle({ url: tab.url, title: tab.title, icon: tabs.icons.keptOf(tab.id) })
         return
       }
+      case 'open-bookmark-editor': {
+        if (bookmarkEditorOpen !== null) {
+          closeBookmarkEditor()
+          return
+        }
+        const activeId = tabs.activeId
+        const tab = activeId === null ? undefined : tabs.stateOf(activeId)
+        if (!tab || settingsTab?.active || keptAddress(tab.url) === null) return
+        const existing = bookmarks.findByUrl(tab.url)
+        let mode: 'added' | 'edit'
+        let bookmarkId: string
+        if (existing) {
+          mode = 'edit'
+          bookmarkId = existing.link.id
+        } else {
+          const added = bookmarks.add({
+            url: tab.url,
+            title: tab.title,
+            icon: tabs.icons.keptOf(tab.id),
+          })
+          if (!added) return
+          mode = 'added'
+          bookmarkId = added.id
+        }
+        const anchor: BookmarkEditorAnchor = {}
+        if (typeof command.x === 'number' && Number.isFinite(command.x)) anchor.x = command.x
+        if (typeof command.y === 'number' && Number.isFinite(command.y)) anchor.y = command.y
+        if (typeof command.width === 'number' && Number.isFinite(command.width)) {
+          anchor.width = Math.max(0, command.width)
+        }
+        if (typeof command.height === 'number' && Number.isFinite(command.height)) {
+          anchor.height = Math.max(0, command.height)
+        }
+        const page = tabs.onScreen ?? tabs.contentsOf(tab.id) ?? null
+        openBookmarkEditor(
+          mode,
+          bookmarkId,
+          tab.id,
+          tab.url,
+          page,
+          Object.keys(anchor).length > 0 ? anchor : null,
+        )
+        return
+      }
+      case 'close-bookmark-editor':
+        closeBookmarkEditor(command.restoreFocus !== false)
+        return
+      case 'bookmark-editor-size':
+        bookmarkEditorCard.setHeight(command.height)
+        focusBookmarkEditorIfReady()
+        return
+      case 'update-bookmark':
+        bookmarks.updateBookmark(command.id, command.title, command.folderId, command.newFolderName)
+        return
       case 'rename-bookmark':
-        bookmarks.rename(command.url, command.title)
+        if ('id' in command) bookmarks.renameById(command.id, command.title)
+        else bookmarks.rename(command.url, command.title)
         return
       case 'remove-bookmark':
         bookmarks.remove(command.url)
@@ -1410,17 +1640,29 @@ function createWindow(): void {
         return
       }
       case 'create-bookmark-folder':
-        bookmarks.createFolder(command.name)
+        bookmarks.createFolder(command.name, command.moveBookmarkId)
         return
       case 'rename-bookmark-folder':
         bookmarks.renameFolder(command.id, command.name)
         return
-      case 'delete-bookmark-item':
-        if (command.folderId === undefined && bookmarkFolderOpen?.id === command.id) {
-          detachBookmarkFolder()
+      case 'delete-bookmark-item': {
+        const wasEditorTarget = bookmarkEditorOpen?.id === command.id
+        const deleted = bookmarks.deleteItem(command.id, command.folderId)
+        if (
+          command.folderId === undefined &&
+          bookmarkFolderOpen?.id === command.id &&
+          bookmarks.findFolder(command.id) === null
+        ) {
+          closeBookmarkFolder()
         }
-        bookmarks.deleteItem(command.id, command.folderId)
+        if (wasEditorTarget && (deleted || bookmarks.findLocation(command.id) === null)) {
+          if (detachBookmarkEditor()) publish()
+          if (!window.isDestroyed() && (window.isFocused() || HIDDEN)) {
+            tabs.focusActive()
+          }
+        }
         return
+      }
       case 'move-bookmark-item':
         bookmarks.moveItem({
           id: command.id,
@@ -1485,6 +1727,21 @@ function createWindow(): void {
                 closeBookmarkFolder()
                 void run({ type: 'new-tab', url: link.url })
               },
+              onRenameLink: () => {
+                if (
+                  window.isDestroyed() ||
+                  bookmarksFolderCard.contents.isDestroyed() ||
+                  bookmarkFolderOpen?.id !== folderId
+                ) {
+                  return
+                }
+                if (window.isFocused()) bookmarksFolderCard.contents.focus()
+                bookmarksFolderCard.contents.send('bookmark-action', {
+                  type: 'rename-link',
+                  id: link.id,
+                  folderId,
+                })
+              },
               onMoveToBar: () => {
                 void run({ type: 'move-bookmark-item', id: link.id, fromFolderId: folderId })
               },
@@ -1526,6 +1783,11 @@ function createWindow(): void {
             onOpenInNewTab: () => {
               void run({ type: 'new-tab', url: link.url })
             },
+            onRenameLink: () => {
+              if (window.isDestroyed() || ui.isDestroyed()) return
+              if (window.isFocused()) ui.focus()
+              ui.send('bookmark-action', { type: 'rename-link', id: link.id })
+            },
             onNewFolder: triggerNewFolder,
             onDelete: () => {
               void run({ type: 'delete-bookmark-item', id: link.id })
@@ -1552,19 +1814,14 @@ function createWindow(): void {
       case 'copy-download-link':
         await downloads.copyLink(command.id)
         return
-      case 'retry-download':
-        downloads.retry(command.id, (partition) => {
-          const target = partition ?? PROFILE
-          const own = session.fromPartition(target)
-          downloads.watch(own, agentOf, target)
-          return own
-        })
-        return
       case 'remove-download':
         downloads.remove(command.id)
         return
       case 'clear-downloads':
         downloads.clearFinished()
+        return
+      case 'mark-downloads-seen':
+        if (isViewingDownloads()) downloads.markAllSeen()
         return
       case 'open-downloads-popover': {
         if (downloadsOpen) {
@@ -1600,15 +1857,18 @@ function createWindow(): void {
         }
         return
       case 'toggle-extension': {
+        if (!extensions) return
         const enabled: unknown = command.enabled
         if (typeof enabled !== 'boolean') return
         await extensions.setEnabled(command.id, enabled)
         return
       }
       case 'remove-extension':
+        if (!extensions) return
         await extensions.remove(command.id)
         return
       case 'open-extension-options': {
+        if (!extensions) return
         const optionsUrl = extensions.optionsUrlOf(command.id)
         if (optionsUrl !== null) {
           extensions.closePopup()
@@ -1618,6 +1878,7 @@ function createWindow(): void {
         return
       }
       case 'activate-extension': {
+        if (!extensions) return
         const activeId = tabs.activeId
         const page = activeId === null ? undefined : tabs.contentsOf(activeId)
         const button: unknown = command.button
@@ -1646,6 +1907,7 @@ function createWindow(): void {
         return
       }
       case 'open-web-store':
+        if (!extensions) return
         extensions.closePopup()
         leaveSettings()
         tabs.open(CHROME_WEB_STORE_URL)
@@ -1744,7 +2006,7 @@ function createWindow(): void {
             await tabs.revokeSessionCertificates(own)
           }),
         )
-        await extensions.restartWorkers()
+        if (extensions) await extensions.restartWorkers()
         permissions.forgetAll()
         tabs.forgetPast()
         history.clear()
@@ -1864,7 +2126,7 @@ function createWindow(): void {
         const own = session.fromPartition(partitionOf(command.id))
         tabs.siteCerts.forgetSession(own)
         tabs.certificates.forgetSession(own)
-        extensions.forgetSession(own)
+        extensions?.forgetSession(own)
         await own.clearData()
         publish()
         return
@@ -1887,19 +2149,20 @@ function createWindow(): void {
         agent?.resolveNeed()
         return
       }
-      default:
+      default: {
+        const settingsSection =
+          command.type === 'navigate' ? settingsSectionOf(command.input) : null
         if (LEAVE_SETTINGS.includes(command.type)) {
           const closedMenu = menuOpen !== null
           const closedOthers = dismissToolbarPopovers('menu')
-          closeMenu()
+          closeMenu(settingsSection === null)
           if (!closedMenu && closedOthers) publish()
         } else if (command.type === 'devtools' || command.type === 'print') {
           if (detachMenu()) publish()
         }
         if (command.type === 'navigate') {
-          const section = settingsSectionOf(command.input)
-          if (section) {
-            showSettings({ section, active: true })
+          if (settingsSection) {
+            showSettings({ section: settingsSection, active: true })
             return
           }
           // The page behind the settings is not the one the person means to replace.
@@ -1911,6 +2174,7 @@ function createWindow(): void {
         tabs.run(command)
         // Nothing to reopen or to go to: the settings do not leave the window without a tab.
         if (tabs.isEmpty && settingsTab?.active === false) tabs.open()
+      }
     }
   }
 
@@ -1973,12 +2237,23 @@ function createWindow(): void {
     fromUi(event)
     return downloads.list()
   })
+  ipcMain.handle('retry-download', (event, id: unknown) => {
+    fromUi(event)
+    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return false
+    return downloads.retry(id, (partition) => {
+      const target = partition ?? PROFILE
+      const own = session.fromPartition(target)
+      downloads.watch(own, agentOf, target)
+      return own
+    })
+  })
   ipcMain.handle('extensions', (event) => {
     fromUi(event)
-    return extensions.list()
+    return extensions ? extensions.list() : []
   })
   ipcMain.handle('install-extension', (event, input: unknown) => {
     fromUi(event)
+    if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
     return extensions.installFromStore(input)
   })
   let pickingExtension = false
@@ -1986,6 +2261,7 @@ function createWindow(): void {
     'load-unpacked-extension',
     async (event, dir?: unknown): Promise<InstallExtensionResult | null> => {
       fromUi(event)
+      if (!extensions) return { ok: false, error: EXTENSIONS_DISABLED_ERROR }
       if (window.isDestroyed() || pickingExtension) return null
       pickingExtension = true
       try {

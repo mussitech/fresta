@@ -65,6 +65,7 @@ export function App({ state }: { state: BrowserState }) {
   const watched = state.agents.find((agent) => agent.id === active?.agentId)
   const hasSiteInfo = state.siteInfo !== null
   const hasBookmarkFolder = state.openBookmarkFolder !== null
+  const hasBookmarkEditor = state.bookmarkEditor !== null
   const hasDownloadsPopover = state.downloadsOpen
   const hasMenu = state.menuOpen
   const toolbarHeight = toolbarHeightOf(state.settings.showBookmarksBar)
@@ -100,6 +101,19 @@ export function App({ state }: { state: BrowserState }) {
       window.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [hasBookmarkFolder])
+  useEffect(() => {
+    if (!hasBookmarkEditor) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (event.target instanceof Element && event.target.closest('[data-bookmark-trigger]')) {
+        return
+      }
+      void window.browser.run({ type: 'close-bookmark-editor', restoreFocus: false })
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [hasBookmarkEditor])
   useEffect(() => {
     if (!hasDownloadsPopover) return
     const onPointerDown = (event: PointerEvent): void => {
@@ -142,6 +156,9 @@ export function App({ state }: { state: BrowserState }) {
           agents={state.agents}
           panelOpen={state.panelOpen}
           siteInfoOpen={state.siteInfo !== null && state.siteInfo.tabId === active?.id}
+          bookmarkEditorOpen={
+            state.bookmarkEditor !== null && state.bookmarkEditor.tabId === active?.id
+          }
           downloadsOpen={state.downloadsOpen}
           menuOpen={state.menuOpen}
           settings={settingsTab?.active ? settingsTab.section : null}

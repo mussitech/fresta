@@ -1,4 +1,5 @@
 import { keptAddress } from './bookmarks.ts'
+import { TOOLBAR_HEIGHT } from './types.ts'
 
 export type DownloadState = 'progressing' | 'paused' | 'completed' | 'cancelled' | 'interrupted'
 
@@ -18,12 +19,18 @@ export interface DownloadItemInfo {
   exists?: boolean
   canRetry?: boolean
   canResume?: boolean
+  /** True for newly finished downloads the person has not opened or reviewed yet. */
+  unseen?: boolean
 }
 
 export interface DownloadsSummary {
   active: number
   progress: number | null
   count: number
+  /** Finished downloads not yet seen in the downloads popover or Settings > Downloads. */
+  unseen: number
+  /** Monotonic timestamp/counter of the most recently completed download in this session. */
+  latestCompletedAt: number | null
 }
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
@@ -96,20 +103,18 @@ export interface PopoverBounds {
   height: number
 }
 
-/** Computes right-aligned bounds for the downloads popover below the toolbar, clamped to the window. */
+/** Computes right-aligned bounds for the downloads popover directly below its toolbar trigger, clamped to the window. */
 export function downloadsPopoverBounds(
   window: { width: number; height: number },
   height: number,
-  toolbarHeight: number,
   anchor?: PopoverAnchor | null,
 ): PopoverBounds {
-  const safeToolbar = Number.isFinite(toolbarHeight) ? Math.max(0, toolbarHeight) : 0
   const winW = Number.isFinite(window.width)
     ? Math.max(1, window.width)
     : DOWNLOADS_POPOVER_WIDTH + 2 * DOWNLOADS_POPOVER_EDGE
   const winH = Number.isFinite(window.height)
     ? Math.max(1, window.height)
-    : safeToolbar + 2 * DOWNLOADS_POPOVER_EDGE + 1
+    : TOOLBAR_HEIGHT + 2 * DOWNLOADS_POPOVER_EDGE + 1
   const width = Math.min(DOWNLOADS_POPOVER_WIDTH, Math.max(1, winW - 2 * DOWNLOADS_POPOVER_EDGE))
   const safeHeight = Number.isFinite(height) ? Math.max(0, Math.ceil(height)) : 0
   const anchorX =
@@ -137,9 +142,10 @@ export function downloadsPopoverBounds(
     anchor !== null &&
     anchor !== undefined &&
     typeof anchor.height === 'number' &&
-    Number.isFinite(anchor.height)
-      ? Math.max(0, anchor.height)
-      : 0
+    Number.isFinite(anchor.height) &&
+    anchor.height >= 0
+      ? anchor.height
+      : null
   const anchorRight = anchorX !== null ? anchorX + anchorWidth : winW - DOWNLOADS_POPOVER_EDGE
   const overhang = DOWNLOADS_POPOVER_GUTTER - DOWNLOADS_POPOVER_EDGE
   const hasFullWidth = winW >= DOWNLOADS_POPOVER_WIDTH
@@ -153,11 +159,10 @@ export function downloadsPopoverBounds(
     minX,
     hasFullWidth ? winW - width + overhang : winW - width - DOWNLOADS_POPOVER_EDGE,
   )
-  const minCardTop = safeToolbar + DOWNLOADS_POPOVER_GAP
   const rawCardTop =
-    anchorY !== null
-      ? Math.max(anchorY + anchorHeight + DOWNLOADS_POPOVER_GAP, minCardTop)
-      : minCardTop
+    anchorY !== null && anchorHeight !== null
+      ? Math.max(0, anchorY + anchorHeight) + DOWNLOADS_POPOVER_GAP
+      : TOOLBAR_HEIGHT + DOWNLOADS_POPOVER_GAP
   const rawY = Math.max(0, rawCardTop - DOWNLOADS_POPOVER_TOP_GUTTER)
   const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
   const y = Math.round(Math.min(rawY, Math.max(0, winH - DOWNLOADS_POPOVER_EDGE - 1)))

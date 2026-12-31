@@ -19,19 +19,28 @@ _Fresta_ is Portuguese for the narrow opening that lets light in. You browse as 
 browser, and your agents work beside you in their own tabs, without an extension.
 
 - **It never gets in your way.** Agents do not take your mouse, your keyboard or the focus of a window.
-- **You can watch.** See who is connected, what each agent is doing and its pointer moving. Click its
-  page to take over.
-- **Sign-ins without sharing passwords.** Accounts live in an encrypted vault. The browser types the
-  password and the 2FA code, only for accounts you allowed. They work for you too: click a sign-in field
-  and choose one.
+- **You can watch.** See who is connected, what each agent is doing and its pointer moving, or collapse the
+  agent HUD into a compact pill draggable to any of the four corners. Click its page to take over.
+- **Sign-ins without sharing passwords.** Accounts live in an encrypted vault with local CSV import,
+  iframe/popup and modern login/OTP detection, and a 2FA clock-skew notice when your system clock drifts.
+  The browser types the password and 2FA code only for accounts you allowed, and autofills for you when you
+  click a sign-in field.
 - **Accounts made for you.** Ask an agent to create an account or change a password: the browser makes up a
   strong one, fills it in and saves it, and the agent never sees it.
 - **Many accounts at once.** Open a tab as an account and it has a session of its own, so an admin and a
   customer can be signed in side by side.
 - **Private tabs.** Hold or right-click the button for a new tab. Each one has its own sign-ins, stays out
   of the history and is erased when it closes.
-- **Made for testing too.** Agents see script errors and failed requests, download files and take
-  screenshots.
+- **Everyday browsing, built in.** Local ad and tracker blocker with per-site pause; optional bookmarks bar
+  with folders and drag-to-reorder; pinned, muted and draggable tabs; a unified app menu with recent
+  bookmarks, history and inline zoom; and a non-disruptive downloads popover with unseen badge, completion
+  pulse, timestamps and optional "Ask where to save".
+- **Clear security controls.** Insecure HTTP and invalid-certificate warnings with a certificate inspector
+  in the address bar; temporary per-session overrides never allow agent tabs onto that origin.
+- **Made for testing too.** Agents see `console.error`, script errors and failed requests, download files,
+  take screenshots with CSS viewport coordinates, drag and reorder elements (`drag`), read open modals
+  automatically (`read_page` with optional `include_urls`), and receive inline post-action feedback on
+  alerts, modals, comboboxes and toggles.
 - **Local.** No Fresta account, no server and no telemetry. It only asks GitHub for new versions, and you
   can turn that off.
 
@@ -60,6 +69,26 @@ up each one, with a short skill that teaches it to use the browser.
 | Any MCP client | [By hand](docs/agents.md#any-other-mcp-client) | No    |
 
 Then start a new agent session and ask: _"Open example.com in Fresta and tell me what is there."_
+
+## Keyboard shortcuts
+
+| Action                   | macOS               | Windows / Linux                      |
+| ------------------------ | ------------------- | ------------------------------------ |
+| New tab / private tab    | `⌘T` / `⇧⌘N`        | `Ctrl+T` / `Ctrl+Shift+N`            |
+| Reopen / close tab       | `⇧⌘T` / `⌘W`        | `Ctrl+Shift+T` / `Ctrl+W`            |
+| Focus address bar        | `⌘L`                | `Ctrl+L`                             |
+| Back / forward           | `⌘[` / `⌘]`         | `Ctrl+[` / `Ctrl+]`                  |
+| Reload / without cache   | `⌘R` / `⇧⌘R`        | `Ctrl+R` / `Ctrl+Shift+R`            |
+| Next / previous tab      | `⌃Tab` / `⌃⇧Tab`    | `Ctrl+Tab` / `Ctrl+Shift+Tab`        |
+| Switch to tab 1–8 / last | `⌘1`–`⌘8` / `⌘9`    | `Ctrl+1`–`Ctrl+8` / `Ctrl+9`         |
+| Bookmark page / bar      | `⌘D` / `⇧⌘B`        | `Ctrl+D` / `Ctrl+Shift+B`            |
+| Bookmarks / History      | `⌥⌘B` / `⌘Y`        | `Ctrl+Shift+O` / `Ctrl+H`            |
+| Downloads                | `⌥⌘L`               | `Ctrl+J`                             |
+| Find / next / previous   | `⌘F` / `⌘G` / `⇧⌘G` | `Ctrl+F` / `Ctrl+G` / `Ctrl+Shift+G` |
+| Zoom in / out / reset    | `⌘=` / `⌘-` / `⌘0`  | `Ctrl+=` / `Ctrl+-` / `Ctrl+0`       |
+| Full screen / Print      | `⌃⌘F` / `⌘P`        | `F11` / `Ctrl+P`                     |
+| Developer tools          | `⌥⌘I`               | `Ctrl+Shift+I`                       |
+| Settings / Quit          | `⌘,` / `⌘Q`         | `Ctrl+,` / `Alt+F4`                  |
 
 ## Status
 

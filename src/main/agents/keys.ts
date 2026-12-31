@@ -28,7 +28,10 @@ export interface KeyPress {
 }
 
 /** Reads a key such as `Enter`, `a` or `Control+Shift+K`; null when it is not one. */
-export function parseKey(input: string): KeyPress | null {
+export function parseKey(
+  input: string,
+  platform: NodeJS.Platform = process.platform,
+): KeyPress | null {
   const parts = input === '+' ? ['+'] : input.split('+')
   const key = parts.pop() ?? ''
   let modifiers = 0
@@ -51,9 +54,19 @@ export function parseKey(input: string): KeyPress | null {
   }
   if (!/^.$/u.test(key)) return null
   const upper = key.toUpperCase()
-  const command = modifiers === 4 ? EDIT_COMMANDS[key.toLowerCase()] : undefined
+  const lower = key.toLowerCase()
+  // Normalize unshifted letter chords (e.g. `Control+A` -> `key: "a"`) while preserving `Control+Shift+A`.
+  const eventKey = !typed && (modifiers & 8) === 0 && /^[A-Z]$/.test(key) ? lower : key
+  // Background pages never reach OS menu accelerators: map selectAll for Meta/Control+A everywhere,
+  // and undo for Meta+Z everywhere plus Control+Z only off macOS so macOS Control+Z stays intact.
+  const command =
+    modifiers === 4
+      ? EDIT_COMMANDS[lower]
+      : modifiers === 2 && (lower === 'a' || platform !== 'darwin')
+        ? EDIT_COMMANDS[lower]
+        : undefined
   return {
-    key,
+    key: eventKey,
     code: /[A-Z]/.test(upper) ? `Key${upper}` : /\d/.test(key) ? `Digit${key}` : '',
     modifiers,
     windowsVirtualKeyCode: /[A-Z0-9]/.test(upper) ? upper.charCodeAt(0) : 0,

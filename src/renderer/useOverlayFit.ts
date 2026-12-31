@@ -1,7 +1,11 @@
 import { useLayoutEffect, type RefObject } from 'react'
 
 export type OverlaySizeCommand =
-  'ask-size' | 'security-size' | 'bookmarks-folder-size' | 'menu-size' | 'downloads-popover-size'
+  | 'ask-size'
+  | 'security-size'
+  | 'bookmarks-folder-size'
+  | 'bookmark-editor-size'
+  | 'downloads-popover-size'
 
 function parsePx(value: string): number {
   if (!value.endsWith('px')) return 0

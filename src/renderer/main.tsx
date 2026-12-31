@@ -5,6 +5,7 @@ import type { BrowserState } from '../shared/types.ts'
 import { App } from './App.tsx'
 import { AppMenu } from './AppMenu.tsx'
 import { AskCard } from './AskCard.tsx'
+import { BookmarkEditorCard } from './BookmarkEditorCard.tsx'
 import { BookmarksFolderCard } from './BookmarksFolderCard.tsx'
 import { DownloadsPopover } from './DownloadsPopover.tsx'
 import { FillList } from './FillList.tsx'
@@ -23,6 +24,7 @@ if (!root) throw new Error('Missing #root')
 /** The views drawn over the page show the same app, each only its own part. */
 const OVER_PAGE: Record<string, (props: { state: BrowserState }) => ReactNode> = {
   '#ask': AskCard,
+  '#bookmark-editor': BookmarkEditorCard,
   '#bookmarks-folder': BookmarksFolderCard,
   '#downloads': DownloadsPopover,
   '#fill': FillList,

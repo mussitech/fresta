@@ -1,3 +1,5 @@
+import { TOOLBAR_HEIGHT } from './types.ts'
+
 /** A page the person wants to find again. Its address tells it from the others. */
 export interface Bookmark {
   url: string
@@ -27,10 +29,48 @@ export interface BookmarkFolder {
 /** An entry at the root of the bookmarks bar: either a link or a folder of links. */
 export type BookmarkItem = BookmarkLink | BookmarkFolder
 
+/** A bookmark link together with its containing folder ID (`null` when on the root bar). */
+export interface BookmarkLocation {
+  link: BookmarkLink
+  folderId: string | null
+}
+
+/** Live state shown by the `#bookmark-editor` popover while open. */
+export interface BookmarkEditorState {
+  mode: 'added' | 'edit'
+  id: string
+  url: string
+  title: string
+  icon?: string
+  folderId: string | null
+  tabId: number
+}
+
 export type BookmarkDropPosition = 'before' | 'after'
 
 export const MAX_BOOKMARK_FOLDER_NAME = 120
+export const MAX_BOOKMARK_TITLE = 200
 export const MAX_BOOKMARK_ICON_CHARS = 131_072
+export const BOOKMARK_EDITOR_WIDTH = 364
+export const BOOKMARK_EDITOR_GUTTER = 16
+export const BOOKMARK_EDITOR_TOP_GUTTER = 12
+export const BOOKMARK_EDITOR_GAP = 4
+export const BOOKMARK_EDITOR_EDGE = 8
+export const BOOKMARK_EDITOR_DEFAULT_X = 122
+
+export interface BookmarkEditorAnchor {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+}
+
+export interface BookmarkEditorRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 const DATA_IMAGE_ICON =
   /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/i
@@ -94,7 +134,12 @@ function parseLink(
   if (url === null || seenUrls.has(url)) return null
   seenUrls.add(url)
   const id = pickUniqueId(raw.id, seenIds, makeId)
-  return makeLink(id, url, textOf(raw.title), keptBookmarkIcon(raw.icon))
+  return makeLink(
+    id,
+    url,
+    textOf(raw.title).slice(0, MAX_BOOKMARK_TITLE),
+    keptBookmarkIcon(raw.icon),
+  )
 }
 
 function parseFolder(
@@ -191,6 +236,161 @@ export function findBookmarkFolder(
     if (item.type === 'folder' && item.id === folderId) return item
   }
   return null
+}
+
+/** Finds a bookmark link anywhere in the tree by URL (normalized via `keptAddress`). */
+export function findBookmarkByUrl(
+  items: readonly BookmarkItem[],
+  url: string,
+): BookmarkLocation | null {
+  const kept = keptAddress(url)
+  if (kept === null) return null
+  for (const item of items) {
+    if (item.type === 'link') {
+      if (item.url === kept) return { link: item, folderId: null }
+    } else {
+      const child = item.items.find((link) => link.url === kept)
+      if (child !== undefined) return { link: child, folderId: item.id }
+    }
+  }
+  return null
+}
+
+/** Finds a bookmark link anywhere in the tree by ID, returning its link and containing folder ID. */
+export function findBookmarkById(
+  items: readonly BookmarkItem[],
+  id: string,
+): BookmarkLocation | null {
+  if (id === '') return null
+  for (const item of items) {
+    if (item.type === 'link') {
+      if (item.id === id) return { link: item, folderId: null }
+    } else {
+      const child = item.items.find((link) => link.id === id)
+      if (child !== undefined) return { link: child, folderId: item.id }
+    }
+  }
+  return null
+}
+
+/** Atomically renames a bookmark link and optionally moves it between root and any existing folder. */
+export function updateBookmarkLink(
+  items: readonly BookmarkItem[],
+  id: string,
+  title: string,
+  targetFolderId: string | null,
+): BookmarkItem[] {
+  const found = findBookmarkById(items, id)
+  if (!found) return [...items]
+  const trimmedTitle = title.trim().slice(0, MAX_BOOKMARK_TITLE)
+  const nextLink: BookmarkLink =
+    trimmedTitle !== '' && trimmedTitle !== found.link.title
+      ? { ...found.link, title: trimmedTitle }
+      : found.link
+  const validTarget =
+    targetFolderId === null || findBookmarkFolder(items, targetFolderId) !== null
+      ? targetFolderId
+      : found.folderId
+
+  if (validTarget === found.folderId) {
+    if (nextLink === found.link) return [...items]
+    return items.map((item): BookmarkItem => {
+      if (found.folderId === null) {
+        return item.type === 'link' && item.id === id ? nextLink : item
+      }
+      if (item.type === 'folder' && item.id === found.folderId) {
+        return {
+          ...item,
+          items: item.items.map((link) => (link.id === id ? nextLink : link)),
+        }
+      }
+      return item
+    })
+  }
+
+  const next: BookmarkItem[] = []
+  for (const item of items) {
+    if (found.folderId === null && item.type === 'link' && item.id === id) continue
+    if (item.type === 'folder' && item.id === found.folderId) {
+      next.push({ ...item, items: item.items.filter((link) => link.id !== id) })
+    } else if (item.type === 'folder' && item.id === validTarget) {
+      next.push({ ...item, items: [...item.items, nextLink] })
+    } else {
+      next.push(item)
+    }
+  }
+  if (validTarget === null) {
+    next.push(nextLink)
+  }
+  return next
+}
+
+/** Computes clamped popover bounds for `#bookmark-editor`, left-aligned directly below the bookmark trigger. */
+export function bookmarkEditorBounds(
+  window: { width: number; height: number },
+  height: number,
+  anchor?: BookmarkEditorAnchor | null,
+): BookmarkEditorRect {
+  const winW = Number.isFinite(window.width)
+    ? Math.max(1, Math.floor(window.width))
+    : BOOKMARK_EDITOR_WIDTH + 2 * BOOKMARK_EDITOR_EDGE
+  const winH = Number.isFinite(window.height)
+    ? Math.max(1, Math.floor(window.height))
+    : TOOLBAR_HEIGHT + 2 * BOOKMARK_EDITOR_EDGE + 1
+  const width = Math.min(BOOKMARK_EDITOR_WIDTH, Math.max(1, winW - 2 * BOOKMARK_EDITOR_EDGE))
+  const safeHeight = Number.isFinite(height) ? Math.max(1, Math.ceil(height)) : 1
+  const anchorX =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.x === 'number' &&
+    Number.isFinite(anchor.x)
+      ? anchor.x
+      : null
+  const anchorY =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.y === 'number' &&
+    Number.isFinite(anchor.y)
+      ? anchor.y
+      : null
+  const anchorHeight =
+    anchor !== null &&
+    anchor !== undefined &&
+    typeof anchor.height === 'number' &&
+    Number.isFinite(anchor.height) &&
+    anchor.height >= 0
+      ? anchor.height
+      : null
+  const overhang = BOOKMARK_EDITOR_GUTTER - BOOKMARK_EDITOR_EDGE
+  const hasFullWidth = winW >= BOOKMARK_EDITOR_WIDTH
+  const minX = hasFullWidth
+    ? -overhang
+    : winW >= width + 2 * BOOKMARK_EDITOR_EDGE
+      ? BOOKMARK_EDITOR_EDGE
+      : 0
+  const maxX = Math.max(
+    minX,
+    hasFullWidth ? winW - width + overhang : winW - width - BOOKMARK_EDITOR_EDGE,
+  )
+  const fallbackX =
+    winW > 1400
+      ? Math.max(BOOKMARK_EDITOR_DEFAULT_X, Math.round((winW - 1120) / 2))
+      : BOOKMARK_EDITOR_DEFAULT_X
+  const rawX = (anchorX ?? fallbackX) - BOOKMARK_EDITOR_GUTTER
+  const x = Math.round(Math.max(minX, Math.min(rawX, maxX)))
+  const rawCardTop =
+    anchorY !== null && anchorHeight !== null
+      ? Math.max(0, anchorY + anchorHeight) + BOOKMARK_EDITOR_GAP
+      : TOOLBAR_HEIGHT + BOOKMARK_EDITOR_GAP
+  const rawY = Math.max(0, rawCardTop - BOOKMARK_EDITOR_TOP_GUTTER)
+  const y = Math.round(Math.min(rawY, Math.max(0, winH - BOOKMARK_EDITOR_EDGE - 1)))
+  const maxHeight = Math.max(1, winH - y)
+  return {
+    x,
+    y,
+    width,
+    height: Math.min(safeHeight, maxHeight),
+  }
 }
 
 /** Reorders a root link or folder before or after another root item. */

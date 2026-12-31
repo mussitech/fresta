@@ -65,10 +65,36 @@ export interface DownloadAgent {
   addDownload: (path: string) => void
 }
 
+export interface DownloadsViewWindow {
+  isDestroyed: () => boolean
+  isVisible: () => boolean
+  isMinimized: () => boolean
+  isFocused: () => boolean
+}
+
+/** True only when the person is actively looking at the downloads popover or Settings > Downloads. */
+export function isViewingDownloads(state: {
+  hidden: boolean
+  window: DownloadsViewWindow | null | undefined
+  downloadsOpen: boolean
+  settingsDownloadsActive: boolean
+}): boolean {
+  const windowAttended =
+    state.hidden ||
+    (state.window !== null &&
+      state.window !== undefined &&
+      !state.window.isDestroyed() &&
+      state.window.isVisible() &&
+      !state.window.isMinimized() &&
+      state.window.isFocused())
+  return windowAttended && (state.downloadsOpen || state.settingsDownloadsActive)
+}
+
 export interface DownloadDeps {
   agentFolder: () => string
   userDownloadsFolder: () => string
   askWhereToSave: () => boolean
+  isViewingDownloads?: () => boolean
   onHumanDownloadStart?: (pageId: number) => void
   openPath: (path: string) => Promise<string>
   showItemInFolder: (path: string) => void
@@ -116,6 +142,7 @@ function parseDownloads(value: unknown): StoredDownload[] {
       agent?: unknown
       partition?: unknown
       private?: unknown
+      unseen?: unknown
     } = entry
     if (
       typeof raw.id !== 'number' ||
@@ -136,6 +163,7 @@ function parseDownloads(value: unknown): StoredDownload[] {
         ? raw.completedAt
         : null
     const isPrivate = raw.private === true
+    const unseen = (raw.state === 'completed' || raw.state === 'interrupted') && raw.unseen === true
     const partition =
       !isPrivate && typeof raw.partition === 'string' && isPersistentPartition(raw.partition)
         ? raw.partition
@@ -155,6 +183,7 @@ function parseDownloads(value: unknown): StoredDownload[] {
       agent: typeof raw.agent === 'string' && raw.agent !== '' ? raw.agent : null,
       partition,
       ...(isPrivate ? { private: true } : {}),
+      ...(unseen ? { unseen: true } : {}),
     })
   }
   return items
@@ -176,6 +205,7 @@ export class Downloads {
   #progressTimer: NodeJS.Timeout | undefined
   #dirty = false
   #lastNotify = 0
+  #latestCompletedAt: number | null = null
   /** Grows with each change, so that a screen knows when to ask again. */
   version = 0
 
@@ -235,6 +265,7 @@ export class Downloads {
         origin: item.origin,
         agent: item.agent,
         canRetry: this.#canRetry(item),
+        unseen: item.unseen === true,
       }
       if (item.state === 'completed') {
         info.exists = item.savePath !== '' && existsSync(item.savePath)
@@ -246,14 +277,18 @@ export class Downloads {
     })
   }
 
-  /** Count and combined progress across active downloads. */
+  /** Count, combined progress, unseen count, and latest completion timestamp. */
   summary(): DownloadsSummary {
     let active = 0
     let received = 0
     let total = 0
     let allKnown = true
+    let unseen = 0
     for (const item of this.#items) {
-      if (!isDownloadActive(item.state)) continue
+      if (!isDownloadActive(item.state)) {
+        if (!this.#isInFlight(item) && item.unseen === true) unseen++
+        continue
+      }
       active++
       if (item.totalBytes > 0) {
         received += Math.min(item.receivedBytes, item.totalBytes)
@@ -264,7 +299,13 @@ export class Downloads {
     }
     const progress =
       active > 0 && allKnown && total > 0 ? Math.min(1, Math.max(0, received / total)) : null
-    return { active, progress, count: this.#items.length }
+    return {
+      active,
+      progress,
+      count: this.#items.length,
+      unseen,
+      latestCompletedAt: this.#latestCompletedAt,
+    }
   }
 
   pause(id: number): void {
@@ -294,12 +335,28 @@ export class Downloads {
     live.cancel()
   }
 
+  markAllSeen(): void {
+    let changed = false
+    for (const item of this.#items) {
+      if (this.#clearUnseen(item)) changed = true
+    }
+    if (!changed) return
+    this.#scheduleSave()
+    this.#notifyImmediate()
+  }
+
   async open(id: number): Promise<void> {
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || entry.state !== 'completed' || entry.savePath === '') return
+    const marked = this.#clearUnseen(entry)
     if (!existsSync(entry.savePath)) {
+      if (marked) this.#scheduleSave()
       this.#notifyImmediate()
       return
+    }
+    if (marked) {
+      this.#scheduleSave()
+      this.#notifyImmediate()
     }
     const error = await this.#deps.openPath(entry.savePath)
     if (error !== '') this.#notifyImmediate()
@@ -308,9 +365,15 @@ export class Downloads {
   showInFolder(id: number): void {
     const entry = this.#items.find((item) => item.id === id)
     if (!entry || entry.savePath === '') return
+    const marked = this.#clearUnseen(entry)
     if (!existsSync(entry.savePath)) {
+      if (marked) this.#scheduleSave()
       this.#notifyImmediate()
       return
+    }
+    if (marked) {
+      this.#scheduleSave()
+      this.#notifyImmediate()
     }
     this.#deps.showItemInFolder(entry.savePath)
   }
@@ -330,14 +393,13 @@ export class Downloads {
     const url = sanitizeDownloadUrl(entry.url)
     if (url === '') return false
     const original = this.#sessionOf(id)
-    if (entry.private) {
-      if (!original) return false
-      original.downloadURL(url)
-      return true
-    }
-    const target = original ?? sessionFor(entry.partition)
+    const target = entry.private ? original : (original ?? sessionFor(entry.partition))
     if (!target) return false
     target.downloadURL(url)
+    if (this.#clearUnseen(entry)) {
+      this.#scheduleSave()
+      this.#notifyImmediate()
+    }
     return true
   }
 
@@ -385,6 +447,12 @@ export class Downloads {
       return undefined
     }
     return own
+  }
+
+  #clearUnseen(entry: StoredDownload): boolean {
+    if (entry.unseen !== true) return false
+    delete entry.unseen
+    return true
   }
 
   #isInFlight(item: StoredDownload): boolean {
@@ -514,7 +582,20 @@ export class Downloads {
           entry.totalBytes = entry.receivedBytes
         }
         entry.state = state
-        entry.completedAt = Date.now()
+        const completedAt = Date.now()
+        entry.completedAt = completedAt
+        if (state === 'completed') {
+          this.#latestCompletedAt =
+            this.#latestCompletedAt !== null && completedAt <= this.#latestCompletedAt
+              ? this.#latestCompletedAt + 1
+              : completedAt
+        }
+        if (
+          (state === 'completed' || state === 'interrupted') &&
+          this.#deps.isViewingDownloads?.() !== true
+        ) {
+          entry.unseen = true
+        }
         this.#scheduleSave()
         this.#notifyImmediate()
       }
