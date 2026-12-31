@@ -352,7 +352,7 @@ function isOwnerHitResult(value: unknown): value is OwnerHitResult {
 }
 
 function asRecord(value: unknown): object | null {
-  return typeof value === 'object' && value !== null ? value : null
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null
 }
 
 function getField(value: unknown, key: string): unknown {

@@ -41,6 +41,7 @@ interface TextNode {
 interface MockShadowRoot {
   nodeType: 11
   host: NodeEl
+  activeElement?: NodeEl | null
   childNodes: (NodeEl | TextNode)[]
   getElementById: (id: string) => NodeEl | null
   querySelectorAll: (selector: string) => NodeEl[]
@@ -4745,7 +4746,52 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
       rect: { x: 20, y: 20, width: 100, height: 28 },
       attrs: { name: '2FA' },
     }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'Enter PIN to confirm amount' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'Enter PIN to apply discount' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { 'aria-label': 'PIN filter' },
+    }),
+    el('input', {
+      type: 'text',
+      rect: { x: 20, y: 20, width: 100, height: 28 },
+      attrs: { name: 'pin_search' },
+    }),
   ]
+  const fieldsetDigit = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 20, width: 40, height: 28 },
+    attrs: { maxlength: '1', 'aria-label': 'Digit 1' },
+  })
+  const mfaFieldset = el('fieldset').append(
+    el('legend', { text: 'Verification code' }),
+    fieldsetDigit,
+  )
+  const group2faDigit = el('div', {
+    rect: { x: 20, y: 20, width: 40, height: 28 },
+    attrs: { role: 'spinbutton', tabindex: '0', 'aria-label': 'Digit 1', 'aria-valuetext': '4' },
+    text: '4',
+  })
+  const mfaGroup = el('div', {
+    attrs: { role: 'group', 'aria-label': '2FA code' },
+  }).append(group2faDigit)
+  const scheduleHourSpin = el('div', {
+    rect: { x: 20, y: 20, width: 40, height: 28 },
+    attrs: { role: 'spinbutton', tabindex: '0', 'aria-label': 'Hour', 'aria-valuetext': '09' },
+    text: '09',
+  })
+  const scheduleGroup = el('div', {
+    attrs: { role: 'group', 'aria-label': 'Schedule time' },
+  }).append(scheduleHourSpin)
   const wrappedSpin = el('div', {
     rect: { x: 20, y: 20, width: 60, height: 28 },
     attrs: { role: 'spinbutton', tabindex: '0', 'aria-valuetext': '7777' },
@@ -4766,6 +4812,30 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
     rect: { x: 20, y: 20, width: 100, height: 28 },
     attrs: { 'aria-label': 'Postal pin' },
   })
+  const zipPin = el('input', {
+    type: 'text',
+    rect: { x: 20, y: 20, width: 100, height: 28 },
+    attrs: { 'aria-label': 'ZIP PIN' },
+  })
+  const nestedIframe = el('iframe', {
+    rect: { x: 20, y: 20, width: 120, height: 40 },
+    attrs: { src: 'https://app.test/nested' },
+  })
+  Object.assign(nestedIframe, { src: 'https://app.test/nested' })
+  const frameHost = el('div', {
+    rect: { x: 20, y: 20, width: 140, height: 50 },
+    attrs: { tabindex: '0', 'aria-label': 'Frame host' },
+  }).append(nestedIframe)
+  const focusableObject = el('object', {
+    rect: { x: 20, y: 20, width: 120, height: 40 },
+    attrs: { tabindex: '0', 'aria-label': 'Embedded object' },
+  })
+  const cyclicShadowHost = el('div', {
+    rect: { x: 20, y: 20, width: 120, height: 40 },
+    attrs: { tabindex: '0', 'aria-label': 'Cyclic host' },
+  })
+  const cyclicShadow = cyclicShadowHost.attachShadowRoot()
+  cyclicShadow.activeElement = cyclicShadowHost
   const clippedInput = el('input', {
     type: 'text',
     rect: { x: 20, y: 300, width: 100, height: 28 },
@@ -4803,9 +4873,16 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
   })
   body.append(
     ...hardenedSensitive,
+    mfaFieldset,
+    mfaGroup,
+    scheduleGroup,
     wrappedLabel,
     ceSensitiveHost,
     postalPin,
+    zipPin,
+    frameHost,
+    focusableObject,
+    cyclicShadowHost,
     clipBox,
     longBoundSpin,
     fallbackRoleSpin,
@@ -4816,19 +4893,29 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
   doc.elementFromPoint = (x, y) => {
     if (doc.activeElement === clippedInput) return body
     if (doc.activeElement === postalPin) return postalPin
+    if (doc.activeElement === zipPin) return zipPin
+    if (doc.activeElement === scheduleHourSpin) return scheduleHourSpin
     if (doc.activeElement === longBoundSpin) return longBoundSpin
     if (doc.activeElement === nextSpin) return nextSpin
     if (doc.activeElement === actionBtn) return actionBtn
     return prevHit(x, y)
   }
 
-  for (const sensitive of [...hardenedSensitive, wrappedSpin, ceChild]) {
+  for (const sensitive of [
+    ...hardenedSensitive,
+    fieldsetDigit,
+    group2faDigit,
+    wrappedSpin,
+    ceChild,
+  ]) {
     doc.activeElement = sensitive
     assert.deepEqual({ ...tools.focusedTarget(false) }, { status: 'blocked', reason: 'sensitive' })
     assert.equal(tools.selectText(), false)
   }
-  doc.activeElement = postalPin
-  assert.equal(tools.focusedTarget(false).status, 'ok')
+  for (const allowed of [postalPin, zipPin, scheduleHourSpin]) {
+    doc.activeElement = allowed
+    assert.equal(tools.focusedTarget(false).status, 'ok')
+  }
   // Clipped outside overflow:hidden ancestor is classified as offscreen even with non-null elementFromPoint hit
   doc.activeElement = clippedInput
   assert.deepEqual(
@@ -4838,6 +4925,8 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
   // >32-char aria-valuemax is dropped while valid aria-valuemin stays; fallback role spinbutton is veiled
   const hardenedOut = tools.read({ scope: 'page' })
   assert.match(hardenedOut, /spinbutton "Count" \(value "5", min 1\)/)
+  assert.match(hardenedOut, /spinbutton "Digit 1" \(filled\)/)
+  assert.match(hardenedOut, /spinbutton "Hour" \(value "09"\)/)
   assert.ok(!hardenedOut.includes('7777'))
   tools.veil([])
   assert.equal(fallbackRoleSpin.style['-webkit-text-security'], 'disc')
@@ -4853,10 +4942,23 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
   assert.ok(advancedToken !== null && advancedToken !== firstFocus.targetToken)
   doc.activeElement = actionBtn
   assert.equal(tools.checkFocusedToken(firstFocus.targetToken, true), null)
-  // hasFocusOn rejects embedded frame inside focused ref and survives cyclic shadowRoot.activeElement
-  const iframeRef = Number(/\[(\d+)\]/.exec(hardenedOut)?.[1] ?? 1)
-  doc.activeElement = iframeEl
-  assert.equal(tools.hasFocusOn(iframeRef), false)
+  // hasFocusOn rejects embedded frame inside focused ref and survives cyclic shadowRoot.activeElement;
+  // focusElement and selectText reject embedded frame refs before calling element.focus()
+  const frameHostRef = Number(/\[(\d+)\] .*?"Frame host"/.exec(hardenedOut)?.[1] ?? 0)
+  const objectRef = Number(/\[(\d+)\] .*?"Embedded object"/.exec(hardenedOut)?.[1] ?? 0)
+  const cyclicHostRef = Number(/\[(\d+)\] .*?"Cyclic host"/.exec(hardenedOut)?.[1] ?? 0)
+  assert.ok(frameHostRef > 0 && objectRef > 0 && cyclicHostRef > 0)
+  doc.activeElement = frameHost
+  assert.equal(tools.hasFocusOn(frameHostRef), true)
+  doc.activeElement = nestedIframe
+  assert.equal(tools.hasFocusOn(frameHostRef), false)
+  doc.activeElement = cyclicShadowHost
+  assert.equal(tools.hasFocusOn(cyclicHostRef), true)
+  doc.activeElement = postalPin
+  assert.equal(tools.focusElement(objectRef), false)
+  assert.equal(doc.activeElement, postalPin)
+  assert.equal(tools.selectText(objectRef), false)
+  assert.equal(doc.activeElement, postalPin)
 })
 
 void test('AgentPage main-frame type(ref) throws when focusElement fails, and #typeFocused blocks closed shadow, TOCTOU shifts, offscreen, and reports fieldValue mismatch', async (t) => {
@@ -4890,7 +4992,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   let onActionContext: (() => void) | undefined
   let focusedQueue: unknown[] = []
   let checkTokenQueue: (number | null)[] = []
-  let describeMode: 'normal' | 'closed' | 'user-agent' | 'missing-node' = 'normal'
+  let describeMode: 'normal' | 'closed' | 'user-agent' | 'missing-node' | 'array-node' = 'normal'
   let activeObjectId: string | null = 'obj-active-1'
   let activeFieldValue: string | null = null
   let watched = false
@@ -4970,6 +5072,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     }
     if (method === 'DOM.describeNode') {
       if (describeMode === 'missing-node') return res({})
+      if (describeMode === 'array-node') return res({ node: [] })
       return res({
         node: {
           ...(describeMode === 'closed' || describeMode === 'user-agent'
@@ -5122,6 +5225,11 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     () => run(page.do(() => page.type(undefined, 'hello'))),
     (err: unknown) => err instanceof AgentError && /could not inspect/i.test(err.message),
   )
+  describeMode = 'array-node'
+  await assert.rejects(
+    () => run(page.do(() => page.type(undefined, 'hello'))),
+    (err: unknown) => err instanceof AgentError && /could not inspect/i.test(err.message),
+  )
 
   describeMode = 'user-agent'
   selectTextValue = true
@@ -5152,11 +5260,13 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   assert.deepEqual(insertCalls, [])
 
   selectTextValue = true
+  selectTextCalls = 0
   focusedQueue = [okInsert, { status: 'blocked', reason: 'sensitive' }]
   await assert.rejects(
     () => run(page.do(() => page.type(undefined, 'secret'))),
     (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
   )
+  assert.equal(selectTextCalls, 0)
   assert.deepEqual(insertCalls, [])
 
   // Mid-sequence focus hijack during keys mode aborts after 1st keystroke (zero subsequent keys)
@@ -5185,11 +5295,12 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   // submit: true rejects inputMode shift (insert -> keys) BEFORE pressing Enter
   keyEvents = []
   insertCalls = []
-  focusedQueue = [okInsert, okInsert, { ...okInsert, inputMode: 'keys', targetToken: 1 }]
+  focusedQueue = [okInsert, okInsert, okInsert, { ...okInsert, inputMode: 'keys', targetToken: 1 }]
   await assert.rejects(
     () => run(page.do(() => page.type(undefined, 'hello', { submit: true }))),
     (err: unknown) => err instanceof AgentError && /focus changed/i.test(err.message),
   )
+  assert.deepEqual(insertCalls, ['hello'])
   assert.deepEqual(keyEvents, [])
 
   // Shrinking child iframe owner (< 24px) before reverify aborts before input

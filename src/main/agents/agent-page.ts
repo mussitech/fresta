@@ -1400,12 +1400,7 @@ export class AgentPage {
     const before = await this.#callFocusedFrame(focused.frame, 'actionContext')
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
-      if (!this.#focusedFrameMatches(focused)) {
-        throw new AgentError(
-          'The focused frame navigated or is no longer allowed: call read_page again.',
-        )
-      }
-      await this.#assertNotClosedShadow(focused.frame)
+      await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
         throw new AgentError(

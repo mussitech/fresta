@@ -123,7 +123,7 @@ export interface PageTools extends CursorTools {
   scrollLocalTo: (ref: number) => boolean
   hasFocusOn: (ref: number) => boolean
   focusElement: (ref: number) => boolean
-  focusedTarget: (localOnly?: boolean, expectedToken?: number) => FocusedTarget
+  focusedTarget: (localOnly?: boolean) => FocusedTarget
   checkFocusedToken: (expectedToken: number, allowSpinbuttonAdvance?: boolean) => number | null
   /** Current modal, alert, combobox and submit context around an optional ref. */
   actionContext: (ref?: number) => ActionContext
@@ -372,8 +372,7 @@ export function createPageTools(
   const SENSITIVE_PIN_NAME = /\b(pin|pin\s*code)\b/i
   const SENSITIVE_PAYMENT_NAME =
     /\b(cvv\s*2?|cvc\s*2?|cvn|csc|ccn|cc\s*(?:cvv|cvc|pin|code|csc|number|num|exp|name)|card\s*(?:number|num|no|code|pin|cvv|cvc|csc|security|expir\w*)|credit\s*card|debit\s*card|payment\s*card|n[uú]mero\s+do\s+cart[aã]o|cart[aã]o\s+de\s+cr[eé]dito|tarjeta\s+de\s+cr[eé]dito|security\s*code|cardholder)\b/i
-  const NON_SENSITIVE_CODE =
-    /\b(coupon\w*|cupom|voucher\w*|promo\w*|discount\w*|referral\w*|invite\w*|postal|zip|country|area|product\w*|track\w*|source|qty|quantity|amount|price|search|filter)\b/i
+  const NON_SENSITIVE_PIN_CONTEXT = /\b(?:postal|zip|area|country)\b/i
 
   const normalizeSensitiveCandidate = (raw: string | null | undefined): string =>
     clean((raw ?? '').normalize('NFKC').replace(/[\u200b-\u200d\u00ad\u2060\ufeff]/g, ''))
@@ -396,7 +395,7 @@ export function createPageTools(
     ) {
       return true
     }
-    if (NON_SENSITIVE_CODE.test(text)) return false
+    if (NON_SENSITIVE_PIN_CONTEXT.test(text)) return false
     return SENSITIVE_PIN_NAME.test(text)
   }
 
@@ -448,6 +447,50 @@ export function createPageTools(
     return out
   }
 
+  const hasRoleToken = (element: Element, role: string): boolean => {
+    const raw = element.getAttribute('role')
+    if (raw === null) return false
+    const trimmed = raw.trim().toLowerCase()
+    return trimmed === role || trimmed.split(/\s+/).includes(role)
+  }
+
+  const MAX_GROUP_ANCESTOR_HOPS = 4
+
+  function sensitiveGroupTexts(element: Element): string[] {
+    const out: string[] = []
+    let ancestor = parentAcrossShadow(element)
+    for (
+      let hops = 0;
+      ancestor &&
+      hops < MAX_GROUP_ANCESTOR_HOPS &&
+      ancestor !== element.ownerDocument.body &&
+      ancestor.localName !== 'body' &&
+      ancestor !== element.ownerDocument.documentElement &&
+      ancestor.localName !== 'html';
+      hops++
+    ) {
+      if (isTag(ancestor, 'fieldset')) {
+        for (const child of ancestor.childNodes) {
+          if (isElement(child) && isTag(child, 'legend')) {
+            const text = clean(child.textContent)
+            if (text !== '') out.push(text)
+          }
+        }
+        const ariaLabel = ancestor.getAttribute('aria-label')
+        if (ariaLabel) out.push(ariaLabel)
+        const labelledBy = ariaLabelledByOf(ancestor)
+        if (labelledBy !== '') out.push(labelledBy)
+      } else if (hasRoleToken(ancestor, 'group') || hasRoleToken(ancestor, 'radiogroup')) {
+        const ariaLabel = ancestor.getAttribute('aria-label')
+        if (ariaLabel) out.push(ariaLabel)
+        const labelledBy = ariaLabelledByOf(ancestor)
+        if (labelledBy !== '') out.push(labelledBy)
+      }
+      ancestor = parentAcrossShadow(ancestor)
+    }
+    return out
+  }
+
   function hasSensitiveName(element: Element): boolean {
     const candidates: (string | null | undefined)[] = [
       element.getAttribute('name'),
@@ -459,6 +502,7 @@ export function createPageTools(
       element.getAttribute('aria-label'),
       ariaLabelledByOf(element),
       ...sensitiveLabelTexts(element),
+      ...sensitiveGroupTexts(element),
     ]
     return candidates.some(isSensitiveNameText)
   }
@@ -484,12 +528,6 @@ export function createPageTools(
   const isSecretTextarea = (element: HTMLTextAreaElement): boolean =>
     hasTextSecurity(element) || hasSensitiveAutocomplete(element) || hasSensitiveName(element)
 
-  const hasRoleToken = (element: Element, role: string): boolean => {
-    const raw = element.getAttribute('role')
-    if (raw === null) return false
-    const trimmed = raw.trim().toLowerCase()
-    return trimmed === role || trimmed.split(/\s+/).includes(role)
-  }
   const isSpinbutton = (element: Element): boolean => hasRoleToken(element, 'spinbutton')
   const isSlider = (element: Element): boolean => hasRoleToken(element, 'slider')
   const isRangeWidget = (element: Element): boolean => isSpinbutton(element) || isSlider(element)
@@ -2683,7 +2721,7 @@ export function createPageTools(
 
   function focusElement(ref: number): boolean {
     const element = ref > 0 ? refs[ref - 1] : undefined
-    if (!element?.isConnected) return false
+    if (!element?.isConnected || isEmbeddedFrameElement(element)) return false
     const focus: unknown = Reflect.get(element, 'focus')
     if (typeof focus === 'function') Reflect.apply(focus, element, [])
     return hasFocusOn(ref)
@@ -2705,7 +2743,7 @@ export function createPageTools(
     return current !== null
   }
 
-  function focusedTarget(localOnly = false, expectedToken?: number): FocusedTarget {
+  function focusedTarget(localOnly = false): FocusedTarget {
     return withPassCache(() => {
       const hasDocFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : true
       if (!hasDocFocus) return { status: 'none' }
@@ -2769,9 +2807,6 @@ export function createPageTools(
         }
       }
       const targetToken = tokenOf(active)
-      if (expectedToken !== undefined && targetToken !== expectedToken) {
-        return { status: 'none' }
-      }
       const { inputMode, selectBeforeKeys } = targetInputMode(active)
       return {
         status: 'ok',
@@ -3146,6 +3181,7 @@ export function createPageTools(
       if (
         !element?.isConnected ||
         element.ownerDocument !== document ||
+        isEmbeddedFrameElement(element) ||
         isBlockedFocusRoot(element)
       ) {
         return false
