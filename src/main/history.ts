@@ -128,8 +128,15 @@ export class History {
 
   dispose(): void {
     if (this.#disposed) return
-    this.save()
-    this.#disposed = true
+    try {
+      this.save()
+    } finally {
+      this.#disposed = true
+      if (this.#timer !== undefined) {
+        clearTimeout(this.#timer)
+        this.#timer = undefined
+      }
+    }
   }
 
   #changed(): void {

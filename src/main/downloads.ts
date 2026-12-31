@@ -453,11 +453,22 @@ export class Downloads {
 
   dispose(): void {
     if (this.#disposed) return
-    this.flush()
-    this.#disposed = true
-    this.#live.clear()
-    this.#sessions.clear()
-    this.#reserved.clear()
+    try {
+      this.flush()
+    } finally {
+      this.#disposed = true
+      if (this.#saveTimer !== undefined) {
+        clearTimeout(this.#saveTimer)
+        this.#saveTimer = undefined
+      }
+      if (this.#progressTimer !== undefined) {
+        clearTimeout(this.#progressTimer)
+        this.#progressTimer = undefined
+      }
+      this.#live.clear()
+      this.#sessions.clear()
+      this.#reserved.clear()
+    }
   }
 
   #isDisposed(): boolean {

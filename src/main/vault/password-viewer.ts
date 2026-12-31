@@ -14,10 +14,11 @@ export class PasswordViewer<Target = unknown> {
   readonly #isOwner: (account: string, target?: Target) => Promise<boolean>
   /** Seeing a password and then copying it is one question, strictly scoped to this profile. */
   #confirmed = { id: '', until: 0 }
-  #copied = ''
+  readonly #unwipedSecrets = new Map<string, number>()
   #timer: NodeJS.Timeout | undefined
   #inFlightCopies = 0
   readonly #inFlightOps = new Set<Promise<undefined>>()
+  #copyQueue: Promise<undefined> = Promise.resolve(undefined)
   #copySeq = 0
   #lastClearSeq = 0
   #clearEpoch = 0
@@ -56,25 +57,41 @@ export class PasswordViewer<Target = unknown> {
     this.#inFlightCopies++
     const myEpoch = this.#clearEpoch
     const mySeq = ++this.#copySeq
+    const prevClear = this.#pendingClear
     const { promise: done, resolve: finish } = Promise.withResolvers<undefined>()
     this.#inFlightOps.add(done)
+    const prevTurn = this.#copyQueue
+    const { promise: turnDone, resolve: releaseTurn } = Promise.withResolvers<undefined>()
+    this.#copyQueue = turnDone
     try {
+      await prevTurn
+      if (prevClear !== null) await prevClear.catch(() => undefined)
+      if (this.#isDisposed() || this.#clearEpoch !== myEpoch) return false
       await this.#clipboard.writeText(seen.password)
+      for (const [secret, seq] of this.#unwipedSecrets) {
+        if (seq < mySeq) this.#unwipedSecrets.delete(secret)
+      }
+      if (seen.password !== '') {
+        this.#unwipedSecrets.set(seen.password, mySeq)
+      }
       if (this.#isDisposed() || this.#clearEpoch !== myEpoch) {
         if (seen.password !== '') {
           try {
             if ((await this.#clipboard.readText()) === seen.password) {
               await this.#clipboard.writeText('')
             }
+            if (this.#unwipedSecrets.get(seen.password) === mySeq) {
+              this.#unwipedSecrets.delete(seen.password)
+            }
           } catch {
-            // Swallow clipboard errors during race-abort wipe.
+            // Keep seen.password in #unwipedSecrets so clear() / will-quit retries until wiped.
           }
         }
         return false
       }
-      if (this.#copySeq === mySeq) {
-        this.#copied = seen.password
-        clearTimeout(this.#timer)
+      clearTimeout(this.#timer)
+      this.#timer = undefined
+      if (seen.password !== '') {
         this.#timer = setTimeout(() => {
           this.clear().catch((error: unknown) => {
             console.error('The copied password stays on the clipboard:', error)
@@ -83,6 +100,7 @@ export class PasswordViewer<Target = unknown> {
       }
       return true
     } finally {
+      releaseTurn(undefined)
       this.#inFlightCopies--
       this.#inFlightOps.delete(done)
       finish(undefined)
@@ -91,7 +109,7 @@ export class PasswordViewer<Target = unknown> {
 
   /** Whether a password of ours may still be on the clipboard or in the middle of being wiped. */
   get hasCopied(): boolean {
-    return this.#copied !== '' || this.#inFlightCopies > 0 || this.#pendingClear !== null
+    return this.#unwipedSecrets.size > 0 || this.#inFlightCopies > 0 || this.#pendingClear !== null
   }
 
   /** Active clipboard-clear operation, if one is currently in flight. */
@@ -113,29 +131,34 @@ export class PasswordViewer<Target = unknown> {
     this.#timer = undefined
     const prev = this.#pendingClear
     const inFlight = [...this.#inFlightOps]
-    const target = this.#copied
     const seqAtStart = this.#copySeq
     this.#lastClearSeq = seqAtStart
-    if (prev === null && inFlight.length === 0 && target === '') {
+    if (prev === null && inFlight.length === 0 && this.#unwipedSecrets.size === 0) {
       return Promise.resolve()
     }
     const clearOp = (async () => {
       if (prev !== null) await prev.catch(() => undefined)
       if (inFlight.length > 0) await Promise.allSettled(inFlight)
-      const toWipe = this.#copySeq === seqAtStart ? this.#copied : target
+      const targets = new Map<string, number>()
+      for (const [secret, seq] of this.#unwipedSecrets) {
+        if (seq <= seqAtStart) targets.set(secret, seq)
+      }
       let wiped = false
       try {
-        if (toWipe !== '' && (await this.#clipboard.readText()) === toWipe) {
-          await this.#clipboard.writeText('')
+        if (targets.size > 0) {
+          const current = await this.#clipboard.readText()
+          if (targets.has(current)) {
+            await this.#clipboard.writeText('')
+          }
         }
         wiped = true
       } finally {
-        if (
-          this.#copySeq === seqAtStart &&
-          this.#copied === target &&
-          (wiped || this.#clearEpoch === myClearEpoch)
-        ) {
-          this.#copied = ''
+        if (wiped) {
+          for (const [secret, seq] of targets) {
+            if (this.#unwipedSecrets.get(secret) === seq) {
+              this.#unwipedSecrets.delete(secret)
+            }
+          }
         }
         if (this.#clearEpoch === myClearEpoch) {
           this.#pendingClear = null

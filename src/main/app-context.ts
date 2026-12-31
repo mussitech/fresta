@@ -1,4 +1,5 @@
-import { join, resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { languageFrom, type Language } from '../shared/i18n/languages.ts'
 import { parseAppSettings, type AppSettings } from '../shared/settings.ts'
 import type { ToolResult } from '../shared/tools.ts'
@@ -12,6 +13,33 @@ import type { ProfileContext } from './profile-context.ts'
 import { readAppSettings, writeAppSettings } from './settings-file.ts'
 
 export const DEFAULT_PROFILE_ID = 'default'
+
+const normalizePathCase = (value: string): string =>
+  process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
+
+/** Canonicalizes a directory path across symlinks (including missing leaves) and platform case. */
+function canonicalDir(dir: string): string {
+  const resolved = resolve(dir)
+  let current = resolved
+  const tail: string[] = []
+  let parent = dirname(current)
+  while (parent !== current) {
+    try {
+      const real = realpathSync(current)
+      return normalizePathCase(tail.length === 0 ? real : join(real, ...tail.reverse()))
+    } catch {
+      tail.push(basename(current))
+      current = parent
+      parent = dirname(current)
+    }
+  }
+  try {
+    const real = realpathSync(current)
+    return normalizePathCase(tail.length === 0 ? real : join(real, ...tail.reverse()))
+  } catch {
+    return normalizePathCase(resolved)
+  }
+}
 
 export interface UpdatesLike {
   readonly state: UpdateState
@@ -150,12 +178,12 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     if (existing !== undefined && existing !== profile) {
       throw new Error(`Profile "${profile.id}" is already registered`)
     }
-    const resolvedDir = resolve(profile.dataDir)
-    if (profile.id !== DEFAULT_PROFILE_ID && resolvedDir === resolve(this.userDataDir)) {
+    const resolvedDir = canonicalDir(profile.dataDir)
+    if (profile.id !== DEFAULT_PROFILE_ID && resolvedDir === canonicalDir(this.userDataDir)) {
       throw new Error('Only the default profile may use the app userDataDir')
     }
     for (const other of this.#profiles.values()) {
-      if (other !== profile && resolve(other.dataDir) === resolvedDir) {
+      if (other !== profile && canonicalDir(other.dataDir) === resolvedDir) {
         throw new Error(`Profile dataDir "${resolvedDir}" is already registered by "${other.id}"`)
       }
     }

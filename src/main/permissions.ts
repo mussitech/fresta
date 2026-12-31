@@ -51,8 +51,6 @@ export interface PermissionSessionLike<P extends PermissionPageLike = Permission
 
 export interface ForgettablePermissionSession {
   isPersistent?(): boolean
-  setPermissionCheckHandler?: ((handler: null) => void) | undefined
-  setPermissionRequestHandler?: ((handler: null) => void) | undefined
 }
 
 export interface PermissionsRuntime<P extends PermissionPageLike = WebContents> {
@@ -94,6 +92,16 @@ const defaultRuntime = <P extends PermissionPageLike>(): PermissionsRuntime<P> =
   getAllPages: () => [],
   systemAllows: () => Promise.resolve(true),
 })
+
+/** Stateless fail-closed handlers installed when detaching sessions without retaining `Permissions`. */
+const DENY_CHECK = (): boolean => false
+const DENY_REQUEST = (
+  _page: unknown,
+  _permission: string,
+  settle: (permissionGranted: boolean) => void,
+): void => {
+  settle(false)
+}
 
 /** Decides what sites may use. Questions wait in a card and never block the window. */
 export class Permissions<P extends PermissionPageLike = WebContents> {
@@ -147,10 +155,8 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   /** Decides for the sites of this session too. */
   watch(session: PermissionSessionLike<P>): void {
     if (this.#disposed) {
-      session.setPermissionCheckHandler(() => false)
-      session.setPermissionRequestHandler((_page, _name, settle) => {
-        settle(false)
-      })
+      session.setPermissionCheckHandler(DENY_CHECK)
+      session.setPermissionRequestHandler(DENY_REQUEST)
       return
     }
     // What was allowed in a tab that leaves nothing behind is only for that tab, and the reverse.
@@ -182,17 +188,13 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Drops an ended session, denying its pending prompts and detaching its handlers. */
   forgetSession(own: ForgettablePermissionSession): void {
-    const scope = this.#scopes.get(own)
     const watched = this.#sessions.get(own)
+    if (!watched) return
+    const scope = this.#scopes.get(own)
     this.#scopes.delete(own)
     this.#sessions.delete(own)
-    if (watched) {
-      watched.setPermissionCheckHandler(null)
-      watched.setPermissionRequestHandler(null)
-    } else {
-      own.setPermissionCheckHandler?.(null)
-      own.setPermissionRequestHandler?.(null)
-    }
+    watched.setPermissionCheckHandler(DENY_CHECK)
+    watched.setPermissionRequestHandler(DENY_REQUEST)
     if (this.#pending.some(({ page }) => page.session === own)) {
       this.#settle((pending) => (pending.page.session === own ? false : undefined))
     }
@@ -230,13 +232,25 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     if (answer !== 'no') {
       for (const permission of permissions) {
         const allowed = await this.#runtime.systemAllows(permission)
-        if (this.#isDisposed() || this.#scopes.get(session) !== scope) return
+        if (
+          this.#isDisposed() ||
+          !this.#pending.includes(asked) ||
+          this.#scopes.get(session) !== scope
+        ) {
+          return
+        }
         if (!allowed) {
           throw new Error(texts().permission.systemBlocks(texts().permission.names[permission]))
         }
       }
     }
-    if (this.#isDisposed() || this.#scopes.get(session) !== scope) return
+    if (
+      this.#isDisposed() ||
+      !this.#pending.includes(asked) ||
+      this.#scopes.get(session) !== scope
+    ) {
+      return
+    }
     const rules = scope === '' ? this.#rules : this.#passing
     for (const permission of permissions) {
       const rule = { origin, permission, app, answer }
@@ -300,8 +314,8 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     this.#scopes.clear()
     this.#passing.clear()
     for (const session of sessions) {
-      session.setPermissionCheckHandler(null)
-      session.setPermissionRequestHandler(null)
+      session.setPermissionCheckHandler(DENY_CHECK)
+      session.setPermissionRequestHandler(DENY_REQUEST)
     }
     for (const item of pending) item.settle(false)
   }

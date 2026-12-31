@@ -437,8 +437,7 @@ export class LoginDesk {
   async #until(met: () => boolean, waitMs: number): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     const deadline = Date.now() + waitMs
-    while (!met()) {
-      if (this.#isDisposed()) return 'no'
+    while (!this.#isDisposed() && !met()) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return 'waiting'
       await within(this.#disposedSignal.promise, Math.min(200, remaining))

@@ -326,6 +326,7 @@ export class LoginFiller {
     const offered = this.#offered
     if (!offered || Date.now() - offered.at < READY_AFTER) return
     this.close()
+    if (this.#isDisposed()) return
     if (!this.#isStill(offered) || !offered.logins.some((login) => login.id === id)) return
     const { page, frame, origin, kind } = offered
     const { username, password, code } = this.#vault.reveal(id)

@@ -438,6 +438,9 @@ export class ProfileContext<
         console.error(`Could not dispose ${label} for profile "${this.id}":`, error)
       }
     }
+    run('savedTabs', () => {
+      this.savedTabs.finish()
+    })
     run('tools', () => {
       this.#tools?.dispose()
       this.#tools = null
@@ -475,9 +478,6 @@ export class ProfileContext<
     })
     run('downloads', () => {
       this.downloads.dispose()
-    })
-    run('savedTabs', () => {
-      this.savedTabs.finish()
     })
   }
 }

@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { AppContext, DEFAULT_PROFILE_ID, type UpdatesLike } from '../src/main/app-context.ts'
-import type { DownloadSession } from '../src/main/downloads.ts'
+import { Downloads, type DownloadSession, type LiveDownload } from '../src/main/downloads.ts'
+import { History } from '../src/main/history.ts'
 import { language, texts } from '../src/main/language.ts'
 import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
@@ -25,6 +34,7 @@ interface FakeSession extends PermissionSessionLike<FakePage>, DownloadSession {
 interface FakePage extends PermissionPageLike {
   readonly session: FakeSession
   readonly sent: string[]
+  emit(event: 'did-navigate' | 'destroyed'): void
 }
 
 function makeSession(persistent = true): FakeSession {
@@ -46,6 +56,10 @@ function makeSession(persistent = true): FakeSession {
 
 function makePage(session: FakeSession): FakePage {
   const sent: string[] = []
+  const listeners: Record<'did-navigate' | 'destroyed', Set<() => void>> = {
+    'did-navigate': new Set(),
+    destroyed: new Set(),
+  }
   return {
     session,
     sent,
@@ -53,9 +67,35 @@ function makePage(session: FakeSession): FakePage {
     send: (channel) => {
       sent.push(channel)
     },
-    once: () => undefined,
-    off: () => undefined,
+    once: (event, listener) => {
+      listeners[event].add(listener)
+    },
+    off: (event, listener) => {
+      listeners[event].delete(listener)
+    },
+    emit: (event) => {
+      for (const listener of [...listeners[event]]) {
+        listeners[event].delete(listener)
+        listener()
+      }
+    },
   }
+}
+
+function assertDeniesAll(session: FakeSession, page: FakePage): void {
+  assert.ok(session.checkHandler !== null)
+  assert.ok(session.requestHandler !== null)
+  assert.equal(session.checkHandler(page, 'notifications', 'https://denied.test', {}), false)
+  let granted: boolean | null = null
+  session.requestHandler(
+    page,
+    'notifications',
+    (allowed) => {
+      granted = allowed
+    },
+    { requestingUrl: 'https://denied.test' },
+  )
+  assert.equal(granted, false)
 }
 
 type TestProfile = ProfileContext<string, FakePage, { dispose(): void }, { dispose(): void }>
@@ -303,11 +343,16 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   assert.equal(clipboardText, 'secret-b-password')
 
   // AppContext aggregates hasCopiedPasswords / clearCopiedPasswords across all profiles,
-  // still clearing Profile B even if Profile A rejects.
+  // still clearing Profile B while Profile A keeps hasCopied=true until retry succeeds.
   assert.equal(appCtx.hasCopiedPasswords(), true)
   failReadInA = true
   await assert.rejects(() => appCtx.clearCopiedPasswords(), /clipboard unavailable/)
   assert.equal(clipboardText, '')
+  assert.equal(profileB.passwords.hasCopied, false)
+  assert.equal(profileA.passwords.hasCopied, true)
+  assert.equal(appCtx.hasCopiedPasswords(), true)
+  failReadInA = false
+  await appCtx.clearCopiedPasswords()
   assert.equal(appCtx.hasCopiedPasswords(), false)
 
   // Permissions, closed tabs, certificates, site certs, private allowlist, and ad-block allowlist stay isolated.
@@ -642,8 +687,7 @@ void test('Permissions forgetSession and dispose settle pending prompts, detach 
   const ephemeralAnswer = profile.permissions.answer(ephemeralPromptId, 'now')
   profile.permissions.forgetSession(ephemeral)
   assert.equal(ephemeralGranted, false)
-  assert.equal(ephemeral.checkHandler, null)
-  assert.equal(ephemeral.requestHandler, null)
+  assertDeniesAll(ephemeral, pageEphemeral)
   assert.equal(currentPrompt(), null)
   systemGate1.resolve(true)
   await ephemeralAnswer
@@ -666,8 +710,7 @@ void test('Permissions forgetSession and dispose settle pending prompts, detach 
   const answerPromise = profile.permissions.answer(promptId, 'always')
   profile.permissions.dispose()
   assert.equal(persistentGranted, false)
-  assert.equal(persistent.checkHandler, null)
-  assert.equal(persistent.requestHandler, null)
+  assertDeniesAll(persistent, pagePersistent)
   systemGate2.resolve(true)
   await answerPromise
   assert.equal(profile.permissions.rules.length, 0)
@@ -711,21 +754,47 @@ void test('AppContext rejects duplicate/root dataDir, disconnects agents on defa
   )
   const workA = makeProfile('work-a', workDir, clip, () => Promise.resolve(true))
   const workB = makeProfile('work-b', join(workDir, '.'), clip, () => Promise.resolve(true))
+  const linkParent = mkdtempSync(join(tmpdir(), 'fresta-ctx-reg-links-'))
+  const rootLink = join(linkParent, 'root-link')
+  const workLink = join(linkParent, 'work-link')
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(root, rootLink, linkType)
+  symlinkSync(workDir, workLink, linkType)
+  const rogueViaLink = makeProfile('rogue-link', rootLink, clip, () => Promise.resolve(true))
+  const workViaLink = makeProfile('work-link', workLink, clip, () => Promise.resolve(true))
+  const workViaCase = makeProfile('work-case', workDir.toUpperCase(), clip, () =>
+    Promise.resolve(true),
+  )
   t.after(() => {
     defaultProfile.dispose()
     nonDefaultAtRoot.dispose()
     workA.dispose()
     workB.dispose()
+    rogueViaLink.dispose()
+    workViaLink.dispose()
+    workViaCase.dispose()
+    rmSync(linkParent, { recursive: true, force: true })
   })
 
   assert.throws(() => {
     appCtx.registerProfile(nonDefaultAtRoot)
+  }, /default profile may use the app userDataDir/)
+  assert.throws(() => {
+    appCtx.registerProfile(rogueViaLink)
   }, /default profile may use the app userDataDir/)
   appCtx.registerProfile(defaultProfile)
   appCtx.registerProfile(workA)
   assert.throws(() => {
     appCtx.registerProfile(workB)
   }, /already registered/)
+  assert.throws(() => {
+    appCtx.registerProfile(workViaLink)
+  }, /already registered/)
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    assert.throws(() => {
+      appCtx.registerProfile(workViaCase)
+    }, /already registered/)
+  }
 
   // Unregistering default disconnects active agents cleanly while profile stays alive.
   const agent = defaultProfile.agents.connect('claude', '/tmp/proj')
@@ -737,4 +806,306 @@ void test('AppContext rejects duplicate/root dataDir, disconnects agents on defa
   mkdirSync(join(workDir, 'settings.json'))
   assert.equal(workA.setBookmarksBar(true), false)
   assert.equal(workA.settings.showBookmarksBar, false)
+})
+
+void test('PasswordViewer retains secrets on failed clear/abort-wipe and serializes concurrent copy()', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-pw-retry-'))
+  const clip = { text: '' }
+  let failRead = false
+  let writeGate: PromiseWithResolvers<undefined> | null = null
+  let writeStarted: PromiseWithResolvers<undefined> | null = null
+  const writeStarts: string[] = []
+  const writes: string[] = []
+  const clipboard = {
+    readText: () =>
+      failRead ? Promise.reject(new Error('clip fail')) : Promise.resolve(clip.text),
+    writeText: async (text: string) => {
+      writeStarts.push(text)
+      if (writeGate) {
+        const current = writeGate
+        writeGate = null
+        writeStarted?.resolve(undefined)
+        writeStarted = null
+        await current.promise
+      }
+      clip.text = text
+      writes.push(text)
+    },
+  }
+  const profile = makeProfile(DEFAULT_PROFILE_ID, dir, clipboard, () => Promise.resolve(true))
+  t.after(() => {
+    failRead = false
+    profile.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const login1 = await profile.vault.save({
+    origin: 'https://one.test',
+    name: 'one',
+    username: 'one@test',
+    kind: 'password',
+    password: 'pw-one-secret',
+    code: '',
+  })
+  const login2 = await profile.vault.save({
+    origin: 'https://two.test',
+    name: 'two',
+    username: 'two@test',
+    kind: 'password',
+    password: 'pw-two-secret',
+    code: '',
+  })
+
+  // Failed clear() keeps hasCopied true and wipes on retry.
+  assert.equal(await profile.passwords.copy(login1.id, 'win'), true)
+  failRead = true
+  await assert.rejects(() => profile.passwords.clear(), /clip fail/)
+  assert.equal(profile.passwords.hasCopied, true)
+  assert.equal(clip.text, 'pw-one-secret')
+  failRead = false
+  await profile.passwords.clear()
+  assert.equal(clip.text, '')
+  assert.equal(profile.passwords.hasCopied, false)
+
+  // Failed race-abort wipe in copy() retains secret so clear() and subsequent retries wipe it.
+  const abortGate = Promise.withResolvers<undefined>()
+  const abortStarted = Promise.withResolvers<undefined>()
+  writeGate = abortGate
+  writeStarted = abortStarted
+  const racedCopy = profile.passwords.copy(login1.id, 'win')
+  await abortStarted.promise
+  failRead = true
+  const racedClear = profile.passwords.clear()
+  abortGate.resolve(undefined)
+  assert.equal(await racedCopy, false)
+  await assert.rejects(() => racedClear, /clip fail/)
+  assert.equal(clip.text, 'pw-one-secret')
+  assert.equal(profile.passwords.hasCopied, true)
+  failRead = false
+  await profile.passwords.clear()
+  assert.equal(clip.text, '')
+  assert.equal(profile.passwords.hasCopied, false)
+
+  // Concurrent copy() calls serialize writes in order without reordering.
+  writeStarts.length = 0
+  writes.length = 0
+  const seqGate = Promise.withResolvers<undefined>()
+  const seqStarted = Promise.withResolvers<undefined>()
+  writeGate = seqGate
+  writeStarted = seqStarted
+  const copy1 = profile.passwords.copy(login1.id, 'win')
+  const copy2 = profile.passwords.copy(login2.id, 'win')
+  await seqStarted.promise
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(writeStarts, ['pw-one-secret'])
+  seqGate.resolve(undefined)
+  assert.deepEqual(await Promise.all([copy1, copy2]), [true, true])
+  assert.deepEqual(writeStarts, ['pw-one-secret', 'pw-two-secret'])
+  assert.deepEqual(writes, ['pw-one-secret', 'pw-two-secret'])
+  assert.equal(clip.text, 'pw-two-secret')
+  await profile.passwords.clear()
+  assert.equal(clip.text, '')
+  assert.equal(profile.passwords.hasCopied, false)
+})
+
+void test('ProfileContext.dispose runs savedTabs.finish while tools.holdsGiven is still intact', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-dispose-order-'))
+  const clip = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
+  const profile = makeProfile(DEFAULT_PROFILE_ID, dir, clip, () => Promise.resolve(true))
+  t.after(() => {
+    profile.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  profile.savePreferences({ startWith: 'tabs' })
+  const given = new Set(['top-secret-pw'])
+  let toolsDisposed = false
+  const tools = {
+    holdsGiven: (text: string) => [...given].some((secret) => text.includes(secret)),
+    dispose: () => {
+      toolsDisposed = true
+      given.clear()
+    },
+  }
+  profile.attachTools(tools)
+  const openTabs = [
+    {
+      url: 'https://safe.test/',
+      title: 'Safe',
+      icon: '',
+      accountId: null,
+      back: [],
+      forward: [],
+    },
+    {
+      url: 'https://leak.test/?pw=top-secret-pw',
+      title: 'Leak',
+      icon: '',
+      accountId: null,
+      back: [],
+      forward: [],
+    },
+  ]
+  profile.bindHost({
+    getSavedSession: () => ({
+      tabs: openTabs.filter((tab) => !tools.holdsGiven(`${tab.url} ${tab.title}`)),
+      active: 0,
+    }),
+  })
+
+  profile.dispose()
+  assert.equal(toolsDisposed, true)
+  assert.deepEqual(
+    profile.savedTabs.read().tabs.map((tab) => tab.url),
+    ['https://safe.test/'],
+  )
+})
+
+void test('Permissions.answer guards cancelled persistent prompts and forgetSession ignores unwatched sessions', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-perm-cancel-'))
+  const clip = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
+  const persistent = makeSession(true)
+  const page = makePage(persistent)
+  const gates = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()]
+  let callIndex = 0
+  const profile = makeProfile(
+    DEFAULT_PROFILE_ID,
+    dir,
+    clip,
+    () => Promise.resolve(true),
+    [page],
+    () => gates[callIndex++]?.promise ?? Promise.resolve(true),
+  )
+  t.after(() => {
+    profile.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const currentPrompt = () => profile.permissions.prompt
+  profile.permissions.watch(persistent)
+
+  // Persistent prompt dropped via navigation during systemAllows() must NOT persist an 'always' rule.
+  let droppedGranted: boolean | null = null
+  persistent.requestHandler?.(
+    page,
+    'media',
+    (allowed) => {
+      droppedGranted = allowed
+    },
+    { requestingUrl: 'https://drop.test', mediaTypes: ['video'] },
+  )
+  const dropId = currentPrompt()?.id
+  assert.ok(dropId !== undefined)
+  const dropAnswer = profile.permissions.answer(dropId, 'always')
+  page.emit('did-navigate')
+  assert.equal(droppedGranted, false)
+  gates[0]?.resolve(true)
+  await dropAnswer
+  assert.equal(profile.permissions.rules.length, 0)
+  assert.equal(existsSync(join(dir, 'permissions.json')), false)
+
+  // Persistent prompt cancelled via forgetSession() + immediate re-watch() during systemAllows() must NOT persist.
+  let rewatchedGranted: boolean | null = null
+  persistent.requestHandler?.(
+    page,
+    'media',
+    (allowed) => {
+      rewatchedGranted = allowed
+    },
+    { requestingUrl: 'https://rewatch.test', mediaTypes: ['video'] },
+  )
+  const rewatchId = currentPrompt()?.id
+  assert.ok(rewatchId !== undefined)
+  const rewatchAnswer = profile.permissions.answer(rewatchId, 'always')
+  profile.permissions.forgetSession(persistent)
+  assert.equal(rewatchedGranted, false)
+  assertDeniesAll(persistent, page)
+  profile.permissions.watch(persistent)
+  gates[1]?.resolve(true)
+  await rewatchAnswer
+  assert.equal(profile.permissions.rules.length, 0)
+  assert.equal(existsSync(join(dir, 'permissions.json')), false)
+
+  // forgetSession() ignores unwatched/foreign sessions without touching their handlers.
+  const foreign = makeSession(true)
+  const foreignCheck: NonNullable<FakeSession['checkHandler']> = () => true
+  const foreignRequest: NonNullable<FakeSession['requestHandler']> = (_w, _p, cb) => {
+    cb(true)
+  }
+  foreign.setPermissionCheckHandler(foreignCheck)
+  foreign.setPermissionRequestHandler(foreignRequest)
+  profile.permissions.forgetSession(foreign)
+  assert.equal(foreign.checkHandler, foreignCheck)
+  assert.equal(foreign.requestHandler, foreignRequest)
+})
+
+void test('Downloads.dispose and History.dispose stay disposed even if flush throws', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-dispose-throw-'))
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // History.dispose() throws on unwritable path but still marks disposed and clears timer.
+  const historyPath = join(dir, 'history.json')
+  const history = new History(historyPath, () => undefined)
+  history.add('https://first.test', 'First', null)
+  mkdirSync(historyPath)
+  assert.throws(() => {
+    history.dispose()
+  })
+  const historyVersion = history.version
+  history.add('https://after-dispose.test', 'After', null)
+  assert.equal(history.version, historyVersion)
+  assert.equal(history.list('', 'all').length, 1)
+  history.dispose()
+
+  // Downloads.dispose() throws on unwritable path but still marks disposed and clears timers/maps.
+  const downloadsPath = join(dir, 'downloads.json')
+  const downloads = new Downloads(downloadsPath, () => undefined, {
+    agentFolder: () => join(dir, 'dl-agent'),
+    userDownloadsFolder: () => join(dir, 'dl-user'),
+    askWhereToSave: () => true,
+    openPath: () => Promise.resolve(''),
+    showItemInFolder: () => undefined,
+    writeClipboard: () => Promise.resolve(),
+  })
+  let onWillDownload:
+    ((event: unknown, item: LiveDownload, page: null | undefined) => void) | undefined
+  const dlSession: DownloadSession = {
+    on: (_event, listener) => {
+      onWillDownload = listener
+    },
+    isPersistent: () => true,
+    downloadURL: () => undefined,
+  }
+  downloads.watch(dlSession, () => undefined)
+  const item: LiveDownload = {
+    on: () => undefined,
+    once: () => undefined,
+    getFilename: () => 'report.pdf',
+    getURL: () => 'https://files.test/report.pdf',
+    getSavePath: () => join(dir, 'report.pdf'),
+    setSavePath: () => undefined,
+    getReceivedBytes: () => 10,
+    getTotalBytes: () => 100,
+    getMimeType: () => 'application/pdf',
+    getInitiatorOrigin: () => 'https://files.test',
+    isPaused: () => false,
+    canResume: () => false,
+    pause: () => undefined,
+    resume: () => undefined,
+    cancel: () => undefined,
+  }
+  onWillDownload?.({}, item, null)
+  mkdirSync(downloadsPath)
+  assert.throws(() => {
+    downloads.dispose()
+  })
+  const downloadsVersion = downloads.version
+  downloads.remove(1)
+  downloads.clearFinished()
+  assert.equal(downloads.version, downloadsVersion)
+  assert.equal(downloads.list().length, 1)
+  downloads.dispose()
 })
