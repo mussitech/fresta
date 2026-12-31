@@ -711,6 +711,7 @@ export const en = {
     closeTab: 'Close Tab',
     closeOtherTabs: 'Close Other Tabs',
     duplicateTab: 'Duplicate Tab',
+    moveTabToNewWindow: 'Move tab to new window',
     pinTab: 'Pin Tab',
     unpinTab: 'Unpin Tab',
     muteTab: 'Mute Tab',

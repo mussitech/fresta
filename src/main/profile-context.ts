@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { BrowserWindow, WebContents } from 'electron'
+import type { BrowserWindow, Session, WebContents } from 'electron'
 import { isLocalHost } from '../shared/address.ts'
 import {
   mergeSettings,
@@ -88,18 +88,77 @@ export class ClosedTabHistory {
   }
 }
 
+/** Ephemeral private session surface required for profile-wide refcounted teardown. */
+export interface PrivateSessionLike extends DownloadSession {
+  clearData(): Promise<void>
+}
+
+/**
+ * Profile-wide refcount tracker for ephemeral private sessions shared across tabs, popups,
+ * and multiple windows of the same profile. Ensures live tab transfer never drops refcount to 0
+ * and that session teardown runs exactly once when the final holder closes.
+ */
+export class PrivateSessionTracker<Sess extends object = Session> {
+  readonly #refs = new Map<Sess, number>()
+  readonly #knownPrivate = new WeakSet<Sess>()
+
+  markPrivate(session: Sess): void {
+    this.#knownPrivate.add(session)
+  }
+
+  isPrivate(session: Sess): boolean {
+    return this.#knownPrivate.has(session) || (this.#refs.get(session) ?? 0) > 0
+  }
+
+  countOf(session: Sess): number {
+    return this.#refs.get(session) ?? 0
+  }
+
+  retain(session: Sess): number {
+    this.#knownPrivate.add(session)
+    const next = (this.#refs.get(session) ?? 0) + 1
+    this.#refs.set(session, next)
+    return next
+  }
+
+  /** Decrements the refcount; returns `true` only on the transition from `1` to `0`. */
+  release(session: Sess): boolean {
+    const current = this.#refs.get(session) ?? 0
+    if (current <= 0) return false
+    if (current > 1) {
+      this.#refs.set(session, current - 1)
+      return false
+    }
+    this.#refs.delete(session)
+    this.#knownPrivate.delete(session)
+    return true
+  }
+
+  clear(): void {
+    this.#refs.clear()
+  }
+}
+
 /** Per-profile stores shared across all windows (`Tabs` instances) of the same profile. */
-export interface TabProfileServices {
+export interface TabProfileServices<Sess extends PrivateSessionLike = Session> {
   readonly icons: SiteIcons
   readonly certificates: CertificateAllowlist
   readonly siteCerts: SiteCertStore
   readonly adBlock: AdBlocker
   readonly privateAdBlock: SessionAllowlist
   readonly closedHistory: ClosedTabHistory
+  readonly markPrivateSession: (session: Sess) => void
+  readonly retainPrivateSession: (session: Sess) => number
+  readonly releasePrivateSession: (session: Sess) => boolean
+  readonly isPrivateSession: (session: Sess) => boolean
+  readonly privateSessionCount: (session: Sess) => number
 }
 
 /** Window-layer callbacks wired onto a `ProfileContext` by its hosting controller or manager. */
-export interface ProfileContextHost<Page extends PermissionPageLike = WebContents> {
+export interface ProfileContextHost<
+  Page extends PermissionPageLike = WebContents,
+  Sess extends PrivateSessionLike = Session,
+> {
   onChange: () => void
   getSavedSession: () => SavedSessionInput | null
   isPageBehind: (page: Page) => boolean
@@ -108,11 +167,13 @@ export interface ProfileContextHost<Page extends PermissionPageLike = WebContent
   callPerson: (agent: { title: string }, request: string, tabId?: number) => void
   isPersonTyping: (pageId: number) => boolean
   onTypedLogin: (login: TypedLogin, pageId: number) => void
+  onPrivateSessionEnd: (session: Sess) => void
 }
 
 export interface ProfileContextOptions<
   PromptTarget = BrowserWindow,
   Page extends PermissionPageLike = WebContents,
+  Sess extends PrivateSessionLike = Session,
 > {
   readonly id: string
   readonly dataDir: string
@@ -124,7 +185,7 @@ export interface ProfileContextOptions<
     'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart'
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
-  readonly host?: Partial<ProfileContextHost<Page>>
+  readonly host?: Partial<ProfileContextHost<Page, Sess>>
 }
 
 const noSavedSession = (): SavedSessionInput | null => null
@@ -137,6 +198,7 @@ export class ProfileContext<
   PromptTarget = BrowserWindow,
   Page extends PermissionPageLike = WebContents,
   Tools extends { dispose(): void } = ToolRunner,
+  Sess extends PrivateSessionLike = Session,
 > {
   readonly id: string
   readonly dataDir: string
@@ -157,13 +219,14 @@ export class ProfileContext<
   readonly adBlock: AdBlocker
   readonly icons: SiteIcons
   readonly agents: Agents
-  readonly #host: ProfileContextHost<Page>
+  readonly #privateSessions = new PrivateSessionTracker<Sess>()
+  readonly #host: ProfileContextHost<Page, Sess>
   #settings: ProfileSettings
   #adBlockAllowSet: Set<string>
   #tools: Tools | null = null
   #disposed = false
 
-  constructor(options: ProfileContextOptions<PromptTarget, Page>) {
+  constructor(options: ProfileContextOptions<PromptTarget, Page, Sess>) {
     this.id = options.id
     this.dataDir = options.dataDir
     this.settingsPath = join(options.dataDir, 'settings.json')
@@ -178,6 +241,7 @@ export class ProfileContext<
       callPerson: options.host?.callPerson ?? (() => undefined),
       isPersonTyping: options.host?.isPersonTyping ?? (() => false),
       onTypedLogin: options.host?.onTypedLogin ?? (() => undefined),
+      onPrivateSessionEnd: options.host?.onPrivateSessionEnd ?? (() => undefined),
     }
 
     const notify = (): void => {
@@ -253,7 +317,7 @@ export class ProfileContext<
     return this.#adBlockAllowSet.has(host)
   }
 
-  get tabServices(): TabProfileServices {
+  get tabServices(): TabProfileServices<Sess> {
     return {
       icons: this.icons,
       certificates: this.certificates,
@@ -261,7 +325,47 @@ export class ProfileContext<
       adBlock: this.adBlock,
       privateAdBlock: this.privateAdBlock,
       closedHistory: this.closedHistory,
+      markPrivateSession: (own) => {
+        this.markPrivateSession(own)
+      },
+      retainPrivateSession: (own) => this.retainPrivateSession(own),
+      releasePrivateSession: (own) => this.releasePrivateSession(own),
+      isPrivateSession: (own) => this.isPrivateSession(own),
+      privateSessionCount: (own) => this.privateSessionCount(own),
     }
+  }
+
+  /** Marks an ephemeral session as private before its first page attaches (without incrementing refcount). */
+  markPrivateSession(session: Sess): void {
+    if (!this.#disposed) this.#privateSessions.markPrivate(session)
+  }
+
+  /** Increments the profile-wide refcount for a live private tab or popup holding `session`. */
+  retainPrivateSession(session: Sess): number {
+    if (this.#disposed) return 0
+    return this.#privateSessions.retain(session)
+  }
+
+  /**
+   * Decrements the profile-wide refcount for `session`. When the count reaches `0`, forgets
+   * all per-profile session state, notifies the host, and clears storage cleanly.
+   */
+  releasePrivateSession(session: Sess): boolean {
+    if (!this.#privateSessions.release(session)) return false
+    this.forgetSession(session)
+    this.#host.onPrivateSessionEnd(session)
+    session.clearData().catch((error: unknown) => {
+      console.error('A private tab was not erased:', error)
+    })
+    return true
+  }
+
+  isPrivateSession(session: Sess): boolean {
+    return this.#privateSessions.isPrivate(session)
+  }
+
+  privateSessionCount(session: Sess): number {
+    return this.#privateSessions.countOf(session)
   }
 
   get tools(): Tools | null {
@@ -281,7 +385,7 @@ export class ProfileContext<
   }
 
   /** Wires live window-layer delegates onto this profile (used by window controllers / managers). */
-  bindHost(partial: Partial<ProfileContextHost<Page>>): void {
+  bindHost(partial: Partial<ProfileContextHost<Page, Sess>>): void {
     Object.assign(this.#host, partial)
   }
 
@@ -454,6 +558,9 @@ export class ProfileContext<
     })
     run('closedHistory', () => {
       this.closedHistory.clear()
+    })
+    run('privateSessions', () => {
+      this.#privateSessions.clear()
     })
     run('history', () => {
       this.history.dispose()

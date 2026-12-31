@@ -56,6 +56,7 @@ function bindProfileHost(
   deps: {
     readonly snapshotWindows: (profileId: string) => SavedSession[] | null
     readonly syncAppBadge: () => void
+    readonly onPrivateSessionEnd: (own: Session) => void
   },
 ): void {
   profile.bindHost({
@@ -104,6 +105,7 @@ function bindProfileHost(
         profile.desk.offer(login, target)
       })
     },
+    onPrivateSessionEnd: deps.onPrivateSessionEnd,
   })
 }
 
@@ -493,11 +495,6 @@ function startApp(): void {
     })
   }
 
-  const detachSession = (target: ProfileContext, own: Session): void => {
-    sessionsOf(target).delete(own)
-    target.forgetSession(own)
-  }
-
   const windowManager: BrowserWindowManager = new WindowManager({
     createWindow: (targetProfile, openOptions) =>
       new WindowController({
@@ -545,6 +542,10 @@ function startApp(): void {
               ...options,
               userInitiated: true,
             }),
+          focusWindow,
+          transferTab: (sourceWindowId, tabId, destination) =>
+            windowManager.transferTab(sourceWindowId, tabId, destination),
+          isTransferring: () => windowManager.isTransferring,
           publishProfile: (profileId) => {
             windowManager.publishProfile(profileId)
           },
@@ -564,10 +565,33 @@ function startApp(): void {
           focusedOrLast: (profileId) => windowManager.focusedOrLast(profileId),
           byPageId: (pageId) => windowManager.byPageId(pageId),
           attachSession,
-          detachSession,
           watchDownloadsSession,
         },
       }),
+    createWindowForTransfer: (targetProfile, source, tab, requestedBounds) => {
+      if (quitting || appContext.disposed || windowManager.disposed || targetProfile.disposed) {
+        return null
+      }
+      const bounds =
+        requestedBounds !== undefined
+          ? boundsForRestored(requestedBounds)
+          : boundsForCascaded(source)
+      const win = windowManager.openWindow(targetProfile, {
+        ...(bounds !== undefined ? { bounds } : {}),
+        userInitiated: true,
+      })
+      const adopted = win.start({ restoreSaved: false, initialTab: tab })
+      if (!adopted) {
+        windowManager.unregister(win.id)
+        win.dispose()
+        return null
+      }
+      return win
+    },
+    onTabTransferred: (targetProfile, _source, target) => {
+      targetProfile.savedTabs.touch()
+      if (menuWindowId === null || target.isFocused()) refreshMenu(target)
+    },
     onLastProfileWindowClosed: (closedProfile) => {
       closedProfile.flush({ saveTabs: false })
     },
@@ -579,6 +603,9 @@ function startApp(): void {
   bindProfileHost(profile, windowManager, {
     snapshotWindows: snapshotProfileWindows,
     syncAppBadge,
+    onPrivateSessionEnd: (own) => {
+      sessionsOf(profile).delete(own)
+    },
   })
   const disposeIpc = registerIpc(createIpcHost(appContext, windowManager), { ipcMain, app })
 

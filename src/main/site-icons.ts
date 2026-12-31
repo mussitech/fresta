@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import type { Event as ElectronEvent, WebContents } from 'electron'
 
 const MAX_BYTES = 256 * 1024
 const TIMEOUT = 10_000
@@ -53,9 +53,18 @@ export class SiteIcons {
     this.#icons.set(tab, { version: ++this.#version, origin: new URL(url).origin, image })
   }
 
-  watch(tab: number, page: WebContents): void {
-    if (this.#disposed) return
-    page.on('page-favicon-updated', (_event, urls) => {
+  /** Drops the cached favicon for a closed tab. */
+  forget(tab: number): void {
+    this.#icons.delete(tab)
+  }
+
+  /**
+   * Watches favicon and navigation events for `tab` and returns an idempotent unwatch callback
+   * that detaches listeners without discarding the cached icon (for live tab transfer).
+   */
+  watch(tab: number, page: WebContents): () => void {
+    if (this.#disposed) return () => undefined
+    const onFavicon = (_event: ElectronEvent, urls: string[]): void => {
       if (this.#disposed) return
       const url = urls.find((one) => /^(https?|data):/i.test(one))
       if (url === undefined) return
@@ -76,11 +85,22 @@ export class SiteIcons {
         .catch(() => {
           // A site without its picture is still a site.
         })
-    })
-    page.on('did-navigate', () => {
+    }
+    const onNavigate = (): void => {
       if (this.#icons.get(tab)?.origin !== page.mainFrame.origin) this.#icons.delete(tab)
-    })
-    page.on('destroyed', () => this.#icons.delete(tab))
+    }
+    const onDestroyed = (): void => {
+      this.#icons.delete(tab)
+    }
+    page.on('page-favicon-updated', onFavicon)
+    page.on('did-navigate', onNavigate)
+    page.on('destroyed', onDestroyed)
+    return () => {
+      if (page.isDestroyed()) return
+      page.off('page-favicon-updated', onFavicon)
+      page.off('did-navigate', onNavigate)
+      page.off('destroyed', onDestroyed)
+    }
   }
 
   dispose(): void {

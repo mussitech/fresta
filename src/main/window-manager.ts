@@ -1,12 +1,23 @@
 import type { BrowserWindow, WebContents } from 'electron'
 import type { ProfileContext } from './profile-context.ts'
 import type { WindowBounds } from './saved-tabs.ts'
+import type { TransferredTab } from './tabs.ts'
 import type { WindowController } from './window-controller.ts'
 
 export interface WindowOpenOptions {
   readonly bounds?: WindowBounds
   readonly userInitiated?: boolean
   readonly background?: boolean
+}
+
+export type TabTransferDestination =
+  | { readonly kind: 'new'; readonly bounds?: WindowBounds }
+  | { readonly kind: 'window'; readonly windowId: number; readonly index?: number }
+
+export interface TransferableTabLike {
+  readonly id: number
+  readonly sourceIndex?: number
+  readonly wasActive?: boolean
 }
 
 export interface WindowProfileLike {
@@ -18,10 +29,13 @@ export interface ManagedWindow<
   Profile extends WindowProfileLike = ProfileContext,
   Win = BrowserWindow,
   Sender = WebContents,
+  Tab extends TransferableTabLike = TransferableTabLike,
 > {
   readonly id: number
   readonly profile: Profile
   readonly window: Win
+  readonly tabCount?: number
+  readonly hasNoTabs?: boolean
   ownsUiSender(sender: Sender): boolean
   ownsPageSender(sender: Sender): boolean
   hasPageId(pageId: number): boolean
@@ -31,6 +45,12 @@ export interface ManagedWindow<
   isViewingDownloads(): boolean
   publish(): void
   dispose(): void
+  prepareTabForTransfer?(tabId: number): void
+  detachTabForTransfer?(tabId: number): Tab | null
+  adoptTransferredTab?(tab: Tab, options?: { index?: number; activate?: boolean }): boolean
+  discardTransferredTab?(tab: Tab): void
+  afterTabAdopted?(): void
+  closeIfEmptyAfterTransfer?(): void
 }
 
 export interface ResolvedWindow<C, Profile> {
@@ -39,13 +59,21 @@ export interface ResolvedWindow<C, Profile> {
 }
 
 export interface WindowManagerOptions<
-  C extends ManagedWindow<Profile, Win, Sender>,
+  C extends ManagedWindow<Profile, Win, Sender, Tab>,
   Profile extends WindowProfileLike,
   Win,
   Sender,
   OpenOptions = undefined,
+  Tab extends TransferableTabLike = TransferableTabLike,
 > {
   readonly createWindow?: (profile: Profile, options?: OpenOptions) => C
+  readonly createWindowForTransfer?: (
+    profile: Profile,
+    source: C,
+    tab: Tab,
+    bounds?: WindowBounds,
+  ) => C | null
+  readonly onTabTransferred?: (profile: Profile, source: C, target: C, tabId: number) => void
   readonly onLastProfileWindowClosed?: (profile: Profile) => void
 }
 
@@ -54,27 +82,39 @@ export interface WindowManagerOptions<
  * page IDs, broadcasts, and profile-scoped queries across windows without global singletons.
  */
 export class WindowManager<
-  Profile extends WindowProfileLike = ProfileContext,
-  Win = BrowserWindow,
-  Sender = WebContents,
-  C extends ManagedWindow<Profile, Win, Sender> = ManagedWindow<Profile, Win, Sender>,
+  Profile extends WindowProfileLike,
+  Win,
+  Sender,
+  C extends ManagedWindow<Profile, Win, Sender, Tab>,
   OpenOptions = undefined,
+  Tab extends TransferableTabLike = TransferableTabLike,
 > {
   readonly #windows = new Map<number, C>()
   /** Window IDs in most-recently-focused-first order. */
   #focusOrder: number[] = []
   readonly #activeProfiles = new Set<string>()
   readonly #createWindow: ((profile: Profile, options?: OpenOptions) => C) | undefined
+  readonly #createWindowForTransfer:
+    ((profile: Profile, source: C, tab: Tab, bounds?: WindowBounds) => C | null) | undefined
+  readonly #onTabTransferred:
+    ((profile: Profile, source: C, target: C, tabId: number) => void) | undefined
   readonly #onLastProfileWindowClosed: ((profile: Profile) => void) | undefined
+  #transferring = false
   #disposed = false
 
-  constructor(options: WindowManagerOptions<C, Profile, Win, Sender, OpenOptions> = {}) {
+  constructor(options: WindowManagerOptions<C, Profile, Win, Sender, OpenOptions, Tab> = {}) {
     this.#createWindow = options.createWindow
+    this.#createWindowForTransfer = options.createWindowForTransfer
+    this.#onTabTransferred = options.onTabTransferred
     this.#onLastProfileWindowClosed = options.onLastProfileWindowClosed
   }
 
   get disposed(): boolean {
     return this.#disposed
+  }
+
+  get isTransferring(): boolean {
+    return this.#transferring
   }
 
   get size(): number {
@@ -262,6 +302,139 @@ export class WindowManager<
     )
   }
 
+  /**
+   * Moves a live tab from `sourceWindowId` to an existing window of the SAME profile or a
+   * newly created window without reloading its page. Strictly refuses cross-profile transfers,
+   * same-window transfers, and detaching a sole tab into a new window; rolls back on failure.
+   */
+  transferTab(sourceWindowId: number, tabId: number, destination: TabTransferDestination): boolean {
+    if (this.#disposed || this.#transferring) return false
+    const source = this.#windows.get(sourceWindowId)
+    if (!source || source.isDestroyed() || source.isClosing?.() === true) return false
+    if (!source.detachTabForTransfer || !source.adoptTransferredTab || !source.hasPageId(tabId)) {
+      return false
+    }
+
+    if (destination.kind === 'window') {
+      if (destination.windowId === sourceWindowId) return false
+      if (
+        destination.index !== undefined &&
+        (!Number.isInteger(destination.index) || destination.index < 0)
+      ) {
+        return false
+      }
+      const target = this.#windows.get(destination.windowId)
+      if (!target || target.isDestroyed() || target.isClosing?.() === true) return false
+      // Electron Session partitions are immutable: cross-profile tab transfer is strictly forbidden.
+      if (target.profile.id !== source.profile.id) return false
+      if (!target.adoptTransferredTab) return false
+    } else {
+      if (source.tabCount === undefined || source.tabCount <= 1) return false
+      if (!this.#createWindowForTransfer) return false
+    }
+
+    this.#transferring = true
+    let mutated = false
+    try {
+      source.prepareTabForTransfer?.(tabId)
+      const transferred = source.detachTabForTransfer(tabId)
+      if (transferred === null) return false
+      mutated = true
+
+      const rollback = (): false => {
+        let restored = false
+        if (!source.isDestroyed() && source.isClosing?.() !== true) {
+          try {
+            restored =
+              source.adoptTransferredTab?.(transferred, {
+                ...(transferred.sourceIndex !== undefined && transferred.sourceIndex >= 0
+                  ? { index: transferred.sourceIndex }
+                  : {}),
+                activate: transferred.wasActive !== false,
+              }) ?? false
+          } catch (rollbackError: unknown) {
+            console.error(
+              `Could not roll back tab ${tabId} into window ${source.id}:`,
+              rollbackError,
+            )
+            restored = false
+          }
+        }
+        if (!restored) {
+          source.discardTransferredTab?.(transferred)
+        }
+        return false
+      }
+
+      let finalizedTarget: C
+      if (destination.kind === 'window') {
+        const target = this.#windows.get(destination.windowId)
+        if (
+          !target ||
+          target.isDestroyed() ||
+          target.isClosing?.() === true ||
+          target.profile.id !== source.profile.id ||
+          !target.adoptTransferredTab
+        ) {
+          return rollback()
+        }
+        let adopted = false
+        try {
+          adopted = target.adoptTransferredTab(transferred, {
+            ...(destination.index !== undefined ? { index: destination.index } : {}),
+            activate: true,
+          })
+        } catch (error: unknown) {
+          console.error(`Could not adopt tab ${tabId} into window ${target.id}:`, error)
+          adopted = false
+        }
+        if (!adopted) return rollback()
+        finalizedTarget = target
+      } else {
+        let created: C | null = null
+        let adopted = false
+        try {
+          created =
+            this.#createWindowForTransfer?.(
+              source.profile,
+              source,
+              transferred,
+              destination.bounds,
+            ) ?? null
+          adopted = created !== null && !created.isDestroyed() && created.hasPageId(tabId)
+        } catch (error: unknown) {
+          console.error(`Could not open window for transferred tab ${tabId}:`, error)
+          adopted = false
+        }
+        if (!adopted || created === null) {
+          if (created !== null) {
+            this.unregister(created.id)
+            if (!created.isDestroyed()) created.dispose()
+          }
+          return rollback()
+        }
+        finalizedTarget = created
+      }
+
+      this.noteFocus(finalizedTarget.id)
+      finalizedTarget.afterTabAdopted?.()
+      if (source.hasNoTabs === true) {
+        source.closeIfEmptyAfterTransfer?.()
+      }
+      this.#onTabTransferred?.(source.profile, source, finalizedTarget, tabId)
+      return true
+    } finally {
+      this.#transferring = false
+      if (mutated && !this.#isDisposed()) {
+        this.publishProfile(source.profile.id)
+      }
+    }
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed
+  }
+
   /** Idempotently disposes every registered window and clears the registry. */
   dispose(): void {
     if (this.#disposed) return
@@ -289,5 +462,6 @@ export type BrowserWindowManager = WindowManager<
   BrowserWindow,
   WebContents,
   WindowController,
-  WindowOpenOptions
+  WindowOpenOptions,
+  TransferredTab
 >

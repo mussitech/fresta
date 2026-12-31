@@ -135,3 +135,64 @@ export function placePinnedTabIds(
   if (pinned) return [...pinnedIds, id, ...agentIds, ...normalIds]
   return [...pinnedIds, ...agentIds, id, ...normalIds]
 }
+
+/**
+ * Inserts `id` into `order` at `index` (or at the end of its zone when `index` is omitted),
+ * clamping strictly to `id`'s visual zone (`pinned`, same-agent group / `agent`, or `normal`)
+ * so cross-window drops never violate the 3-zone strip invariant.
+ */
+export function insertTabIdAt(
+  order: readonly number[],
+  tabsById: ReadonlyMap<number, TabOrderItem>,
+  id: number,
+  index?: number,
+): number[] {
+  const incoming = tabsById.get(id)
+  if (!incoming) return canonicalIds(order, tabsById)
+  const existing = canonicalIds(
+    order.filter((other) => other !== id),
+    tabsById,
+  )
+  const zone = tabZoneOf(incoming)
+  let pinnedCount = 0
+  let agentCount = 0
+  let firstSameAgent = -1
+  let lastSameAgent = -1
+  for (let i = 0; i < existing.length; i++) {
+    const otherId = existing[i]
+    const other = otherId === undefined ? undefined : tabsById.get(otherId)
+    if (!other) continue
+    const otherZone = tabZoneOf(other)
+    if (otherZone === 'pinned') {
+      pinnedCount++
+    } else if (otherZone === 'agent') {
+      agentCount++
+      if (zone === 'agent' && other.agentId === incoming.agentId) {
+        if (firstSameAgent === -1) firstSameAgent = i
+        lastSameAgent = i
+      }
+    }
+  }
+  let minIdx: number
+  let maxIdx: number
+  if (zone === 'pinned') {
+    minIdx = 0
+    maxIdx = pinnedCount
+  } else if (zone === 'agent') {
+    if (firstSameAgent !== -1) {
+      minIdx = firstSameAgent
+      maxIdx = lastSameAgent + 1
+    } else {
+      minIdx = pinnedCount
+      maxIdx = pinnedCount + agentCount
+    }
+  } else {
+    minIdx = pinnedCount + agentCount
+    maxIdx = existing.length
+  }
+  const desired = index !== undefined && Number.isFinite(index) ? Math.trunc(index) : maxIdx
+  const targetIdx = Math.min(maxIdx, Math.max(minIdx, desired))
+  const next = [...existing]
+  next.splice(targetIdx, 0, id)
+  return next
+}

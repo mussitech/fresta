@@ -57,6 +57,11 @@ export class Finder {
     if (this.#page && this.#page !== onScreen) this.close()
   }
 
+  /** Closes the find bar and detaches listeners if currently attached to `page`. */
+  closeFor(page: WebContents): void {
+    if (this.#page === page) this.close()
+  }
+
   close(): void {
     const page = this.#page
     if (!page) return

@@ -703,6 +703,7 @@ export const es: Texts = {
     closeTab: 'Cerrar pestaña',
     closeOtherTabs: 'Cerrar otras pestañas',
     duplicateTab: 'Duplicar pestaña',
+    moveTabToNewWindow: 'Mover pestaña a nueva ventana',
     pinTab: 'Fijar pestaña',
     unpinTab: 'Desfijar pestaña',
     muteTab: 'Silenciar pestaña',

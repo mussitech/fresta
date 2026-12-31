@@ -43,6 +43,8 @@ export interface TabContextMenuHandlers {
   onPin: (pinned: boolean) => void
   onMute: (muted: boolean) => void
   onDuplicate: () => void
+  onMoveToNewWindow: () => void
+  canMoveToNewWindow: boolean
   onClose: () => void
   onCloseOthers: () => void
   hasClosableOthers: boolean
@@ -82,6 +84,13 @@ export function openTabContextMenu(
       label: menu.duplicateTab,
       click: () => {
         handlers.onDuplicate()
+      },
+    },
+    {
+      label: menu.moveTabToNewWindow,
+      enabled: handlers.canMoveToNewWindow,
+      click: () => {
+        handlers.onMoveToNewWindow()
       },
     },
     { type: 'separator' },

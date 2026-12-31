@@ -12,7 +12,12 @@ import {
 } from './certificates.ts'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
-import { ClosedTabHistory, type TabAccount, type TabProfileServices } from './profile-context.ts'
+import {
+  ClosedTabHistory,
+  PrivateSessionTracker,
+  type TabAccount,
+  type TabProfileServices,
+} from './profile-context.ts'
 import type { SavedSession, Trail } from './saved-tabs.ts'
 import { SiteIcons } from './site-icons.ts'
 import { isLocalHost, securityOf, type PageSecurity } from '../shared/address.ts'
@@ -20,6 +25,7 @@ import { keptAddress } from '../shared/bookmarks.ts'
 import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, zoomPercentOf } from '../shared/menu.ts'
 import { normalizeAdBlockHost, siteHostOf } from '../shared/settings.ts'
 import {
+  insertTabIdAt,
   isDropPosition,
   placePinnedTabIds,
   reorderTabIds,
@@ -86,10 +92,54 @@ const isZoomStep = (value: unknown): value is -1 | 0 | 1 =>
 const pageOfView = (view: { readonly webContents?: WebContents }): WebContents | undefined =>
   view.webContents
 
-interface PendingCertificate extends CertificateProblem {
+export interface PendingCertificate extends CertificateProblem {
   origin: string
   fingerprint: string
   certificate: SiteCertificate | null
+}
+
+/** Snapshot of tab presentation metadata captured when detaching a live tab for transfer. */
+export interface TransferredTabMeta {
+  readonly title: string
+  readonly url: string
+  readonly loading: boolean
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+  readonly audible: boolean
+  readonly muted: boolean
+  readonly security: PageSecurity
+  readonly icon: number
+  readonly blocked: number
+  readonly zoomPercent: number
+}
+
+/**
+ * Live `WebContentsView` and full per-tab metadata detached from a source `Tabs` instance
+ * for zero-reload adoption into another window of the same profile.
+ */
+export interface TransferredTab {
+  readonly id: number
+  readonly view: WebContentsView
+  readonly sourceIndex: number
+  readonly wasActive: boolean
+  readonly account: TabAccount | undefined
+  readonly owner: string | undefined
+  readonly pinned: boolean
+  readonly asleep:
+    { url: string; title: string; isRestored: boolean; trail: Trail | null } | undefined
+  readonly address: string | undefined
+  readonly error: string | undefined
+  readonly stagedCert: PendingCertificate | undefined
+  readonly certError: PendingCertificate | undefined
+  readonly navGen: number
+  readonly audible: boolean
+  readonly wasLastSeen: boolean
+  readonly isPrivate: boolean
+  readonly privateSession: Session | null
+  readonly zoomFactor: number
+  readonly meta: TransferredTabMeta
+  /** Releases the source's retained private-session refcount hold once (idempotent). */
+  releasePrivateHold(): void
 }
 
 function sameUrl(a: string, b: string): boolean {
@@ -123,8 +173,14 @@ export class Tabs {
   #order: number[] = []
   readonly #pinned = new Set<number>()
   readonly #audible = new Set<number>()
-  readonly #sessions = new Set<Session>()
-  readonly #privateSessions = new WeakSet<Session>()
+  readonly #sessions = new WeakSet<Session>()
+  readonly #privateHolds = new Map<number, Session>()
+  readonly #tabCleanups = new Map<number, (() => void)[]>()
+  readonly #markPrivateSession: (own: Session) => void
+  readonly #retainPrivateSession: (own: Session) => number
+  readonly #releasePrivateSession: (own: Session) => boolean
+  readonly #isPrivateSession: (own: Session) => boolean
+  readonly #privateSessionCount: (own: Session) => number
   readonly #lastSeen = new Map<string, number>()
   /** Where each tab is, for when its page is gone. */
   readonly #addresses = new Map<number, string>()
@@ -178,9 +234,12 @@ export class Tabs {
   onSessionEnd: (session: Session) => void = () => undefined
   /** Called when a human tab (or another pop-up) opens a real pop-up window. */
   onPopup: (popup: Electron.BrowserWindow) => void = () => undefined
-  /** Called when a tab's WebContents is added to the window. */
-  onTabAdded: (page: WebContents, window: Electron.BrowserWindow, isActive: boolean) => void = () =>
-    undefined
+  /** Called when a tab's WebContents is added to the window; may return a per-tab cleanup hook. */
+  onTabAdded: (
+    page: WebContents,
+    window: Electron.BrowserWindow,
+    isActive: boolean,
+  ) => (() => void) | undefined = () => undefined
   /** Called when a tab becomes the active tab. */
   onTabSelected: (page: WebContents) => void = () => undefined
   /** Called when a tab is closed and removed from the window. */
@@ -211,6 +270,39 @@ export class Tabs {
       })
     this.privateAdBlock = services?.privateAdBlock ?? new SessionAllowlist()
     this.#closedHistory = services?.closedHistory ?? new ClosedTabHistory()
+    if (services) {
+      this.#markPrivateSession = (own) => {
+        services.markPrivateSession(own)
+      }
+      this.#retainPrivateSession = (own) => services.retainPrivateSession(own)
+      this.#releasePrivateSession = (own) => {
+        const ended = services.releasePrivateSession(own)
+        if (ended) {
+          this.#sessions.delete(own)
+          this.onSessionEnd(own)
+        }
+        return ended
+      }
+      this.#isPrivateSession = (own) => services.isPrivateSession(own)
+      this.#privateSessionCount = (own) => services.privateSessionCount(own)
+    } else {
+      const localPrivate = new PrivateSessionTracker()
+      this.#markPrivateSession = (own) => {
+        localPrivate.markPrivate(own)
+      }
+      this.#retainPrivateSession = (own) => localPrivate.retain(own)
+      this.#releasePrivateSession = (own) => {
+        if (!localPrivate.release(own)) return false
+        this.#sessions.delete(own)
+        this.onSessionEnd(own)
+        own.clearData().catch((error: unknown) => {
+          console.error('A private tab was not erased:', error)
+        })
+        return true
+      }
+      this.#isPrivateSession = (own) => localPrivate.isPrivate(own)
+      this.#privateSessionCount = (own) => localPrivate.countOf(own)
+    }
     window.on('resize', this.#onResize)
     // The first tab opens before the window can have the keyboard.
     window.once('focus', this.#onFirstFocus)
@@ -229,6 +321,10 @@ export class Tabs {
 
   get isEmpty(): boolean {
     return this.#views.size === 0
+  }
+
+  get count(): number {
+    return this.#views.size
   }
 
   get activeId(): number | null {
@@ -618,16 +714,6 @@ export class Tabs {
     return true
   }
 
-  #hasOtherPrivateHolder(pageId: number, account: TabAccount): boolean {
-    for (const [id, open] of this.#accounts) {
-      if (id !== pageId && open.id === account.id) return true
-    }
-    for (const { account: open } of this.#popups.values()) {
-      if (open?.id === account.id) return true
-    }
-    return false
-  }
-
   #canCloseBlankDownloadTab(
     pageId: number,
     openerId: number,
@@ -639,7 +725,10 @@ export class Tabs {
     if (this.#errors.has(pageId) || this.#certErrors.has(pageId)) return null
     if (this.#pinned.has(pageId) || this.#owners.has(pageId)) return null
     const account = this.#accounts.get(pageId)
-    if (account?.isPrivate && !this.#hasOtherPrivateHolder(pageId, account)) return null
+    if (account?.isPrivate) {
+      const held = this.#privateHolds.get(pageId)
+      if (!held || this.#privateSessionCount(held) <= 1) return null
+    }
     const page = this.contentsOf(pageId)
     if (!page || page.isDestroyed()) return null
     if (expectedPage !== undefined && page !== expectedPage) return null
@@ -761,7 +850,7 @@ export class Tabs {
   }
 
   isPrivateSession(own: Session): boolean {
-    return this.#privateSessions.has(own)
+    return this.#isPrivateSession(own)
   }
 
   accountOf(id: number): TabAccount | undefined {
@@ -864,14 +953,18 @@ export class Tabs {
     return { back: pages.slice(0, Math.max(0, now)), forward: pages.slice(now + 1) }
   }
 
-  #viewFor(preferences: typeof PAGE_PREFERENCES, account?: TabAccount): WebContentsView {
-    const partition = partitionFor(account)
-    const own = session.fromPartition(partition)
-    if (account?.isPrivate) this.#privateSessions.add(own)
+  #ensureSession(own: Session, partition: string, isPrivate: boolean): void {
+    if (isPrivate) this.#markPrivateSession(own)
     if (!this.#sessions.has(own)) {
       this.#sessions.add(own)
       this.onSession(own, partition)
     }
+  }
+
+  #viewFor(preferences: typeof PAGE_PREFERENCES, account?: TabAccount): WebContentsView {
+    const partition = partitionFor(account)
+    const own = session.fromPartition(partition)
+    this.#ensureSession(own, partition, account?.isPrivate === true)
     return new WebContentsView({ webPreferences: { ...preferences, partition } })
   }
 
@@ -1047,64 +1140,70 @@ export class Tabs {
     this.#normalizeOrder()
   }
 
-  #add(
-    view: WebContentsView,
-    {
-      owner,
-      account,
-      pinned = false,
-      afterId,
-    }: {
-      owner?: string
-      account?: TabAccount | undefined
-      pinned?: boolean
-      afterId?: number
-    },
-  ): number {
-    const page = view.webContents
-    const id = page.id
-    if (this.#disposed || this.#window.isDestroyed()) {
-      if (!page.isDestroyed()) page.close()
-      return id
+  #cleanupTab(id: number): void {
+    const cleanups = this.#tabCleanups.get(id)
+    if (!cleanups) return
+    this.#tabCleanups.delete(id)
+    for (let index = cleanups.length - 1; index >= 0; index--) {
+      cleanups[index]?.()
     }
-    this.#views.set(id, view)
-    if (account) this.#accounts.set(id, account)
-    if (pinned && owner === undefined) this.#pinned.add(id)
+  }
+
+  #wireTab(
+    id: number,
+    page: WebContents,
+    account: TabAccount | undefined,
+    owner: string | undefined,
+  ): void {
+    this.#cleanupTab(id)
+    const cleanups: (() => void)[] = []
+    this.#tabCleanups.set(id, cleanups)
+
     if (owner !== undefined) {
-      this.#owners.set(id, owner)
       const touched = (): void => {
         this.onAgentTabInput(id)
       }
-      page.on('before-mouse-event', (_event, { type }) => {
+      const onAgentMouse = (_event: Electron.Event, { type }: Electron.MouseInputEvent): void => {
         if (type === 'mouseDown') touched()
-      })
+      }
+      page.on('before-mouse-event', onAgentMouse)
       page.on('before-input-event', touched)
+      cleanups.push(() => {
+        if (page.isDestroyed()) return
+        page.off('before-mouse-event', onAgentMouse)
+        page.off('before-input-event', touched)
+      })
     }
-    this.#insertInOrder(id, afterId)
-    if (owner !== undefined) view.setBorderRadius(8)
-    this.#window.contentView.addChildView(view, 0)
 
     const changed = (): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       this.#refresh()
     }
-    page.on('page-title-updated', (_event, title) => {
+    const onTitleUpdated = (_event: Electron.Event, title: string): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       this.onTitle(id, page.getURL(), title)
       changed()
-    })
-    page.on('did-start-loading', changed)
-    page.on('will-navigate', (event) => {
+    }
+    const onWillNavigate = (
+      event: Electron.Event<Electron.WebContentsWillNavigateEventParams>,
+    ): void => {
       if (!this.isAgentCertBlocked(id, event.url)) return
       event.preventDefault()
       if (event.isMainFrame) this.blockAgentCertificate(id, event.url)
-    })
-    page.on('will-redirect', (event) => {
+    }
+    const onWillRedirect = (
+      event: Electron.Event<Electron.WebContentsWillRedirectEventParams>,
+    ): void => {
       if (!this.isAgentCertBlocked(id, event.url)) return
       event.preventDefault()
       if (event.isMainFrame) this.blockAgentCertificate(id, event.url)
-    })
-    page.on('did-start-navigation', ({ url, isMainFrame, isSameDocument }) => {
+    }
+    const onDidStartNavigation = ({
+      url,
+      isMainFrame,
+      isSameDocument,
+    }: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>): void => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       if (isMainFrame && !isSameDocument) {
         if (url === 'about:blank') return
         this.#bumpNavGen(id)
@@ -1113,9 +1212,15 @@ export class Tabs {
         const staged = this.#stagedCerts.get(id)
         if (staged !== undefined && !sameUrl(staged.url, url)) this.#stagedCerts.delete(id)
       }
-    })
-    page.on('did-fail-load', (_event, code, description, validatedURL, isMainFrame) => {
-      if (!isMainFrame) return
+    }
+    const onDidFailLoad = (
+      _event: Electron.Event,
+      code: number,
+      description: string,
+      validatedURL: string,
+      isMainFrame: boolean,
+    ): void => {
+      if (!isMainFrame || page.isDestroyed() || this.contentsOf(id) !== page) return
       const existingCert = this.#certErrors.get(id)
       if (existingCert !== undefined && sameOrigin(existingCert.url, validatedURL)) return
       const staged = this.#stagedCerts.get(id)
@@ -1147,34 +1252,33 @@ export class Tabs {
         this.#certErrors.delete(id)
       }
       changed()
-    })
-    page.on('render-process-gone', (_event, { reason }) => {
-      if (reason === 'clean-exit') return
+    }
+    const onRenderProcessGone = (
+      _event: Electron.Event,
+      { reason }: Electron.RenderProcessGoneDetails,
+    ): void => {
+      if (reason === 'clean-exit' || this.contentsOf(id) !== page) return
       this.#audible.delete(id)
       this.#certErrors.delete(id)
       this.#stagedCerts.delete(id)
       this.#errors.set(id, texts().page.crashed(reason))
       changed()
-    })
-    page.on('audio-state-changed', () => {
+    }
+    const onAudioStateChanged = (): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       if (page.isCurrentlyAudible()) this.#audible.add(id)
       else this.#audible.delete(id)
       changed()
-    })
-    page.on('zoom-changed', changed)
-    this.icons.watch(id, page)
-    installContextMenu(page, (link) => {
-      this.open(link, account)
-    })
-    page.on('did-stop-loading', () => {
+    }
+    const onDidStopLoading = (): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       // Nothing opened and nothing failed: it was a download, or the person stopped it.
       const isOver = !page.isLoading() && !this.#errors.has(id)
       if (isOver && this.#asleep.get(id)?.isRestored === false) this.#asleep.delete(id)
       changed()
-    })
-    page.on('did-navigate', (_event, url, status) => {
+    }
+    const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
+      if (page.isDestroyed() || this.contentsOf(id) !== page) return
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
         this.#spawnedFrom.delete(id)
@@ -1193,20 +1297,320 @@ export class Tabs {
       if (status < 400) this.onVisit(id, url, '')
       changed()
       if (this.#awaited === id && id === this.#activeId) this.focusActive()
-    })
-    page.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+    }
+    const onDidNavigateInPage = (
+      _event: Electron.Event,
+      url: string,
+      isMainFrame: boolean,
+    ): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       if (isMainFrame) {
         this.#addresses.set(id, url)
         this.onVisit(id, url, page.getTitle())
       }
       changed()
-    })
-    page.on('destroyed', () => {
+    }
+    const onDestroyed = (): void => {
       this.#forget(id, page)
+    }
+
+    page.on('page-title-updated', onTitleUpdated)
+    page.on('did-start-loading', changed)
+    page.on('will-navigate', onWillNavigate)
+    page.on('will-redirect', onWillRedirect)
+    page.on('did-start-navigation', onDidStartNavigation)
+    page.on('did-fail-load', onDidFailLoad)
+    page.on('render-process-gone', onRenderProcessGone)
+    page.on('audio-state-changed', onAudioStateChanged)
+    page.on('zoom-changed', changed)
+    page.on('did-stop-loading', onDidStopLoading)
+    page.on('did-navigate', onDidNavigate)
+    page.on('did-navigate-in-page', onDidNavigateInPage)
+    page.on('destroyed', onDestroyed)
+    cleanups.push(() => {
+      if (page.isDestroyed()) return
+      page.off('page-title-updated', onTitleUpdated)
+      page.off('did-start-loading', changed)
+      page.off('will-navigate', onWillNavigate)
+      page.off('will-redirect', onWillRedirect)
+      page.off('did-start-navigation', onDidStartNavigation)
+      page.off('did-fail-load', onDidFailLoad)
+      page.off('render-process-gone', onRenderProcessGone)
+      page.off('audio-state-changed', onAudioStateChanged)
+      page.off('zoom-changed', changed)
+      page.off('did-stop-loading', onDidStopLoading)
+      page.off('did-navigate', onDidNavigate)
+      page.off('did-navigate-in-page', onDidNavigateInPage)
+      page.off('destroyed', onDestroyed)
     })
-    this.#guard(page, account, id)
-    this.onTabAdded(page, this.#window, id === this.#activeId)
+
+    cleanups.push(this.icons.watch(id, page))
+    cleanups.push(
+      installContextMenu(page, (link) => {
+        this.open(link, account)
+      }),
+    )
+    cleanups.push(this.#guard(page, account, id))
+  }
+
+  /**
+   * Detaches a live tab from this window without destroying, closing, or reloading its
+   * `WebContentsView`, preserving tab-bound prompts (`Permissions`, `LoginDesk`) and keeping
+   * any private-session refcount alive until the destination window adopts it.
+   */
+  detachForTransfer(id: number): TransferredTab | null {
+    if (this.#disposed || this.#window.isDestroyed()) return null
+    const view = this.#views.get(id)
+    if (!view) return null
+    const page = pageOfView(view)
+    if (!page || page.isDestroyed()) return null
+
+    const described = this.#describe(id, page)
+    const sourceIndex = this.#order.indexOf(id)
+    const wasActive = this.#activeId === id
+    const account = this.#accounts.get(id)
+    const owner = this.#owners.get(id)
+    const pinned = this.#pinned.has(id)
+    const asleepEntry = this.#asleep.get(id)
+    const asleep = asleepEntry
+      ? {
+          ...asleepEntry,
+          trail: asleepEntry.trail
+            ? { back: [...asleepEntry.trail.back], forward: [...asleepEntry.trail.forward] }
+            : null,
+        }
+      : undefined
+    const address = this.#addresses.get(id)
+    const error = this.#errors.get(id)
+    const stagedCert = this.#stagedCerts.get(id)
+    const certError = this.#certErrors.get(id)
+    const navGen = this.#navGen.get(id) ?? 0
+    const audible = this.#audible.has(id) || page.isCurrentlyAudible()
+    const wasLastSeen = owner !== undefined && this.#lastSeen.get(owner) === id
+    const isPrivate = account?.isPrivate === true
+    const privateSession = this.#privateHolds.get(id) ?? null
+    const zoomFactor = page.getZoomFactor()
+
+    const humanPreferred = this.#order.filter((other) => other === id || !this.#owners.has(other))
+    const idx = humanPreferred.indexOf(id)
+    const neighbor = idx === -1 ? undefined : (humanPreferred[idx + 1] ?? humanPreferred[idx - 1])
+
+    // Detach every window-bound listener and remove the child view without destroying the page.
+    this.#cleanupTab(id)
+    this.#window.contentView.removeChildView(view)
+
+    this.#order = this.#order.filter((other) => other !== id)
+    this.#views.delete(id)
+    this.#accounts.delete(id)
+    this.#owners.delete(id)
+    this.#pinned.delete(id)
+    this.#audible.delete(id)
+    this.#addresses.delete(id)
+    this.#asleep.delete(id)
+    this.#pendingWake.delete(id)
+    this.#dismissed.delete(id)
+    this.#errors.delete(id)
+    this.#certErrors.delete(id)
+    this.#stagedCerts.delete(id)
+    this.#navGen.delete(id)
+    this.#privateHolds.delete(id)
+    if (privateSession !== null && ![...this.#privateHolds.values()].includes(privateSession)) {
+      this.#sessions.delete(privateSession)
+    }
+    this.#spawnedFrom.delete(id)
+    for (const [child, opener] of this.#spawnedFrom) {
+      if (opener === id) this.#spawnedFrom.delete(child)
+    }
+    if (wasLastSeen) this.#lastSeen.delete(owner)
+    if (this.#front === view) this.#front = null
+    if (this.#awaited === id) this.#awaited = null
+
+    if (wasActive) {
+      const fallback = neighbor ?? this.#order.at(-1) ?? null
+      this.#activeId = fallback
+      if (fallback !== null) {
+        const selected = this.contentsOf(fallback)
+        if (selected) this.onTabSelected(selected)
+        this.#wake(fallback)
+      }
+    }
+
+    if (!this.isEmpty) this.#refresh()
+
+    let holdReleased = false
+    const releasePrivateHold = (): void => {
+      if (holdReleased || privateSession === null) return
+      holdReleased = true
+      this.#releasePrivateSession(privateSession)
+    }
+
+    return {
+      id,
+      view,
+      sourceIndex,
+      wasActive,
+      account,
+      owner,
+      pinned,
+      asleep,
+      address,
+      error,
+      stagedCert,
+      certError,
+      navGen,
+      audible,
+      wasLastSeen,
+      isPrivate,
+      privateSession,
+      zoomFactor,
+      meta: {
+        title: described.title,
+        url: described.url,
+        loading: described.loading,
+        canGoBack: described.canGoBack,
+        canGoForward: described.canGoForward,
+        audible: described.audible,
+        muted: described.muted,
+        security: described.security,
+        icon: described.icon,
+        blocked: described.blocked,
+        zoomPercent: described.zoomPercent,
+      },
+      releasePrivateHold,
+    }
+  }
+
+  /**
+   * Adopts a detached live `TransferredTab` into this window without reloading its page.
+   * Retains any private session BEFORE releasing the source hold so the profile refcount
+   * never dips to `0`, and rolls back cleanly on any adoption error.
+   */
+  adoptTransferred(tab: TransferredTab, options?: { index?: number; activate?: boolean }): boolean {
+    if (this.#disposed || this.#window.isDestroyed()) return false
+    const page = pageOfView(tab.view)
+    if (!page || page.isDestroyed()) return false
+    if (this.#views.has(tab.id)) return false
+
+    const prevOrder = [...this.#order]
+    const prevActiveId = this.#activeId
+    const prevLastSeen = tab.owner !== undefined ? this.#lastSeen.get(tab.owner) : undefined
+    let retained = false
+    try {
+      const partition = partitionFor(tab.account)
+      this.#ensureSession(page.session, partition, tab.isPrivate)
+      if (tab.isPrivate && tab.privateSession !== null) {
+        this.#retainPrivateSession(tab.privateSession)
+        retained = true
+        this.#privateHolds.set(tab.id, tab.privateSession)
+      }
+
+      this.#views.set(tab.id, tab.view)
+      if (tab.account) this.#accounts.set(tab.id, tab.account)
+      if (tab.owner !== undefined) this.#owners.set(tab.id, tab.owner)
+      else if (tab.pinned) this.#pinned.add(tab.id)
+      if (tab.audible || page.isCurrentlyAudible()) this.#audible.add(tab.id)
+      if (tab.address !== undefined) this.#addresses.set(tab.id, tab.address)
+      if (tab.asleep !== undefined) {
+        this.#asleep.set(tab.id, {
+          ...tab.asleep,
+          trail: tab.asleep.trail
+            ? { back: [...tab.asleep.trail.back], forward: [...tab.asleep.trail.forward] }
+            : null,
+        })
+      }
+      if (tab.error !== undefined) this.#errors.set(tab.id, tab.error)
+      if (tab.stagedCert !== undefined) this.#stagedCerts.set(tab.id, tab.stagedCert)
+      if (tab.certError !== undefined) this.#certErrors.set(tab.id, tab.certError)
+      if (tab.navGen > 0) this.#navGen.set(tab.id, tab.navGen)
+      if (tab.wasLastSeen && tab.owner !== undefined) this.#lastSeen.set(tab.owner, tab.id)
+
+      this.#order = insertTabIdAt(this.#order, this.#orderMap(), tab.id, options?.index)
+      tab.view.setBorderRadius(tab.owner !== undefined ? 8 : 0)
+      this.#window.contentView.addChildView(tab.view, 0)
+      this.#wireTab(tab.id, page, tab.account, tab.owner)
+
+      const activate = options?.activate !== false || this.#activeId === null
+      if (activate) {
+        this.#activeId = tab.id
+        this.onTabSelected(page)
+        this.#wake(tab.id)
+      }
+      const addedCleanup = this.onTabAdded(page, this.#window, tab.id === this.#activeId)
+      if (addedCleanup) this.#tabCleanups.get(tab.id)?.push(addedCleanup)
+
+      // Committed in destination: release the source's transfer hold (`refcount: 2 -> 1`).
+      tab.releasePrivateHold()
+      this.#refresh()
+      return true
+    } catch (error: unknown) {
+      this.#cleanupTab(tab.id)
+      if (!this.#window.isDestroyed()) {
+        try {
+          this.#window.contentView.removeChildView(tab.view)
+        } catch {
+          // View may not have been inserted yet.
+        }
+      }
+      this.#order = prevOrder
+      this.#activeId = prevActiveId
+      this.#views.delete(tab.id)
+      this.#accounts.delete(tab.id)
+      this.#owners.delete(tab.id)
+      this.#pinned.delete(tab.id)
+      this.#audible.delete(tab.id)
+      this.#addresses.delete(tab.id)
+      this.#asleep.delete(tab.id)
+      this.#errors.delete(tab.id)
+      this.#stagedCerts.delete(tab.id)
+      this.#certErrors.delete(tab.id)
+      this.#navGen.delete(tab.id)
+      this.#privateHolds.delete(tab.id)
+      if (tab.owner !== undefined) {
+        if (prevLastSeen !== undefined) this.#lastSeen.set(tab.owner, prevLastSeen)
+        else this.#lastSeen.delete(tab.owner)
+      }
+      if (retained && tab.privateSession !== null) {
+        this.#releasePrivateSession(tab.privateSession)
+      }
+      console.error(`Could not adopt transferred tab ${tab.id}:`, error)
+      return false
+    }
+  }
+
+  #add(
+    view: WebContentsView,
+    {
+      owner,
+      account,
+      pinned = false,
+      afterId,
+    }: {
+      owner?: string
+      account?: TabAccount | undefined
+      pinned?: boolean
+      afterId?: number
+    },
+  ): number {
+    const page = view.webContents
+    const id = page.id
+    if (this.#disposed || this.#window.isDestroyed()) {
+      if (!page.isDestroyed()) page.close()
+      return id
+    }
+    this.#views.set(id, view)
+    if (account) this.#accounts.set(id, account)
+    if (account?.isPrivate) {
+      this.#retainPrivateSession(page.session)
+      this.#privateHolds.set(id, page.session)
+    }
+    if (pinned && owner === undefined) this.#pinned.add(id)
+    if (owner !== undefined) this.#owners.set(id, owner)
+    this.#insertInOrder(id, afterId)
+    if (owner !== undefined) view.setBorderRadius(8)
+    this.#window.contentView.addChildView(view, 0)
+    this.#wireTab(id, page, account, owner)
+    const addedCleanup = this.onTabAdded(page, this.#window, id === this.#activeId)
+    if (addedCleanup) this.#tabCleanups.get(id)?.push(addedCleanup)
     this.#refresh()
     return id
   }
@@ -1392,12 +1796,9 @@ export class Tabs {
     }
     const popups = [...this.#popups.values()]
     const views = [...this.#views.entries()]
-    const privateAccounts: TabAccount[] = []
-    for (const account of this.#accounts.values()) {
-      if (account.isPrivate) privateAccounts.push(account)
-    }
-    for (const { account } of popups) {
-      if (account?.isPrivate) privateAccounts.push(account)
+    const privateHolds = [...this.#privateHolds.values()]
+    for (const id of [...this.#tabCleanups.keys()]) {
+      this.#cleanupTab(id)
     }
     this.#views.clear()
     this.#popups.clear()
@@ -1416,6 +1817,7 @@ export class Tabs {
     this.#dismissed.clear()
     this.#pendingWake.clear()
     this.#spawnedFrom.clear()
+    this.#privateHolds.clear()
     this.#activeId = null
     this.#front = null
     this.#awaited = null
@@ -1425,18 +1827,15 @@ export class Tabs {
     }
     for (const [id, view] of views) {
       this.adBlock.forget(id)
+      this.icons.forget(id)
       const page = pageOfView(view)
       this.onTabRemoved(id, page)
       if (!this.#window.isDestroyed()) this.#window.contentView.removeChildView(view)
       if (page && !page.isDestroyed()) page.close()
     }
-    const erasedPrivate = new Set<string>()
-    for (const account of privateAccounts) {
-      if (erasedPrivate.has(account.id)) continue
-      erasedPrivate.add(account.id)
-      this.#erase(account)
+    for (const held of privateHolds) {
+      this.#releasePrivateSession(held)
     }
-    this.#sessions.clear()
   }
 
   #isDisposed(): boolean {
@@ -1453,7 +1852,13 @@ export class Tabs {
     if (wait) {
       const gen = this.#navGen.get(page.id) ?? 0
       void wait.finally(() => {
-        if (page.isDestroyed() || (this.#navGen.get(page.id) ?? 0) !== gen) return
+        if (
+          page.isDestroyed() ||
+          this.contentsOf(page.id) !== page ||
+          (this.#navGen.get(page.id) ?? 0) !== gen
+        ) {
+          return
+        }
         if (this.blockAgentCertificate(page.id, url)) return
         page.loadURL(url).catch(() => {
           // did-fail-load already recorded why.
@@ -1466,7 +1871,7 @@ export class Tabs {
     })
   }
 
-  #guard(page: WebContents, account: TabAccount | undefined, tab?: number): void {
+  #guard(page: WebContents, account: TabAccount | undefined, tab?: number): () => void {
     const partition = partitionFor(account)
     page.setWindowOpenHandler(({ url, disposition }) => {
       if (!isWebUrl(url)) return { action: 'deny' }
@@ -1514,15 +1919,23 @@ export class Tabs {
       return { action: 'deny' }
     })
 
-    page.on('did-create-window', (popup) => {
+    const onDidCreateWindow = (popup: Electron.BrowserWindow): void => {
+      if (this.#disposed || this.#window.isDestroyed()) return
       const popupPage = popup.webContents
       const popupId = popupPage.id
       if (this.#views.has(popupId)) return
       this.#popups.set(popupId, { window: popup, page: popupPage, account })
+      if (account?.isPrivate) {
+        this.#retainPrivateSession(popupPage.session)
+        this.#privateHolds.set(popupId, popupPage.session)
+      }
       popupPage.once('destroyed', () => {
-        const removed = this.#popups.get(popupId)
         this.#popups.delete(popupId)
-        if (removed?.account?.isPrivate) this.#erase(removed.account)
+        const held = this.#privateHolds.get(popupId)
+        if (held !== undefined) {
+          this.#privateHolds.delete(popupId)
+          this.#releasePrivateSession(held)
+        }
       })
       this.#guard(popupPage, account)
       // A popup has no address bar: its title shows the real site, never the page's own words.
@@ -1537,7 +1950,14 @@ export class Tabs {
       popupPage.on('did-navigate', showSite)
       showSite()
       this.onPopup(popup)
-    })
+    }
+    page.on('did-create-window', onDidCreateWindow)
+
+    return () => {
+      if (page.isDestroyed()) return
+      page.off('did-create-window', onDidCreateWindow)
+      page.setWindowOpenHandler(() => ({ action: 'deny' }))
+    }
   }
 
   /** Counts from the first tab, or from another one and then goes around. */
@@ -1598,7 +2018,13 @@ export class Tabs {
         const gen = this.#navGen.get(id) ?? 0
         this.#pendingWake.add(id)
         void wait.finally(() => {
-          if (page.isDestroyed() || (this.#navGen.get(id) ?? 0) !== gen) return
+          if (
+            page.isDestroyed() ||
+            this.contentsOf(id) !== page ||
+            (this.#navGen.get(id) ?? 0) !== gen
+          ) {
+            return
+          }
           this.#pendingWake.delete(id)
           page.navigationHistory.restore({ entries, index: trail.back.length }).catch(() => {
             // did-fail-load already recorded why.
@@ -1641,6 +2067,7 @@ export class Tabs {
     ) {
       this.#closedHistory.push({ url, account })
     }
+    this.#cleanupTab(id)
     this.#order = this.#order.filter((other) => other !== id)
     this.#spawnedFrom.delete(id)
     for (const [child, opener] of this.#spawnedFrom) {
@@ -1659,7 +2086,12 @@ export class Tabs {
     this.#owners.delete(id)
     this.#accounts.delete(id)
     this.adBlock.forget(id)
-    if (account?.isPrivate) this.#erase(account)
+    this.icons.forget(id)
+    const heldPrivate = this.#privateHolds.get(id)
+    if (heldPrivate !== undefined) {
+      this.#privateHolds.delete(id)
+      this.#releasePrivateSession(heldPrivate)
+    }
     this.#window.contentView.removeChildView(view)
     if (this.#activeId !== id) {
       this.#refresh()
@@ -1673,23 +2105,6 @@ export class Tabs {
       this.#refresh()
       this.onLastClosed()
     } else this.open()
-  }
-
-  /** What a private tab held goes with the last tab that shares it. */
-  #erase(account: TabAccount): void {
-    if (
-      [...this.#accounts.values()].some(({ id }) => id === account.id) ||
-      [...this.#popups.values()].some(({ account: open }) => open?.id === account.id)
-    ) {
-      return
-    }
-    const own = session.fromPartition(partitionFor(account))
-    this.#sessions.delete(own)
-    this.#privateSessions.delete(own)
-    this.onSessionEnd(own)
-    own.clearData().catch((error: unknown) => {
-      console.error('A private tab was not erased:', error)
-    })
   }
 
   #layout(): void {

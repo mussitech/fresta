@@ -1,8 +1,15 @@
-import { clipboard, Menu, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import {
+  clipboard,
+  Menu,
+  type ContextMenuParams,
+  type Event as ElectronEvent,
+  type MenuItemConstructorOptions,
+  type WebContents,
+} from 'electron'
 import { texts } from './language.ts'
 
-export function installContextMenu(page: WebContents, openTab: (url: string) => void): void {
-  page.on('context-menu', (_event, params) => {
+export function installContextMenu(page: WebContents, openTab: (url: string) => void): () => void {
+  const onContextMenu = (_event: ElectronEvent, params: ContextMenuParams): void => {
     const { menu, toolbar } = texts()
     const separator: MenuItemConstructorOptions = { type: 'separator' }
     const items: MenuItemConstructorOptions[] = []
@@ -54,5 +61,9 @@ export function installContextMenu(page: WebContents, openTab: (url: string) => 
       },
     )
     Menu.buildFromTemplate(items).popup()
-  })
+  }
+  page.on('context-menu', onContextMenu)
+  return () => {
+    if (!page.isDestroyed()) page.off('context-menu', onContextMenu)
+  }
 }

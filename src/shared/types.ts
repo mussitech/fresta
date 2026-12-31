@@ -296,6 +296,8 @@ export type BrowserCommand =
   | { type: 'toggle-full-screen' }
   | { type: 'new-window'; url?: string }
   | { type: 'close-window' }
+  | { type: 'move-tab-to-new-window'; id: number }
+  | { type: 'move-tab-to-window'; id: number; targetWindowId: number; index?: number }
   | { type: 'quit' }
   /** The kinds of tab there are to open. */
   | { type: 'open-tab-menu'; x: number; y: number }

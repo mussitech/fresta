@@ -82,11 +82,16 @@ import {
 } from './saved-tabs.ts'
 import { give, listSources, streamsOf } from './screen-share.ts'
 import { writeToSupport } from './support.ts'
-import { partitionOf, PROFILE, Tabs } from './tabs.ts'
+import { partitionOf, PROFILE, Tabs, type TransferredTab } from './tabs.ts'
+import type { TabTransferDestination } from './window-manager.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
 import type { LoginPromptTarget } from './vault/login-desk.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
+
+/** Electron 45 clears `view.webContents` to `undefined` once its WebContents is destroyed. */
+const pageOfView = (view: { readonly webContents?: WebContents }): WebContents | undefined =>
+  view.webContents
 
 /** The browser's own screens never go anywhere else. */
 function lockToOwnPage(contents: WebContents): void {
@@ -220,6 +225,7 @@ export interface WindowStartOptions {
   readonly url?: string
   readonly isPrivate?: boolean
   readonly reopenTab?: boolean
+  readonly initialTab?: TransferredTab
 }
 
 /** Manager-level coordination callbacks provided to each `WindowController`. */
@@ -231,6 +237,13 @@ export interface WindowControllerHost {
     profile: ProfileContext,
     options?: { fromWindow?: WindowController; url?: string },
   ) => WindowController | null
+  readonly focusWindow: (controller: WindowController) => void
+  readonly transferTab: (
+    sourceWindowId: number,
+    tabId: number,
+    destination: TabTransferDestination,
+  ) => boolean
+  readonly isTransferring: () => boolean
   readonly publishProfile: (profileId: string) => void
   readonly publishAll: () => void
   readonly syncProfileChromeHeight: (profileId: string) => void
@@ -245,7 +258,6 @@ export interface WindowControllerHost {
     partition: string,
     isPrivate: boolean,
   ) => void
-  readonly detachSession: (profile: ProfileContext, own: Session) => void
   readonly watchDownloadsSession: (profile: ProfileContext, own: Session, partition: string) => void
 }
 
@@ -651,7 +663,7 @@ export class WindowController {
       this.tabs.beforeFirstLoad = (own) => extensions.pendingSessionLoad(own)
       this.tabs.onTabAdded = (page, win, isActive) => {
         extensions.addTab(page, win, isActive)
-        page.on('before-input-event', (event, input) => {
+        const onBeforeInput = (event: ElectronEvent, input: Input): void => {
           if (
             isEscapeInputEvent(input) &&
             page === this.tabs.onScreen &&
@@ -660,8 +672,8 @@ export class WindowController {
             event.preventDefault()
             extensions.closePopup()
           }
-        })
-        page.on('input-event', (_event, inputEvent) => {
+        }
+        const onInput = (_event: ElectronEvent, inputEvent: InputEvent): void => {
           if (
             isEscapeInputEvent(inputEvent) &&
             page === this.tabs.onScreen &&
@@ -669,7 +681,16 @@ export class WindowController {
           ) {
             extensions.closePopup()
           }
-        })
+        }
+        page.on('before-input-event', onBeforeInput)
+        page.on('input-event', onInput)
+        return () => {
+          if (!page.isDestroyed()) {
+            page.off('before-input-event', onBeforeInput)
+            page.off('input-event', onInput)
+          }
+          extensions.removeTab(page)
+        }
       }
       this.tabs.onTabSelected = (page) => {
         extensions.selectTab(page)
@@ -688,9 +709,6 @@ export class WindowController {
       if (!isPrivate && this.#extensions) this.#extensions.attachSession(own, partition)
       this.#host.attachSession(this.profile, own, partition, isPrivate)
     }
-    this.tabs.onSessionEnd = (own) => {
-      this.#host.detachSession(this.profile, own)
-    }
     this.tabs.onLastClosed = () => {
       // The settings are a tab too: they stay until the person closes them.
       if (this.#settingsTab) this.#showSettings({ ...this.#settingsTab, active: true })
@@ -699,14 +717,17 @@ export class WindowController {
   }
 
   /** Loads the chrome UI, all overlays, and the initial tabs once the window is registered. */
-  start(options: WindowStartOptions = {}): void {
-    if (this.#started || this.isDestroyed()) return
+  start(options: WindowStartOptions = {}): boolean {
+    if (this.#started || this.isDestroyed()) return false
     this.#started = true
     void (this.#devUrl
       ? this.window.loadURL(this.#devUrl)
       : this.window.loadFile(this.#rendererPagePath))
     for (const [hash, contents] of Object.entries(this.#overPage)) {
       this.#loadOverlay(contents, hash)
+    }
+    if (options.initialTab !== undefined) {
+      return this.adoptTransferredTab(options.initialTab, { activate: true })
     }
     const startUrl =
       options.url ?? (options.restoreSaved ? process.env['FRESTA_START_URL'] : undefined)
@@ -734,6 +755,82 @@ export class WindowController {
     } else {
       this.tabs.open(startUrl ?? this.#resolve(this.profile.settings.homePage))
     }
+    return true
+  }
+
+  get tabCount(): number {
+    return this.tabs.count
+  }
+
+  get hasNoTabs(): boolean {
+    return this.tabs.isEmpty
+  }
+
+  /** Closes per-window autofill, find bar, and popovers attached to `tabId` before detachment. */
+  prepareTabForTransfer(tabId: number): void {
+    if (this.isDestroyed()) return
+    const page = this.tabs.contentsOf(tabId)
+    if (!page) return
+    this.filler.closeFor(page)
+    this.#finder.closeFor(page)
+    this.#detachPopoversForPage(page, tabId)
+    if (this.tabs.activeId === tabId) this.#dismissSuggestions()
+  }
+
+  detachTabForTransfer(tabId: number): TransferredTab | null {
+    if (this.isDestroyed() || this.isClosing()) return null
+    return this.tabs.detachForTransfer(tabId)
+  }
+
+  adoptTransferredTab(
+    tab: TransferredTab,
+    options?: { index?: number; activate?: boolean },
+  ): boolean {
+    if (this.isDestroyed() || this.isClosing()) return false
+    const adopted = this.tabs.adoptTransferred(tab, options)
+    if (!adopted) return false
+    if (options?.activate !== false) {
+      this.#dismissToolbarPopovers()
+      this.#dismissSuggestions()
+      this.#closeMainFiller()
+      if (this.#settingsTab?.active) this.#leaveSettings()
+    }
+    return true
+  }
+
+  /** Last-resort cleanup when both target adoption and source rollback fail. */
+  discardTransferredTab(tab: TransferredTab): void {
+    const page = pageOfView(tab.view)
+    if (page && !page.isDestroyed()) {
+      this.filler.closeFor(page)
+      this.profile.permissions.dropFor((candidate) => candidate === page)
+      page.close()
+    }
+    this.profile.desk.dropForTab(tab.id)
+    this.profile.adBlock.forget(tab.id)
+    this.profile.icons.forget(tab.id)
+    tab.releasePrivateHold()
+  }
+
+  afterTabAdopted(): void {
+    if (this.isDestroyed()) return
+    this.syncChromeHeight()
+    this.#host.focusWindow(this)
+    this.tabs.focusActive()
+  }
+
+  closeIfEmptyAfterTransfer(): void {
+    if (this.isDestroyed() || this.isClosing() || !this.tabs.isEmpty) return
+    if (this.#settingsTab) {
+      this.#showSettings({ ...this.#settingsTab, active: true })
+      return
+    }
+    // Defer past the current IPC turn so `ipcMain.handle('run')` replies before `window.close()` destroys the UI.
+    setImmediate(() => {
+      if (!this.isDestroyed() && !this.isClosing() && this.tabs.isEmpty && !this.#settingsTab) {
+        this.window.close()
+      }
+    })
   }
 
   /** True strictly for this window's own trusted UI screens (never web-page `WebContents`). */
@@ -849,9 +946,13 @@ export class WindowController {
     const offeringChanged = nextOffering !== this.#isOffering
     this.#isOffering = nextOffering
     if (offeringChanged) this.#ask.layout()
-    agents.prune((id) =>
-      this.#host.windowsForProfile(this.profile.id).some((win) => win.tabs.ownedBy(id).length > 0),
-    )
+    if (!this.#host.isTransferring()) {
+      agents.prune((id) =>
+        this.#host
+          .windowsForProfile(this.profile.id)
+          .some((win) => win.tabs.ownedBy(id).length > 0),
+      )
+    }
     this.#host.syncAppBadge()
     this.filler.check()
     this.#finder.check(this.tabs.onScreen)
@@ -1218,6 +1319,50 @@ export class WindowController {
           })
         }
         return
+      case 'move-tab-to-new-window': {
+        if (
+          typeof command.id !== 'number' ||
+          !Number.isInteger(command.id) ||
+          this.tabs.contentsOf(command.id) === undefined ||
+          this.tabs.count <= 1
+        ) {
+          return
+        }
+        this.#host.transferTab(this.id, command.id, { kind: 'new' })
+        return
+      }
+      case 'move-tab-to-window': {
+        if (
+          typeof command.id !== 'number' ||
+          !Number.isInteger(command.id) ||
+          typeof command.targetWindowId !== 'number' ||
+          !Number.isInteger(command.targetWindowId) ||
+          command.targetWindowId === this.id ||
+          this.tabs.contentsOf(command.id) === undefined
+        ) {
+          return
+        }
+        if (
+          command.index !== undefined &&
+          (typeof command.index !== 'number' ||
+            !Number.isInteger(command.index) ||
+            command.index < 0)
+        ) {
+          return
+        }
+        const sameProfileTarget = this.#host
+          .windowsForProfile(this.profile.id)
+          .some(
+            (win) => win.id === command.targetWindowId && !win.isDestroyed() && !win.isClosing(),
+          )
+        if (!sameProfileTarget) return
+        this.#host.transferTab(this.id, command.id, {
+          kind: 'window',
+          windowId: command.targetWindowId,
+          ...(command.index !== undefined ? { index: command.index } : {}),
+        })
+        return
+      }
       case 'quit':
         this.#closeMenu(false)
         app.quit()
@@ -1250,6 +1395,10 @@ export class WindowController {
             onDuplicate: () => {
               void this.handleCommand({ type: 'duplicate-tab', id: tab.id })
             },
+            onMoveToNewWindow: () => {
+              void this.handleCommand({ type: 'move-tab-to-new-window', id: tab.id })
+            },
+            canMoveToNewWindow: this.tabs.count > 1,
             onClose: () => {
               void this.handleCommand({ type: 'close-tab', id: tab.id })
             },
@@ -2324,6 +2473,37 @@ export class WindowController {
     ) {
       this.#menuCard.contents.focus()
     }
+  }
+
+  #detachPopoversForPage(page: WebContents, tabId: number): void {
+    if (
+      this.#siteInfoOpen &&
+      (this.#siteInfoOpen.tabId === tabId || this.#siteInfoOpen.page === page)
+    ) {
+      this.#detachSiteInfo()
+    }
+    if (
+      this.#bookmarkFolderOpen &&
+      (this.#bookmarkFolderOpen.tabId === tabId || this.#bookmarkFolderOpen.page === page)
+    ) {
+      this.#detachBookmarkFolder()
+    }
+    if (
+      this.#bookmarkEditorOpen &&
+      (this.#bookmarkEditorOpen.tabId === tabId || this.#bookmarkEditorOpen.page === page)
+    ) {
+      this.#detachBookmarkEditor()
+    }
+    if (
+      this.#downloadsOpen &&
+      (this.#downloadsOpenedTabId === tabId || this.#downloadsAttachedPage === page)
+    ) {
+      this.#detachDownloadsPopover()
+    }
+    if (this.#menuOpen && (this.#menuOpen.activeTabId === tabId || this.#menuOpen.page === page)) {
+      this.#detachMenu()
+    }
+    if (this.tabs.activeId === tabId) this.#extensions?.closePopup()
   }
 
   #dismissToolbarPopovers(
