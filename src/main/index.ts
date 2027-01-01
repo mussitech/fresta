@@ -46,7 +46,7 @@ import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
-import { LegacyCopies } from './legacy-copies.ts'
+import { LegacyCopies, type Erasure } from './legacy-copies.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
@@ -310,9 +310,7 @@ function startApp(): void {
       cipher: systemCipher,
       clipboard,
       ...(profileId === DEFAULT_PROFILE_ID && {
-        onErase: (files: readonly string[]) => {
-          legacyCopies.erase(files)
-        },
+        onErase: (erasure: Erasure) => legacyCopies.erase(erasure),
       }),
       isOwner: (account, targetWindow) => {
         if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
@@ -1301,8 +1299,9 @@ function startApp(): void {
   }
 
   // Everything above started: the default profile is in use once its accounts are read.
+  legacyCopies.sweep()
   void profile.vault.ready.then(() => {
-    legacyCopies.open(profile.vault.isReadable)
+    legacyCopies.sweepAccounts(profile.vault.isReadable)
   })
 
   app.once('quit', () => {

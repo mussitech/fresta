@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { LegacyCopies } from '../src/main/legacy-copies.ts'
+import { History } from '../src/main/history.ts'
+import { erasuresOf, LegacyCopies, type LegacyCopiesOptions } from '../src/main/legacy-copies.ts'
 import {
   LEGACY_PROFILE_FILES,
   MIGRATION_MARKER_NAME,
   ProfileManager,
 } from '../src/main/profiles.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
+import type { BrowserCommand } from '../src/shared/types.ts'
 import { trySymlinkFile } from './symlink.ts'
 
 const HOUR = 60 * 60_000
@@ -30,129 +41,199 @@ function oldInstall(t: TestContext): string {
   return root
 }
 
+const own = (root: string, name: string): string => join(root, 'profiles', 'default', name)
+
 const left = (root: string): string[] =>
   LEGACY_PROFILE_FILES.filter((name) => existsSync(join(root, name)))
 
-/** One start of the browser: what index.ts does with the default profile. */
-function start(root: string, removeFile?: (path: string) => void): LegacyCopies {
+/** One start of the browser, up to the point where its stores open. */
+function boot(root: string, options: Partial<LegacyCopiesOptions> = {}): LegacyCopies {
   const manager = new ProfileManager(root)
-  const copies = new LegacyCopies(root, manager.dataDirOf('default'), {
+  return new LegacyCopies(root, manager.dataDirOf('default'), {
     migratedNow: manager.migratedNow,
-    ...(removeFile && { removeFile }),
+    ...options,
   })
-  copies.open(true)
+}
+
+/** A whole start, with a vault that loads. */
+function start(root: string, options: Partial<LegacyCopiesOptions> = {}): LegacyCopies {
+  const copies = boot(root, options)
+  copies.sweep()
+  copies.sweepAccounts(true)
   return copies
 }
 
 /** What the person did since the migration: every file of the profile differs from the old one. */
 function use(root: string): void {
-  for (const name of LEGACY_PROFILE_FILES) {
-    writeFileSync(join(root, 'profiles', 'default', name), '[]')
-  }
+  for (const name of LEGACY_PROFILE_FILES) writeFileSync(own(root, name), '[]')
 }
 
-void test('old copies go on the start after the migration, and sooner only when erased', (t) => {
+const erase = (copies: LegacyCopies, command: BrowserCommand['type'], url?: string): string[] =>
+  erasuresOf(command, url).flatMap((erasure) => copies.erase(erasure))
+
+/** The marker of v1.1.0, which did not record what it copied. */
+function asFromV110(root: string, migratedAt: number): void {
+  writeFileSync(own(root, MIGRATION_MARKER_NAME), JSON.stringify({ version: 1, migratedAt }))
+}
+
+void test('the old copies go on the start after the migration, by what was copied', (t) => {
   const root = oldInstall(t)
-  const first = start(root)
+  put(join(root, 'history.json.tmp'), '["old"]')
+  start(root)
   assert.deepEqual(left(root), [...LEGACY_PROFILE_FILES])
   use(root)
-  first.erase(['history.json'])
-  assert.equal(existsSync(join(root, 'history.json')), false)
-  assert.equal(left(root).length, LEGACY_PROFILE_FILES.length - 1)
+  // Written by v1.0.3 after going back to it, with a clock that is behind.
+  put(join(root, 'bookmarks.json'), '["newer"]', Date.now() - 24 * HOUR)
   start(root)
-  assert.deepEqual(left(root), [])
+  assert.deepEqual(left(root), ['bookmarks.json'])
+  assert.equal(existsSync(join(root, 'history.json.tmp')), false)
   assert.equal(existsSync(join(root, 'app.json')), true)
 })
 
-void test('an install already on 1.1.0, whose marker does not list what it copied, is cleaned', (t) => {
+void test('a profile file found missing or damaged keeps its old copy for good', (t) => {
   const root = oldInstall(t)
-  const migratedAt = Date.now()
   start(root)
-  use(root)
-  writeFileSync(
-    join(root, 'profiles', 'default', MIGRATION_MARKER_NAME),
-    JSON.stringify({ version: 1, migratedAt }),
-  )
+  rmSync(own(root, 'bookmarks.json'))
+  writeFileSync(own(root, 'history.json'), '{broken')
+  boot(root)
+  // The store replaces what it could not read with an emptier, sound file.
+  const history = new History(own(root, 'history.json'), () => undefined)
+  history.add('https://example.com/', 'Example', null)
+  history.dispose()
+  writeFileSync(own(root, 'bookmarks.json'), '[]')
   start(root)
-  assert.deepEqual(left(root), [])
+  start(root)
+  assert.deepEqual(left(root), ['history.json', 'bookmarks.json'])
 })
 
-void test('a profile folder that was kept, not copied into, leaves the old files alone', async (t) => {
+void test('on an install from v1.1.0, what cannot be made again goes only when identical', async (t) => {
+  const root = oldInstall(t)
+  start(root)
+  // The evidence needs a system that tells the time of creation from the time of the last change.
+  const folder = join(root, 'profiles', 'default')
+  const until = Date.now() + 5000
+  while (statSync(folder).birthtimeMs >= statSync(folder).ctimeMs) {
+    assert.ok(Date.now() < until, 'no time of creation on this system')
+    await new Promise((resolve) => setImmediate(resolve))
+    writeFileSync(join(folder, 'touched'), '')
+    rmSync(join(folder, 'touched'))
+  }
+  use(root)
+  writeFileSync(own(root, 'accounts'), '["old"]')
+  asFromV110(root, statSync(folder).birthtimeMs)
+  put(join(root, 'downloads.json'), '["newer"]', Date.now() + HOUR)
+  start(root)
+  assert.deepEqual(left(root), ['bookmarks.json', 'downloads.json'])
+})
+
+void test('a profile folder that was kept, not copied into, leaves the old files alone', (t) => {
   for (const marker of ['current', 'v1.1.0']) {
     const root = oldInstall(t)
-    const kept = join(root, 'profiles', 'default')
-    mkdirSync(kept, { recursive: true })
-    for (const name of LEGACY_PROFILE_FILES) writeFileSync(join(kept, name), '[]')
-    // The folder is older than the start that finds it.
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    const migratedAt = Date.now()
-    start(root)
-    if (marker === 'v1.1.0') {
-      writeFileSync(join(kept, MIGRATION_MARKER_NAME), JSON.stringify({ version: 1, migratedAt }))
-    }
+    mkdirSync(join(root, 'profiles', 'default'), { recursive: true })
+    use(root)
+    boot(root)
+    // Born long before `migratedAt`, so not by that migration.
+    if (marker === 'v1.1.0') asFromV110(root, Date.now() + HOUR)
     start(root)
     assert.deepEqual(left(root), [...LEGACY_PROFILE_FILES], marker)
   }
 })
 
-void test('a file stays when it may be the only copy', (t) => {
+void test('only regular files go', (t) => {
   const root = oldInstall(t)
   const outside = join(root, 'elsewhere')
   writeFileSync(outside, '["old"]')
   start(root)
-  use(root)
-  // Written by v1.0.3 after a downgrade.
-  put(join(root, 'history.json'), '["newer"]', Date.now() + HOUR)
-  // The profile has no counterpart, or a damaged one.
-  rmSync(join(root, 'profiles', 'default', 'bookmarks.json'))
-  writeFileSync(join(root, 'profiles', 'default', 'downloads.json'), '{broken')
-  // Not a regular file.
-  rmSync(join(root, 'permissions.json'))
-  const isLinked = trySymlinkFile(outside, join(root, 'permissions.json'))
-  // The only place left for `language` and `updates`.
-  rmSync(join(root, 'app.json'))
-  start(root)
-  assert.deepEqual(left(root), [
-    'settings.json',
-    'history.json',
-    'bookmarks.json',
-    'downloads.json',
-    ...(isLinked ? ['permissions.json'] : []),
-  ])
-  assert.equal(existsSync(outside), true)
+  rmSync(join(root, 'history.json'))
+  const isLinked = trySymlinkFile(outside, join(root, 'history.json'))
+  const copies = start(root)
+  assert.deepEqual(erase(copies, 'clear-history'), [])
+  assert.deepEqual(left(root), isLinked ? ['history.json'] : [])
+  assert.equal(readFileSync(outside, 'utf8'), '["old"]')
 })
 
-void test('nothing goes while the vault cannot be read', async (t) => {
+void test('an erase is not dropped before the vault opens, nor when it cannot be read', async (t) => {
   const root = oldInstall(t)
   start(root)
   use(root)
+  put(join(root, 'history.json'), '["newer"]')
+  const early = boot(root)
+  assert.deepEqual(erase(early, 'clear-data'), [])
+  assert.equal(existsSync(join(root, 'history.json')), false)
+  assert.equal(existsSync(join(root, 'permissions.json')), false)
+  assert.equal(existsSync(join(root, 'tabs.json')), false)
+
   const locked: Cipher = {
     problem: () => Promise.resolve(null),
     encrypt: (text) => Promise.resolve(Buffer.from(text)),
     decrypt: () => Promise.reject(new Error('locked')),
   }
   t.mock.method(console, 'error', () => undefined)
-  const vault = new Vault(join(root, 'profiles', 'default', 'accounts'), locked)
+  const vault = new Vault(own(root, 'accounts'), locked)
   await vault.ready
-  const copies = new LegacyCopies(root, join(root, 'profiles', 'default'), { migratedNow: false })
-  copies.open(vault.isReadable)
-  copies.erase(LEGACY_PROFILE_FILES)
-  assert.deepEqual(left(root), [...LEGACY_PROFILE_FILES])
+  const copies = boot(root)
+  copies.sweep()
+  copies.sweepAccounts(vault.isReadable)
+  assert.deepEqual(left(root), ['accounts'])
 })
 
-void test('a file that cannot be removed does not stop the start, and goes on the next', (t) => {
+void test('erasing history of unknown origin takes the past of the old tabs, not the tabs', (t) => {
   const root = oldInstall(t)
   start(root)
   use(root)
-  const logged = t.mock.method(console, 'error', () => undefined)
-  start(root, (path) => {
-    if (path.endsWith('accounts')) throw Object.assign(new Error(path), { code: 'EBUSY' })
-    rmSync(path)
+  const page = (url: string) => ({ url, title: url })
+  const session = {
+    tabs: [{ url: 'https://open.example/', back: [page('https://a/'), page('https://b/')] }],
+  }
+  put(join(root, 'tabs.json'), JSON.stringify(session))
+  put(join(root, 'history.json'), '["newer"]')
+  const copies = boot(root)
+  const tabs = (): unknown => JSON.parse(readFileSync(join(root, 'tabs.json'), 'utf8'))
+
+  assert.deepEqual(erase(copies, 'remove-visit', 'https://a/'), ['history.json'])
+  assert.deepEqual(tabs(), { tabs: [{ ...session.tabs[0], back: [page('https://b/')] }] })
+  assert.deepEqual(erase(copies, 'clear-history'), [])
+  assert.deepEqual(tabs(), { tabs: [{ ...session.tabs[0], back: [] }] })
+  assert.equal(existsSync(join(root, 'history.json')), false)
+})
+
+void test('each removal reports its old file when it is not a proven copy', (t) => {
+  const reports: [BrowserCommand['type'], string][] = [
+    ['remove-login', 'accounts'],
+    ['revoke-login', 'accounts'],
+    ['remove-download', 'downloads.json'],
+    ['clear-downloads', 'downloads.json'],
+    ['forget-permission', 'permissions.json'],
+    ['remove-bookmark', 'bookmarks.json'],
+    ['delete-bookmark-item', 'bookmarks.json'],
+    ['toggle-bookmark', 'bookmarks.json'],
+  ]
+  for (const [command, file] of reports) {
+    const root = oldInstall(t)
+    start(root)
+    use(root)
+    put(join(root, file), '["newer"]')
+    const copies = boot(root)
+    assert.deepEqual(erase(copies, command), [file], command)
+    // Once is enough.
+    assert.deepEqual(erase(copies, command), [], command)
+    assert.equal(existsSync(join(root, file)), true, command)
+  }
+})
+
+void test('a file that cannot be removed is reported, and goes on a later start', (t) => {
+  const root = oldInstall(t)
+  start(root)
+  use(root)
+  t.mock.method(console, 'error', () => undefined)
+  const copies = start(root, {
+    removeFile: (path) => {
+      if (path.endsWith('history.json')) throw Object.assign(new Error(path), { code: 'EBUSY' })
+      rmSync(path)
+    },
   })
-  assert.deepEqual(left(root), ['accounts'])
-  assert.deepEqual(logged.mock.calls[0]?.arguments, [
-    'Could not remove the old copy of "accounts" (EBUSY)',
-  ])
+  assert.deepEqual(left(root), ['history.json'])
+  assert.deepEqual(erase(copies, 'clear-history'), ['history.json'])
   start(root)
   assert.deepEqual(left(root), [])
 })

@@ -19,6 +19,7 @@ import { Bookmarks } from './bookmarks.ts'
 import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
 import { Downloads, type DownloadDeps, type DownloadSession } from './downloads.ts'
 import { History } from './history.ts'
+import type { Erasure } from './legacy-copies.ts'
 import {
   Permissions,
   type ForgettablePermissionSession,
@@ -188,8 +189,8 @@ export interface ProfileContextOptions<
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
-  /** The person erased what is kept in these files of the profile. */
-  readonly onErase?: (files: readonly string[]) => void
+  /** The person erased something. Answers with the names of the old files that are still there. */
+  readonly onErase?: (erasure: Erasure) => readonly string[]
 }
 
 const noSavedSession = (): SavedSessionInput | null => null
@@ -225,7 +226,7 @@ export class ProfileContext<
   readonly agents: Agents
   readonly #privateSessions = new PrivateSessionTracker<Sess>()
   readonly #host: ProfileContextHost<Page, Sess>
-  readonly #onErase: (files: readonly string[]) => void
+  readonly #onErase: (erasure: Erasure) => readonly string[]
   #settings: ProfileSettings
   #adBlockAllowSet: Set<string>
   #tools: Tools | null = null
@@ -233,7 +234,7 @@ export class ProfileContext<
 
   constructor(options: ProfileContextOptions<PromptTarget, Page, Sess>) {
     this.id = options.id
-    this.#onErase = options.onErase ?? (() => undefined)
+    this.#onErase = options.onErase ?? (() => [])
     this.dataDir = options.dataDir
     this.settingsPath = join(options.dataDir, 'settings.json')
     this.#settings = readProfileSettings(this.settingsPath)
@@ -312,9 +313,9 @@ export class ProfileContext<
     }
   }
 
-  /** Tells that the person erased what is kept in these files. */
-  erased(...files: string[]): void {
-    this.#onErase(files)
+  /** Tells that the person erased something, and answers with the old files that are still there. */
+  erased(erasure: Erasure): readonly string[] {
+    return this.#onErase(erasure)
   }
 
   /** Merges this profile's settings with `AppContext`'s global `language`/`updates` for the UI. */

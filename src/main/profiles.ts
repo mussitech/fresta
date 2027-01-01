@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   closeSync,
   constants,
@@ -365,7 +366,7 @@ function assertSafeChildPath(rootDir: string, childName: string): string {
   return target
 }
 
-function tryFsyncDir(dirPath: string): void {
+export function tryFsyncDir(dirPath: string): void {
   if (process.platform === 'win32') return
   let fd: number | null = null
   try {
@@ -385,7 +386,7 @@ function tryFsyncDir(dirPath: string): void {
 }
 
 /** Atomically writes and fsyncs a regular file with `0o600` permissions before renaming into place. */
-function writeFileAtomic(filePath: string, content: string | Buffer): void {
+export function writeFileAtomic(filePath: string, content: string | Buffer): void {
   const tmpPath = `${filePath}.tmp`
   assertNotSymlink(tmpPath)
   let fd: number | null = null
@@ -422,14 +423,16 @@ function writeFileAtomic(filePath: string, content: string | Buffer): void {
   tryFsyncDir(dirname(filePath))
 }
 
+export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
 /**
  * Copies a legacy regular file byte-for-byte with `O_NOFOLLOW`, `0o600` permissions, `fsyncSync`,
- * and exact byte-size verification. Skips (returns `false`) missing entries, symlinks, and
- * non-regular files.
+ * and exact byte-size verification. Answers with the SHA-256 of what it copied, or `null` for the
+ * entries it skips: missing ones, symlinks, and non-regular files.
  */
-function copyRegularFileSynced(srcPath: string, dstPath: string): boolean {
+function copyRegularFileSynced(srcPath: string, dstPath: string): string | null {
   const srcLstat = lstatOrNull(srcPath)
-  if (!srcLstat || srcLstat.isSymbolicLink() || !srcLstat.isFile()) return false
+  if (!srcLstat || srcLstat.isSymbolicLink() || !srcLstat.isFile()) return null
 
   let srcFd: number | null = null
   let bytes: Buffer
@@ -437,7 +440,7 @@ function copyRegularFileSynced(srcPath: string, dstPath: string): boolean {
   try {
     srcFd = openSync(srcPath, constants.O_RDONLY | NOFOLLOW_FLAG)
     const srcFstat = fstatSync(srcFd)
-    if (!srcFstat.isFile()) return false
+    if (!srcFstat.isFile()) return null
     srcSize = srcFstat.size
     bytes = readFileSync(srcFd)
     if (bytes.byteLength !== srcSize) {
@@ -466,7 +469,7 @@ function copyRegularFileSynced(srcPath: string, dstPath: string): boolean {
   if (statSync(dstPath).size !== srcSize) {
     throw new Error(`Post-close size verification failed while migrating "${basename(srcPath)}"`)
   }
-  return true
+  return sha256(bytes)
 }
 
 function toStoredRecord(record: ProfileRecord): StoredProfileRecord {
@@ -1108,7 +1111,7 @@ export class ProfileManager {
 
     if (defaultInfo?.isDirectory() && readdirSync(defaultDir).length > 0) {
       // Non-empty `profiles/default` already holds data: preserve it and record migration marker.
-      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, copied: [] }))
+      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, hashes: {} }))
       this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
       this.#pendingDelete = []
       this.#persist(this.#profiles, this.#pendingDelete)
@@ -1293,11 +1296,14 @@ export class ProfileManager {
     mkdirSync(this.profilesRoot, { recursive: true, mode: 0o700 })
     mkdirSync(migratingDir, { mode: 0o700 })
     try {
-      const copied = LEGACY_PROFILE_FILES.filter((filename) =>
-        copyRegularFileSynced(join(this.userDataDir, filename), join(migratingDir, filename)),
-      )
+      const hashes: Record<string, string> = {}
+      for (const filename of LEGACY_PROFILE_FILES) {
+        const srcPath = join(this.userDataDir, filename)
+        const hash = copyRegularFileSynced(srcPath, join(migratingDir, filename))
+        if (hash !== null) hashes[filename] = hash
+      }
       const markerPath = join(migratingDir, MIGRATION_MARKER_NAME)
-      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, copied }))
+      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, hashes }))
       renameSync(migratingDir, defaultDir)
       tryFsyncDir(this.profilesRoot)
       this.#migratedNow = true

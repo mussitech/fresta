@@ -70,6 +70,10 @@ reproduce it. Only the latest release gets fixes.
 - **A signed-in agent can act as you on that site.** Give it test accounts when you can.
 - **Sites without HTTPS.** Accounts can be saved for them, for local servers and routers, but the network
   can read what is typed there. Any program on your computer can answer on a `localhost` address.
+- **Copies from before profiles** (v1.0.3) can stay at the top of Fresta's data folder, accounts included.
+  On a later start, Fresta removes those it can show the default profile got. The others stay, as does
+  one whose profile file was ever found missing or damaged. Clearing history or data erases its part of
+  them anyway; removing a single item does not, and Fresta says which files are still there.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
