@@ -16,7 +16,7 @@ import { texts } from './language.ts'
 /** After any of these nobody waits for an answer. */
 const GONE = ['did-navigate', 'destroyed', 'render-process-gone'] as const
 type PageGone = (typeof GONE)[number]
-/** What `did-fail-load` says. */
+/** What `did-fail-provisional-load` says. */
 type LoadFailed = (
   event: unknown,
   errorCode: number,
@@ -33,8 +33,8 @@ export interface PermissionPageLike {
   send(channel: string): void
   once(event: PageGone, listener: () => void): unknown
   off(event: PageGone, listener: () => void): unknown
-  on(event: 'did-fail-load', listener: LoadFailed): unknown
-  off(event: 'did-fail-load', listener: LoadFailed): unknown
+  on(event: 'did-fail-provisional-load', listener: LoadFailed): unknown
+  off(event: 'did-fail-provisional-load', listener: LoadFailed): unknown
 }
 
 export interface PermissionSessionLike<P extends PermissionPageLike = PermissionPageLike> {
@@ -492,16 +492,17 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
       this.#settle((pending) => (pending.id === id ? false : undefined))
     }
     for (const gone of GONE) page.once(gone, drop)
-    // An error page took the place of the one that asked, with no `did-navigate`.
+    // An error page took the place of the one that asked, with no `did-navigate`. Not
+    // `did-fail-load`, which also tells of a page that came and whose body broke off.
     const failed: LoadFailed = (_event, errorCode, _description, _url, isMainFrame) => {
       if (isMainFrame && errorCode !== ABORTED) drop()
     }
-    page.on('did-fail-load', failed)
+    page.on('did-fail-provisional-load', failed)
     const also: Settle[] = []
     const finish = (allowed: boolean): void => {
       if (!page.isDestroyed()) {
         for (const gone of GONE) page.off(gone, drop)
-        page.off('did-fail-load', failed)
+        page.off('did-fail-provisional-load', failed)
       }
       for (const one of [settle, ...also]) one(allowed)
     }

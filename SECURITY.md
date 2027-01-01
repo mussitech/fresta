@@ -37,9 +37,11 @@ reproduce it. Only the latest release gets fixes.
   the pages of one without it, so there a yes lasts until Fresta closes. Only the site of the tab asks;
   frames of other sites, workers and agents' tabs are refused unless you said yes, and no yes given
   elsewhere counts in a tab with a session of its own. A sandboxed frame loaded from an address counts
-  as the site of that address, and an `srcdoc` one as the page that wrote it; a `data:` frame has no site
-  and is refused. An `<object>` or `<embed>` counts as a frame. A frame that goes back to the
-  local site of the tab itself, as after a sign-in or a payment elsewhere, passes. It keeps common sites
+  as the site of that address, and an `srcdoc` or `blob:` one as the page that wrote it; a `data:` frame
+  has no site and is refused. What a sandboxed frame loads from the network as a page of a frame is
+  refused unless every page above it is local. An `<object>` or `<embed>` counts as a frame. A frame
+  that goes back to the local site of the tab itself, as after a sign-in or a payment elsewhere,
+  passes; an `<object>` or `<embed>` that does is not let through for that. It keeps common sites
   from probing your network, and is not a wall. It goes by the name, so a public name that leads to a
   private address passes, as does a global IPv6 address of your network. WebSockets of shared and
   service workers, WebRTC, WebTransport and a bare connection with no request (`preconnect`) are not
