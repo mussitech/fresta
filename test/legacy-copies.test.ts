@@ -266,17 +266,22 @@ void test('a file that cannot be removed is reported, and goes on a later start'
   assert.deepEqual(left(root), [])
 })
 
-void test('removing an account erases its old copy too', async (t) => {
+void test('removing an account removes it from the vault, then names its old copy', async (t) => {
   const root = oldInstall(t)
   start(root)
   const copies = boot(root)
-  const named: string[] = []
-  const vault = { remove: () => Promise.resolve() }
+  const done: string[] = []
+  const vault = {
+    remove: async (id: string): Promise<void> => {
+      await Promise.resolve()
+      done.push(`removed ${id}`)
+    },
+  }
   writeFileSync(join(root, 'accounts'), 'newer')
   await removeLogin(vault, 'id', (command) => {
-    named.push(...erase(copies, command))
+    done.push(...erase(copies, command))
   })
-  assert.deepEqual(named, ['accounts'])
+  assert.deepEqual(done, ['removed id', 'accounts'])
 })
 
 void test('tabs that cannot be read stay, and a visit is found whatever follows its #', (t) => {
@@ -284,7 +289,9 @@ void test('tabs that cannot be read stay, and a visit is found whatever follows 
   start(root)
   use(root)
   const path = join(root, 'tabs.json')
-  writeFileSync(path, JSON.stringify({ tabs: [{ url: 'https://open.example/#one' }] }))
+  const tab = { url: 'https://open.example/#one' }
+  const back = [{ url: 'https://past.example/#one' }]
+  writeFileSync(path, JSON.stringify({ tabs: [{ ...tab, back }] }))
   t.mock.method(console, 'error', () => undefined)
   const locked = boot(root, {
     readText: () => {
@@ -295,6 +302,8 @@ void test('tabs that cannot be read stay, and a visit is found whatever follows 
   assert.equal(existsSync(path), true)
   const visit = erase(boot(root), 'remove-visit', 'https://open.example/#two')
   assert.equal(visit.includes('tabs.json'), true)
+  erase(boot(root), 'remove-visit', 'https://past.example/#two')
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { tabs: [{ ...tab, back: [] }] })
   writeFileSync(path, '{broken')
   assert.deepEqual(erase(boot(root), 'clear-history'), [])
   assert.equal(existsSync(path), false)

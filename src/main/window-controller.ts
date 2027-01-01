@@ -1432,10 +1432,17 @@ export class WindowController {
         buttons: [words.common.close, words.downloads.showInFolder],
         defaultId: 0,
         cancelId: 0,
+        noLink: true,
       })
       .then(({ response }) => {
         // Only shows where it is: the file is never opened or removed here.
-        if (response === 1) shell.showItemInFolder(join(folder, first))
+        if (response !== 1) return
+        try {
+          shell.showItemInFolder(join(folder, first))
+        } catch (error: unknown) {
+          // The person was told: only the folder did not open.
+          console.error('The old copy could not be shown in its folder:', error)
+        }
       })
       .catch((error: unknown) => {
         oldCopies.untell(left)

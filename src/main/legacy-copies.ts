@@ -102,7 +102,11 @@ const withoutPast =
     if (url === undefined) return []
     return value.filter(
       (page: unknown) =>
-        typeof page !== 'object' || page === null || !('url' in page) || page.url !== url,
+        typeof page !== 'object' ||
+        page === null ||
+        !('url' in page) ||
+        typeof page.url !== 'string' ||
+        pageOf(page.url) !== pageOf(url),
     )
   }
 
