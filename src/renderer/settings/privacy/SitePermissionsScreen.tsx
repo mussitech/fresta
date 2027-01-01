@@ -1,6 +1,8 @@
 import type { SiteRule } from '../../../shared/permissions.ts'
 import { SHIELD, TRASH } from '../../icons.tsx'
 import { useText } from '../../text.ts'
+import { Empty } from '../Empty.tsx'
+import { focusAfterRemoving } from '../focus.ts'
 
 /** What the person answered to sites, to take back. */
 export function SitePermissionsScreen({ rules }: { rules: SiteRule[] }) {
@@ -12,10 +14,7 @@ export function SitePermissionsScreen({ rules }: { rules: SiteRule[] }) {
         <p>{words.hint}</p>
       </header>
       {rules.length === 0 ? (
-        <div className="card empty">
-          {SHIELD}
-          <h2>{words.none}</h2>
-        </div>
+        <Empty icon={SHIELD} title={words.none} hint={words.noneHint} />
       ) : (
         <ul className="card grants">
           {rules.map((rule) => {
@@ -33,7 +32,10 @@ export function SitePermissionsScreen({ rules }: { rules: SiteRule[] }) {
                   className="icon remove"
                   aria-label={words.forget(name, host)}
                   title={words.forget(name, host)}
-                  onClick={() => void window.browser.run({ type: 'forget-permission', rule })}
+                  onClick={(event) => {
+                    focusAfterRemoving(event.currentTarget, '.grants li', 'button.remove')
+                    void window.browser.run({ type: 'forget-permission', rule })
+                  }}
                 >
                   {TRASH}
                 </button>

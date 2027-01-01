@@ -21,9 +21,14 @@ import { useText } from '../../text.ts'
 interface Props {
   currentProfile: ProfileSummary
   profiles: ProfileSummary[]
+  /** Kept while another screen is open, with what was typed. */
+  isShown: boolean
 }
 
 type AvatarTarget = 'create' | { readonly profileId: string }
+
+const photoButtonOf = (target: AvatarTarget): string =>
+  `[data-profile-avatar-trigger="${target === 'create' ? 'create' : 'edit'}"]`
 
 const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
 const ACCEPTED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
@@ -168,7 +173,7 @@ function ProfileAvatarField({
 }
 
 /** Full profile management screen inside Settings -> Profiles. */
-export function ProfilesSection({ currentProfile, profiles }: Props) {
+export function ProfilesSection({ currentProfile, profiles, isShown }: Props) {
   const { common, profiles: words } = useText()
   const { run } = window.browser
   const mountedRef = useRef(true)
@@ -252,6 +257,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
       setDeleteError(null)
     }
   }, [confirmDeleteId, editingId, profiles])
+
+  // A crop is a modal of its own: left open behind another screen, it would hold that one still.
+  useEffect(() => {
+    if (isShown) return
+    fileSelectSeqRef.current += 1
+    setCropFile(null)
+  }, [isShown])
 
   // Buttons and fields are disabled during a mutation, so the focus comes back once that has ended.
   const hasInFlightMutation = creating || savingEdit || deletingId !== null
@@ -796,6 +808,11 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                   data-profile-card={item.id}
                   data-profile-color={item.color}
                   style={profileColorStyle(item.color)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape' || !isConfirmingDelete) return
+                    event.preventDefault()
+                    cancelDelete()
+                  }}
                 >
                   <div className="profile-card-main">
                     <ProfileAvatar profile={item} avatar={item.avatar} size="lg" />
@@ -901,6 +918,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                         <button
                           type="button"
                           className="secondary"
+                          autoFocus
                           disabled={isDeleting}
                           onClick={cancelDelete}
                         >
@@ -936,10 +954,12 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
           }}
           onCancel={() => {
             fileSelectSeqRef.current += 1
+            focusNextRef.current = photoButtonOf(cropFile.target)
             setCropFile(null)
           }}
           onApply={(dataUrl) => {
             fileSelectSeqRef.current += 1
+            focusNextRef.current = photoButtonOf(cropFile.target)
             if (cropFile.target === 'create') {
               if (isCreateOpenRef.current) {
                 setNewAvatar(dataUrl)

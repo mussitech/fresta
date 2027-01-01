@@ -2,6 +2,7 @@ import type { Settings } from '../../../shared/settings.ts'
 import { SHIELD, TRASH } from '../../icons.tsx'
 import { Segments } from '../../Segments.tsx'
 import { useText } from '../../text.ts'
+import { focusAfterRemoving } from '../focus.ts'
 import { save } from '../save.ts'
 
 export function AdBlockScreen({ settings }: { settings: Settings }) {
@@ -49,7 +50,8 @@ export function AdBlockScreen({ settings }: { settings: Settings }) {
                     className="icon remove"
                     aria-label={words.adBlockRemove(host)}
                     title={words.adBlockRemove(host)}
-                    onClick={() => {
+                    onClick={(event) => {
+                      focusAfterRemoving(event.currentTarget, '.grants li', 'button.remove')
                       void window.browser.run({ type: 'remove-ad-block-allow', host })
                     }}
                   >

@@ -9,6 +9,7 @@ import {
 } from '../../shared/settings-screens.ts'
 import { BOOKMARK, DOWN, FORWARD, GLOBE, INFO, KEY, ORBIT, SHIELD, USERS } from '../icons.tsx'
 import { useText } from '../text.ts'
+import { focusTitle } from './focus.ts'
 import { useSettingsTitles } from './titles.ts'
 
 const ICONS: Record<SettingsGroup, ReactNode> = {
@@ -30,7 +31,7 @@ function Count({ value }: { value: number | undefined }) {
 interface ItemProps {
   section: SettingsSection
   current: SettingsSection
-  onOpen: () => void
+  onOpen: (section: SettingsSection) => void
   children: ReactNode
 }
 
@@ -41,7 +42,7 @@ function Item({ section, current, onOpen, children }: ItemProps) {
       className="menu-row"
       aria-current={section === current ? 'page' : undefined}
       onClick={() => {
-        onOpen()
+        onOpen(section)
         void window.browser.run({ type: 'open-settings', section })
       }}
     >
@@ -78,8 +79,16 @@ export function SettingsMenu({ current, counts }: Props) {
   const reveal = (): void => {
     nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
   }
-  useEffect(reveal, [current])
-  const hide = (): void => {
+  /** Chosen in the menu that opens over the screen: it shuts, and the focus goes to what opened. */
+  const chosen = useRef<SettingsSection | null>(null)
+  useEffect(() => {
+    reveal()
+    if (chosen.current !== current || isShown) return
+    chosen.current = null
+    focusTitle()
+  }, [current, isShown])
+  const choose = (section: SettingsSection): void => {
+    if (isShown) chosen.current = section
     setShown(false)
   }
   const toggle = (group: SettingsGroup): void => {
@@ -94,7 +103,7 @@ export function SettingsMenu({ current, counts }: Props) {
     const [first] = screens
     if (screens.length === 1 && first) {
       return (
-        <Item key={group} section={first} current={current} onOpen={hide}>
+        <Item key={group} section={first} current={current} onOpen={choose}>
           {icon}
           {name}
           <Count value={counts[first]} />
@@ -132,7 +141,7 @@ export function SettingsMenu({ current, counts }: Props) {
             {screens
               .filter((section) => visible.includes(section))
               .map((section) => (
-                <Item key={section} section={section} current={current} onOpen={hide}>
+                <Item key={section} section={section} current={current} onOpen={choose}>
                   <span className="menu-name">{titles.screens[section]}</span>
                   <Count value={counts[section]} />
                 </Item>
@@ -150,7 +159,7 @@ export function SettingsMenu({ current, counts }: Props) {
       aria-label={common.settings}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !isShown) return
-        hide()
+        setShown(false)
         event.currentTarget.querySelector<HTMLElement>('.menu-toggle')?.focus()
       }}
     >

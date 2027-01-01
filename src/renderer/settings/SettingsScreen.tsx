@@ -54,6 +54,9 @@ interface Props {
   update: UpdateState
 }
 
+/** Screens with forms: what was half typed on them stays while another one is looked at. */
+const KEPT: readonly SettingsSection[] = ['accounts', 'profiles']
+
 /** The control center: one menu, and one subject on each screen. */
 export function SettingsScreen(props: Props) {
   const { hidden, settings, logins, agents, profiles, downloadsSummary } = props
@@ -93,7 +96,13 @@ export function SettingsScreen(props: Props) {
         active={!hidden}
       />
     ),
-    profiles: () => <ProfilesSection currentProfile={props.profile} profiles={profiles} />,
+    profiles: () => (
+      <ProfilesSection
+        currentProfile={props.profile}
+        profiles={profiles}
+        isShown={!hidden && current === 'profiles'}
+      />
+    ),
     'browser/appearance': () => <AppearanceScreen settings={settings} />,
     'browser/start': () => <StartScreen settings={settings} />,
     'browser/extensions': () => <ExtensionsSection extensions={extensions} />,
@@ -112,11 +121,12 @@ export function SettingsScreen(props: Props) {
   return (
     <div className="settings" hidden={hidden}>
       <SettingsMenu current={current} counts={counts} />
-      {current !== 'accounts' && <main key={current}>{screens[current]()}</main>}
-      {/* Always there: a form half filled in must survive a look at another screen. */}
-      <main key="accounts" hidden={current !== 'accounts'}>
-        {screens.accounts()}
-      </main>
+      {!KEPT.includes(current) && <main key={current}>{screens[current]()}</main>}
+      {KEPT.map((section) => (
+        <main key={section} hidden={current !== section}>
+          {screens[section]()}
+        </main>
+      ))}
       <span className="sr-only" role="status">
         {titles.screens[current]}
       </span>

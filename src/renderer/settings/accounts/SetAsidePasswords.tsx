@@ -44,6 +44,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
   /** The revision of the list that could not be cleared. */
   const [failedAt, setFailedAt] = useState<number | null>(null)
   const done = useRef<HTMLParagraphElement>(null)
+  const clear = useRef<HTMLButtonElement>(null)
   const count = login.setAside ?? 0
   const revision = login.setAsideRevision ?? 0
   // The question was about another list, open or refused: it closes, and says so.
@@ -52,6 +53,10 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
     // The button that asked for it is gone with the list.
     if (isCleared && count === 0) done.current?.focus()
   }, [isCleared, count])
+  useEffect(() => {
+    // The question closed by itself and took the focus with it.
+    if (isStale && document.activeElement === document.body) clear.current?.focus()
+  }, [isStale])
   if (count === 0) {
     return isCleared ? (
       <p className="card set-aside-done" ref={done} tabIndex={-1} role="status">
@@ -79,6 +84,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
           )}
         </span>
         <button
+          ref={clear}
           type="button"
           className="secondary compact"
           onClick={() => {

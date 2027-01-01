@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Texts } from '../../../shared/i18n/en.ts'
 import { hostOf } from '../../../shared/address.ts'
 import {
@@ -22,6 +22,8 @@ import {
   USERS,
   WARN,
 } from '../../icons.tsx'
+import { Empty } from '../Empty.tsx'
+import { focusAfterRemoving } from '../focus.ts'
 import { Monogram } from '../../Monogram.tsx'
 import { SearchField } from '../../SearchField.tsx'
 import { useText } from '../../text.ts'
@@ -93,16 +95,6 @@ function rowsOf(permissions: AgentPermission[], removed: Removed[]) {
   return rows
 }
 
-function Empty({ icon, title, text }: { icon: ReactNode; title: string; text: string }) {
-  return (
-    <div className="record-empty">
-      {icon}
-      <strong>{title}</strong>
-      <span>{text}</span>
-    </div>
-  )
-}
-
 interface Props {
   permissions: AgentPermission[]
   settings: Settings
@@ -119,32 +111,14 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   const [removed, setRemoved] = useState<Removed[]>([])
   const [failed, setFailed] = useState('')
   const [said, setSaid] = useState('')
-  const section = useRef<HTMLElement>(null)
-  const title = useRef<HTMLHeadingElement>(null)
-  /** The permission whose button had the focus, until its row is gone. */
-  const leaving = useRef<string | null>(null)
-
-  // After a removal the focus goes to the next button, else the one before, else the title.
-  useEffect(() => {
-    const id = leaving.current
-    if (id === null || permissions.some((permission) => permission.id === id)) return
-    leaving.current = null
-    const rows = [...(section.current?.querySelectorAll<HTMLElement>('li.permission') ?? [])]
-    const at = rows.findIndex((row) => row.dataset['id'] === id)
-    const near = [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0)).toReversed()]
-    const button = near.map((row) => row.querySelector('button')).find((one) => one !== null)
-    const target = button ?? title.current
-    target?.focus()
-  })
-
-  const remove = (permission: AgentPermission, index: number): void => {
+  const remove = (button: HTMLElement, permission: AgentPermission, index: number): void => {
     const { id } = permission
     setFailed('')
     setRemoved((known) => [
       ...known.filter((one) => one.permission.id !== id),
       { permission, index, seen: basisOf(permissions, settings, id) },
     ])
-    leaving.current = id
+    focusAfterRemoving(button, 'li.permission', 'button.remove')
     window.browser.run({ type: 'remove-agent-permission', id }).then(
       (still) => {
         if (!isStillAllowed(still)) return
@@ -154,7 +128,6 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
         setSaid(removedText(permission, still, words))
       },
       () => {
-        leaving.current = null
         setRemoved((known) => known.filter((one) => one.permission.id !== id))
         setFailed(id)
       },
@@ -187,114 +160,108 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   return (
     <>
       <header>
-        <h1 ref={title} tabIndex={-1}>
-          {titles.permissions}
-        </h1>
+        <h1>{titles.permissions}</h1>
         <p>{isKnown && rows.length === 0 ? record.emptyHint : record.hint}</p>
       </header>
-      <section className="card record" ref={section}>
-        <span className="sr-only" role="status" aria-live="polite">
-          {said}
-        </span>
-        {!isOpen ? (
-          <Empty icon={KEY} title={accounts.locked} text={accounts.lockedHint} />
-        ) : !isReadable ? (
-          <div role="alert">
-            <Empty icon={WARN} title={vault.unreadable} text={record.unreadableHint} />
-          </div>
-        ) : rows.length === 0 ? (
-          <Empty
-            icon={SHIELD}
-            title={isAllOpen ? record.noneSaved : record.none}
-            text={isAllOpen ? record.noneSavedHint : record.noneHint}
-          />
-        ) : (
-          <>
-            {permissions.some(isCovered) && (
-              <p className="record-note">
-                {INFO}
-                <span>{record.coveredNote}</span>
-              </p>
-            )}
-            {isSearched && (
-              <div className="record-search">
-                <SearchField
-                  value={query}
-                  label={record.search}
-                  placeholder={record.searchHint}
-                  onChange={setQuery}
-                />
-              </div>
-            )}
-            {sites.length === 0 && (
-              <Empty icon={SEARCH} title={record.notFound} text={record.notFoundHint} />
-            )}
-            {sites.map(([origin, own]) => {
-              const site = siteNameOf(origin)
-              return (
-                <ul key={origin} className="grants site-rules" aria-label={site}>
-                  <li className="site-head">
-                    <Monogram host={hostOf(origin)} />
-                    <strong className="site-name">{site}</strong>
-                  </li>
-                  {own.map(({ permission, gone, index }) => {
-                    const { id, action, at } = permission
-                    const label = labelOf(permission, words)
-                    if (gone) {
-                      return (
-                        <li key={id} className="permission removed" data-id={id}>
-                          <span className="permission-icon">{CHECK}</span>
-                          <span className="grant">
-                            <strong>{goneText(gone)}</strong>
-                            <small>{label}</small>
-                          </span>
-                        </li>
-                      )
-                    }
+      <span className="sr-only" role="status" aria-live="polite">
+        {said}
+      </span>
+      {!isOpen ? (
+        <Empty icon={KEY} title={accounts.locked} hint={accounts.lockedHint} />
+      ) : !isReadable ? (
+        <div role="alert">
+          <Empty icon={WARN} title={vault.unreadable} hint={record.unreadableHint} />
+        </div>
+      ) : rows.length === 0 ? (
+        <Empty
+          icon={SHIELD}
+          title={isAllOpen ? record.noneSaved : record.none}
+          hint={isAllOpen ? record.noneSavedHint : record.noneHint}
+        />
+      ) : (
+        <>
+          {permissions.some(isCovered) && (
+            <p className="record-note">
+              {INFO}
+              <span>{record.coveredNote}</span>
+            </p>
+          )}
+          {isSearched && (
+            <SearchField
+              value={query}
+              label={record.search}
+              placeholder={record.searchHint}
+              onChange={setQuery}
+            />
+          )}
+          {sites.length === 0 && (
+            <Empty icon={SEARCH} title={record.notFound} hint={record.notFoundHint} />
+          )}
+          {sites.map(([origin, own]) => {
+            const site = siteNameOf(origin)
+            return (
+              <ul key={origin} className="card grants" aria-label={site}>
+                <li className="site-head">
+                  <Monogram host={hostOf(origin)} />
+                  <strong className="site-name">{site}</strong>
+                </li>
+                {own.map(({ permission, gone, index }) => {
+                  const { id, action, at } = permission
+                  const label = labelOf(permission, words)
+                  if (gone) {
                     return (
-                      <li key={id} className="permission" data-id={id}>
-                        <span className="permission-icon">{ICONS[action]}</span>
+                      <li key={id} className="permission removed" data-id={id}>
+                        <span className="permission-icon">{CHECK}</span>
                         <span className="grant">
-                          <strong>
-                            {label}
-                            {isCovered(permission) && (
-                              <span className="chip-covered">{record.covered}</span>
-                            )}
-                          </strong>
-                          <small>
-                            <bdi>{whoOf(permission, words)}</bdi> ·{' '}
-                            {at === null ? (
-                              <span className="undated">{record.undated}</span>
-                            ) : (
-                              new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-                            )}
-                          </small>
-                          {failed === id && (
-                            <small className="permission-error" role="alert">
-                              {record.failed}
-                            </small>
-                          )}
+                          <strong>{goneText(gone)}</strong>
+                          <small>{label}</small>
                         </span>
-                        <button
-                          type="button"
-                          className="icon remove"
-                          aria-label={record.remove(label, site)}
-                          title={record.remove(label, site)}
-                          onClick={() => {
-                            remove(permission, index)
-                          }}
-                        >
-                          {TRASH}
-                        </button>
                       </li>
                     )
-                  })}
-                </ul>
-              )
-            })}
-          </>
-        )}
-      </section>
+                  }
+                  return (
+                    <li key={id} className="permission" data-id={id}>
+                      <span className="permission-icon">{ICONS[action]}</span>
+                      <span className="grant">
+                        <strong>
+                          {label}
+                          {isCovered(permission) && (
+                            <span className="chip-covered">{record.covered}</span>
+                          )}
+                        </strong>
+                        <small>
+                          <bdi>{whoOf(permission, words)}</bdi> ·{' '}
+                          {at === null ? (
+                            <span className="undated">{record.undated}</span>
+                          ) : (
+                            new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
+                          )}
+                        </small>
+                        {failed === id && (
+                          <small className="permission-error" role="alert">
+                            {record.failed}
+                          </small>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className="icon remove"
+                        aria-label={record.remove(label, site)}
+                        title={record.remove(label, site)}
+                        onClick={(event) => {
+                          remove(event.currentTarget, permission, index)
+                        }}
+                      >
+                        {TRASH}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )
+          })}
+        </>
+      )}
     </>
   )
 }

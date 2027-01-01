@@ -7,6 +7,7 @@ import { SearchField } from '../../SearchField.tsx'
 import { Segments } from '../../Segments.tsx'
 import { useText } from '../../text.ts'
 import { useDownloads, useUnseenDownloads } from '../../useDownloads.ts'
+import { Empty } from '../Empty.tsx'
 
 interface Props {
   settings: Settings
@@ -92,19 +93,8 @@ export function DownloadsSection({ settings, version, summary, active = true }: 
           onChange={setQuery}
         />
       </div>
-      {isEmpty && (
-        <div className="card empty">
-          {DOWNLOAD}
-          <h2>{words.empty}</h2>
-          <p>{words.emptyHint}</p>
-        </div>
-      )}
-      {isNotFound && (
-        <div className="card empty">
-          {DOWNLOAD}
-          <h2>{history.notFound}</h2>
-        </div>
-      )}
+      {isEmpty && <Empty icon={DOWNLOAD} title={words.empty} hint={words.emptyHint} />}
+      {isNotFound && <Empty icon={DOWNLOAD} title={history.notFound} hint={words.notFoundHint} />}
       {filtered !== null && filtered.length > 0 && (
         <ul className="card downloads-list">
           {filtered.map((item) => (
