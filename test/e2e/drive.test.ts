@@ -749,8 +749,9 @@ void test(
     await onPage(
       profile,
       async (_, send) => {
-        // A page that crashes does not answer.
-        void send('Page.crash', {}).catch(() => undefined)
+        // Killed, not `Page.crash`: that one dumps core, and where systemd-coredump keeps the dump,
+        // as on Ubuntu, the end of the page is only said minutes later. It may not answer.
+        void send('Page.navigate', { url: 'chrome://kill' }).catch(() => undefined)
         await until(context.signal, 'the crash to be said', async () =>
           Boolean((await tabAt(profile, crashed))?.error),
         )
