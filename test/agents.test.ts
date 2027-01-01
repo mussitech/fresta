@@ -157,6 +157,7 @@ void test('a file name cannot pass for another name or extension', () => {
 void test('names written in any script stay whole', () => {
   for (const name of [
     'می\u200Cروم.pdf', // Persian, with its non-joiner
+    'کار\u200Cها.pdf', // and one behind a letter that joins nothing after it
     'क्\u200Dष हिन्दी क्\u200C.txt', // Hindi
     'ကျွှေ့ မြန်မာ င်္\u200Cက.txt', // Burmese: a syllable takes five marks
     'น้ำที่ปลื้ม.txt', // Thai
@@ -166,8 +167,8 @@ void test('names written in any script stay whole', () => {
     assert.equal(visible(name), name)
   }
   assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
-  // Behind an alef, which joins nothing after it, a joiner changes nothing that is seen.
-  assert.equal(visible('ا\u200Cب'), 'ا⟨U+200C⟩ب')
+  assert.equal(visible('ا\u200C\u200Cب'), 'ا⟨U+200C⟩⟨U+200C⟩ب')
+  assert.equal(visible('اب\u200C.exe'), 'اب⟨U+200C⟩.exe')
 })
 
 void test('the name of an agent cannot close the quotes around it', () => {
@@ -192,7 +193,14 @@ void test('the name of an agent cannot close the quotes around it', () => {
     const inside = insideQuotes(`Claude${marks} x`)
     assert.equal(inside, "Claude' x", JSON.stringify(marks))
   }
-  assert.equal(insideQuotes('Ana’s agent'), 'Ana’s agent')
+  for (const marks of ['`', '\u226B', 'ߴߵ', '\u0374\uA78B', 'ᑊᛌ', 'a\u0315\u0315', 'ʼ\u0301ʼ']) {
+    assert.match(insideQuotes(`Claude${marks} x`), /^Claudea?' x$/u, JSON.stringify(marks))
+  }
+  for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
+    assert.equal(insideQuotes(name), name)
+  }
+  // Cleaned first, so that a name with nothing to read in it is left empty, for who asks to name.
+  assert.equal(insideQuotes('\u3164\u030E \u202E'), '')
   // A mark with no letter under it can be drawn as a quote.
   assert.equal(insideQuotes('Claude \u030E x'), 'Claude  x')
 })

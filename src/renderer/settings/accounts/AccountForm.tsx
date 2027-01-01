@@ -15,7 +15,7 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
-import { visible } from '../../../shared/unseen.ts'
+import { FileName } from '../../FileName.tsx'
 import { ORBIT } from '../../icons.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
@@ -100,7 +100,7 @@ function Access({ permissions, level, login }: AccessProps) {
                 <strong>{agent ? <bdi>{agent.name}</bdi> : record.allAgents}</strong>
                 {agent ? (
                   <small>
-                    <bdi>{visible(agent.folder)}</bdi> · {at === null ? record.undated : dateOf(at)}
+                    <FileName name={agent.folder} /> · {at === null ? record.undated : dateOf(at)}
                   </small>
                 ) : (
                   <small>

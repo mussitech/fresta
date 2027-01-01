@@ -9,7 +9,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { insideQuotes, visible } from '../../../shared/unseen.ts'
+import { insideQuotes } from '../../../shared/unseen.ts'
 import {
   CHECK,
   DOWNLOAD,
@@ -22,6 +22,7 @@ import {
   USERS,
   WARN,
 } from '../../icons.tsx'
+import { FileName } from '../../FileName.tsx'
 import { Empty } from '../Empty.tsx'
 import { SiteCard } from '../SiteCard.tsx'
 import { useRemovals, type Removal } from '../useRemovals.ts'
@@ -41,12 +42,12 @@ const ICONS: Record<AgentAction, ReactNode> = {
 
 /** What the row says was allowed, and the names in it that others chose. */
 function labelOf(
-  { action, account }: AgentPermission,
+  { action, account, origin }: AgentPermission,
   { record }: Texts['agents'],
 ): { text: string; names: string[] } {
   if (action !== 'sign-in') return { text: record[action], names: [] }
   if (!account) return { text: record.anyAccount, names: [] }
-  const name = insideQuotes(account.name)
+  const name = insideQuotes(account.name) || siteNameOf(origin)
   return { text: record.oneAccount(name), names: [name] }
 }
 
@@ -56,7 +57,7 @@ function whoOf(
   { record }: Texts['agents'],
 ): { name: string; folder: string } {
   if (agent === null) return { name: record.allAgents, folder: '' }
-  return { name: agent.name, folder: visible(agent.folder) }
+  return { name: agent.name, folder: agent.folder }
 }
 
 /** What a removed row says: only what is so with what is left. */
@@ -199,7 +200,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                         </small>
                         {who.folder !== '' && (
                           <small>
-                            <bdi>{who.folder}</bdi> · {date}
+                            <FileName name={who.folder} /> · {date}
                           </small>
                         )}
                         {failed === id && (
