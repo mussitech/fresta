@@ -146,12 +146,15 @@ reproduce it. Only the latest release gets fixes.
   page that stays, or was already on its way, is said to have a certificate that is not trusted, until a
   web address of the site is brought by a request made after the connections were closed. A system clock
   set back keeps that mark. Pop-ups stay as they are, and have no security mark, and a page still open
-  from before can write into one of the same site that it opened or that opened it: close them all. The
-  site inside a frame of another page is not asked again, and that page shows only its own security.
-  Chromium keeps in its cache nothing that came by an invalid certificate, and gives such a site no
-  service worker. What an open page already holds, and the cookies and other data the site stored, stay:
-  reload or close the page, and use **Clear data**. Agent tabs are strictly blocked from loading any origin with
-  an active invalid-certificate exception.
+  from before can write into one of the same site that it opened or that opened it, and what a pop-up
+  left open writes into the reloaded tab is shown as secure: close them all, then reload. The site
+  inside a frame of another page is not asked again, and that page shows only its own security. While
+  there is an exception, what the site sends is marked not to be stored, so that no later page uses a
+  copy of it: Chromium's cache on disk keeps nothing of such a site, but without that mark a tab reused
+  the scripts and images it held in memory. Chromium gives such a site no service worker. What an open
+  page already holds, and the cookies and other data the site stored, stay: reload or close the page,
+  and use **Clear data**. Agent tabs are strictly blocked from loading any origin with an active
+  invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the

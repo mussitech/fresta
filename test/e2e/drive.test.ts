@@ -597,20 +597,31 @@ void test(
     const { site, url } = await secureSite(
       context,
       await certificateIn(profile, 'site'),
-      (_, response) => {
-        response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
-        response.end(
-          isGood ? `<title>Good</title><script>${busy}</script>` : '<title>Let in</title>',
-        )
+      (request, response) => {
+        // A script that may be kept, which says who sent it.
+        if (request.url === '/s.js') {
+          response.setHeader('content-type', 'text/javascript')
+          response.setHeader('cache-control', 'max-age=3600')
+          response.end(`document.title += ' by ${isGood ? 'good' : 'bad'}'`)
+          return
+        }
+        const kept = request.url === '/kept'
+        response.setHeader('content-type', 'text/html')
+        response.setHeader('cache-control', kept ? 'max-age=3600' : 'no-store')
+        const title = kept ? 'Kept' : isGood ? 'Good' : 'Let in'
+        const script = isGood && !kept ? `<script>${busy}</script>` : ''
+        response.end(`<title>${title}</title><script src="/s.js"></script>${script}`)
       },
     )
     const { accept, takeBack } = certificates(context, profile)
-    const shown = (title: string, security: string) => async (): Promise<boolean> => {
-      const tab = await tabAt(profile, url)
-      return tab?.title === title && !tab.loading && tab.security === security
-    }
+    const shown =
+      (title: string, security: string, at = url) =>
+      async (): Promise<boolean> => {
+        const tab = await tabAt(profile, at)
+        return tab?.title === title && !tab.loading && tab.security === security
+      }
     await accept(url)
-    await until(context.signal, 'the page let in', shown('Let in', 'bad-cert'))
+    await until(context.signal, 'the page let in', shown('Let in by bad', 'bad-cert'))
     const popup = `${url}popup`
     await touch(profile, url, `window.open('${popup}', 'popup', 'width=300,height=300')`)
     await until(context.signal, 'the pop-up', async () =>
@@ -620,7 +631,20 @@ void test(
     site.setSecureContext(good)
     site.setTicketKeys(randomBytes(48))
     await takeBack()
-    await until(context.signal, 'the good page, shown as secure', shown('Good', 'secure'))
+    await until(context.signal, 'the good page, shown as secure', shown('Good by good', 'secure'))
+    // Opened a second time, the page comes from the cache: nothing of the removed exception is in it.
+    const kept = `${url}kept`
+    let on = url
+    for (const [at, title] of [
+      [kept, 'Kept by good'],
+      [url, 'Good by good'],
+      [kept, 'Kept by good'],
+      [url, 'Good by good'],
+    ] as const) {
+      await touch(profile, on, `location.href = '${at}'`)
+      await until(context.signal, `${title}, shown as secure`, shown(title, 'secure', at))
+      on = at
+    }
     await touch(
       profile,
       popup,

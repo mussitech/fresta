@@ -5,6 +5,7 @@ import { AdBlocker, SessionAllowlist } from './ad-block.ts'
 import {
   CertificateAllowlist,
   certOriginOf,
+  LATE_ANSWER,
   isCertificateErrorCode,
   SiteCertStore,
   toSiteCertificate,
@@ -118,9 +119,6 @@ export interface TransferredTab {
   /** Releases the source's retained private-session refcount hold once (idempotent). */
   releasePrivateHold(): void
 }
-
-/** Longer than an idle page takes to answer. */
-const LATE_ANSWER = 50
 
 function sameUrl(a: string, b: string): boolean {
   if (a === b) return true
@@ -1316,10 +1314,15 @@ export class Tabs {
       if (!own.isPersistent()) this.onPassingPageGone(own)
     }
     // Only the page says when it began. It is asked each time it may be able to answer.
-    const askWhenItBegan = (): void => {
+    const ask = (asked: number): void => {
       if (page.isDestroyed() || page.isCrashed()) return
-      page.mainFrame.send('page-began', this.certificates.commitOf(page), performance.now())
+      page.mainFrame.send('page-began', this.certificates.commitOf(page), asked)
     }
+    const askWhenItBegan = (): void => {
+      ask(performance.now())
+    }
+    // The question asked again that has no answer yet.
+    let repeat: { commit: number; asked: number } | null = null
     const onBegan = (
       event: Electron.IpcMainEvent,
       commit: unknown,
@@ -1330,13 +1333,23 @@ export class Tabs {
       if (event.senderFrame !== page.mainFrame) return
       if (typeof commit !== 'number' || typeof asked !== 'number') return
       if (typeof wall !== 'number' || typeof age !== 'number') return
+      const origin = certOriginOf(page.getURL())
+      const wasDoubted = this.certificates.isDoubted(page.session, page, origin)
       // Counted from when it was asked, so never later than it really was.
       this.certificates.began(page, commit, { wall, mono: asked - age })
+      const isDoubted = this.certificates.isDoubted(page.session, page, origin)
+      if (asked === repeat?.asked) repeat = null
       // A busy page answers late, and so seems older than it is: asked again now that it answers.
+      // While the exception stands, no answer can lift the mark.
       const isLate = performance.now() - asked > LATE_ANSWER
-      const origin = certOriginOf(page.getURL())
-      if (isLate && this.certificates.isDoubted(page.session, page, origin)) askWhenItBegan()
-      changed()
+      const open = this.certificates.commitOf(page)
+      const isAwaited = repeat?.commit === open
+      const stands = this.certificates.hasOrigin(page.session, origin)
+      if (isLate && isDoubted && !stands && !isAwaited) {
+        repeat = { commit: open, asked: performance.now() }
+        ask(repeat.asked)
+      }
+      if (isDoubted !== wasDoubted) changed()
     }
 
     page.on('page-title-updated', onTitleUpdated)

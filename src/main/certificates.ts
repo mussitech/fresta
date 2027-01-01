@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import type { Certificate } from 'electron'
 import type { SiteCertificate } from '../shared/types.ts'
 
@@ -32,6 +33,9 @@ export interface Moment {
   wall: number
   mono: number
 }
+
+/** How late a page may say when it began and still be taken at its word, in milliseconds. */
+export const LATE_ANSWER = 50
 
 /** Only when both clocks say so: a system clock set back keeps the mark, which is the safe side. */
 export const beganAfter = (page: Moment, removal: Moment): boolean =>
@@ -219,6 +223,8 @@ export class CertificateAllowlist<S extends object = object> {
       // Before anything is asked again.
       const now = { wall: Date.now(), mono: performance.now() }
       for (const origin of origins) closed.set(origin, now)
+      // A page asked again at once would seem older than the removal if it answered a little late.
+      await setTimeout(LATE_ANSWER + 20)
     } finally {
       await ask()
     }
