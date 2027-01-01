@@ -1104,3 +1104,42 @@ void test(
     await marked(mine)
   },
 )
+
+void test(
+  'the person answers an agent from the side panel, on the tab that asks',
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, profile, origin, press } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    await call('open_tab', { url: `${origin}/last` })
+    const [asking, last] = [...(await call('list_tabs')).matchAll(/^Tab (\d+)/gm)].map((found) =>
+      Number(found[1]),
+    )
+    assert.ok(asking !== undefined && last !== undefined)
+    const isOnScreen = async (tab: number): Promise<boolean> =>
+      onPage(
+        profile,
+        async (evaluate) =>
+          (await evaluate('window.browser?.getState().then((state) => String(state.activeId))')) ===
+          String(tab),
+        isScreen,
+      )
+    await run(profile, { type: 'select-tab', id: last })
+    await run(profile, { type: 'toggle-panel' })
+    const answered = call('ask_human', { request: 'Solve the captcha', tab: asking })
+    await waitFor(context.signal, 'the request in the panel', async () =>
+      onPage(
+        profile,
+        async (evaluate) =>
+          (await evaluate(`String(!!document.querySelector('.needs .secondary'))`)) === 'true',
+        isScreen,
+      ),
+    )
+    assert.ok(await isOnScreen(last))
+    await press('.needs .secondary')
+    await waitFor(context.signal, 'the tab that asks', () => isOnScreen(asking))
+    await press('.needs .primary')
+    await answered
+  },
+)

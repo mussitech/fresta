@@ -263,8 +263,13 @@ html.hud.compact-hud #root {
  * is read whole when the name leaves room for it.
  */
 .hud-who strong {
+  display: -webkit-box;
   flex: 0 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .hud-status {
   display: grid;

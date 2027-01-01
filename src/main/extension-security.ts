@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
+import { isRecord } from '../shared/is-record.ts'
 import { isExtensionId } from '../shared/extensions.ts'
 
 export const MAX_EXTENSION_JSON_BYTES = 1024 * 1024
@@ -51,10 +52,6 @@ export interface RouterAuthContext {
 }
 
 export type RouterAuthResult = { ok: true } | { ok: false; reason: string }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function readStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return []

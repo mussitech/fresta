@@ -62,6 +62,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* A name that does not fit beside the buttons keeps its room, and both take the next line. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.agent-actions {
+  display: flex;
+  gap: 8px;
+}
+.agent header .who {
+  flex: 1 0 auto;
+  max-width: calc(100% - 40px);
 }
 .panel-header {
   min-height: 36px;

@@ -4,6 +4,7 @@ import type { Texts } from './en.ts'
 export const pt: Texts = {
   locale: 'pt-BR',
   common: {
+    goToTab: 'Ir para a aba',
     privateTab: 'Aba anônima',
     account: 'Conta',
     accounts: 'Contas',
@@ -126,7 +127,6 @@ export const pt: Texts = {
   },
   panel: {
     openTab: 'Abrir esta aba',
-    goToTab: 'Abrir aba',
     release: 'Liberar',
     releaseHint: 'As abas passam a ser suas e o agente não pode mais usá-las',
     pauseAll: 'Pausar todos',
@@ -135,7 +135,6 @@ export const pt: Texts = {
     hint: 'Peça a um deles para abrir uma página e acompanhe aqui, ao vivo.',
   },
   hud: {
-    goToTab: 'Ir para a aba',
     watch: 'Acompanhar este agente',
     answer: 'Ir ao que ele precisa, ou abrir o painel se já está à frente',
     openPanel: 'Abrir o painel de agentes',
@@ -226,7 +225,7 @@ export const pt: Texts = {
           meaning: 'Inclui criar contas novas em qualquer site.',
         },
       },
-      accountsNote: 'Trocar sua senha sempre pergunta.',
+      accountsNote: 'Trocar a senha de uma conta que você mesmo salvou sempre pergunta.',
       upload: 'Enviar arquivos',
       uploadLevel: {
         ask: {
@@ -505,7 +504,7 @@ export const pt: Texts = {
     adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
-      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
+      'Cookies, cache, histórico, permissões dos sites e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
     clearIntro: 'Recomece do zero com o que os sites deixaram neste computador.',
     agentsLink: 'Permissões dos agentes ficam em Agentes.',
     openAgents: 'Abrir Agentes',
@@ -532,11 +531,11 @@ export const pt: Texts = {
       notFoundHint: 'Tente parte do site ou do que foi decidido.',
       removed: 'Removida. O site vai perguntar de novo.',
       removedInUse:
-        'Removido. O site vai pedir de novo. Uma página já aberta pode continuar usando até ser recarregada.',
+        'Removida. O site vai perguntar de novo. Uma página já aberta pode continuar usando até ser recarregada.',
       removedAds:
-        'Removido. Anúncios e rastreadores são bloqueados no próximo carregamento de uma página daqui.',
-      removedAdsOff: 'Removido. Com o bloqueador ligado, ele também bloqueia aqui.',
-      removedCertificate: 'Removido. O site vai avisar você de novo.',
+        'Removida. Anúncios e rastreadores são bloqueados no próximo carregamento de uma página daqui.',
+      removedAdsOff: 'Removida. Com o bloqueador ligado, ele também bloqueia aqui.',
+      removedCertificate: 'Removida. O site vai avisar você de novo.',
       failed: (what) => `Não foi possível remover “${what}”. Tente de novo.`,
     },
     clear: {
