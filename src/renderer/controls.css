@@ -84,9 +84,6 @@
 .secondary:disabled {
   cursor: default;
 }
-.account-form .primary:disabled {
-  opacity: 0.45;
-}
 .compact {
   height: 26px;
   padding: 0 12px;

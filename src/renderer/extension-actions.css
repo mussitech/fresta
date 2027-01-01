@@ -1,8 +1,3 @@
-@media (max-width: 720px) {
-  .dock .ext-action {
-    height: 24px;
-  }
-}
 /* The buttons of the extensions in the toolbar. */
 .ext-actions {
   display: flex;
@@ -31,6 +26,11 @@
 .dock .ext-action:hover {
   background: #ffffff14;
   color: var(--text);
+}
+@media (max-width: 720px) {
+  .dock .ext-action {
+    height: 24px;
+  }
 }
 .ext-action-icon {
   display: block;

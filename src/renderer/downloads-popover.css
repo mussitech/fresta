@@ -88,7 +88,7 @@
 .downloads-popover-row .download-body {
   gap: 3px;
 }
-.downloads-popover-row .download-title {
+.downloads-popover-row :is(.download-title, .download-heading) {
   gap: 6px;
   line-height: 18px;
 }

@@ -9,7 +9,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { visible } from '../../../shared/unseen.ts'
+import { insideQuotes } from '../../../shared/unseen.ts'
 import {
   CHECK,
   DOWNLOAD,
@@ -22,6 +22,7 @@ import {
   USERS,
   WARN,
 } from '../../icons.tsx'
+import { FileName } from '../../FileName.tsx'
 import { Empty } from '../Empty.tsx'
 import { focusAfterRemoving } from '../focus.ts'
 import { isolated } from '../../isolated.tsx'
@@ -41,23 +42,22 @@ const ICONS: Record<AgentAction, ReactNode> = {
 
 /** What the row says was allowed, and the names in it that others chose. */
 function labelOf(
-  { action, account }: AgentPermission,
+  { action, account, origin }: AgentPermission,
   { record }: Texts['agents'],
 ): { text: string; names: string[] } {
   if (action !== 'sign-in') return { text: record[action], names: [] }
   if (!account) return { text: record.anyAccount, names: [] }
-  return { text: record.oneAccount(account.name), names: [account.name] }
+  const name = insideQuotes(account.name) || siteNameOf(origin)
+  return { text: record.oneAccount(name), names: [name] }
 }
 
+/** Who it was given to: a program, and the folder it was in, each shown by itself. */
 function whoOf(
   { agent }: AgentPermission,
   { record }: Texts['agents'],
-): { text: string; names: string[] } {
-  if (agent === null) return { text: record.allAgents, names: [] }
-  const name = agent.name
-  const folder = visible(agent.folder)
-  if (folder === '') return { text: name, names: [name] }
-  return { text: record.inFolder(name, folder), names: [name, folder] }
+): { name: string; folder: string } {
+  if (agent === null) return { name: record.allAgents, folder: '' }
+  return { name: agent.name, folder: agent.folder }
 }
 
 /** An http address is another site than the https one of the same name: it says so. */
@@ -154,17 +154,17 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
     if (seen !== basisOf(permissions, settings, permission.id)) return record.removedOnly
     return removedText(permission, still, words)
   }
-  const lastSaid = removed.find(({ permission }) => permission.id === saidOf)
   const rows = rowsOf(permissions, removed).map((row, index) => ({ ...row, index }))
+  // From the rows: one given again is no longer said to be removed.
+  const lastSaid = rows.find(({ permission, gone }) => gone && permission.id === saidOf)?.gone
   const isSearched = rows.length >= SEARCHED_FROM
   const needle = isSearched ? query.trim().toLowerCase() : ''
-  const shown = rows.filter(({ permission }) =>
-    [
-      siteNameOf(permission.origin),
-      labelOf(permission, words).text,
-      whoOf(permission, words).text,
-    ].some((text) => text.toLowerCase().includes(needle)),
-  )
+  const shown = rows.filter(({ permission }) => {
+    const { name, folder } = whoOf(permission, words)
+    return [siteNameOf(permission.origin), labelOf(permission, words).text, name, folder].some(
+      (text) => text.toLowerCase().includes(needle),
+    )
+  })
   const sites = [...Map.groupBy(shown, ({ permission }) => permission.origin)]
   const isAllOpen =
     settings.agentAccounts === 'create' &&
@@ -235,6 +235,12 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                       </li>
                     )
                   }
+                  const date =
+                    at === null ? (
+                      <span className="undated">{record.undated}</span>
+                    ) : (
+                      new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
+                    )
                   return (
                     <li key={id} className="permission" data-id={id}>
                       <span className="permission-icon">{ICONS[action]}</span>
@@ -246,13 +252,14 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                           )}
                         </strong>
                         <small>
-                          {isolated(who.text, who.names)} ·{' '}
-                          {at === null ? (
-                            <span className="undated">{record.undated}</span>
-                          ) : (
-                            new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-                          )}
+                          <bdi>{who.name}</bdi>
+                          {who.folder === '' && <> · {date}</>}
                         </small>
+                        {who.folder !== '' && (
+                          <small>
+                            <FileName name={who.folder} /> · {date}
+                          </small>
+                        )}
                         {failed === id && (
                           <small className="permission-error" role="alert">
                             {record.failed}

@@ -11,7 +11,8 @@ import { PermissionCard } from './PermissionCard.tsx'
 import { SaveCard } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
-import { insideQuotes } from '../shared/unseen.ts'
+import { nameAgent } from '../shared/agents.ts'
+import { insideQuotes, visible } from '../shared/unseen.ts'
 import { isolated } from './isolated.tsx'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
@@ -85,7 +86,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
   // The agent chose its name.
-  const quoted = insideQuotes(agent)
+  const quoted = insideQuotes(agent) || nameAgent('', [])
   const { title, why, scope } = wordsOf(prompt, quoted, host, texts)
   const listed =
     prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null
@@ -132,11 +133,11 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           <Monogram host={host} />
           <div>
             <strong className="label">
-              <bdi>{prompt.name}</bdi>
+              <bdi>{visible(prompt.name)}</bdi>
             </strong>
             {prompt.kind === 'new' && (
               <span className="label">
-                <bdi>{prompt.username}</bdi>
+                <bdi>{visible(prompt.username)}</bdi>
               </span>
             )}
           </div>
@@ -149,14 +150,14 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
             const { dir, name } = splitFilePath(filePath)
             return (
               <li key={`${index}:${filePath}`}>
+                <span className="ask-file-name">
+                  <FileName name={name} />
+                </span>
                 {dir && (
                   <span className="ask-file-dir">
                     <FileName name={dir} />
                   </span>
                 )}
-                <span className="ask-file-name">
-                  <FileName name={name} />
-                </span>
                 {prompt.kind === 'files' && (
                   <button
                     className="secondary"

@@ -42,6 +42,8 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
   if (form) {
     return (
       <AccountScreen
+        // One screen for each account: what ends after it was left does nothing to the next one.
+        key={form.id ?? 'new'}
         form={form}
         logins={logins}
         permissions={permissions}
