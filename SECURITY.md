@@ -63,11 +63,14 @@ reproduce it. Only the latest release gets fixes.
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
   saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
-  started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
-  agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
+  started a download is fixed when its request is sent, by what last drove the tab or pop-up window. With
+  no request seen (`blob:`, `data:`, or a service worker answered) it is fixed when the download starts,
+  by what drives the page then: if you pressed in it since an agent did, it counts as yours. What drives
+  a page is an agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
   acting), or your
   click, key or toolbar. An address an agent loads stays its own, though you press in the page before
-  the request leaves, and through its redirects. What a page does after an agent's click or other input
+  the request leaves or a service worker answers it with a download, and through its redirects, until
+  the tab stops going there or goes to another address. What a page does after an agent's click or other input
   is not such an address: if you press in the page before its request leaves, it counts as yours. It
   stays so if the tab closes or changes hands before the file comes, and then the card shows in the
   window in front. What you download is not asked about. In a tab an agent is driving, a page that starts
@@ -87,9 +90,11 @@ reproduce it. Only the latest release gets fixes.
   Fresta lets them be opened or tells an agent where they are, so that the system warns before one runs.
   A file held for your yes is marked before it gets its name in `Downloads/Fresta`; one saved straight to
   its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
-  file without it. Closing a profile or Fresta waits a few seconds, in all, for the marks still to be
-  written; a file whose mark did not fit is listed as interrupted, with nothing to open it, and no agent
-  is told where it is: one held for your yes is deleted, any other stays unmarked where it was saved.
+  file without it. Closing a profile waits a few seconds for its marks still to be written, and quitting a few more for
+  all that still wait; a file whose mark did not fit is listed as interrupted, with nothing to open it,
+  and no agent is told where it is: one held for your yes is deleted, any other stays unmarked where it
+  was saved. A download that ends after its profile closed, and does not fit in that time, is marked
+  afterwards: it stays unmarked if Fresta quits first.
   Not marked either: what is left of a download that did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
   you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
