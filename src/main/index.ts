@@ -143,7 +143,11 @@ function bindProfileHost(
   })
 }
 
-function createIpcHost(appContext: AppContext, windowManager: BrowserWindowManager): IpcHost {
+function createIpcHost(
+  appContext: AppContext,
+  windowManager: BrowserWindowManager,
+  setTabCenters: (windowId: number, centers: unknown) => void,
+): IpcHost {
   const requireWindow = (sender: WebContents) => {
     const resolved = windowManager.resolveSender(sender)
     if (!resolved) throw new Error('Only the browser UI may call this')
@@ -186,7 +190,12 @@ function createIpcHost(appContext: AppContext, windowManager: BrowserWindowManag
       return profile.passwords.copy(id, controller.window)
     },
     importPasswords: (sender) => requireWindow(sender).controller.handleImportPasswords(),
-    run: (sender, command) => requireWindow(sender).controller.handleCommand(command, sender),
+    run: (sender, command) => {
+      const { controller } = requireWindow(sender)
+      if (command.type !== 'tab-strip-layout') return controller.handleCommand(command, sender)
+      setTabCenters(controller.id, command.centers)
+      return Promise.resolve()
+    },
     handlePagePermission: (sender, origin, name) =>
       windowManager
         .resolvePageSender(sender)
@@ -1202,7 +1211,12 @@ function startApp(): void {
       sessionsOf(profile).delete(own)
     },
   })
-  const disposeIpc = registerIpc(createIpcHost(appContext, windowManager), { ipcMain, app })
+  const disposeIpc = registerIpc(
+    createIpcHost(appContext, windowManager, (windowId, centers) => {
+      tabDrag.setTabCenters(windowId, centers)
+    }),
+    { ipcMain, app },
+  )
 
   const startUrl = process.env['FRESTA_START_URL']
   const savedWindows =

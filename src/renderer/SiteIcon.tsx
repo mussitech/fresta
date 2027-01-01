@@ -21,6 +21,7 @@ export function SiteIcon({ tab, busy }: { tab: TabState; busy: boolean }) {
       <img
         src={image}
         alt=""
+        draggable={false}
         onError={() => {
           setImage('')
         }}
