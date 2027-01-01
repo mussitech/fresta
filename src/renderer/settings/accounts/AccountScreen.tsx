@@ -1,7 +1,6 @@
 import {
   permissionsToUse,
   agentMarkIn,
-  othersOnHost,
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
@@ -38,13 +37,11 @@ export function AccountScreen({
   isAsked,
   onClose,
 }: Props) {
-  const { ask, accounts: words, common } = useText()
+  const { accounts: words, common } = useText()
   const isMounted = useMounted()
   const isNew = form.id === undefined
   const saved = logins.find(({ id }) => id === form.id)
   const mark = saved ? agentMarkIn(logins)(saved) : null
-  // Asked for by an agent: as its card did, the form says what the site already has.
-  const others = isAsked && isNew ? othersOnHost({ id: '', origin: form.origin }, logins).length : 0
   const named = <AccountName name={saved?.name ?? form.name} />
   return (
     <>
@@ -63,7 +60,6 @@ export function AccountScreen({
             </>
           )}
           {words.addIntro}
-          {others > 0 && ` ${ask.addSaved(others)}`}
         </p>
       </header>
       <AccountForm
@@ -71,6 +67,7 @@ export function AccountScreen({
         key={JSON.stringify([form.id, form.origin, form.name, form.username])}
         start={form}
         sites={sites}
+        logins={logins}
         permissions={saved ? permissionsToUse(permissions, saved) : []}
         saved={saved}
         level={level}
