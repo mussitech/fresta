@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs'
 import { join, parse } from 'node:path'
+import { codeOf } from '../error-code.ts'
 
 const MAX_FILENAME_BYTES = 200
 const MAX_EXTENSION_BYTES = 40
@@ -49,9 +50,7 @@ function pathOccupied(filePath: string): boolean {
     lstatSync(filePath)
     return true
   } catch (error: unknown) {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-    if (code === 'ENOENT') return false
+    if (codeOf(error) === 'ENOENT') return false
     throw error
   }
 }

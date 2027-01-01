@@ -1,6 +1,7 @@
 import { closeSync, fsyncSync, openSync, readFileSync, rmSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserCommand } from '../shared/types.ts'
+import { codeOf } from './error-code.ts'
 import { readJson } from './json-file.ts'
 import {
   LEGACY_PROFILE_FILES,
@@ -77,11 +78,6 @@ const regularFile = (path: string): Stats | null => {
   const info = lstatOrNull(path)
   return info?.isFile() === true ? info : null
 }
-
-const codeOf = (error: unknown): string =>
-  error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : 'unknown'
 
 /** Writes to the disk what the system may still hold in memory. */
 function syncFile(path: string): void {
