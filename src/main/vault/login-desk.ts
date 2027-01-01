@@ -3,6 +3,8 @@ import {
   isAllowedByChoice,
   isFileAction,
   saysMadeByAgent,
+  readsAsAnother,
+  twinOf,
   nicknameOf,
   type AgentPermission,
   type StillAllowed,
@@ -18,6 +20,7 @@ import {
   type SiteInfo,
 } from '../../shared/logins.ts'
 import type { AgentAccounts, Settings } from '../../shared/settings.ts'
+import { AgentError } from '../agents/agent-error.ts'
 import { texts } from '../language.ts'
 import {
   addTarget,
@@ -950,6 +953,10 @@ export class LoginDesk {
         : outcome
     if (added()) return told('yes')
     if (existingDraft) return told(await this.#until(added, waitMs, key, existingDraft))
+    // As for one the agent creates, and before the person is asked. A card already up was checked.
+    const isUp = this.#pending.some((pending) => pending.key === key)
+    const twin = isUp ? undefined : twinOf(this.#vault.list(form.origin), form.name)
+    if (twin) throw new AgentError(readsAsAnother(form.name, twin.name))
     const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,

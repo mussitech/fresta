@@ -446,6 +446,15 @@ void test('an account an agent made says so once the host has another', async ()
   assert.equal(offered.madeByAgent, true)
 })
 
+void test('an agent cannot ask for an account that reads as another of the site', async () => {
+  const vault = new Vault(newPath(), cipher)
+  await vault.save({ ...form, name: 'admin one' })
+  const desk = deskOf(vault)
+  const twin = { ...form, name: 'ａdmin  one', password: '' }
+  await assert.rejects(desk.request(agent, twin, 5), /reads the same as "admin one"/)
+  assert.equal(desk.prompt, null)
+})
+
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
   const vault = new Vault(newPath(), cipher)
   const login = await vault.save(form)
