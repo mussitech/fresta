@@ -394,7 +394,7 @@ export type SavePrompt = AskedLogin &
         hasPassword: boolean
         /** When the question is read: how many accounts the host has, and those of the site. */
         saved?: number
-        accounts?: (ShownOwner & { agentMark: AgentMark | null })[]
+        accounts?: (ShownOwner & { hasSavedPassword: boolean; agentMark: AgentMark | null })[]
         /** The account the card named changed before the press: a new one is saved. */
         isCopy?: boolean
       }
@@ -402,6 +402,8 @@ export type SavePrompt = AskedLogin &
         kind: 'update'
         username: string
         name: string
+        /** False for an account saved with an email only: saving replaces no password. */
+        hasSavedPassword: boolean
         agentMark?: AgentMark | null
         /** The account is no longer as the card took it: a new one is saved. */
         isCopy?: boolean

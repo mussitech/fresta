@@ -790,7 +790,13 @@ void test('Update leaves an account that is no longer what the card showed', asy
   ]) {
     const { vault, desk } = setup(t)
     const login = await vault.save(form)
-    await updateAfter(desk, () => typeOver(vault, login, changes))
+    // Still being written at the press: "Update" is refused there too, never turned into a copy.
+    let writing: Promise<unknown> = Promise.resolve()
+    await updateAfter(desk, () => {
+      writing = typeOver(vault, login, changes)
+      return Promise.resolve()
+    })
+    await writing
     const { name, username, password } = { ...form, ...changes }
     assert.deepEqual(savedAs(vault), [
       `${name} ${username} ${password}`,
@@ -804,6 +810,14 @@ void test('Update that the account already holds makes no second one', async (t)
   const login = await vault.save(form)
   await updateAfter(desk, () => typeOver(vault, login, { password: 'typed by hand' }))
   assert.deepEqual(savedAs(vault), ['admin ana@shop.test typed by hand'])
+  // The card said it saves a new one: it does, though the account is as it was again.
+  desk.offer({ origin: site, username: form.username, password: 'typed again' })
+  const id = desk.prompt?.id ?? 0
+  assert.equal(await desk.answer(id, { type: 'now', isCopy: true }), true)
+  assert.deepEqual(savedAs(vault), [
+    'admin ana@shop.test typed by hand',
+    'admin-2 ana@shop.test typed again',
+  ])
 })
 
 void test('Save writes over an account only when the username points at one', async (t) => {

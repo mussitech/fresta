@@ -143,6 +143,16 @@ const isStill = (login: Login | undefined, origin: string, seen: Seen, password:
   login.username === seen.username &&
   (login.password === seen.password || login.password === password)
 
+/**
+ * The account to write over, as it was seen. It is written only while it is still so, or already
+ * holds what is typed: else what is typed is a new one. A card says which of the two it offered:
+ * `'over'` writes that one or nothing, and `'new'` never writes it.
+ */
+export type Over = Seen & { readonly only?: 'over' | 'new' }
+
+/** The account a card showed changed before the write: nothing was written. */
+export class ChangedSinceSeenError extends Error {}
+
 /** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
 export function freeName(base: string, taken: ReadonlySet<string>, separator: string): string {
   let name = base.slice(0, 60).trim()
@@ -507,11 +517,11 @@ export class Vault {
   }
 
   /**
-   * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
-   * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
-   * `asked` is there when the person saves what an agent asked for.
+   * Adds an account, or changes the one whose id is in the form. With `over`, see `Over`: a write
+   * it does not allow throws `ChangedSinceSeenError`. `asked` is there when the person saves what
+   * an agent asked for.
    */
-  async save(form: LoginForm, byAgent = false, over?: Seen, asked?: Asked): Promise<LoginInfo> {
+  async save(form: LoginForm, byAgent = false, over?: Over, asked?: Asked): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
     const code = form.code.trim()
@@ -527,7 +537,11 @@ export class Vault {
       const wanted = known && !over ? this.#edited(form, known) : form
       const username = wanted.username.trim()
       let nickname = wanted.name.trim().slice(0, 60)
-      if (over && !isStill(known, origin, over, form.password)) {
+      const isChanged = over !== undefined && !isStill(known, origin, over, form.password)
+      if (isChanged && over.only === 'over') {
+        throw new ChangedSinceSeenError(texts().vault.changedElsewhere)
+      }
+      if (over && (isChanged || over.only === 'new')) {
         id = randomUUID()
         known = undefined
         const there = logins.filter((login) => login.origin === origin)

@@ -12,19 +12,23 @@ import { useReady } from './use-ready.ts'
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
   const { accountForm, accounts, ask, common, save } = useText()
-  const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
   const isCopy = prompt.isCopy === true
+  // The button may change its word under the pointer: the second click of a double one is not taken.
+  const isReady = useReady(isCopy)
   const byEmail = isNew && !prompt.hasPassword
   // The saved account whose password saving would change, by the rule of the write.
   const owner =
     prompt.kind === 'save' && prompt.hasPassword && !isCopy
       ? ownerOf(prompt.accounts ?? [], username, name)
       : undefined
+  // Only a saved password can be replaced.
+  const replaces =
+    prompt.kind === 'update' ? !isCopy && prompt.hasSavedPassword : owner?.hasSavedPassword
   const ownerMark = owner?.agentMark ? accounts.agentMarks[owner.agentMark] : ''
   const answer = (given: LoginAnswer): void => {
     if (!isReady) return
@@ -121,7 +125,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
         )}
         {isCopy && <p className="ask-scope">{save.asCopy}</p>}
-        {!isCopy && (!isNew || owner) && <p className="ask-scope">{save.replaces}</p>}
+        {replaces && <p className="ask-scope">{save.replaces}</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button

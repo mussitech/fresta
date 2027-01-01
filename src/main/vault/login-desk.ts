@@ -39,7 +39,15 @@ import {
   type PendingTargets,
 } from './prompt-targets.ts'
 import { MOST_ON_A_CARD } from './card-limit.ts'
-import { freeName, type Asker, type Seen, type Asked, type Vault } from './vault.ts'
+import {
+  ChangedSinceSeenError,
+  freeName,
+  type Over,
+  type Asker,
+  type Seen,
+  type Asked,
+  type Vault,
+} from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
 const NO_LASTS = 5 * 60_000
@@ -291,7 +299,8 @@ export class LoginDesk {
       const saved = othersOnHost({ id: '', origin: prompt.origin }, this.#vault.list()).length
       const markOf = agentMarkIn(this.#vault.list())
       const accounts = this.#vault.list(prompt.origin).map((login) => {
-        return { ...shownOwner(login), agentMark: markOf(login) }
+        const hasSavedPassword = login.kind === 'password'
+        return { ...shownOwner(login), hasSavedPassword, agentMark: markOf(login) }
       })
       return { ...prompt, saved, accounts }
     }
@@ -1209,22 +1218,27 @@ export class LoginDesk {
         about: login.id,
         asSeen: seen,
         isCopy: () => !this.#vault.isAsSeen(seen, origin, password),
-        prompt: { kind: 'update', origin, username, name: login.name },
+        prompt: {
+          kind: 'update',
+          origin,
+          username,
+          name: login.name,
+          hasSavedPassword: login.kind === 'password',
+        },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async (answer, context) => {
-          // A press on "Update" is not one for a new account: the card says so first.
-          const saidNew = answer.type === 'now' && answer.isCopy === true
-          if (!saidNew && !this.#vault.isAsSeen(seen, origin, password)) {
-            context.mustAskAgain = true
-            return
-          }
-          const { name } = seen
-          await this.#write({ origin, name, username, kind, password, code: '' }, seen)
+          // What the card said is what is done: "Update" never makes a new account, and a card
+          // that said it saves a new one never writes over.
+          const only = answer.type === 'now' && answer.isCopy === true ? 'new' : 'over'
+          const form = { origin, name: seen.name, username, kind, password, code: '' }
+          await this.#writeOnCard(form, { ...seen, only }, context)
         },
         target,
       })
       return
     }
+    // The account the card named at a press, should it have to ask again.
+    let named: string | undefined
     this.#add({
       key,
       prompt: { kind: 'save', origin, username, hasPassword: password !== '' },
@@ -1233,6 +1247,7 @@ export class LoginDesk {
         // The page may not have said who signed in, or said it wrong: the person's word counts.
         const typed = answer.username.trim()
         const nickname = answer.name.trim()
+        named = answer.over?.id ?? named
         const owner = ownerOf(this.#vault.list(origin), typed, nickname)
         if (owner && kind !== 'password') {
           const name = quotedName(owner.name, new URL(origin).host)
@@ -1245,11 +1260,13 @@ export class LoginDesk {
           return
         }
         const base = nickname || (owner?.name ?? nicknameOf(typed, origin))
-        // A nickname of theirs that is taken is refused, unless it is the one of that account.
-        const isKept = nickname !== '' && !owner && !answer.over
+        // A nickname of theirs that is taken is refused, unless it is the one of that account,
+        // or of the one the card named before it changed.
+        const ofNamed = this.#vault.find(named ?? '')?.name.toLowerCase()
+        const isKept = nickname !== '' && !owner && nickname.toLowerCase() !== ofNamed
         const name = over?.name ?? (isKept ? nickname : freeName(base, this.#namesOn(origin), '-'))
         const form = { origin, name, username: typed, kind, password, code: '' }
-        await this.#write(form, over && this.#seen(over))
+        await this.#writeOnCard(form, over && { ...this.#seen(over), only: 'over' }, context)
       },
       target,
     })
@@ -1338,8 +1355,22 @@ export class LoginDesk {
     }
   }
 
+  /** What a card writes. When the account it showed changed first, they are asked again. */
+  async #writeOnCard(
+    form: LoginForm,
+    over: Over | undefined,
+    context: AnswerContext,
+  ): Promise<void> {
+    try {
+      await this.#write(form, over)
+    } catch (error) {
+      if (!(error instanceof ChangedSinceSeenError)) throw error
+      context.mustAskAgain = true
+    }
+  }
+
   /** What the person typed, saved. With `over`, see `Vault.save`. */
-  #write(form: LoginForm, over: Seen | undefined, asked?: Asked): Promise<LoginInfo> {
+  #write(form: LoginForm, over: Over | undefined, asked?: Asked): Promise<LoginInfo> {
     const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over, asked)
     const id = over?.id ?? form.id
     return id === undefined ? write() : this.#byPerson(id, write)
