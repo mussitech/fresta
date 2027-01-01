@@ -23,6 +23,8 @@ interface Props {
   profiles: ProfileSummary[]
   /** Kept while another screen is open, with what was typed. */
   isShown: boolean
+  /** Whether the settings are behind a browser tab, where they stay as they were left. */
+  isTabHidden: boolean
 }
 
 type AvatarTarget = 'create' | { readonly profileId: string }
@@ -173,7 +175,9 @@ function ProfileAvatarField({
 }
 
 /** Full profile management screen inside Settings -> Profiles. */
-export function ProfilesSection({ currentProfile, profiles, isShown }: Props) {
+export function ProfilesSection({ currentProfile, profiles, isShown, isTabHidden }: Props) {
+  const isShownRef = useRef(isShown)
+  isShownRef.current = isShown
   const { common, profiles: words } = useText()
   const { run } = window.browser
   const mountedRef = useRef(true)
@@ -327,6 +331,8 @@ export function ProfilesSection({ currentProfile, profiles, isShown }: Props) {
       if (!mountedRef.current || fileSelectSeqRef.current !== seq || !isTargetActive(target)) {
         return
       }
+      // Picked or read after the person went to another screen: no crop opens behind it.
+      if (!isShownRef.current) return
       if (!valid) {
         setTargetError(target, words.invalidImage)
         return
@@ -947,6 +953,7 @@ export function ProfilesSection({ currentProfile, profiles, isShown }: Props) {
 
       {cropFile !== null && cropSourceUrl !== null && (
         <ProfileAvatarCropper
+          isHidden={isTabHidden}
           sourceUrl={cropSourceUrl}
           color={cropFile.target === 'create' ? newColor : editColor}
           onChangePhoto={() => {

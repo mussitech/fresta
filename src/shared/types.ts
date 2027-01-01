@@ -121,6 +121,8 @@ export interface FindState {
 export interface SettingsTab {
   section: SettingsSection
   active: boolean
+  /** Times a screen was asked for, also the one already open: each time its group opens. */
+  asked: number
 }
 
 /** Notice shown when the computer clock differs noticeably from a site's clock during 2FA. */

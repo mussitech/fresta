@@ -53,11 +53,12 @@ function Item({ section, current, onOpen, children }: ItemProps) {
 
 interface Props {
   current: SettingsSection
+  asked: number
   counts: SettingsCounts
 }
 
 /** The side menu: groups that fold, each opened and shut by hand for as long as the tab lives. */
-export function SettingsMenu({ current, counts }: Props) {
+export function SettingsMenu({ current, asked, counts }: Props) {
   const { common } = useText()
   const titles = useSettingsTitles()
   const visible = visibleSettingsSections()
@@ -65,12 +66,12 @@ export function SettingsMenu({ current, counts }: Props) {
   const [open, setOpen] = useState<ReadonlySet<SettingsGroup>>(
     () => new Set(currentGroup ? [currentGroup] : []),
   )
-  const [seen, setSeen] = useState(current)
+  const [seen, setSeen] = useState({ current, asked })
   /** Where there is no room beside the screen, the menu opens over it. */
   const [isShown, setShown] = useState(false)
-  // A screen reached from elsewhere opens the group it is in.
-  if (seen !== current) {
-    setSeen(current)
+  // A screen reached from elsewhere, also the one already open, opens the group it is in.
+  if (seen.current !== current || seen.asked !== asked) {
+    setSeen({ current, asked })
     setShown(false)
     if (currentGroup && !open.has(currentGroup)) setOpen(new Set([...open, currentGroup]))
   }
@@ -87,6 +88,17 @@ export function SettingsMenu({ current, counts }: Props) {
     chosen.current = null
     focusTitle()
   }, [current, isShown])
+  // Open over the screen, a click anywhere else shuts it.
+  useEffect(() => {
+    if (!isShown) return
+    const shut = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !nav.current?.contains(event.target)) setShown(false)
+    }
+    document.addEventListener('pointerdown', shut, true)
+    return () => {
+      document.removeEventListener('pointerdown', shut, true)
+    }
+  }, [isShown])
   const choose = (section: SettingsSection): void => {
     if (isShown) chosen.current = section
     setShown(false)

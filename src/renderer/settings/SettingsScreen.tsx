@@ -34,6 +34,8 @@ interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */
   hidden: boolean
   section: SettingsSection
+  /** See `SettingsTab`. */
+  asked: number
   settings: Settings
   accountsOpen: boolean
   accountsReadable: boolean
@@ -100,7 +102,8 @@ export function SettingsScreen(props: Props) {
       <ProfilesSection
         currentProfile={props.profile}
         profiles={profiles}
-        isShown={!hidden && current === 'profiles'}
+        isShown={current === 'profiles'}
+        isTabHidden={hidden}
       />
     ),
     'browser/appearance': () => <AppearanceScreen settings={settings} />,
@@ -120,7 +123,7 @@ export function SettingsScreen(props: Props) {
   }
   return (
     <div className="settings" hidden={hidden}>
-      <SettingsMenu current={current} counts={counts} />
+      <SettingsMenu current={current} asked={props.asked} counts={counts} />
       {!KEPT.includes(current) && <main key={current}>{screens[current]()}</main>}
       {KEPT.map((section) => (
         <main key={section} hidden={current !== section}>
