@@ -12,8 +12,6 @@ export interface LoginPromptTarget {
   readonly openerTabId?: number | undefined
 }
 
-export { hostOf }
-
 /** What is asked, naming its site: it is read away from the page that asked. */
 export function bodyOfAgentPrompt(prompt: AgentPrompt): string {
   const site = siteLabel(prompt.origin)

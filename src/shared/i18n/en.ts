@@ -843,15 +843,15 @@ export const en = {
       new: 'This time',
       change: 'Change it',
     },
-    notifyUse: (account: string, site?: string) =>
-      `${site === undefined ? 'Can' : `On ${site}: can`} it use the account "${account}"?`,
+    notifyUse: (account: string, site: string) =>
+      `On ${site}: can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string, site?: string) =>
-      `${site === undefined ? 'Can' : `For ${site}: can`} you add the account "${account}"?`,
+    notifyAdd: (account: string, site: string) =>
+      `For ${site}: can you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string, site?: string) =>
-      `${site === undefined ? 'Can' : `On ${site}: can`} it change the password of "${account}"?`,
+    notifyChange: (account: string, site: string) =>
+      `On ${site}: can it change the password of "${account}"?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',

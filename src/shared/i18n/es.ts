@@ -817,15 +817,12 @@ export const es: Texts = {
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
-    notifyUse: (account, site) =>
-      `${site === undefined ? '' : `En ${site}: `}¿puede usar la cuenta "${account}"?`,
+    notifyUse: (account, site) => `En ${site}: ¿puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
-    notifyAdd: (account, site) =>
-      `${site === undefined ? '' : `Para ${site}: `}¿puedes añadir la cuenta "${account}"?`,
+    notifyAdd: (account, site) => `Para ${site}: ¿puedes añadir la cuenta "${account}"?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
-    notifyChange: (account, site) =>
-      `${site === undefined ? '' : `En ${site}: `}¿puede cambiar la contraseña de "${account}"?`,
+    notifyChange: (account, site) => `En ${site}: ¿puede cambiar la contraseña de "${account}"?`,
   },
   vault: {
     notASite: 'Esa no es la dirección de un sitio.',
