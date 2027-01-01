@@ -96,7 +96,14 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     return Number(/\[(\d+)\]/.exec(line ?? '')?.[1])
   }
   await call('open_tab', { url: `http://127.0.0.1:${port}` })
-  return { call, answer, refOf, profile, press: (selector: string) => press(profile, selector) }
+  return {
+    call,
+    answer,
+    refOf,
+    profile,
+    origin: `http://127.0.0.1:${port}`,
+    press: (selector: string, typing?: string) => press(profile, selector, typing),
+  }
 }
 
 // What the debugger of the browser says.
@@ -106,8 +113,11 @@ const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 
-/** The person's click, on the first page of the browser that has `selector`, its own screens too. */
-async function press(profile: string, selector: string): Promise<void> {
+/**
+ * The person's click, on the first page of the browser that has `selector`, its own screens too.
+ * With `typing`, what the person then types there, and Enter.
+ */
+async function press(profile: string, selector: string, typing?: string): Promise<void> {
   const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
   const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
   const targets = TARGETS.parse(await list.json())
@@ -151,6 +161,17 @@ async function press(profile: string, selector: string): Promise<void> {
       }
       // The timer of a page not in front may be late: the click itself settles this.
       assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
+      if (typing === undefined) return
+      await send('Input.insertText', { text: typing })
+      for (const type of ['keyDown', 'keyUp']) {
+        const text = type === 'keyDown' ? '\r' : ''
+        await send('Input.dispatchKeyEvent', {
+          type,
+          key: 'Enter',
+          text,
+          windowsVirtualKeyCode: 13,
+        })
+      }
       return
     } finally {
       socket.close()
@@ -186,6 +207,14 @@ async function until(signal: AbortSignal, isSo: () => Promise<boolean>): Promise
   while (!(await isSo())) await sleep(100, undefined, { signal })
 }
 
+/** Answers `/later` itself: with nothing to show, and then with a download. */
+const LATER_WORKER = `addEventListener('fetch', (event) => {
+  if (new URL(event.request.url).pathname !== '/later') return
+  const file = { headers: { 'content-disposition': 'attachment; filename="later.csv"' } }
+  event.respondWith(fetch('/later-is-there').then(({ ok }) =>
+    ok ? new Response('a,b', file) : new Response(null, { status: 204 })))
+})`
+
 // Hidden, there is nobody to ask: a download taken for the agent's would be refused, not saved.
 void test(
   'what a person presses, in the toolbar or on the page, downloads as theirs',
@@ -193,11 +222,20 @@ void test(
   async (context) => {
     let isAutomatic = false
     let isWhole = false
-    const { call, press, profile } = await drive(
+    let isLater = false
+    const { call, press, profile, origin } = await drive(
       context,
       (request, response) => {
         if (request.url === '/file') {
           response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
+          return
+        }
+        if (request.url === '/sw.js') {
+          response.setHeader('content-type', 'text/javascript').end(LATER_WORKER)
+          return
+        }
+        if (request.url === '/later-is-there') {
+          response.writeHead(isLater ? 200 : 404).end()
           return
         }
         if (request.url === '/slow') {
@@ -210,11 +248,11 @@ void test(
           return
         }
         const start = isAutomatic ? '<script>document.querySelector("a").click()</script>' : ''
-        response
-          .setHeader('content-type', 'text/html')
-          .end(
-            `<a href="/file" download>Get file</a><a href="/slow" download>Get slowly</a>${start}`,
-          )
+        response.setHeader('content-type', 'text/html').end(
+          `<a href="/file" download>Get file</a><a href="/slow" download>Get slowly</a>${start}` +
+            `<script>navigator.serviceWorker.register('/sw.js')
+              navigator.serviceWorker.ready.then(() => { document.title = 'ready' })</script>`,
+        )
       },
       { agentDownloads: 'ask' },
     )
@@ -222,7 +260,13 @@ void test(
       const path = join(profile, 'got', name)
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
     }
-    await call('read_page')
+    await until(context.signal, async () => (await call('read_page')).includes('ready'))
+    // A load of the agent that brought nothing is still waiting when the person types its address.
+    // Only a service worker leaves one so: anything the network answers is a request, which takes it.
+    await call('navigate', { to: `${origin}/later` })
+    isLater = true
+    await press('input[spellcheck="false"]', `${origin}/later`)
+    await saved('later.csv')
     isAutomatic = true
     await press('[aria-label="Reload"]')
     await saved('e2e.csv')
