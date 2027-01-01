@@ -73,9 +73,6 @@ const AGENT_PREFERENCES = {
   disableDialogs: true,
 }
 
-/** How long the end of a renderer is waited for before the address is asked all the same. */
-const RENDERER_GONE_LIMIT = 2000
-
 const isBlank = (page: WebContents): boolean => ['', 'about:blank'].includes(page.getURL())
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url) || url === 'about:blank'
 const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
@@ -111,7 +108,6 @@ export interface TransferredTab {
   readonly error: string | undefined
   readonly stagedCert: PendingCertificate | undefined
   readonly certError: PendingCertificate | undefined
-  readonly isEnded: boolean
   readonly navGen: number
   readonly audible: boolean
   readonly wasLastSeen: boolean
@@ -124,44 +120,6 @@ export interface TransferredTab {
 function sameUrl(a: string, b: string): boolean {
   if (a === b) return true
   return URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href
-}
-
-/**
- * What the screen of `page` holds of `origins`, in any of its frames. A crashed page has nothing on
- * it; one that cannot be read, or with a frame that says nothing of where it came from, may have it.
- * So may a pop-up left on an `about:blank` of no origin, which a page can write in.
- */
-function onScreenOf(
-  page: WebContents,
-  origins: ReadonlySet<string>,
-  isPopup = false,
-): 'shows' | 'clear' | 'unknown' {
-  if (page.isCrashed()) return 'clear'
-  try {
-    const frames = page.mainFrame.framesInSubtree
-    const isThere = frames.some(
-      ({ url, origin }) => origins.has(certOriginOf(url)) || origins.has(certOriginOf(origin)),
-    )
-    if (isThere) return 'shows'
-    const isOpaque =
-      frames.some(({ url, origin }) => origin === 'null' && /^(data|blob):/.test(url)) ||
-      (isPopup && page.mainFrame.origin === 'null' && page.mainFrame.url === 'about:blank')
-    return isOpaque ? 'unknown' : 'clear'
-  } catch {
-    return 'unknown'
-  }
-}
-
-/**
- * Ends a renderer at once. Not `forcefullyCrashRenderer`: on Linux that one has the renderer crash
- * itself, and while its core is dumped, which may take minutes, it is not said to be gone.
- */
-function endRenderer(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL')
-  } catch {
-    // Gone already, which is what was wanted.
-  }
 }
 
 function sameOrigin(a: string, b: string): boolean {
@@ -184,8 +142,8 @@ export class Tabs {
   readonly #errors = new Map<number, string>()
   readonly #stagedCerts = new Map<number, PendingCertificate>()
   readonly #certErrors = new Map<number, PendingCertificate>()
-  /** Tabs and pop-ups asked again for an exception taken back, with nothing new open yet. */
-  readonly #ended = new Set<number>()
+  /** Tabs whose page is on its way to another, with nothing new open yet. */
+  readonly #pending = new Set<number>()
   readonly #navGen = new Map<number, number>()
   readonly #owners = new Map<number, string>()
   readonly #accounts = new Map<number, TabAccount>()
@@ -533,6 +491,7 @@ export class Tabs {
         security,
         certificate: info?.certificate ?? null,
         error: info?.error ?? null,
+        isTakenBack: origin === '' || !this.certificates.hasOrigin(page.session, origin),
       }
     }
     if (security === 'secure') {
@@ -560,136 +519,29 @@ export class Tabs {
   }
 
   /**
-   * Leaves what shows one of `origins` in `own`, once its exception was taken back and its
-   * connections are closed. A pop-up that shows it closes. A tab that shows it, and what cannot be
-   * told free of it or is still loading, asks its address again, most after its renderer is ended:
-   * nothing on the way can open after that, and the page cannot refuse. A page that fails does not
-   * spare the others: it is said at the end.
+   * Asks again for what the person's tabs on one of `origins` in `own` show, once its exception was
+   * taken back and its connections are closed. A page may refuse: it is then not shown as secure. A
+   * tab on its way to a page is left to get there, so that no address is lost.
    */
-  leaveOrigins(own: Session, origins: ReadonlySet<string>, awaitedTabId?: number): void {
+  askAgain(own: Session, origins: ReadonlySet<string>, awaitedTabId?: number): void {
     if (this.#disposed) return
-    const failures: unknown[] = []
-    const attempt = (act: () => void): void => {
-      try {
-        act()
-      } catch (error) {
-        failures.push(error)
-      }
-    }
-    // Those to ask again, and whether each shows the site.
-    const doubted = new Map<WebContents, boolean>()
-    const clear: WebContents[] = []
-    const sort = (page: WebContents, screen: 'shows' | 'clear' | 'unknown'): void => {
-      if (screen === 'clear' && !page.isLoading() && !page.isCrashed()) clear.push(page)
-      else doubted.set(page, screen === 'shows')
-    }
-    for (const { window, page } of [...this.#popups.values()]) {
-      attempt(() => {
-        if (page.isDestroyed() || page.session !== own) return
-        const url = page.getURL()
-        const screen = onScreenOf(page, origins, true)
-        // Destroyed, not closed: a page may refuse to be closed. One that waits for its first page
-        // has no address to ask for again, and nothing to lose.
-        if (screen === 'shows' || origins.has(certOriginOf(url)) || (!url && page.isLoading())) {
-          window.destroy()
-        } else if (url) sort(page, screen)
-      })
-    }
     for (const [id, view] of this.#views) {
-      attempt(() => {
-        const page = pageOfView(view)
-        if (!page || page.isDestroyed() || page.session !== own) return
-        const asleep = this.#asleep.get(id)
-        // Brought back and never opened.
-        if (asleep?.isRestored && !page.isLoading()) return
-        const isOfSite = origins.has(certOriginOf(asleep?.url ?? page.getURL()))
-        sort(page, isOfSite ? 'shows' : onScreenOf(page, origins))
-      })
+      if (this.#owners.has(id) || this.#pending.has(id)) continue
+      const page = pageOfView(view)
+      if (!page || page.isDestroyed() || page.session !== own) continue
+      const asleep = this.#asleep.get(id)
+      if (asleep?.isRestored) continue
+      const url = asleep?.url ?? (page.getURL() === 'about:blank' ? '' : page.getURL())
+      const origin = certOriginOf(url)
+      if (origin === '' || !origins.has(origin)) continue
+      this.#errors.delete(id)
+      this.#certErrors.delete(id)
+      this.#stagedCerts.delete(id)
+      this.#head(id, url)
+      if (sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
+      else this.#load(page, url)
+      if (id === awaitedTabId) this.#awaited = id
     }
-    attempt(() => {
-      // A renderer is ended with all its pages: one that is clear spares it, unless a page in it
-      // shows the site, or has a `#`, which loaded over itself asks the server for nothing.
-      const spared = new Set(clear.map((page) => page.getOSProcessId()))
-      const ended = new Set(
-        [...doubted]
-          .filter(([page, shows]) => {
-            return shows || page.getURL().includes('#') || !spared.has(page.getOSProcessId())
-          })
-          // 0 is a page with no renderer.
-          .flatMap(([page]) => page.getOSProcessId() || []),
-      )
-      for (const page of [...clear, ...doubted.keys()]) {
-        const isEnded = ended.has(page.getOSProcessId())
-        if (!isEnded && !doubted.has(page)) continue
-        attempt(() => {
-          this.#ended.add(page.id)
-          this.#leave(page, origins, isEnded)
-          if (page.id === awaitedTabId) this.#awaited = page.id
-        })
-      }
-      // Once each is waited for.
-      for (const pid of ended) endRenderer(pid)
-    })
-    this.#refresh()
-    if (failures.length > 0) {
-      throw new AggregateError(failures, 'Pages of a removed exception may still be open')
-    }
-  }
-
-  /**
-   * Asks again for what `page`, a tab or a pop-up, has; with `isEnded`, once its renderer is gone. A
-   * load asked for before that is lost with it. The event that says so may come late or never: the
-   * time limit asks then, and a late event asks once more.
-   */
-  #leave(page: WebContents, origins: ReadonlySet<string>, isEnded: boolean): void {
-    const ask = (): void => {
-      if (page.isDestroyed()) return
-      if (this.#views.get(page.id)?.webContents === page) this.#askAgain(page, origins)
-      else {
-        const url = page.getURL()
-        page.loadURL(isWebUrl(url) ? url : 'about:blank').catch(() => {
-          // The pop-up shows why by itself.
-        })
-      }
-    }
-    if (!isEnded) {
-      ask()
-      return
-    }
-    const gone = (): void => {
-      clearTimeout(late)
-      // Not from inside the event.
-      setImmediate(ask)
-    }
-    const late = setTimeout(ask, RENDERER_GONE_LIMIT)
-    page.once('render-process-gone', gone)
-    page.once('did-navigate', () => {
-      page.off('render-process-gone', gone)
-    })
-  }
-
-  /** Asks again for what the tab of `page` had, unless that is of `origins` and kept from it. */
-  #askAgain(page: WebContents, origins: ReadonlySet<string>): void {
-    const id = page.id
-    const url = this.#asleep.get(id)?.url ?? page.getURL()
-    this.#errors.delete(id)
-    this.#certErrors.delete(id)
-    this.#stagedCerts.delete(id)
-    // An agent's tab is not sent to a site that is kept from it. Nor is a `blob:` of the site
-    // asked for again: no server has it.
-    const isDropped = origins.has(certOriginOf(url)) && (this.#owners.has(id) || !isWebUrl(url))
-    const next = isDropped || url === '' ? 'about:blank' : url
-    this.#head(id, next)
-    // With a `#` the load adds an entry for the same address to the history: the old one goes.
-    const { navigationHistory } = page
-    const before = navigationHistory.getActiveIndex()
-    page.once('did-navigate', () => {
-      const added = navigationHistory.getActiveIndex() === before + 1
-      if (added && navigationHistory.getAllEntries()[before]?.url === next) {
-        navigationHistory.removeEntryAtIndex(before)
-      }
-    })
-    this.#load(page, next)
     this.#refresh()
   }
 
@@ -1149,10 +1001,13 @@ export class Tabs {
 
   #securityOf(id: number, page: WebContents, url: string): PageSecurity {
     if (this.#certErrors.has(id)) return 'bad-cert'
-    if (this.#errors.has(id) || this.#ended.has(id)) return 'neutral'
+    if (this.#errors.has(id)) return 'neutral'
     if (!page.isDestroyed()) {
-      const origin = certOriginOf(url)
-      if (origin !== '' && this.certificates.hasOrigin(page.session, origin)) return 'bad-cert'
+      // The page on screen too: it may not be the one of the address being loaded.
+      const isDoubted = [url, this.#addresses.get(id) ?? ''].some((address) =>
+        this.certificates.isDoubted(page.session, page, certOriginOf(address)),
+      )
+      if (isDoubted) return 'bad-cert'
     }
     return securityOf(url)
   }
@@ -1327,6 +1182,7 @@ export class Tabs {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       if (isMainFrame && !isSameDocument) {
         if (url === 'about:blank') return
+        this.#pending.add(id)
         this.#bumpNavGen(id)
         this.#errors.delete(id)
         this.#certErrors.delete(id)
@@ -1353,7 +1209,7 @@ export class Tabs {
           : null
       const isCertFailure = matchedStaged !== null || isCertificateErrorCode(code)
       if (code === ERR_ABORTED && !isCertFailure) return
-      this.#ended.delete(id)
+      this.#pending.delete(id)
       this.#stagedCerts.delete(id)
       const reason = matchedStaged?.error || description || texts().page.errorCode(code)
       this.#errors.set(id, reason)
@@ -1380,9 +1236,7 @@ export class Tabs {
       { reason }: Electron.RenderProcessGoneDetails,
     ): void => {
       if (reason === 'clean-exit' || this.contentsOf(id) !== page) return
-      // Ended by the browser itself, which already asked for the page again.
-      if (reason === 'killed' && this.#ended.has(id)) return
-      this.#ended.delete(id)
+      this.#pending.delete(id)
       this.#audible.delete(id)
       this.#certErrors.delete(id)
       this.#stagedCerts.delete(id)
@@ -1397,6 +1251,8 @@ export class Tabs {
     }
     const onDidStopLoading = (): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
+      if (!page.isLoading()) this.#pending.delete(id)
+      askWhenItBegan()
       // Nothing opened and nothing failed: it was a download, or the person stopped it.
       const isOver = !page.isLoading() && !this.#errors.has(id)
       if (isOver && this.#asleep.get(id)?.isRestored === false) this.#asleep.delete(id)
@@ -1404,7 +1260,8 @@ export class Tabs {
     }
     const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
-      this.#ended.delete(id)
+      this.#pending.delete(id)
+      this.certificates.committed(page)
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
         this.#spawnedFrom.delete(id)
@@ -1441,9 +1298,23 @@ export class Tabs {
       this.#forget(id, page)
       if (!own.isPersistent()) this.onPassingPageGone(own)
     }
-    // A page may ask the person to stay, but not while it is asked again.
-    const onWillPreventUnload = (event: Electron.Event): void => {
-      if (this.#ended.has(id)) event.preventDefault()
+    // Only the page says when it began. It is asked each time it may be able to answer.
+    const askWhenItBegan = (): void => {
+      if (page.isDestroyed() || page.isCrashed()) return
+      page.mainFrame.send('page-began', this.certificates.commitOf(page), performance.now())
+    }
+    const onBegan = (
+      _event: Electron.IpcMainEvent,
+      commit: unknown,
+      asked: unknown,
+      wall: unknown,
+      age: unknown,
+    ): void => {
+      if (typeof commit !== 'number' || typeof asked !== 'number') return
+      if (typeof wall !== 'number' || typeof age !== 'number') return
+      // Counted from when it was asked, so never later than it really was.
+      this.certificates.began(page, commit, { wall, mono: asked - age })
+      changed()
     }
 
     page.on('page-title-updated', onTitleUpdated)
@@ -1459,7 +1330,8 @@ export class Tabs {
     page.on('did-navigate', onDidNavigate)
     page.on('did-navigate-in-page', onDidNavigateInPage)
     page.on('destroyed', onDestroyed)
-    page.on('will-prevent-unload', onWillPreventUnload)
+    page.on('dom-ready', askWhenItBegan)
+    page.ipc.on('page-began', onBegan)
     cleanups.push(() => {
       if (page.isDestroyed()) return
       page.off('page-title-updated', onTitleUpdated)
@@ -1475,7 +1347,8 @@ export class Tabs {
       page.off('did-navigate', onDidNavigate)
       page.off('did-navigate-in-page', onDidNavigateInPage)
       page.off('destroyed', onDestroyed)
-      page.off('will-prevent-unload', onWillPreventUnload)
+      page.off('dom-ready', askWhenItBegan)
+      page.ipc.off('page-began', onBegan)
     })
 
     cleanups.push(this.icons.watch(id, page))
@@ -1517,7 +1390,6 @@ export class Tabs {
     const error = this.#errors.get(id)
     const stagedCert = this.#stagedCerts.get(id)
     const certError = this.#certErrors.get(id)
-    const isEnded = this.#ended.has(id)
     const navGen = this.#navGen.get(id) ?? 0
     const audible = this.#audible.has(id) || page.isCurrentlyAudible()
     const wasLastSeen = owner !== undefined && this.#lastSeen.get(owner) === id
@@ -1545,7 +1417,7 @@ export class Tabs {
     this.#errors.delete(id)
     this.#certErrors.delete(id)
     this.#stagedCerts.delete(id)
-    this.#ended.delete(id)
+    this.#pending.delete(id)
     this.#navGen.delete(id)
     this.#privateHolds.delete(id)
     if (privateSession !== null && ![...this.#privateHolds.values()].includes(privateSession)) {
@@ -1592,7 +1464,6 @@ export class Tabs {
       error,
       stagedCert,
       certError,
-      isEnded,
       navGen,
       audible,
       wasLastSeen,
@@ -1644,7 +1515,6 @@ export class Tabs {
       if (tab.error !== undefined) this.#errors.set(tab.id, tab.error)
       if (tab.stagedCert !== undefined) this.#stagedCerts.set(tab.id, tab.stagedCert)
       if (tab.certError !== undefined) this.#certErrors.set(tab.id, tab.certError)
-      if (tab.isEnded) this.#ended.add(tab.id)
       if (tab.navGen > 0) this.#navGen.set(tab.id, tab.navGen)
       if (tab.wasLastSeen && tab.owner !== undefined) this.#lastSeen.set(tab.owner, tab.id)
 
@@ -1690,7 +1560,7 @@ export class Tabs {
       this.#errors.delete(tab.id)
       this.#stagedCerts.delete(tab.id)
       this.#certErrors.delete(tab.id)
-      this.#ended.delete(tab.id)
+      this.#pending.delete(tab.id)
       this.#navGen.delete(tab.id)
       this.#privateHolds.delete(tab.id)
       if (tab.owner !== undefined) {
@@ -1942,7 +1812,7 @@ export class Tabs {
     this.#errors.clear()
     this.#stagedCerts.clear()
     this.#certErrors.clear()
-    this.#ended.clear()
+    this.#pending.clear()
     this.#navGen.clear()
     this.#owners.clear()
     this.#accounts.clear()
@@ -2084,17 +1954,8 @@ export class Tabs {
       popupPage.on('before-input-event', () => {
         this.onTabInput(popupId)
       })
-      popupPage.on('will-prevent-unload', (event) => {
-        if (this.#ended.has(popupId)) event.preventDefault()
-      })
-      const opened = (): void => {
-        this.#ended.delete(popupId)
-      }
-      popupPage.on('did-navigate', opened)
-      popupPage.on('did-fail-load', opened)
       const own = popupPage.session
       popupPage.once('destroyed', () => {
-        opened()
         this.onPopupClosed(popupId)
         this.#popups.delete(popupId)
         if (!own.isPersistent()) this.onPassingPageGone(own)
@@ -2249,7 +2110,7 @@ export class Tabs {
     this.#errors.delete(id)
     this.#certErrors.delete(id)
     this.#stagedCerts.delete(id)
-    this.#ended.delete(id)
+    this.#pending.delete(id)
     this.#navGen.delete(id)
     this.#owners.delete(id)
     this.#accounts.delete(id)

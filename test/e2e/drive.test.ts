@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
-import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -497,56 +497,6 @@ function certificates(context: TestContext, profile: string) {
   }
 }
 
-void test(
-  'a certificate taken back is warned about again, also by a form result that refuses to leave',
-  { timeout: 90_000 },
-  async (context) => {
-    const { profile } = await drive(context, (_, response) => {
-      response.setHeader('content-type', 'text/html').end(PAGE)
-    })
-    let served = 0
-    const form = await untrusted(context, profile, (request, response) => {
-      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
-      if (request.url === '/') {
-        response.end(
-          '<form method="post" action="/result"></form><script>onload = () => document.forms[0].submit()</script>',
-        )
-        return
-      }
-      served++
-      response.end(
-        '<title>Let in</title><script>onbeforeunload = (event) => event.preventDefault()</script>',
-      )
-    })
-    const url = `${form}result`
-    const { accept, takeBack, pressWhenThere } = certificates(context, profile)
-    await accept(form)
-    await until(
-      context.signal,
-      'the title Let in at url',
-      async () => (await tabAt(profile, url))?.title === 'Let in',
-    )
-    // Only a page that was touched may ask to stay.
-    await touch(profile, url, '1')
-    const before = served
-
-    await takeBack()
-    // Never secure on the way to the warning.
-    await until(context.signal, 'the warning to be back', async () => {
-      const tab = await tabAt(profile, url)
-      assert.notEqual(tab?.security, 'secure')
-      return Boolean(tab?.certificateError)
-    })
-    assert.equal((await tabAt(profile, url))?.security, 'bad-cert')
-    assert.equal(served, before)
-    // Going on is the person's choice again.
-    await pressWhenThere('.cert-proceed')
-    await until(context.signal, 'the site to be asked again', () =>
-      Promise.resolve(served > before),
-    )
-  },
-)
-
 /** What `coming` gives, or an error that says what did not come. */
 async function within<T>(signal: AbortSignal, what: string, coming: Promise<T>): Promise<T> {
   let come: { value: T } | undefined
@@ -558,319 +508,9 @@ async function within<T>(signal: AbortSignal, what: string, coming: Promise<T>):
   return come.value
 }
 
-/** The addresses of the pages that are open, pop-ups too. */
-async function openPages(profile: string): Promise<string[]> {
-  return (await pages(profile)).map(({ url }) => url)
-}
-
-/** The plain address of the site of `drive`, which its agent's tab shows. */
-async function plainSite(profile: string): Promise<string> {
-  const urls = await openPages(profile)
-  const found = urls.find((url) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url))
-  assert.ok(found)
-  return found
-}
-
+// The answer arrived before the exception was taken back, and opens after: a page may do that to stay.
 void test(
-  'a certificate taken back leaves no frame, pop-up or blob of the site open',
-  { timeout: 90_000 },
-  async (context) => {
-    let secure = ''
-    const { profile } = await drive(context, (request, response) => {
-      response.setHeader('content-type', 'text/html')
-      if (request.url !== '/host' && request.url !== '/other-host') {
-        response.end(PAGE)
-        return
-      }
-      const framed = request.url === '/host' ? secure : `${secure}leaves`
-      response.end(
-        `<title>Host</title><script>onmessage = () => { document.title = 'Framed' }</script>
-        <iframe src="${framed}"></iframe>`,
-      )
-    })
-    const tells = '<script>parent.postMessage("in", "*")</script>'
-    // A frame that leaves for an address that says nothing of where it came from.
-    const leaves = `<script>location = 'data:text/html,${encodeURIComponent(tells)}'</script>`
-    secure = await untrusted(context, profile, (request, response) => {
-      response
-        .setHeader('content-type', 'text/html')
-        .setHeader('cache-control', 'no-store')
-        .end(request.url === '/leaves' ? leaves : `<title>Let in</title>${tells}`)
-    })
-    const { accept, takeBack } = certificates(context, profile)
-    const plain = await plainSite(profile)
-    await accept(secure)
-    await until(
-      context.signal,
-      'the title Let in at secure',
-      async () => (await tabAt(profile, secure))?.title === 'Let in',
-    )
-    // Another site than the one of `drive`: the same server by another name.
-    const host = `${plain.replace('127.0.0.1', 'localhost')}host`
-    await run(profile, { type: 'new-tab', url: host })
-    await until(
-      context.signal,
-      'the title Framed at host',
-      async () => (await tabAt(profile, host))?.title === 'Framed',
-    )
-    const other = host.replace('/host', '/other-host')
-    await run(profile, { type: 'new-tab', url: other })
-    await until(
-      context.signal,
-      'the title Framed at other',
-      async () => (await tabAt(profile, other))?.title === 'Framed',
-    )
-    const popup = `${secure}popup`
-    await touch(profile, host, `window.open('${popup}', '_blank', 'width=300,height=300')`)
-    await until(context.signal, 'the pop-up', async () =>
-      (await openPages(profile)).includes(popup),
-    )
-    // A blob of the site is the site, and no server has it.
-    const blob = `${secure}blob`
-    await run(profile, { type: 'new-tab', url: blob })
-    await until(
-      context.signal,
-      'the tab of the blob',
-      async () => (await tabAt(profile, blob))?.title === 'Let in',
-    )
-    await touch(
-      profile,
-      blob,
-      'location = URL.createObjectURL(new Blob(["<title>Blobbed</title>"], { type: "text/html" }))',
-    )
-    await until(context.signal, 'the blob', async () =>
-      (await shownTabs(profile)).some((tab) => tab.title === 'Blobbed'),
-    )
-
-    await takeBack()
-    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    await until(deadline, 'the host to load again and its pop-up to close', async () => {
-      const tab = await tabAt(profile, host)
-      return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
-    })
-    await until(
-      deadline,
-      'the other host',
-      async () => (await tabAt(profile, other))?.title === 'Host',
-    )
-    await until(deadline, 'the blob to be gone', async () =>
-      (await shownTabs(profile)).every((tab) => !tab.url.startsWith('blob:')),
-    )
-  },
-)
-
-// None shows the site, but none can be told free of it either.
-void test(
-  'a certificate taken back asks again for what cannot be told free of it, and keeps what was typed',
-  { timeout: 90_000 },
-  async (context) => {
-    let routed = 0
-    let stalled = 0
-    const { profile } = await drive(context, (request, response) => {
-      response.setHeader('content-type', 'text/html')
-      // Never over: still loading when the exception is taken back.
-      if (request.url === '/slow') {
-        response.write(`<title>Slow</title>${' '.repeat(4096)}`)
-        return
-      }
-      // Its second answer never starts: what the tab loads again stays on the way.
-      if (request.url === '/stall') {
-        if (stalled++ === 0) response.write(`<title>Stall</title>${' '.repeat(4096)}`)
-        return
-      }
-      if (request.url === '/unsaid') {
-        routed++
-        response.end('<title>Unsaid</title><iframe src="data:text/html,"></iframe>')
-        return
-      }
-      response.end(PAGE)
-    })
-    const secure = await untrusted(context, profile, (_, response) => {
-      response
-        .setHeader('content-type', 'text/html')
-        .setHeader('cache-control', 'no-store')
-        .end('<title>Let in</title>')
-    })
-    const { accept, takeBack } = certificates(context, profile)
-    const plain = await plainSite(profile)
-    // Opened first, so that it is gone over first. It has nothing to do with the site.
-    const crashed = `${plain}crashed`
-    await run(profile, { type: 'new-tab', url: crashed })
-    await until(
-      context.signal,
-      'the title Greeter at crashed',
-      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
-    )
-    // Nor has this one: what was typed in it stays.
-    const kept = `${plain}kept`
-    await run(profile, { type: 'new-tab', url: kept })
-    await until(
-      context.signal,
-      'the title Greeter at kept',
-      async () => (await tabAt(profile, kept))?.title === 'Greeter',
-    )
-    await touch(profile, kept, 'document.getElementById("n").value = "typed"')
-    await accept(secure)
-    await until(
-      context.signal,
-      'the title Let in at secure',
-      async () => (await tabAt(profile, secure))?.title === 'Let in',
-    )
-    // Nor have these: a route that cannot be told free of it, and a page still loading.
-    const route = `${plain}unsaid#/route`
-    await run(profile, { type: 'new-tab', url: route })
-    await until(
-      context.signal,
-      'the route',
-      async () => (await tabAt(profile, route))?.title === 'Unsaid',
-    )
-    const slow = `${plain}slow`
-    await run(profile, { type: 'new-tab', url: slow })
-    await until(
-      context.signal,
-      'the slow tab',
-      async () => (await tabAt(profile, slow))?.title === 'Slow',
-    )
-    const stall = `${plain}stall`
-    await run(profile, { type: 'new-tab', url: stall })
-    await until(
-      context.signal,
-      'the stalled tab',
-      async () => (await tabAt(profile, stall))?.title === 'Stall',
-    )
-    const popups = [`${plain}unsaid`, `${plain}slow`]
-    for (const [name, address] of popups.entries()) {
-      await touch(profile, kept, `window.open('${address}', 'w${name}', 'width=300,height=300')`)
-    }
-    const opened = async (): Promise<number> =>
-      (await openPages(profile)).filter((url) => popups.includes(url)).length
-    await until(context.signal, 'the other pop-ups', async () => (await opened()) === 3)
-    const asked = routed
-    await onPage(
-      profile,
-      async (_, send) => {
-        // Killed, not `Page.crash`: that one dumps core, and where systemd-coredump keeps the dump,
-        // as on Ubuntu, the end of the page is only said minutes later. It may not answer.
-        void send('Page.navigate', { url: 'chrome://kill' }).catch(() => undefined)
-        await until(context.signal, 'the crash to be said', async () =>
-          Boolean((await tabAt(profile, crashed))?.error),
-        )
-        return true
-      },
-      (url) => url === crashed,
-    )
-
-    await takeBack()
-    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(30_000)])
-    // What could not be read loaded again.
-    await until(
-      deadline,
-      'the crashed tab',
-      async () => (await tabAt(profile, crashed))?.error === null,
-    )
-    // Asked for again, and where they were: the tab and the pop-up, and neither pop-up closes.
-    await until(deadline, 'the route to be asked again', () => Promise.resolve(routed >= asked + 2))
-    await until(
-      deadline,
-      'the route',
-      async () => (await tabAt(profile, route))?.title === 'Unsaid',
-    )
-    assert.equal(await opened(), 3)
-    // And nothing of the way there is left behind it.
-    assert.equal((await tabAt(profile, route))?.canGoBack, false)
-    // Still loading is not a bad certificate, should the person stop it now.
-    await until(deadline, 'the stalled tab to be asked again', () => Promise.resolve(stalled > 1))
-    assert.equal((await tabAt(profile, stall))?.security, 'neutral')
-    await onPage(
-      profile,
-      async (evaluate) => {
-        assert.equal(await evaluate('document.getElementById("n").value'), 'typed')
-        return true
-      },
-      (url) => url === kept,
-    )
-  },
-)
-
-void test(
-  'a certificate taken back stops what is still loading from the site',
-  { timeout: 90_000 },
-  async (context) => {
-    const { profile } = await drive(context, (_, response) => {
-      response.setHeader('content-type', 'text/html').end(PAGE)
-    })
-    const held = Promise.withResolvers<ServerResponse>()
-    const secure = await untrusted(context, profile, (request, response) => {
-      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
-      // Asked for over the connection of the exception, and answered once it is taken back.
-      if (request.url === '/held') held.resolve(response)
-      else response.end('<title>Let in</title>')
-    })
-    const { accept, takeBack } = certificates(context, profile)
-    await accept(secure)
-    await until(
-      context.signal,
-      'the title Let in at secure',
-      async () => (await tabAt(profile, secure))?.title === 'Let in',
-    )
-    const from = `${await plainSite(profile)}from`
-    await run(profile, { type: 'new-tab', url: from })
-    await until(
-      context.signal,
-      'the title Greeter at from',
-      async () => (await tabAt(profile, from))?.title === 'Greeter',
-    )
-    await touch(profile, from, `location.href = '${secure}held'`)
-    const response = await within(context.signal, 'the held request', held.promise)
-
-    // The reload may close the request before it is answered.
-    const answered = once(response, 'close')
-    await takeBack()
-    response.end('<title>Held</title>')
-    await within(context.signal, 'the held request to end', answered)
-    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    await until(deadline, 'no tab to be loading', async () =>
-      (await shownTabs(profile)).every((tab) => !tab.loading),
-    )
-    const shown = await shownTabs(profile)
-    assert.deepEqual(
-      shown.filter((tab) => tab.url === `${secure}held` && tab.security !== 'bad-cert'),
-      [],
-    )
-    assert.ok(!(await openPages(profile)).includes(`${secure}held`))
-  },
-)
-
-/** An address in front of `site`, which can be made to leave new connections unanswered. */
-async function stallable(context: TestContext, site: string) {
-  let isStalled = false
-  const open = new Set<Socket>()
-  const front = createTcpServer((socket) => {
-    open.add(socket)
-    socket.on('error', () => undefined)
-    if (isStalled) return
-    const back = connect(Number(new URL(site).port), '127.0.0.1')
-    back.on('error', () => undefined)
-    socket.pipe(back).pipe(socket)
-    socket.on('close', () => back.destroy())
-    back.on('close', () => socket.destroy())
-  }).listen(0, '127.0.0.1')
-  await once(front, 'listening')
-  context.after(() => {
-    for (const socket of open) socket.destroy()
-    front.close()
-  })
-  return {
-    url: `https://127.0.0.1:${(front.address() as AddressInfo).port}/`,
-    stall: (): void => {
-      isStalled = true
-    },
-  }
-}
-
-// An answer that arrived before the exception was taken back is still on its way to the screen.
-void test(
-  'a certificate taken back ends a page that was about to open again over it',
+  'a page that came by a certificate taken back is not shown as secure, even when it opens after',
   { timeout: 90_000 },
   async (context) => {
     const { profile } = await drive(context, (_, response) => {
@@ -878,18 +518,18 @@ void test(
     })
     let served = 0
     const second = Promise.withResolvers<ServerResponse>()
-    const direct = await untrusted(context, profile, (request, response) => {
+    const url = await untrusted(context, profile, (request, response) => {
       response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
       if (request.url !== '/') response.writeHead(404).end()
-      else if (served++ === 0) response.end('<title>Forged</title>')
+      else if (served++ === 0) response.end('<title>Let in</title>')
       else second.resolve(response)
     })
-    const { url, stall } = await stallable(context, direct)
     const { accept, takeBack } = certificates(context, profile)
     await accept(url)
-    await until(context.signal, 'the forged page', async () => {
-      return (await tabAt(profile, url))?.title === 'Forged'
+    await until(context.signal, 'the page let in', async () => {
+      return (await tabAt(profile, url))?.title === 'Let in'
     })
+    // Busy, the page does not open what arrives for it.
     const busy = 20_000
     await touch(
       profile,
@@ -898,62 +538,17 @@ void test(
     )
     const blocked = Date.now()
     const response = await within(context.signal, 'the second request', second.promise)
-    const sent = new Promise((done) => {
-      response.end('<title>Forged</title>', () => {
-        done(undefined)
-      })
-    })
-    await within(context.signal, 'the answer to be sent', sent)
-    await sleep(1000, undefined, { signal: context.signal })
-    stall()
+    await new Promise<void>((sent) => response.end('<title>In flight</title>', sent))
     await takeBack()
     assert.ok(Date.now() - blocked < busy, 'taken back too late to prove anything')
-    // Past the time the page is busy, when what was on its way would open.
-    while (Date.now() - blocked < busy + 5000) {
+    await until(context.signal, 'the page on its way to open', async () => {
       const tab = await tabAt(profile, url)
-      assert.notEqual(tab?.security, 'secure', 'the forged page is shown as secure')
-      assert.notEqual(tab?.title, 'Forged', 'the forged page is still there')
-      await sleep(200, undefined, { signal: context.signal })
-    }
-  },
-)
-
-// Such a pop-up has no address yet, and nothing on it to lose. Where it goes cannot be told, so the
-// held page is of the plain site: a pop-up gets to the other only over a connection already open.
-void test(
-  'a certificate taken back closes a pop-up that still waits for its first page',
-  { timeout: 90_000 },
-  async (context) => {
-    const held = Promise.withResolvers<ServerResponse>()
-    const { profile } = await drive(context, (request, response) => {
-      response.setHeader('content-type', 'text/html')
-      if (request.url === '/held') held.resolve(response)
-      else response.end(PAGE)
+      assert.notEqual(tab?.security, 'secure', 'the page is shown as secure')
+      return tab?.title === 'In flight' && !tab.loading
     })
-    const secure = await untrusted(context, profile, (_, response) => {
-      response.setHeader('content-type', 'text/html').end('<title>Let in</title>')
-    })
-    const { accept, takeBack } = certificates(context, profile)
-    await accept(secure)
-    await until(context.signal, 'the page let in', async () => {
-      return (await tabAt(profile, secure))?.title === 'Let in'
-    })
-    const plain = await plainSite(profile)
-    const from = `${plain}from`
-    await run(profile, { type: 'new-tab', url: from })
-    await until(context.signal, 'the opener', async () => {
-      return (await tabAt(profile, from))?.title === 'Greeter'
-    })
-    const count = async (): Promise<number> => (await pages(profile)).length
-    const before = await count()
-    await touch(profile, from, `window.open('${plain}held', '_blank', 'width=300,height=300')`)
-    const response = await within(context.signal, 'the first request of the pop-up', held.promise)
-    await until(context.signal, 'the pop-up', async () => (await count()) > before)
-    await takeBack()
-    response.end('<title>Held</title>')
-    await sleep(2000, undefined, { signal: context.signal })
-    // Settings, which `takeBack` closed, is no page of the count.
-    assert.equal(await count(), before, 'the pop-up is still open')
+    // Answered by the page, so after what the browser asked it.
+    await touch(profile, url, '1')
+    assert.equal((await tabAt(profile, url))?.security, 'bad-cert')
   },
 )
 

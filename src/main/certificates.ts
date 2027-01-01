@@ -24,6 +24,16 @@ export interface AllowedCertificate {
   error: string | null
 }
 
+/** A time by both clocks: the system's, which may be set back, and one that stops while asleep. */
+export interface Moment {
+  wall: number
+  mono: number
+}
+
+/** Whether a page that began at `page` began after `removal`. Only when both clocks say so. */
+export const beganAfter = (page: Moment, removal: Moment): boolean =>
+  page.wall > removal.wall && page.mono > removal.mono
+
 /**
  * In-memory, per-session allowlist of invalid certificates explicitly bypassed by the person.
  * Scoped to `(session, origin, fingerprint)` to match Chromium's TLS socket pool boundary,
@@ -35,6 +45,10 @@ export class CertificateAllowlist<S extends object = object> {
   readonly #listed = new Set<S>()
   /** Taken back, with connections or pages that may still be open: the latest try for each origin. */
   readonly #leaving = new Map<S, Map<string, symbol>>()
+  /** When the connections of an exception taken back were last closed. */
+  readonly #closed = new Map<S, Map<string, Moment>>()
+  /** For the page of each tab: how many it has opened, and when the one open now began. */
+  readonly #pages = new WeakMap<object, { commit: number; began: Moment | null }>()
   readonly #onChange: () => void
 
   constructor(onChange: () => void = () => undefined) {
@@ -137,15 +151,41 @@ export class CertificateAllowlist<S extends object = object> {
     return true
   }
 
+  /** `page` opened another page, of which nothing is known yet. */
+  committed(page: object): void {
+    this.#pages.set(page, { commit: this.commitOf(page) + 1, began: null })
+  }
+
+  commitOf(page: object): number {
+    return this.#pages.get(page)?.commit ?? 0
+  }
+
+  /** What the page open in `page` says of itself; too late if another one opened since. */
+  began(page: object, commit: number, began: Moment): void {
+    if (commit === this.commitOf(page)) this.#pages.set(page, { commit, began })
+  }
+
+  /**
+   * Whether what `page` shows of `origin` may have come by an exception: there is one, or it was
+   * taken back and the page is not known to have begun after its connections were closed.
+   */
+  isDoubted(session: S, page: object, origin: string): boolean {
+    if (this.hasOrigin(session, origin)) return true
+    const closed = this.#closed.get(session)?.get(origin)
+    const began = this.#pages.get(page)?.began
+    return closed !== undefined && (!began || !beganAfter(began, closed))
+  }
+
   /**
    * Takes back the exceptions of `origins` in `session`. Nothing is allowed from this call on, and
-   * `hasOrigin` holds until `close` ends the connections and pages that went by them. If it fails,
-   * it goes on holding, until a later try succeeds.
+   * `hasOrigin` holds until `close` ends the connections that went by them and `ask` asks again for
+   * the pages. If `close` fails, it goes on holding, until a later try succeeds.
    */
   async takeBack(
     session: S,
     origins: ReadonlySet<string>,
     close: () => Promise<void>,
+    ask: () => void | Promise<void> = () => undefined,
   ): Promise<void> {
     const leaving = this.#leaving.get(session) ?? new Map<string, symbol>()
     this.#leaving.set(session, leaving)
@@ -154,7 +194,16 @@ export class CertificateAllowlist<S extends object = object> {
       leaving.set(origin, ticket)
       this.revoke(session, origin)
     }
-    await close()
+    try {
+      await close()
+      const closed = this.#closed.get(session) ?? new Map<string, Moment>()
+      this.#closed.set(session, closed)
+      // Before anything is asked again.
+      const now = { wall: Date.now(), mono: performance.now() }
+      for (const origin of origins) closed.set(origin, now)
+    } finally {
+      await ask()
+    }
     // The latest try started after every other one, so it closed what they were closing.
     for (const origin of origins) if (leaving.get(origin) === ticket) leaving.delete(origin)
     if (leaving.size === 0) this.#leaving.delete(session)
@@ -163,6 +212,9 @@ export class CertificateAllowlist<S extends object = object> {
 
   /** Removes every certificate exception associated with `session`. */
   forgetSession(ended: object): void {
+    for (const session of this.#closed.keys()) {
+      if (session === ended) this.#closed.delete(session)
+    }
     for (const session of [...this.#allowed.keys(), ...this.#listed]) {
       if (session !== ended) continue
       this.#allowed.delete(session)

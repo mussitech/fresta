@@ -544,7 +544,7 @@ export const en = {
       adsOff: 'Allowed here. The blocker is off for every site.',
       certificate: 'Certificate warning ignored',
       certificateHint:
-        'Until Fresta closes. Someone could be reading this connection. Removing it reloads the tabs with this site, also in a frame, and what is still loading, and closes its pop-ups.',
+        'Until Fresta closes. Someone could be reading this connection. Removing it reloads your tabs on this site.',
       removeCertificate: (site: string): string => `Warn again about the certificate of ${site}`,
       agents: 'Agents have permissions here',
       agentsHint: 'Seen and removed in Agents.',

@@ -514,7 +514,7 @@ export const pt: Texts = {
       adsOff: 'Liberados aqui. O bloqueador está desligado para todos os sites.',
       certificate: 'Aviso de certificado ignorado',
       certificateHint:
-        'Até o Fresta fechar. Alguém pode estar lendo esta conexão. Remover recarrega as abas com o site, também em um quadro, e o que ainda está carregando, e fecha os pop-ups dele.',
+        'Até o Fresta fechar. Alguém pode estar lendo esta conexão. Ao remover, as suas abas deste site são recarregadas.',
       removeCertificate: (site) => `Voltar a avisar sobre o certificado de ${site}`,
       agents: 'Agentes têm permissões aqui',
       agentsHint: 'Vistas e removidas em Agentes.',

@@ -69,6 +69,8 @@ export interface SiteInfoState {
   security: Exclude<PageSecurity, 'neutral'>
   certificate: SiteCertificate | null
   error: string | null
+  /** The page came by an exception that is no longer there. */
+  isTakenBack?: boolean
 }
 
 export interface TabState {

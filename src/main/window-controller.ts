@@ -1467,9 +1467,9 @@ export class WindowController {
   }
 
   /**
-   * The one way an exception is taken back: no connection or page of this profile goes on using it,
-   * and no agent goes near the site until that is done. It rejects when that could not be done, and
-   * the exception stays listed, to be taken back again.
+   * The one way an exception is taken back: the connections of this profile close, its tabs on the
+   * site ask again, and no agent goes near the site until that is done. It rejects when the
+   * connections could not be closed, and the exception stays listed, to be taken back again.
    */
   async #takeBack(
     own: Session,
@@ -1477,22 +1477,22 @@ export class WindowController {
     awaitedTabId?: number,
   ): Promise<void> {
     if (origins.size === 0) return
-    await this.profile.certificates.takeBack(own, origins, async () => {
+    await this.profile.certificates.takeBack(
+      own,
+      origins,
       // Closed first, so that what loads again is checked again.
-      const closed = own.closeAllConnections()
-      try {
-        await closed
-      } finally {
+      () => own.closeAllConnections(),
+      async () => {
         // Each window on its own: one that fails does not spare the others.
         await Promise.all(
           this.#host.windowsForProfile(this.profile.id).map((win) =>
             Promise.resolve().then(() => {
-              win.tabs.leaveOrigins(own, origins, win === this ? awaitedTabId : undefined)
+              win.tabs.askAgain(own, origins, win === this ? awaitedTabId : undefined)
             }),
           ),
         )
-      }
-    })
+      },
+    )
   }
 
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {

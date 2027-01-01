@@ -140,16 +140,17 @@ reproduce it. Only the latest release gets fixes.
   ends when that session closes or when you take it back: from the site info card in the address bar, from
   Settings, **Privacy**, **Site permissions**, or with **Clear data**. Neither of the last two reaches private
   tabs or the separate sessions of agents' tabs: there, use the card, or close the tabs.
-  Taking it back closes the connections. A pop-up that shows the site, or still waits for its first
-  page, closes. A tab that shows it, also in a frame, has its page ended and asks for its address again:
-  the page cannot refuse, nothing on its way can open, and a form is not sent again. Tabs and pop-ups
-  that cannot be told free of the site (a `data:` frame that does not say where it came from, a page
-  that cannot be read), or that are crashed or still loading, ask again too. What was typed in them is
-  lost. A page that shares its process with an ended one also asks again. A tab that would go to a
-  `blob:` of the site, or an agent's tab to the site, goes blank. Until something new opens, none of
-  these is shown as secure. A page of another site that already got something from it, such as a
-  script, an image or data, keeps it until reloaded. Agent tabs are strictly blocked from loading any
-  origin with an active invalid-certificate exception.
+  Taking it back closes the connections and asks again for your tabs on that site. A tab on its way to a
+  page is left to get there. A page may refuse to be left, and a page that was already on its way can
+  still open: Fresta cannot take it off the screen, so it says that the certificate is not trusted. It
+  says so for that site until a page is brought by a request made after the connections were closed.
+  Close the tab, or reload it, to be rid of such a page. A `javascript:` address or `document.write` in
+  an old page does not clear this. Pop-ups stay as they are, and have no security mark. The site inside
+  a frame of another page is not asked again, and that page shows only its own security. Chromium keeps
+  in its cache nothing that came by an invalid certificate, and gives such a site no service worker. What
+  a page that is still open already holds, and the cookies and other data the site stored, stay: reload
+  or close the page, and use **Clear data**. Agent tabs are strictly blocked from loading any origin with
+  an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
