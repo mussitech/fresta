@@ -62,11 +62,9 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
   )
   // Only now, so that the agent has already looked for a browser that was closed. The feature is
   // one that people set, and does not touch the sandbox: it starts as ever.
-  const isLimited = process.env['PROBE_LIMIT'] === '1'
   const browser = spawn(
-    isLimited ? 'prlimit' : program,
+    program,
     [
-      ...(isLimited ? ['--core=1:1', program] : []),
       '--enable-features=WaylandWindowDecorations',
       '--hidden',
       '--use-mock-keychain',
@@ -699,16 +697,9 @@ void test(
     await onPage(
       profile,
       async (_, send) => {
-        // A page that crashes does not answer.
-        const pid = await pidOf(profile, crashed)
-        context.after(watch(pid))
-        say(`full: sending Page.crash to pid ${pid}`)
-        if (process.env['PROBE_KILL'] === '1') {
-          void send('Page.navigate', { url: 'chrome://kill' }).then(
-            (said) => { say(`kill answered ${JSON.stringify(said)}`) },
-            (error: unknown) => { say(`kill not answered: ${String(error)}`) },
-          )
-        } else void send('Page.crash', {}).catch(() => undefined)
+        // Killed, not `Page.crash`: that one dumps core, and where systemd-coredump keeps the dump,
+        // as on Ubuntu, the end of the page is only said minutes later. It may not answer.
+        void send('Page.navigate', { url: 'chrome://kill' }).catch(() => undefined)
         await until(context.signal, 'the crash to be said', async () =>
           Boolean((await tabAt(profile, crashed))?.error),
         )
@@ -936,117 +927,3 @@ void test(
     await marked(mine)
   },
 )
-
-// PROBE ONLY.
-function say(line: string): void {
-  process.stderr.write(`PROBE ${new Date().toISOString()} test ${line}\n`)
-}
-async function pidOf(profile: string, url: string): Promise<number> {
-  const log = await readFile(join(profile, 'probe.log'), 'utf8')
-  const line = log.split('\n').findLast((text) => text.endsWith(` ${url}`))
-  return Number(/pid=(\d+)/.exec(line ?? '')?.[1])
-}
-/** Says each change of the renderer in /proc, and who handles its core dump. */
-function watch(pid: number): () => void {
-  const began = performance.now()
-  let last = ''
-  let handlers = ''
-  let isStackSaid = false
-  const look = (): void => {
-    const status = spawnSync('cat', [`/proc/${pid}/status`], { encoding: 'utf8' }).stdout
-    const now =
-      status === ''
-        ? 'gone from /proc'
-        : status
-            .split('\n')
-            .filter((line) => /^(State|CoreDumping|Threads|VmSize|VmRSS|Seccomp|NoNewPrivs):/.test(line))
-            .map((line) => line.replace(/\s+/g, ' '))
-            .join(' | ')
-    const key = now.replace(/Vm\w+: \d+ kB/g, '')
-    if (key !== last) say(`/proc/${pid} +${Math.round(performance.now() - began)}ms ${now}`)
-    last = key
-    const running = spawnSync('sh', ['-c', "ps -eo pid,ppid,stat,etimes,pcpu,rss,args | grep -E 'apport|coredump' | grep -v grep"], { encoding: 'utf8' }).stdout.trim()
-    const names = running.replace(/^\s*(\d+).*$/gm, '$1')
-    if (names !== handlers) say(`core handlers +${Math.round(performance.now() - began)}ms:\n${running || '(none)'}`)
-    handlers = names
-    if (!isStackSaid && performance.now() - began > 5_000) {
-      isStackSaid = true
-      const stack = spawnSync('sudo', ['-n', 'sh', '-c', `cat /proc/${pid}/wchan; echo; cat /proc/${pid}/stack`], { encoding: 'utf8' })
-      say(`stack of ${pid} after 5 s:\n${stack.stdout}${stack.stderr}\n${running}`)
-    }
-  }
-  look()
-  const timer = setInterval(look, 200)
-  return () => {
-    clearInterval(timer)
-  }
-}
-for (const what of ['hold', 'person', 'limit0'] as const) {
-  void test(`PROBE ${what}`, { timeout: 500_000 }, async (context) => {
-    const { profile } = await drive(context, (_, response) => {
-      response.setHeader('content-type', 'text/html').end(PAGE)
-    })
-    const crashed = `${await plainSite(profile)}crashed`
-    await run(profile, { type: 'new-tab', url: crashed })
-    await until(
-      context.signal,
-      'the title Greeter at crashed',
-      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
-    )
-    const pid = await pidOf(profile, crashed)
-    const limits = spawnSync('grep', ['core', `/proc/${pid}/limits`], { encoding: 'utf8' }).stdout
-    say(`${what}: ${limits.trim()}`)
-    context.after(watch(pid))
-    const began = performance.now()
-    const since = (): string => `+${((performance.now() - began) / 1000).toFixed(1)}s`
-    await onPage(
-      profile,
-      async (_, send) => {
-        void send('Page.crash', {}).catch(() => undefined)
-        return sleep(300, true)
-      },
-      (url) => url === crashed,
-    )
-    const io = (): void => {
-      const { stdout } = spawnSync(
-        'sudo',
-        ['-n', 'sh', '-c', 'for p in $(pgrep -x systemd-coredum); do grep -E "rchar|wchar" /proc/$p/io | tr "\\n" " "; done'],
-        { encoding: 'utf8' },
-      )
-      say(`${what} ${since()} handler io: ${stdout}`)
-    }
-    const waitFor = async (ms: number): Promise<boolean> => {
-      const end = performance.now() + ms
-      let next = 0
-      while (performance.now() < end) {
-        const tabs = await shownTabs(profile)
-        if (tabs.some((tab) => tab.error)) {
-          say(`RESULT ${what} ${since()}: ${JSON.stringify(tabs.map((tab) => [tab.url, tab.title, tab.loading, tab.error]))}`)
-          return true
-        }
-        if (performance.now() > next) {
-          io()
-          next = performance.now() + 20_000
-        }
-        await sleep(200)
-      }
-      const tabs = await shownTabs(profile)
-      say(`RESULT ${what} ${since()} no error: ${JSON.stringify(tabs.map((tab) => [tab.url, tab.title, tab.loading, tab.error]))}`)
-      return false
-    }
-    if (what === 'hold') await waitFor(420_000)
-    if (what === 'limit0') await waitFor(20_000)
-    if (what === 'person') {
-      await waitFor(5_000)
-      say(`person ${since()} reloads`)
-      await run(profile, { type: 'reload' })
-      await waitFor(10_000)
-      say(`person ${since()} goes to another page of the site`)
-      await run(profile, { type: 'navigate', input: `${crashed}-next` })
-      await waitFor(10_000)
-      say(`person ${since()} goes to another site`)
-      await run(profile, { type: 'navigate', input: `${crashed.replace('127.0.0.1', 'localhost')}-other` })
-      await waitFor(10_000)
-    }
-  })
-}

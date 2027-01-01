@@ -6,9 +6,9 @@ on:
 permissions:
   contents: read
 jobs:
-  hold:
+  fixed:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -17,71 +17,13 @@ jobs:
       - run: npm ci
       - run: npm run package:dir
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: |
-          dpkg -S /usr/lib/systemd/systemd-coredump /usr/lib/sysctl.d/50-coredump.conf || true
-          dpkg-query -W -f='${Package} ${Version} depends: ${Depends} recommends: ${Recommends}\n' apport systemd-coredump || true
-          apt-cache rdepends --installed systemd-coredump || true
-          cat /etc/systemd/coredump.conf /etc/systemd/coredump.conf.d/* | grep -v '^#' || true
-      - run: |
-          xvfb-run --auto-servernum node --test --test-name-pattern='PROBE hold' test/e2e/drive.test.ts
-      - if: always()
+      - run: sysctl kernel.core_pattern; ulimit -c
+      - name: The whole e2e, with the fix, six times
         run: |
-          coredumpctl info --no-pager | grep -vE 'Command Line|Environ' | head -40 || true
-  person:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: npm }
-      - run: npm ci
-      - run: npm run package:dir
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: |
-          xvfb-run --auto-servernum node --test --test-name-pattern='PROBE person' test/e2e/drive.test.ts
-      - if: always()
+          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum npm run test:e2e || exit 1; done
+      - name: The same machine without the fix, which must fail
         run: |
-          ulimit -Sc 0; xvfb-run --auto-servernum node --test --test-name-pattern='PROBE limit0' test/e2e/drive.test.ts
-  limit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: npm }
-      - run: npm ci
-      - run: npm run package:dir
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - env: { PROBE_LIMIT: '1' }
-        run: |
-          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done
-  sysctl:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: npm }
-      - run: npm ci
-      - run: npm run package:dir
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: sudo sysctl -w kernel.core_pattern=core
-      - run: |
-          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done
-  kill:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: npm }
-      - run: npm ci
-      - run: npm run package:dir
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - env: { PROBE_KILL: '1' }
-        run: |
-          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done
+          sed -i "s|send('Page.navigate', { url: 'chrome://kill' })|send('Page.crash', {})|" test/e2e/drive.test.ts
+          git diff --stat
+          echo "=== CONTROL"
+          ! xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts
