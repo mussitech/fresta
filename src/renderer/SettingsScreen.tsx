@@ -42,6 +42,7 @@ interface Props {
   section: SettingsSection
   settings: Settings
   accountsOpen: boolean
+  accountsReadable: boolean
   logins: LoginInfo[]
   sites: SiteInfo[]
   siteRules: SiteRule[]
@@ -78,6 +79,7 @@ export function SettingsScreen({
   agentPermissions,
   settings,
   accountsOpen,
+  accountsReadable,
   logins,
   sites,
   draft,
@@ -108,7 +110,7 @@ export function SettingsScreen({
           sites={sites}
           draft={draft}
           permissions={agentPermissions}
-          isOpenToAll={settings.agentAccounts !== 'ask'}
+          level={settings.agentAccounts}
         />
       ),
     },
@@ -118,7 +120,13 @@ export function SettingsScreen({
       icon: ORBIT,
       count: agents.filter((agent) => agent.connected).length,
       show: () => (
-        <AgentsSection agents={agents} settings={settings} permissions={agentPermissions} />
+        <AgentsSection
+          agents={agents}
+          settings={settings}
+          permissions={agentPermissions}
+          isVaultOpen={accountsOpen}
+          isVaultReadable={accountsReadable}
+        />
       ),
     },
     bookmarks: {

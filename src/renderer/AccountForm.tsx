@@ -1,14 +1,10 @@
 import { useState } from 'react'
-import {
-  isFileAction,
-  siteOf,
-  type AgentPermission,
-  type LoginForm,
-  type SiteInfo,
-} from '../shared/logins.ts'
-import { CLOSE } from './icons.tsx'
+import { siteOf, type AgentPermission, type LoginForm, type SiteInfo } from '../shared/logins.ts'
+import type { AgentAccounts } from '../shared/settings.ts'
+import { ORBIT } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
+import { agentOf } from './PermissionRecord.tsx'
 import { SecretInput } from './SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from './text.ts'
@@ -18,8 +14,8 @@ interface Props {
   sites: SiteInfo[]
   /** What lets agents use it without asking. */
   permissions: AgentPermission[]
-  /** Settings, Agents, lets every agent sign in without asking. */
-  isOpenToAll: boolean
+  /** What Settings, Agents lets every agent do with accounts. */
+  level: AgentAccounts
   /** An agent created the account being edited. */
   isByAgent: boolean
   /** Whether an agent is waiting for this account. */
@@ -27,48 +23,89 @@ interface Props {
   onClose: () => void
 }
 
-/** Takes effect at once: it does not wait for the form to be saved. */
-export function Grants({ permissions }: { permissions: AgentPermission[] }) {
-  const { accountForm: words } = useText()
-  if (permissions.length === 0) return null
+interface AccessProps {
+  permissions: AgentPermission[]
+  level: AgentAccounts
+  isByAgent: boolean
+}
+
+/** Who gets in without asking. It only shows: permissions live in Settings, Agents. */
+function Access({ permissions, level, isByAgent }: AccessProps) {
+  const { accountForm, agents, locale } = useText()
+  const words = accountForm.access
+  const { record, may } = agents
+  const dateOf = (at: number): string =>
+    new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
+  // Creating on a site covers signing in only to what agents created.
+  const covering = permissions
+    .filter(({ action }) => action === 'sign-in' || isByAgent)
+    .toSorted((one, other) => Number(one.action === 'create') - Number(other.action === 'create'))
+  const site = covering.find(({ agent }) => agent === null)
+  const own = new Map(
+    covering.flatMap(({ agent, at }) => (agent === null ? [] : [[agent, at] as const])),
+  )
+  const isNobody = level === 'ask' && !site && own.size === 0
   return (
-    <ul className="wide grants">
-      {permissions.map(({ id, action, agent, origin, at }) => {
-        const [name = '', ...project] = (agent ?? words.allAgents).split(' in ')
-        const covers = action === 'create' ? words.mayCreate : words.anyAccount
-        const isNamed = agent === null || action === 'create'
-        // A file permission is about its site, which no form around it names.
-        const host = isFileAction(action) ? new URL(origin).host : null
-        const parts = isFileAction(action)
-          ? [words.mayFiles[action], words.allAgents, at && new Date(at).toLocaleDateString()]
-          : [project.join(' in '), isNamed ? covers : '']
-        const detail = parts.filter(Boolean).join(' · ')
-        return (
-          <li key={id}>
-            <Monogram host={host ?? name} />
-            <span className="grant">
-              <strong className="label">{host ?? (agent === null ? words.allAgents : name)}</strong>
-              <small className="label">{detail}</small>
-            </span>
-            <button
-              type="button"
-              className="icon remove"
-              aria-label={words.revoke(host ?? (agent === null ? words.allAgents : name))}
-              title={words.revokeHint}
-              onClick={() => void window.browser.run({ type: 'remove-agent-permission', id })}
-            >
-              {CLOSE}
-            </button>
-          </li>
-        )
-      })}
-    </ul>
+    <>
+      <div className="wide form-part access-head">
+        <div>
+          <h2>{words.title}</h2>
+          <small>{isNobody ? words.none : words.change}</small>
+        </div>
+        <button
+          type="button"
+          className="secondary compact"
+          onClick={() => void window.browser.run({ type: 'open-settings', section: 'agents' })}
+        >
+          {words.open}
+        </button>
+      </div>
+      {!isNobody && (
+        <ul className="wide grants">
+          {level !== 'ask' && (
+            <li className="who-row">
+              <span className="permission-icon">{ORBIT}</span>
+              <span className="grant">
+                <strong>{record.allAgents}</strong>
+                <small>{may.account[level].name}</small>
+              </span>
+              <span className="chip">{words.general}</span>
+            </li>
+          )}
+          {site && (
+            <li className="who-row">
+              <span className="permission-icon">{ORBIT}</span>
+              <span className="grant">
+                <strong>{record.allAgents}</strong>
+                <small>{site.at === null ? record.undated : words.since(dateOf(site.at))}</small>
+              </span>
+              <span className="chip">{words.site}</span>
+            </li>
+          )}
+          {[...own].map(([agent, at]) => {
+            const { name, folder } = agentOf(agent)
+            return (
+              <li key={agent} className="who-row">
+                <Monogram host={name} />
+                <span className="grant">
+                  <strong>{name}</strong>
+                  <small>
+                    {folder} · {at === null ? record.undated : dateOf(at)}
+                  </small>
+                </span>
+                <span className="chip">{words.account}</span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </>
   )
 }
 
 /** Adds an account, or edits the one whose id is in `start`. */
 export function AccountForm(props: Props) {
-  const { start, sites, permissions, isByAgent, isOpenToAll, isAsked, onClose } = props
+  const { start, sites, permissions, isByAgent, level, isAsked, onClose } = props
   const { accountForm: words, common } = useText()
   const [form, setForm] = useState(start)
   const origin = siteOf(form.origin) ?? ''
@@ -178,20 +215,7 @@ export function AccountForm(props: Props) {
         }}
       />
       {start.id !== undefined && (
-        <>
-          <div className="wide form-part">
-            <h2>{words.agentAccess}</h2>
-            <small>
-              {isOpenToAll
-                ? words.openToAll
-                : // Creating on a site covers signing in only to what agents created.
-                  permissions.some(({ action }) => action === 'sign-in' || isByAgent)
-                  ? words.someAllowed
-                  : words.noneAllowed}
-            </small>
-          </div>
-          <Grants permissions={permissions} />
-        </>
+        <Access permissions={permissions} level={level} isByAgent={isByAgent} />
       )}
       {isAsked && (
         <label className="check wide">

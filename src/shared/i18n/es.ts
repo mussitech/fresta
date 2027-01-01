@@ -196,36 +196,77 @@ export const es: Texts = {
   agents: {
     intro: 'Usan este navegador en segundo plano y lo abren cuando está cerrado.',
     hereNow: 'Aquí ahora',
-    savedAccounts: 'Cuentas guardadas',
-    access: { ask: 'Preguntar siempre', 'sign-in': 'Entrar', create: 'Entrar y crear' },
-    meaning: {
-      ask: 'Un agente espera tu sí para entrar o crear una cuenta. Cambiar tu contraseña siempre pregunta.',
-      'sign-in':
-        'Con cualquier cuenta guardada, en cualquier sitio, sin preguntar. Crear una cuenta y cambiar tu contraseña aún preguntan.',
-      create:
-        'También crea cuentas en cualquier sitio sin preguntar. Cambiar tu contraseña siempre pregunta.',
-    },
-    files: {
-      upload: {
-        name: 'Enviar archivos',
-        level: { ask: 'Preguntar siempre', 'any-site': 'Enviar sin preguntar' },
-        meaning: {
-          ask: 'Un agente muestra los archivos y espera tu sí.',
-          'any-site': 'Una página puede engañar a un agente y llevarse archivos de este equipo.',
+    may: {
+      title: 'Lo que pueden hacer los agentes',
+      hint: 'Para todos los agentes de este perfil.',
+      accounts: 'Cuentas',
+      account: {
+        ask: {
+          name: 'Preguntar siempre',
+          meaning: 'Un agente espera tu sí para iniciar sesión o crear una cuenta.',
+        },
+        'sign-in': {
+          name: 'Iniciar sesión sin preguntar',
+          meaning:
+            'Con cualquier cuenta guardada, en cualquier sitio. Crear una cuenta sigue preguntando.',
+        },
+        create: {
+          name: 'Iniciar sesión y crear cuentas sin preguntar',
+          meaning: 'Incluye crear cuentas nuevas en cualquier sitio.',
         },
       },
-      download: {
-        name: 'Descargar archivos',
-        level: { ask: 'Preguntar siempre', 'any-site': 'Descargar sin preguntar' },
-        meaning: {
-          ask: 'Un agente espera tu sí para descargar.',
-          'any-site': 'De cualquier sitio. Los agentes pueden leer el archivo.',
+      accountsNote: 'Cambiar tu contraseña siempre pregunta.',
+      upload: 'Enviar archivos',
+      uploadLevel: {
+        ask: {
+          name: 'Preguntar siempre',
+          meaning: 'Un agente muestra los archivos y espera tu sí.',
+        },
+        'any-site': {
+          name: 'Enviar sin preguntar',
+          meaning: 'Una página puede engañar a un agente y llevarse archivos de este equipo.',
         },
       },
+      download: 'Descargar archivos',
+      downloadLevel: {
+        ask: { name: 'Preguntar siempre', meaning: 'Un agente espera tu sí para descargar.' },
+        'any-site': {
+          name: 'Descargar sin preguntar',
+          meaning: 'De cualquier sitio. Los agentes pueden leer el archivo.',
+        },
+      },
+      downloadNote: 'Fresta nunca abre un archivo por sí solo.',
+      failed: 'No se pudo cambiar lo que pueden hacer los agentes. Inténtalo de nuevo.',
     },
-    neverOpens: 'Fresta nunca abre un archivo por sí solo.',
-    given: 'Permisos que diste',
-    givenHint: 'Si lo quitas, vuelve a preguntar.',
+    record: {
+      title: 'Permisos que diste',
+      hint: 'Si lo quitas, vuelve a preguntar.',
+      emptyHint: 'Cada “Siempre en este sitio” aparece aquí.',
+      none: 'Aún no hay permisos',
+      noneHint: 'Los agentes preguntan antes y tú decides.',
+      noneSaved: 'No hay permisos guardados',
+      noneSavedHint: 'Por la opción de arriba, nadie necesita preguntar.',
+      unreadableHint: 'Lo que permitiste en sitios concretos no se puede mostrar ni usar.',
+      search: 'Buscar permisos',
+      searchHint: 'Buscar sitio, agente o proyecto',
+      notFound: 'No se encontró nada',
+      notFoundHint: 'Prueba con parte del sitio, del agente o del proyecto.',
+      anyAccount: 'Iniciar sesión con cualquier cuenta del sitio',
+      oneAccount: (account) => `Iniciar sesión con la cuenta “${account}”`,
+      create: 'Crear cuentas',
+      upload: 'Enviar archivos',
+      download: 'Descargar archivos',
+      allAgents: 'Todos los agentes',
+      inFolder: (agent, folder) => `${agent} en ${folder}`,
+      undated: 'fecha no registrada',
+      covered: 'Ya permitido para todos',
+      coveredNote: 'La opción de arriba ya permite los marcados.',
+      remove: (permission, site) => `Quitar “${permission}” en ${site}`,
+      removed: 'Quitado. Los agentes volverán a preguntar.',
+      removedFor: (agent) => `Quitado. ${agent} volverá a preguntar.`,
+      removedCovered: 'Quitado. La opción de arriba aún lo permite.',
+      failed: 'No se pudo quitar el permiso. Inténtalo de nuevo.',
+    },
     attention: 'Cuando un agente te necesite',
     attentionModes: {
       quiet: 'Silencioso',
@@ -452,7 +493,9 @@ export const es: Texts = {
     adBlockRemove: (host) => `Reanudar bloqueo en ${host}`,
     data: 'Datos de navegación',
     dataHint:
-      'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas y lo que permitiste a los agentes se quedan.',
+      'Cookies, caché, historial y lo que guardaron los sitios. Se cierra tu sesión en todos. Las cuentas guardadas y los permisos de los agentes se quedan.',
+    agentsLink: 'Los permisos de los agentes están en Agentes.',
+    openAgents: 'Abrir Agentes',
     clear: {
       idle: 'Borrar datos',
       confirm: '¿Cerrar todas las sesiones?',
@@ -566,6 +609,17 @@ export const es: Texts = {
           return 'Tus cuentas están bloqueadas. Permite el acceso para importar contraseñas.'
       }
     },
+    setAside: {
+      title: 'Contraseñas apartadas',
+      hint: 'Un agente o un inicio de sesión las apartó. El sitio puede estar usando una de ellas.',
+      row: (number) => `Contraseña apartada ${number}`,
+      clear: 'Borrar estas contraseñas',
+      sure: '¿Borrar las contraseñas apartadas?',
+      sureText: 'Si el sitio usa una de ellas, pierdes el acceso desde aquí. No se puede deshacer.',
+      confirm: 'Borrar',
+      cleared: 'Se borraron las contraseñas apartadas.',
+      failed: 'No se pudieron borrar las contraseñas apartadas. Inténtalo de nuevo.',
+    },
   },
   crash: {
     title: 'Algo ha fallado en Fresta',
@@ -604,20 +658,19 @@ export const es: Texts = {
     codeKeyHint:
       'La clave que el sitio muestra en texto junto al código QR. El navegador genera los códigos con ella.',
     siteHint: 'Vale para todas sus cuentas. Todo aquí es opcional.',
-    agentAccess: 'Acceso de los agentes',
-    someAllowed: 'Estos entran sin preguntarte.',
-    noneAllowed: 'Todo agente tiene que preguntarte antes.',
-    openToAll: 'En Ajustes, Agentes, todo agente puede entrar sin preguntar.',
-    allAgents: 'Todos los agentes',
-    anyAccount: 'Cualquier cuenta de este sitio',
-    mayFiles: { upload: 'Enviar archivos', download: 'Descargar archivos' },
-    mayCreate: 'Puede crear cuentas en este sitio',
+    access: {
+      title: 'Quién puede usar esta cuenta',
+      change: 'Para cambiarlo, ve a Agentes.',
+      none: 'Ningún agente. Preguntan antes.',
+      open: 'Abrir Agentes',
+      since: (date) => `desde ${date}`,
+      site: 'Permiso del sitio',
+      general: 'Opción general',
+      account: 'Solo esta cuenta',
+    },
     allowAgents:
       'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
     save: 'Guardar cuenta',
-    revoke: (agent) => `Quitar el acceso de ${agent}`,
-    revokeHint:
-      'Quitar este permiso. Los agentes vuelven a preguntar, salvo que otro aún lo permita',
   },
   siteForm: {
     address: 'Dirección',

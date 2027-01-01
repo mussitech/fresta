@@ -195,36 +195,76 @@ export const pt: Texts = {
   agents: {
     intro: 'Usam este navegador em segundo plano e o abrem quando está fechado.',
     hereNow: 'Aqui agora',
-    savedAccounts: 'Contas salvas',
-    access: { ask: 'Sempre perguntar', 'sign-in': 'Entrar', create: 'Entrar e criar' },
-    meaning: {
-      ask: 'Um agente espera seu sim para entrar ou criar uma conta. Trocar sua senha sempre pergunta.',
-      'sign-in':
-        'Com qualquer conta salva, em qualquer site, sem perguntar. Criar conta e trocar sua senha ainda perguntam.',
-      create:
-        'Também cria contas em qualquer site sem perguntar. Trocar sua senha sempre pergunta.',
-    },
-    files: {
-      upload: {
-        name: 'Enviar arquivos',
-        level: { ask: 'Sempre perguntar', 'any-site': 'Enviar sem perguntar' },
-        meaning: {
-          ask: 'Um agente mostra os arquivos e espera seu sim.',
-          'any-site': 'Uma página pode enganar um agente e levar arquivos deste computador.',
+    may: {
+      title: 'O que os agentes podem fazer',
+      hint: 'Para todos os agentes deste perfil.',
+      accounts: 'Contas',
+      account: {
+        ask: {
+          name: 'Sempre perguntar',
+          meaning: 'Um agente espera seu sim para entrar ou criar conta.',
+        },
+        'sign-in': {
+          name: 'Entrar sem perguntar',
+          meaning: 'Com qualquer conta salva, em qualquer site. Criar conta ainda pergunta.',
+        },
+        create: {
+          name: 'Entrar e criar contas sem perguntar',
+          meaning: 'Inclui criar contas novas em qualquer site.',
         },
       },
-      download: {
-        name: 'Baixar arquivos',
-        level: { ask: 'Sempre perguntar', 'any-site': 'Baixar sem perguntar' },
-        meaning: {
-          ask: 'Um agente espera seu sim para baixar.',
-          'any-site': 'De qualquer site. Os agentes podem ler o arquivo.',
+      accountsNote: 'Trocar sua senha sempre pergunta.',
+      upload: 'Enviar arquivos',
+      uploadLevel: {
+        ask: {
+          name: 'Sempre perguntar',
+          meaning: 'Um agente mostra os arquivos e espera seu sim.',
+        },
+        'any-site': {
+          name: 'Enviar sem perguntar',
+          meaning: 'Uma página pode enganar um agente e levar arquivos deste computador.',
         },
       },
+      download: 'Baixar arquivos',
+      downloadLevel: {
+        ask: { name: 'Sempre perguntar', meaning: 'Um agente espera seu sim para baixar.' },
+        'any-site': {
+          name: 'Baixar sem perguntar',
+          meaning: 'De qualquer site. Os agentes podem ler o arquivo.',
+        },
+      },
+      downloadNote: 'O Fresta nunca abre um arquivo sozinho.',
+      failed: 'Não foi possível mudar o que os agentes podem fazer. Tente de novo.',
     },
-    neverOpens: 'O Fresta nunca abre um arquivo sozinho.',
-    given: 'Permissões que você deu',
-    givenHint: 'Se remover, volta a perguntar.',
+    record: {
+      title: 'Permissões que você deu',
+      hint: 'Se remover, volta a perguntar.',
+      emptyHint: 'Cada “Sempre neste site” aparece aqui.',
+      none: 'Nenhuma permissão ainda',
+      noneHint: 'Os agentes perguntam antes, e você decide.',
+      noneSaved: 'Nenhuma permissão guardada',
+      noneSavedHint: 'Pela escolha acima, ninguém precisa pedir.',
+      unreadableHint: 'O que você liberou para um site ou outro não pode ser mostrado nem usado.',
+      search: 'Buscar permissões',
+      searchHint: 'Buscar site, agente ou projeto',
+      notFound: 'Nada encontrado',
+      notFoundHint: 'Tente parte do site, do agente ou do projeto.',
+      anyAccount: 'Entrar com qualquer conta do site',
+      oneAccount: (account) => `Entrar com a conta “${account}”`,
+      create: 'Criar contas',
+      upload: 'Enviar arquivos',
+      download: 'Baixar arquivos',
+      allAgents: 'Todos os agentes',
+      inFolder: (agent, folder) => `${agent} em ${folder}`,
+      undated: 'sem data registrada',
+      covered: 'Já liberado para todos',
+      coveredNote: 'A escolha acima já libera as marcadas.',
+      remove: (permission, site) => `Remover “${permission}” em ${site}`,
+      removed: 'Removida. Os agentes vão perguntar de novo.',
+      removedFor: (agent) => `Removida. ${agent} vai perguntar de novo.`,
+      removedCovered: 'Removida. A escolha acima continua liberando.',
+      failed: 'Não foi possível remover a permissão. Tente de novo.',
+    },
     attention: 'Quando um agente precisar de você',
     attentionModes: {
       quiet: 'Silencioso',
@@ -452,7 +492,9 @@ export const pt: Texts = {
     adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
-      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas e o que você permitiu aos agentes ficam.',
+      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
+    agentsLink: 'Permissões dos agentes ficam em Agentes.',
+    openAgents: 'Abrir Agentes',
     clear: {
       idle: 'Limpar dados',
       confirm: 'Sair de todos os sites?',
@@ -564,6 +606,17 @@ export const pt: Texts = {
           return 'Suas contas estão bloqueadas. Permita o acesso para importar senhas.'
       }
     },
+    setAside: {
+      title: 'Senhas separadas',
+      hint: 'Um agente ou um login deixou de lado. O site pode estar usando uma delas.',
+      row: (number) => `Senha separada ${number}`,
+      clear: 'Apagar estas senhas',
+      sure: 'Apagar as senhas separadas?',
+      sureText: 'Se o site usa uma delas, você perde o acesso por aqui. Não dá para desfazer.',
+      confirm: 'Apagar',
+      cleared: 'As senhas separadas foram apagadas.',
+      failed: 'Não foi possível apagar as senhas separadas. Tente de novo.',
+    },
   },
   crash: {
     title: 'Algo deu errado no Fresta',
@@ -602,19 +655,18 @@ export const pt: Texts = {
     codeKeyHint:
       'A chave que o site mostra em texto ao lado do QR code. O navegador gera os códigos com ela.',
     siteHint: 'Vale para todas as contas dele. Tudo aqui é opcional.',
-    agentAccess: 'Acesso dos agentes',
-    someAllowed: 'Estes entram sem perguntar.',
-    noneAllowed: 'Todo agente precisa perguntar antes.',
-    openToAll: 'Em Ajustes, Agentes, todo agente pode entrar sem perguntar.',
-    allAgents: 'Todos os agentes',
-    anyAccount: 'Qualquer conta deste site',
-    mayFiles: { upload: 'Enviar arquivos', download: 'Baixar arquivos' },
-    mayCreate: 'Pode criar contas neste site',
+    access: {
+      title: 'Quem pode usar esta conta',
+      change: 'Para mudar, vá em Agentes.',
+      none: 'Nenhum agente. Eles perguntam antes.',
+      open: 'Abrir Agentes',
+      since: (date) => `desde ${date}`,
+      site: 'Permissão do site',
+      general: 'Escolha geral',
+      account: 'Só esta conta',
+    },
     allowAgents: 'Todos os agentes podem entrar neste site sem perguntar, com qualquer conta dele',
     save: 'Salvar conta',
-    revoke: (agent) => `Remover o acesso de ${agent}`,
-    revokeHint:
-      'Remover esta permissão. Os agentes voltam a perguntar, a menos que outra ainda libere',
   },
   siteForm: {
     address: 'Endereço',

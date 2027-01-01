@@ -216,6 +216,7 @@ export function App({ state }: { state: BrowserState }) {
           sites={state.sites}
           siteRules={state.siteRules}
           agentPermissions={state.agentPermissions}
+          accountsReadable={state.accountsReadable}
           section={settingsTab.section}
           settings={state.settings}
           accountsOpen={state.accountsOpen}
