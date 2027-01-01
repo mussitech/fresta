@@ -126,6 +126,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   codeField: 'reads',
   codeHasFocus: 'reads',
   viewNewPassword: 'reads',
+  shownTexts: 'reads',
   veil: 'reads',
   unveil: 'reads',
   placeCursor: 'reads',
@@ -765,6 +766,8 @@ const TOOL_PARSERS: ToolParsers = {
   newPasswordField: parsePointOrNull,
   fillNewPassword: (value) => (value === null ? null : value === true),
   clearLogin: () => undefined,
+  shownTexts: (value) =>
+    Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [],
   veil: () => undefined,
   unveil: () => undefined,
 }
@@ -1191,7 +1194,7 @@ export class PageFrames {
    * Explicit fail-closed entry point ONLY for `AgentPage.screenshot()` secret veiling
    * when `secretsOf(origin).length > 0` or allowed non-captcha frames are veiled.
    */
-  async callForVeil<Name extends 'veil' | 'unveil'>(
+  async callForVeil<Name extends 'shownTexts' | 'veil' | 'unveil'>(
     frame: Frame,
     name: Name,
     options:
@@ -2036,8 +2039,9 @@ export function checkOwnerHit(this: Element, px: number, py: number): OwnerHitRe
   }
   const clean = (text: string | null | undefined): string =>
     (text ?? '').replace(/\0/g, '').replace(/\s+/g, ' ').trim()
+  /** As in the page tools: `GivenPasswords.hide` cuts what is marked. */
   const short = (text: string): string =>
-    text.length > 120 ? `${text.slice(0, 117).replace(/\S{1,64}$/, '')}...` : text
+    text.length > 120 ? `\uFDD0${text.replace(/[\uFDD0\uFDD1]/g, '')}\uFDD1` : text
   const overflowAxes = (style: CSSStyleDeclaration): { x: string; y: string } => {
     const raw = (style.overflow || 'visible').trim().split(/\s+/)
     return {

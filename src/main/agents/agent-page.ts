@@ -49,7 +49,8 @@ import { TYPING_PAUSE, typedSteps } from './typing.ts'
 const LOAD_TIMEOUT = 20_000
 const COMMAND_TIMEOUT = 15_000
 const KEPT_PROBLEMS = 50
-const LONGEST_PROBLEM = 8000
+/** Far more than is shown: passwords are hidden first, and only then is it cut. */
+const LONGEST_PROBLEM = 100_000
 /** Long enough to see the press before the page reacts to it. */
 const TAP = 110
 const SCROLL_STEPS = 18
@@ -1834,16 +1835,19 @@ export class AgentPage {
     return target.label
   }
 
-  /** What each site already has, as `secretsOf` tells, comes out as dots. */
+  /**
+   * What the browser typed comes out as dots. With `isGiven`, so does any text that holds a password,
+   * in every frame; a frame that cannot be looked into is left blank, and a page that cannot is not
+   * pictured.
+   */
   async screenshot(
     fullPage: boolean,
-    secretsOf: (origin: string) => string[],
+    isGiven: ((text: string) => boolean) | null,
   ): Promise<Screenshot> {
     const hideCursor = this.#cursorShown
     if (hideCursor) await this.#call('showCursor', false).catch(() => undefined)
     const veiled: {
       frame: Frame
-      secrets: string[]
       expectedOrigin: string
       includeSecretVeil: boolean
     }[] = []
@@ -1900,37 +1904,48 @@ export class AgentPage {
         if (policy.action === 'allow') {
           veiled.push({
             frame,
-            secrets: secretsOf(policy.effectiveOrigin),
             expectedOrigin: policy.effectiveOrigin,
             includeSecretVeil: false,
           })
-        } else if (policy.reason === 'ad') {
-          const secrets = secretsOf(frame.origin)
-          if (secrets.length > 0) {
-            veiled.push({
-              frame,
-              secrets,
-              expectedOrigin: frame.origin,
-              includeSecretVeil: true,
-            })
-          }
+        } else if (policy.reason === 'ad' && isGiven) {
+          veiled.push({ frame, expectedOrigin: frame.origin, includeSecretVeil: true })
         }
+      }
+      if (isGiven && !veiled.some(({ frame }) => frame.parent === null)) {
+        throw new AgentError(
+          'No picture: this page cannot be looked into, so a password on it could not be hidden.',
+        )
       }
       // A frame that cannot be covered means no picture.
       await Promise.all(
-        veiled.map(({ frame, secrets, expectedOrigin, includeSecretVeil }) =>
-          this.#frames.callForVeil(
+        veiled.map(async ({ frame, expectedOrigin, includeSecretVeil }) => {
+          const options = {
+            includeSecretVeil,
+            expectedOrigin,
+            ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
+          }
+          let secrets: string[] = []
+          if (isGiven) {
+            const shown = await this.#frames.callForVeil(frame, 'shownTexts', options)
+            secrets = shown.filter(isGiven)
+            // Only the frames tagged here stay in the picture; an advertisement's none.
+            if (!includeSecretVeil) {
+              const covered = veiled.filter((one) => one.frame.parent?.id === frame.id)
+              await this.#frames.tagFrameOwners(
+                frame,
+                covered.map((one) => one.frame.id),
+              )
+            }
+          }
+          await this.#frames.callForVeil(
             frame,
             'veil',
-            {
-              includeSecretVeil,
-              expectedOrigin,
-              ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
-            },
+            options,
             secrets,
             expectedOrigin,
-          ),
-        ),
+            isGiven !== null,
+          )
+        }),
       )
       const metrics = await this.#send<LayoutMetrics>('Page.getLayoutMetrics')
       const clip = fullPage ? this.#wholePageClip(metrics) : undefined

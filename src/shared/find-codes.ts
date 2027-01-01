@@ -235,7 +235,8 @@ export function findCodes(
     (one, other) => rank(one) - rank(other) || one.start - other.start,
   )
   const shortList = ordered.slice(0, MOST_LISTED)
-  const secret = candidates.filter(({ code }) => takesLetters || /^\d+$/.test(code))
+  // With a digit it is a code even where the field takes none of its letters.
+  const secret = candidates.filter(({ code }) => takesLetters || /\d/.test(code))
   const labels = new Map(secret.map(({ code }) => [code.toLowerCase(), '[-]']))
   for (const [at, { code }] of shortList.entries()) labels.set(code.toLowerCase(), `[${at + 1}]`)
   const listed = shortList.map(({ code, start, end }, at) => ({

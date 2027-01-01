@@ -11,6 +11,7 @@ import {
   type PageDebugger,
 } from '../src/main/agents/agent-page.ts'
 import { Agent } from '../src/main/agents/agents.ts'
+import { GivenPasswords } from '../src/main/agents/given.ts'
 import {
   dropPointFor,
   formatActionFeedback,
@@ -2300,17 +2301,11 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     await rm(tmpDir, { recursive: true, force: true })
   }
 
-  // screenshot() NEVER injects into CAPTCHA even when secretsOf(captchaOrigin) returns secrets,
-  // while veiling allowed OOPIFs even when secretsOf(oopifOrigin) is empty!
+  // screenshot() NEVER injects into CAPTCHA even when there are passwords to hide, and veils the
+  // allowed OOPIFs too.
   isolatedWorlds.length = 0
   veiledContexts.length = 0
-  await tickUntil(
-    page.do(() =>
-      page.screenshot(false, (origin) =>
-        origin === 'https://www.google.com' ? ['google-secret-pw'] : [],
-      ),
-    ),
-  )
+  await tickUntil(page.do(() => page.screenshot(false, (text) => text === 'google-secret-pw')))
   assert.ok(!isolatedWorlds.includes('recaptcha'))
   assert.ok(veiledContexts.includes(1) && veiledContexts.includes(2))
 
@@ -2770,7 +2765,11 @@ void test('walk skips inert, avoids card text duplication, collapses duplicate l
 
   // Tracking query params stripped cleanly while preserving functional params & long spaceless URLs
   assert.match(out, /link "Job Listing" -> \/jobs\/view\/99\/\?page=2/)
-  assert.match(out, new RegExp(`link "Long Link" -> ${longPath.slice(0, 117)}\\.\\.\\.`))
+  // A long text comes marked, and is cut once the passwords are hidden.
+  assert.match(
+    new GivenPasswords().hide(out),
+    new RegExp(`link "Long Link" -> ${longPath.slice(0, 117)}\\.\\.\\.`),
+  )
 
   // veil([]) runs targeted query and masks revealed "Show password" inputs & secret textareas/textboxes, then unveils cleanly
   const withStyleFns = (node: NodeEl): NodeEl => {
@@ -2815,6 +2814,17 @@ void test('walk skips inert, avoids card text duplication, collapses duplicate l
   tools.unveil()
   assert.equal(toggledPassword.style['-webkit-text-security'], '')
   assert.equal(secretTextarea.style['-webkit-text-security'], 'circle')
+
+  // In a picture with a password to hide, only the frames that are covered too are shown.
+  const covered = withStyleFns(el('iframe', {}))
+  const other = withStyleFns(el('iframe', {}))
+  doc.documentElement.append(covered, other)
+  tools.setFrameId(covered, 'child')
+  tools.veil([], undefined, true)
+  assert.equal(covered.style['visibility'], 'visible')
+  assert.equal(other.style['visibility'], 'hidden')
+  tools.unveil()
+  assert.equal(other.style['visibility'], 'visible')
 })
 
 void test('combobox button trigger, stale aria-expanded, multi-alert feedback, and ES/PT login heuristics work accurately', () => {
@@ -3613,7 +3623,7 @@ void test('screenshot() skips descendants of transient about:blank CAPTCHA paren
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
 
-  await page.do(() => page.screenshot(false, () => ['secret-pw']))
+  await page.do(() => page.screenshot(false, null))
   // Only root was veiled; NEITHER cap-blank NOR cap-grandchild got an isolated world or owner inspection!
   assert.deepEqual(isolatedWorlds, ['root'])
   assert.deepEqual(ownerInspectParents, ['cap-blank'])
@@ -5580,6 +5590,13 @@ void test('masked boxes take a code on a sign-in page, and not where a passcode 
     ['We sent a new passcode, check your email', false],
     ['New sign-in: enter the passcode', false],
     ['Enviamos um novo passcode para entrar', false],
+    ['We emailed you a new passcode, sign in', false],
+    ['A new passcode has been sent. Sign in', false],
+    ['Need a new passcode? Sign in', false],
+    ['Confirm the passcode we sent you to sign in', false],
+    ['Resend code / New passcode to sign in', true],
+    ['Reset your login passcode, then sign in', true],
+    ['Enter a new secure passcode to sign in', true],
     ['Solicitar un nuevo passcode. Iniciar sesión', false],
     ['Sign in: your new passcode', true],
     ['Create a passcode to sign in', true],

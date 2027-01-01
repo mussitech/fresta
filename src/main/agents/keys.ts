@@ -32,6 +32,12 @@ const PUNCTUATION: Record<string, { code: string; vk: number; modifiers?: number
   '=': { code: 'Equal', vk: 187 },
 }
 
+/** What the page itself takes for copy, cut or paste: on macOS only a cut, the rest is the menu's. */
+function isClipboard(key: string, modifiers: number, platform: NodeJS.Platform): boolean {
+  if (key === 'delete') return modifiers === 8
+  return platform !== 'darwin' && (modifiers & ~8) === 2 && ['c', 'x', 'v'].includes(key)
+}
+
 export interface KeyPress {
   key: string
   code: string
@@ -55,6 +61,11 @@ export function parseKey(
     const bit = MODIFIERS[part]
     if (bit === undefined) return null
     modifiers |= bit
+  }
+  if (isClipboard(key.toLowerCase(), modifiers, platform)) {
+    throw new AgentError(
+      "Agents do not copy, cut or paste: the clipboard is the person's. Use type_text to write.",
+    )
   }
   const typed = (modifiers & ~8) === 0
   if (Object.hasOwn(NAMED, key)) {

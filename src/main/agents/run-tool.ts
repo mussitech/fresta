@@ -334,6 +334,7 @@ export class ToolRunner {
       } else this.#moves.began(tab, url, isBrowsers, isMainFrame)
     })
     contents.once('destroyed', () => {
+      this.#reads.delete(tab)
       this.#watched.delete(tab)
       this.#drivers.delete(tab)
       this.#moves.forget(tab)
@@ -835,7 +836,8 @@ export class ToolRunner {
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
     const { told, shown } = await page.do(() => step(page, id))
-    agent.log('action', shown)
+    // It may name a thing of the page.
+    agent.log('action', this.#asShown(agent, shown))
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
     return [
       told,
@@ -1082,6 +1084,7 @@ export class ToolRunner {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
       // The [ref] numbers change: a list of codes made before no longer says which field it is for.
+      this.#watch(id)
       this.#reads.set(id, (this.#reads.get(id) ?? 0) + 1)
       const text = await page.do(() =>
         page.read({
@@ -1187,6 +1190,13 @@ export class ToolRunner {
       }
       let told = ''
       const answer = await this.#act(agent, id, async (page) => {
+        // Again, in its turn: a read that ran meanwhile gave the [ref] numbers other fields.
+        if ((this.#reads.get(id) ?? 0) !== reads) {
+          this.#listedFrom.delete(agent.id)
+          throw new AgentError(
+            'The page was read meanwhile, so nothing was filled. Call fill_code again with the [ref] of that read.',
+          )
+        }
         const { site, submitted } = await page.fillCode(into, code, shape.page, { submit })
         told = `Filled in the code on ${site}`
         if (submit && !submitted) {
@@ -1248,9 +1258,12 @@ export class ToolRunner {
       const file = path === undefined ? undefined : await saveAs(path, this.#dataFolder)
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const shot = await page.do(() =>
-        page.screenshot(fullPage, (origin) => (isWebOrigin(origin) ? this.#secretsAt(origin) : [])),
-      )
+      const shot = await page.do(() => {
+        // Loads what the vault has for the sites of this tab.
+        this.#secretsIn(id)
+        const isGiven = (text: string): boolean => this.#given.isIn(text)
+        return page.screenshot(fullPage, this.#given.any ? isGiven : null)
+      })
       if (file !== undefined) await savePicture(file, shot.png)
       agent.log('action', texts().log.screenshot)
       const lines = [

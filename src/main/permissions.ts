@@ -29,6 +29,10 @@ const ABORTED = -3
 
 export interface PermissionPageLike {
   readonly session: object
+  readonly mainFrame?: {
+    readonly origin: string
+    readonly framesInSubtree: readonly { readonly url: string; readonly origin: string }[]
+  }
   isDestroyed(): boolean
   send(channel: string): void
   once(event: PageGone, listener: () => void): unknown
@@ -58,6 +62,7 @@ export interface PermissionSessionLike<P extends PermissionPageLike = Permission
           details: {
             readonly requestingUrl: string
             readonly mediaTypes?: readonly string[]
+            readonly isMainFrame?: boolean
             readonly externalURL?: string
           },
         ) => void)
@@ -119,6 +124,22 @@ const canKeep = (asked: Asked): boolean =>
 
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null')
+/**
+ * Whether the frame that asks has no site of its own, as a sandboxed one: its address names the site
+ * it came from, whose answers are not for it. Of frames at that address, any such one is enough.
+ */
+function isOfNoSite(
+  { mainFrame }: PermissionPageLike,
+  { requestingUrl, isMainFrame }: { requestingUrl?: string; isMainFrame?: boolean },
+): boolean {
+  if (!mainFrame) return false
+  const asking =
+    isMainFrame === false
+      ? mainFrame.framesInSubtree.filter(({ url }) => url === requestingUrl)
+      : [mainFrame]
+  return asking.length === 0 || asking.some(({ origin }) => origin === 'null')
+}
+
 const keyOf = (rule: Omit<SiteRule, 'answer'>, scope = ''): string =>
   [scope, rule.origin, rule.permission, rule.app].join(' ')
 
@@ -246,7 +267,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
         return
       }
       const permissions = askedBy(name, details.mediaTypes ?? [])
-      const origin = originOf(details.requestingUrl)
+      const origin = isOfNoSite(page, details) ? 'null' : originOf(details.requestingUrl)
       if (typeof permissions === 'string' || origin === 'null') {
         settle(permissions === 'allow')
         return

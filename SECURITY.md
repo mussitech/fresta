@@ -24,7 +24,10 @@ reproduce it. Only the latest release gets fixes.
 - **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
   each account signs in; the username only of one you allowed. The browser fills in the form
   and clears the password from it after a sign-in. If a
-  site shows the password back, it is hidden from what the agent reads and from its screenshots.
+  site shows the password back, it is hidden from what the agent reads and from its screenshots. A
+  screenshot covers every password that this run of Fresta has used, made or learned, on any site and in
+  any frame; a frame that Fresta cannot look into is left blank, and a page it cannot look into is not
+  pictured. Agents have no key that copies, cuts or pastes: the clipboard stays yours.
 - **Passwords an agent creates are made up by the browser**, at random. The agent sends that form itself, so
   the password stays in the page, hidden from the agent, until then.
 - **A saved password is shown or copied only for its owner.** The system asks who is there: Touch ID or the
@@ -37,7 +40,9 @@ reproduce it. Only the latest release gets fixes.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
-  apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
+  apps are asked for one by one, in a card that no page can draw over. A frame with no site of its own,
+  such as a sandboxed one, is refused, whatever address it came from. Only "Always here" is kept (for the
+  local network, below, `No` too), and
   Settings, **Privacy**, **Site permissions**, takes any answer back. What Fresta does not know how to ask for
   is refused. Taking back camera, microphone or location holds for what a site asks from then on: a page
   already open may go on using it until it is reloaded.
@@ -233,7 +238,9 @@ reproduce it. Only the latest release gets fixes.
   in memory. What an open page already holds, and the cookies and other data the site stored, stay, and a
   later page that uses them is shown as secure. To be rid of them, **close every page of the site first,
   pop-ups and pages that show it in a frame too, then use Clear data**. Agent tabs are strictly blocked from
-  loading any origin with an active invalid-certificate exception.
+  loading any origin with an active invalid-certificate exception. That goes by the tab that asks: what a
+  service worker asks for comes from no tab, so it is not refused, and a worker of a session that holds an
+  exception can fetch from that site for an agent's tab of the same session.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
@@ -247,7 +254,11 @@ reproduce it. Only the latest release gets fixes.
 - **Programs that run as you.** They can connect as an agent under any name, and read what your user can.
   The app can also run as Node.js, which is how agents start the connector.
 - **Passwords that are hard to recognise.** One of fewer than six characters is not hidden if a page shows
-  it. In a screenshot, neither is one that a page splits or encodes.
+  it. Nor is one that a page shows in other letter case, splits into several elements or blocks, or writes
+  in a way of its own; in a screenshot, neither is one drawn as an image, on a canvas, by a style sheet, as
+  a placeholder, or inside a closed shadow root.
+- **Guesses at a weak password.** What is hidden is shown as `[hidden password]`, so whoever can make a
+  page show a guess learns whether it is right. A made-up or long random password is out of reach of that.
 - **What a page shows about you.** An agent that reads a page sees what is on it, such as your email
   address or a 2FA code after it was typed.
 - **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account or in its own
@@ -272,7 +283,8 @@ reproduce it. Only the latest release gets fixes.
   and never changes a link: delete them by hand.
 - **Going back to v1.0.3** after that cleanup opens without accounts, history and tabs: they stay in
   `profiles/default/`.
-- **Going back to v1.1.0** and editing an account there drops the passwords put aside for it.
+- **Going back to v1.1.0** and editing an account there drops the passwords put aside for it. As soon as it
+  saves any change to the accounts, every **Always on this site** permission is lost too.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Codes from a message.** `fill_code` keeps a code out of what the agent types and is told, not out of
   what it can read. Fresta does not check that the message came from the site that receives the code, so ask
