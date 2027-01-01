@@ -5,17 +5,20 @@
  */
 
 /** Letters of other scripts do not glue to a code: "コードは483920です". */
-const TOKEN = /[\p{sc=Latin}\p{M}\p{N}_]+/gu
+const TOKEN = /[\p{sc=Latin}\p{M}\p{N}]+/gu
 /** What by shape is no code: an email address, a link with or without its scheme, a UUID. */
 const NEVER =
-  /(?<![\w.+%'-])[\w.+%'-]{1,64}@[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+|\b(?:https?:\/\/|www\.)[!-~]+|(?<![\p{L}\p{N}.-])(?:[\p{L}\p{N}-]+\.)+[a-z]{2,}(?::\d+)?\/[!-~]*|\b[\da-fA-F]{8}-(?:[\da-fA-F]{4}-){3}[\da-fA-F]{12}\b/gu
+  /(?<![\w.+%'-])[\w.+%'-]{1,64}@[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+|\b(?:https?:\/\/|www\.)[!-~]+|(?<![\p{L}\p{N}.-])(?:[\p{L}\p{N}-]+\.)+[a-z]{2,}(?::\d+)?\/[!-~]*|\b[\da-fA-F]{8}-(?:[\da-fA-F]{4}-){3}[\da-fA-F]{12}\b/giu
 /** A run of letters and digits that shows a digit. */
 const WITH_DIGIT = /[\p{sc=Latin}\p{N}]*\p{N}[\p{sc=Latin}\p{N}]*/gu
+/** Words of a few capitals side by side: how a code of capitals in parts looks. */
+const CAPITALS_IN_PARTS =
+  /(?<![\p{L}\p{N}])[A-Z]{1,4}(?:[^\p{L}\p{N}][A-Z]{1,4}(?![\p{L}\p{N}]))+/gu
 
 /** More than a page gives, and it keeps the search short. */
 const LONGEST_TEXT = 50_000
 /** How many codes a list shows, and how much of the text before and after each. */
-const MOST_LISTED = 15
+const MOST_LISTED = 40
 const BEFORE = 60
 const AFTER = 40
 const MARGIN = 100
@@ -30,10 +33,12 @@ interface Candidate {
   code: string
   start: number
   end: number
+  /** Put together from parts, so less likely than a code written as it is. */
+  isJoined: boolean
 }
 
 export interface Codes {
-  /** The codes that fit, those with a digit first, each with the words around it. */
+  /** The codes that fit, those with a digit first and those put together last, with their words. */
   listed: { code: string; around: string }[]
   /** How many there are, also those that `listed` leaves out. */
   count: number
@@ -69,6 +74,9 @@ function plainOf(text: string): { plain: string; cut: boolean } {
 const isCode = (code: string): boolean =>
   /^\d{4,8}$/.test(code) || /^(?=.*\d)(?=.*[A-Za-z])[A-Za-z\d]{4,12}$/.test(code)
 
+/** What parts put together may say. */
+const isInParts = (code: string): boolean => isCode(code) || /^[A-Z]{4,12}$/.test(code)
+
 /** The runs of tokens that `links` holds together, by what stands between two of them. */
 function runsOf(
   plain: string,
@@ -90,24 +98,23 @@ function runsOf(
 
 function joined(run: Token[]): Candidate {
   const code = run.map(({ text }) => text).join('')
-  return { code, start: run[0]?.start ?? 0, end: run.at(-1)?.end ?? 0 }
+  const [start, end] = [run[0]?.start ?? 0, run.at(-1)?.end ?? 0]
+  return { code, start, end, isJoined: run.length > 1 }
 }
 
 /** What a run of parts of one size may say. */
 function readingsOf(run: Token[]): Candidate[] {
-  // A number beside the code may be of the same size: also without the first or the last part,
-  // and, for parts that may be halves, each two that are side by side.
+  // Numbers beside the code may be of the same size, as the start of the next line: also without
+  // up to two parts at each end, and, for parts that may be halves, each two side by side.
   const halves = (run[0]?.text.length ?? 0) >= 3
-  const readings =
-    run.length <= 2
-      ? [run]
-      : halves
-        ? [run, ...run.slice(1).map((_, at) => run.slice(at, at + 2))]
-        : [run, run.slice(0, -1), run.slice(1)]
+  const ends = [0, 1, 2]
+  const readings = halves
+    ? [run, ...run.slice(1).map((_, at) => run.slice(at, at + 2))]
+    : ends.flatMap((head) => ends.map((tail) => run.slice(head, run.length - tail)))
   return readings
     .filter((parts) => parts.length > 1)
     .map(joined)
-    .filter(({ code }) => /\d/.test(code) && isCode(code))
+    .filter(({ code }) => isInParts(code))
 }
 
 /** Every reading of the text that may be a code: two of them may be of one place. */
@@ -135,16 +142,19 @@ function candidatesIn(plain: string): Candidate[] {
       )
     }).flatMap(readingsOf),
   )
-  // By dashes: "G-123456", "HJJH-AS9O". A word in small letters is no part of a code.
+  // By dashes: "G-123456", "HJJH-AS9O". A word in small letters is no part of a code, unless the
+  // parts are of one length and one has a digit: "ab12c-defgh".
   const dashed = runsOf(plain, tokens, (_one, _next, between) => between === '-')
     .filter(
       (run) =>
         run.length > 1 &&
         run.length <= 3 &&
-        run.every(({ text }) => /\d/.test(text) || !/[a-z]/.test(text)),
+        (run.every(({ text }) => /\d/.test(text) || !/[a-z]/.test(text)) ||
+          (run.every(({ text }) => text.length === run[0]?.text.length) &&
+            run.some(({ text }) => /\d/.test(text)))),
     )
     .map(joined)
-    .filter(({ code }) => isCode(code) || /^[A-Z]{4,12}$/.test(code))
+    .filter(({ code }) => isInParts(code))
   return [...alone, ...inParts, ...dashed]
 }
 
@@ -168,9 +178,15 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
       }
     }
   }
-  for (const { index, 0: run } of text.matchAll(WITH_DIGIT)) {
-    const label = run.replace(/\P{N}/gu, '').length >= 4 ? '[-]' : '•'
+  const hide = ({ index, 0: run }: RegExpExecArray, label: string): void => {
     for (let at = index; at < index + run.length; at += 1) hidden[at] ||= label
+  }
+  for (const match of text.matchAll(WITH_DIGIT)) {
+    hide(match, match[0].replace(/\P{N}/gu, '').length >= 4 ? '[-]' : '•')
+  }
+  // Also those no reading takes, as with more words beside them.
+  for (const match of text.matchAll(CAPITALS_IN_PARTS)) {
+    if (match[0].replace(/[^A-Z]/g, '').length >= 4) hide(match, '[-]')
   }
   let shown = ''
   const first = Math.max(0, from) - start
@@ -186,14 +202,18 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
 export function findCodes(text: string, fits: (code: string) => boolean = () => true): Codes {
   const { plain, cut } = plainOf(text)
   const candidates = candidatesIn(plain).sort((one, other) => one.start - other.start)
-  /** Each code once, at its first place. */
+  /** Each code once: where it is written as it is, or else at its first place. */
   const places = new Map<string, Candidate>()
   for (const candidate of candidates) {
-    if (fits(candidate.code) && !places.has(candidate.code)) places.set(candidate.code, candidate)
+    const known = places.get(candidate.code)
+    const isBetter = known === undefined || (known.isJoined && !candidate.isJoined)
+    if (fits(candidate.code) && isBetter) places.set(candidate.code, candidate)
   }
-  // Words in capitals are many, so they do not push the codes with a digit out of the list.
+  // Words in capitals and parts put together are many, so they do not push the others out.
+  const rank = ({ code, isJoined }: Candidate): number =>
+    (/\d/.test(code) ? 0 : 2) + Number(isJoined)
   const ordered = [...places.values()].sort(
-    (one, other) => Number(/\d/.test(other.code)) - Number(/\d/.test(one.code)),
+    (one, other) => rank(one) - rank(other) || one.start - other.start,
   )
   const shortList = ordered.slice(0, MOST_LISTED)
   const labels = new Map(candidates.map(({ code }) => [code.toLowerCase(), '[-]']))

@@ -1847,6 +1847,8 @@ export function createPageTools(
       }
 
       const emitVisibleOverlayInputs = (container: Element, ariaHidden: boolean): void => {
+        // A `plain` read is the text of a message: it has no fields and no words of the browser.
+        if (plain) return
         for (const overlay of collectVisibleOverlayInputs(container, ariaHidden, true)) {
           flush()
           refCount++
@@ -2143,6 +2145,7 @@ export function createPageTools(
         }
 
         const enteringAlert =
+          !plain &&
           !inAlert &&
           !selfHiddenByVisOrClip &&
           (element.getAttribute('role') === 'alert' ||

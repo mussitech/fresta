@@ -158,8 +158,8 @@ export class ToolRunner {
   readonly #notify: (agent: Agent, request: string, tab: number | null) => void
   readonly #pages = new Map<number, AgentPage>()
   readonly #lastTab = new Map<string, number>()
-  /** What the last list of codes of each agent was made from. It holds no code. */
-  readonly #listedFrom = new Map<string, string>()
+  /** The field's tab of the last list of codes of each agent, and what it was made from. No code. */
+  readonly #listedFrom = new Map<string, { field: number; from: string }>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
   readonly #leaving = new Map<string, NodeJS.Timeout>()
@@ -1062,6 +1062,8 @@ export class ToolRunner {
     read_page: async (agent, { scope, include_urls: includeUrls, tab }) => {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
+      // The [ref] numbers change: a list of codes no longer says which field it is for.
+      if (this.#listedFrom.get(agent.id)?.field === id) this.#listedFrom.delete(agent.id)
       const text = await page.do(() =>
         page.read({
           scope,
@@ -1139,13 +1141,13 @@ export class ToolRunner {
         throw new AgentError([why, ...unread, TYPE_IT].join(' '))
       }
       const from = JSON.stringify([source, id, into, shape, found.stamp])
-      const listedFrom = this.#listedFrom.get(agent.id)
+      const listedFrom = this.#listedFrom.get(agent.id)?.from
       this.#listedFrom.delete(agent.id)
       // Only a code of a list that was shown, of the same message, tab and field, is filled.
       const code =
         pick === undefined || listedFrom !== from ? undefined : found.listed[pick - 1]?.code
       if (code === undefined) {
-        this.#listedFrom.set(agent.id, from)
+        this.#listedFrom.set(agent.id, { field: id, from })
         let why = 'Pick the code'
         if (pick !== undefined) {
           why =
