@@ -644,7 +644,7 @@ export const es: Texts = {
     importEmpty: 'No se encontraron cuentas en este archivo.',
     importDeleteWarning:
       'Este archivo CSV tiene tus contraseñas en texto plano. Bórralo de tu computadora ahora.',
-    importError: (code: ImportPasswordsError): string => {
+    importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
       switch (code) {
         case 'too-large':
           return 'Este archivo es demasiado grande para importar (límite: 10 MB).'
@@ -683,7 +683,7 @@ export const es: Texts = {
     text: (options: string) =>
       `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nQuita eso de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
     linux: (options: string) =>
-      `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nUn acceso del menú creado por una versión anterior de Fresta añade --no-sandbox. Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita lo que se indica arriba de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.\n\nSi aun así no se abre, en Ubuntu o Debian usa el .deb: github.com/mussitech/fresta/releases`,
+      `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nEn Ubuntu o Debian, usa el .deb: github.com/mussitech/fresta/releases\n\nUn acceso del menú creado por una versión anterior de Fresta añade --no-sandbox. Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita lo que se indica arriba de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
   },
   personCheck: {
     account: (name, username, site) => `“${name}”${username && ` (“${username}”)`} en ${site}`,
@@ -881,7 +881,9 @@ export const es: Texts = {
     unreadable: 'No se pudieron abrir las cuentas guardadas.',
     noSafePlace: 'Esta computadora no tiene un lugar seguro para contraseñas.',
     noKeyring:
-      'Instala un llavero (GNOME Keyring o KWallet) para guardar contraseñas con seguridad.',
+      'El llavero del sistema está bloqueado o no existe, así que no se puede guardar ninguna contraseña. Desbloquéalo, o instala GNOME Keyring o KWallet; luego cierra Fresta y ábrelo de nuevo.',
+    keyringClosed:
+      'Tus cuentas guardadas están protegidas con el llavero del sistema, que está bloqueado o no está en marcha. Desbloquéalo, luego cierra Fresta y ábrelo de nuevo. No se perdió nada.',
   },
   steps: {
     open_tab: 'Abriendo una página',

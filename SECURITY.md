@@ -10,6 +10,9 @@ reproduce it. Only the latest release gets fixes.
 
 - **The vault** is one encrypted file. Its key is kept by the system: Keychain on macOS, Data Protection
   on Windows, the keyring on Linux. On Windows and Linux, other programs of your user can ask for it too.
+  On Linux no password is saved without a working keyring. Version 1.1.0 and older did save then, with a
+  key that anyone can know: such a file is readable by whoever has it, until Fresta opens that profile
+  with a working keyring and writes it again. Copies and backups made before stay readable.
 - **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
   each account signs in; the username only of one you allowed. The browser fills in the form
   and clears the password from it after a sign-in. If a
@@ -169,6 +172,10 @@ reproduce it. Only the latest release gets fixes.
   its graphics cache and crash report folder in Fresta's data folder. The launcher of the AppImage adds
   `--no-sandbox` by itself where the system does not let programs make a sandbox, such as Ubuntu 23.10
   and later: use the `.deb` there. The connector that agents start loads no pages and is not affected.
+- **On Linux, a crash is not to leave your text on disk.** A core dump holds what was typed, passwords
+  included, so Fresta sets its core size limit to 0, and its processes inherit it. `systemd-coredump` then
+  stores none; other crash handlers were not checked. macOS writes no core dump unless the system is set
+  to; Windows error reporting was not checked.
 - **Profiles stay isolated from one another.** Each profile keeps its own vault, cookies and session
   partitions (`persist:default` and `persist:account-*` for the default profile; `persist:profile-<id>` and
   `persist:p-<id>-account-*` for others), permissions, history, bookmarks, downloads and settings. The

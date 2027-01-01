@@ -671,7 +671,7 @@ export const en = {
     importEmpty: 'No accounts were found in this file.',
     importDeleteWarning:
       'This CSV file has your passwords in plain text. Delete it from your computer now.',
-    importError: (code: ImportPasswordsError): string => {
+    importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
       switch (code) {
         case 'too-large':
           return 'This file is too large to import (limit: 10 MB).'
@@ -712,7 +712,7 @@ export const en = {
     text: (options: string) =>
       `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nRemove that from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.`,
     linux: (options: string) =>
-      `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nA menu entry made by an older version of Fresta adds --no-sandbox. Remove that entry, open the Fresta file itself and add it to the menu again.\n\nWith no such entry, remove what is named above from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.\n\nIf it still does not open, on Ubuntu or Debian use the .deb: github.com/mussitech/fresta/releases`,
+      `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nOn Ubuntu or Debian, use the .deb: github.com/mussitech/fresta/releases\n\nA menu entry made by an older version of Fresta adds --no-sandbox. Remove that entry, open the Fresta file itself and add it to the menu again.\n\nWith no such entry, remove what is named above from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.`,
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
@@ -909,7 +909,10 @@ export const en = {
     belongsTo: (host: string, owner: string) => `${host} already belongs to ${owner}.`,
     unreadable: 'The saved accounts could not be opened.',
     noSafePlace: 'This computer has no safe place for passwords.',
-    noKeyring: 'Install a keyring (GNOME Keyring or KWallet) to keep passwords safely.',
+    noKeyring:
+      'Your system keyring is locked or missing, so no password can be saved. Unlock it, or install GNOME Keyring or KWallet, then quit Fresta and open it again.',
+    keyringClosed:
+      'Your saved accounts are locked with the system keyring, which is locked or not running. Unlock it, then quit Fresta and open it again. Nothing was lost.',
   },
   /** What an agent is doing, while each tool runs. */
   steps,

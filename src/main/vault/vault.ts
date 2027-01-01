@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
   nicknameOf,
@@ -22,7 +22,9 @@ import {
 import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
 import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
 import { quotedName } from '../../shared/unseen.ts'
+import { codeOf } from '../error-code.ts'
 import { texts } from '../language.ts'
+import { writeFileAtomic } from '../profiles.ts'
 
 /** Turns text into something only this computer's user can read back. */
 export interface Cipher {
@@ -30,7 +32,14 @@ export interface Cipher {
   problem: () => Promise<string | null>
   encrypt: (text: string) => Promise<Buffer>
   decrypt: (data: Buffer) => Promise<string>
+  /** Written with a key that anyone has: to be written again with the system's own. */
+  isExposed?: (data: Buffer) => boolean
+  /** Only the system keyring has its key: it stays closed while the keyring does. */
+  needsKeyring?: (data: Buffer) => boolean
 }
+
+/** No password can be kept safely here now. The message is for the person. */
+export class CannotSaveError extends Error {}
 
 /** Who asks, in the words the person sees. */
 export interface Asker {
@@ -377,6 +386,7 @@ export class Vault {
   /** Each change starts from the result of the one before. */
   #queue: Promise<void>
   #isReadable = true
+  #isKeyringClosed = false
   #isOpen = false
 
   constructor(path: string, cipher: Cipher) {
@@ -407,6 +417,38 @@ export class Vault {
   /** False when the file is there and could not be read. Meaningful once `ready`. */
   get isReadable(): boolean {
     return this.#isReadable
+  }
+
+  /** Why it could not be read: nothing is wrong with the file, the keyring is closed. */
+  get isKeyringClosed(): boolean {
+    return this.#isKeyringClosed
+  }
+
+  /** Throws what a write would, so that nobody types a password that cannot be saved. */
+  async checkCanSave(): Promise<void> {
+    const problem = await this.#cipher.problem()
+    if (problem !== null) throw new CannotSaveError(problem)
+  }
+
+  /**
+   * Writes the accounts again with the system's key, where they were written with the one anyone
+   * has. While the system gives none, and when the write fails, the file stays as it was.
+   */
+  reseal(): Promise<void> {
+    const done = this.#queue.then(async () => {
+      if (!this.#isReadable || !existsSync(this.#path)) return
+      const data = readFileSync(this.#path)
+      if (!this.#cipher.isExposed?.(data) || (await this.#cipher.problem()) !== null) return
+      const text = await this.#cipher.decrypt(data)
+      const sealed = await this.#cipher.encrypt(text)
+      // The old one is replaced only by one that reads back the same.
+      if ((await this.#cipher.decrypt(sealed)) !== text) throw new Error('Read back differently')
+      writeFileAtomic(this.#path, sealed)
+    })
+    this.#queue = done.catch((error: unknown) => {
+      console.error(`The accounts were not written again (${codeOf(error)})`)
+    })
+    return this.#queue
   }
 
   /** The site whose accounts serve this origin: another one when it is an associated domain. */
@@ -1037,7 +1079,16 @@ export class Vault {
 
   async #load(): Promise<void> {
     if (!existsSync(this.#path)) return
-    const text = await this.#cipher.decrypt(readFileSync(this.#path))
+    const data = readFileSync(this.#path)
+    let text: string
+    try {
+      text = await this.#cipher.decrypt(data)
+    } catch (error) {
+      // A keyring that works and does not open it means another key, or a damaged file.
+      this.#isKeyringClosed =
+        this.#cipher.needsKeyring?.(data) === true && (await this.#cipher.problem()) !== null
+      throw error
+    }
     const { logins, sites = [], permissions } = JSON.parse(text) as Contents
     const read = logins.map((login) => {
       // Grants from before folders counted could be for any project with that name: asks again.
@@ -1077,9 +1128,9 @@ export class Vault {
   ): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
+      if (this.#isKeyringClosed) throw new CannotSaveError(texts().vault.keyringClosed)
       if (!this.#isReadable) throw new Error(texts().vault.unreadable)
-      const problem = await this.#cipher.problem()
-      if (problem !== null) throw new Error(problem)
+      await this.checkCanSave()
       const {
         logins: written,
         sites: all = this.#sites,
@@ -1098,8 +1149,7 @@ export class Vault {
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
       const contents: Contents = { version: 1, logins, sites, permissions }
       const data = await this.#cipher.encrypt(JSON.stringify(contents))
-      writeFileSync(`${this.#path}.tmp`, data, { mode: 0o600 })
-      renameSync(`${this.#path}.tmp`, this.#path)
+      writeFileAtomic(this.#path, data)
       this.#keep(logins, sites, permissions)
     })
     this.#queue = changed.catch(() => undefined)

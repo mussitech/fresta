@@ -92,7 +92,11 @@ export async function startBrowser(
     site.close()
   })
 
-  while (!existsSync(socketPath)) await sleep(50, undefined, { signal: context.signal })
+  while (!existsSync(socketPath)) {
+    const ended = browser.exitCode ?? browser.signalCode
+    assert.equal(ended, null, `The browser ended (${ended}) before an agent could reach it`)
+    await sleep(50, undefined, { signal: context.signal })
+  }
 
   const answer = async (name: string, input: Record<string, unknown> = {}) => {
     const { content, isError } = await agent.callTool({ name, arguments: input })

@@ -102,10 +102,18 @@ interface Props {
   /** False while the system has not let the browser read the vault. */
   isOpen: boolean
   isReadable: boolean
+  needsKeyring: boolean
 }
 
 /** Every "always" the person gave, site by site, and the one place to take each back. */
-export function PermissionsScreen({ permissions, logins, settings, isOpen, isReadable }: Props) {
+export function PermissionsScreen({
+  permissions,
+  logins,
+  settings,
+  isOpen,
+  isReadable,
+  needsKeyring,
+}: Props) {
   const { agents: words, accounts, settings: titles, vault, locale } = useText()
   const { record } = words
   const [query, setQuery] = useState('')
@@ -156,7 +164,11 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
         <Empty icon={KEY} title={accounts.locked} hint={accounts.lockedHint} />
       ) : !isReadable ? (
         <div role="alert">
-          <Empty icon={WARN} title={vault.unreadable} hint={record.unreadableHint} />
+          <Empty
+            icon={WARN}
+            title={needsKeyring ? vault.keyringClosed : vault.unreadable}
+            hint={record.unreadableHint}
+          />
         </div>
       ) : rows.length === 0 ? (
         <Empty

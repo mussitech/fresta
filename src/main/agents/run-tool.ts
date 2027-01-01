@@ -13,7 +13,7 @@ import { MOST_ON_A_CARD } from '../vault/card-limit.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
-import type { Vault } from '../vault/vault.ts'
+import { CannotSaveError, type Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, TYPE_IT, type AgentWebContents } from './agent-page.ts'
@@ -30,6 +30,10 @@ import { NewPasswords } from './new-passwords.ts'
 import type { SignIn } from './sign-in.ts'
 import { sleep } from '../sleep.ts'
 import { GivenPasswords } from './given.ts'
+
+/** The agent's words for `CannotSaveError`. */
+const CANNOT_SAVE =
+  'No password can be saved: the system gives the browser no safe key (on Linux, the keyring is locked or missing). Nothing was saved. Tell the person to unlock the keyring, or to install GNOME Keyring or KWallet, then quit Fresta and open it again.'
 
 /** How long the tabs nobody needs wait for an agent that left. */
 const BACK_WITHIN = 45_000
@@ -436,7 +440,14 @@ export class ToolRunner {
       if (this.#isDisposed()) {
         return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
       }
-      const text = this.#asShown(agent, error instanceof Error ? error.message : String(error))
+      // Its words are the person's: agents are answered in English.
+      const said =
+        error instanceof CannotSaveError
+          ? CANNOT_SAVE
+          : error instanceof Error
+            ? error.message
+            : String(error)
+      const text = this.#asShown(agent, said)
       if (!(error instanceof AgentError)) console.error(`${tool} failed:`, error)
       agent.log('action', texts().log.failed(isToolName(tool) ? texts().steps[tool] : tool))
       return { content: [{ type: 'text', text }], isError: true }
@@ -519,6 +530,11 @@ export class ToolRunner {
   /** The system may first ask the person whether this app can read the accounts. */
   async #unlock(): Promise<void> {
     await Promise.race([this.#vault.ready, sleep(HUMAN_WAIT)])
+    if (this.#vault.isKeyringClosed) {
+      throw new AgentError(
+        'The saved accounts cannot be read: the system keyring is locked or not running. Nothing is lost. No account can be used or saved until then. Tell the person to unlock the keyring, then quit Fresta and open it again.',
+      )
+    }
     if (this.#vault.isOpen && !this.#vault.isReadable) {
       throw new AgentError(
         'The saved accounts cannot be read: the system did not give the browser its key, or the file is damaged. No account can be used or saved. Tell the person.',
@@ -921,6 +937,8 @@ export class ToolRunner {
       const tabId = url === undefined ? this.#tabOf(agent) : undefined
       const [origin] = await this.#sitesFor(agent, url, tabId)
       await this.#unlock()
+      // Not for longer than a person takes: the system may be asking them for the keyring.
+      await Promise.race([this.#vault.checkCanSave(), sleep(HUMAN_WAIT)])
       const outcome = await this.#desk.request(
         agent,
         { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },

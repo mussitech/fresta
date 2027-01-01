@@ -43,6 +43,7 @@ import { ToolRunner } from './agents/run-tool.ts'
 import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
 import { certOriginOf, toSiteCertificate } from './certificates.ts'
+import { turnOffCoreDumps } from './core-dumps.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
@@ -479,6 +480,7 @@ function startApp(): void {
     if (existing && !existing.disposed) return existing
     const created = createProfileContext(profileId)
     appContext.registerProfile(created)
+    void created.vault.reseal()
     bindProfileHost(created, windowManager, {
       snapshotWindows: snapshotProfileWindows,
       syncAppBadge,
@@ -1346,7 +1348,9 @@ function startApp(): void {
   // Everything above started: the default profile is in use once its accounts are read.
   legacyCopies.sweep()
   void profile.vault.ready.then(() => {
+    // First the old copy, which is proven by the same bytes, then the file is written again.
     legacyCopies.sweepAccounts(profile.vault.isReadable)
+    return profile.vault.reseal()
   })
 
   app.once('quit', () => {
@@ -1369,6 +1373,8 @@ function startApp(): void {
 }
 
 watchForErrors()
+// Before any page is born, and before anything is typed.
+turnOffCoreDumps()
 
 // Before the lock, which is the first thing written to the profile.
 if (isSandboxOff()) {

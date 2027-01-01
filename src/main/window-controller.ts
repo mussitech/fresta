@@ -1050,6 +1050,7 @@ export class WindowController {
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
       accountsReadable: vault.isReadable,
+      accountsNeedKeyring: vault.isKeyringClosed,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) => {
@@ -1451,8 +1452,10 @@ export class WindowController {
         return { added: 0, skipped: 0, failed: 0, error: 'no-columns' }
       }
       await this.profile.vault.ready
+      // On Linux it is the keyring, and no question of the system is on the screen to answer.
+      const lockedAs = process.platform === 'linux' ? 'no-keyring' : 'vault-locked'
       if ((await systemCipher.problem()) !== null) {
-        return { added: 0, skipped: 0, failed: 0, error: 'vault-locked' }
+        return { added: 0, skipped: 0, failed: 0, error: lockedAs }
       }
       try {
         const imported = await this.profile.vault.importLogins(parsed.rows)
@@ -1468,7 +1471,7 @@ export class WindowController {
           added: 0,
           skipped: 0,
           failed: 0,
-          error: locked ? 'vault-locked' : 'unreadable',
+          error: locked ? lockedAs : 'unreadable',
         }
       }
     } finally {

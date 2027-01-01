@@ -19,6 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
+import { childrenOf } from '../../src/main/core-dumps.ts'
 import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 import { MARKED, markOf } from '../mark.ts'
 import { program, resources, startBrowser } from './harness.ts'
@@ -1024,6 +1025,31 @@ void test(
     const { content, isError } = await agent.callTool({ name: 'list_tabs', arguments: {} })
     assert.ok(isError)
     assert.match(JSON.stringify(content), /does not run without its sandbox/)
+  },
+)
+
+void test(
+  'no process of the browser leaves a core dump',
+  { skip: process.platform !== 'linux' && 'only on Linux' },
+  async (context) => {
+    // As on a system that keeps them: the browser is born with this limit.
+    spawnSync('prlimit', ['--pid', String(process.pid), '--core=unlimited:'])
+    const { browser } = await drive(context, (_, response) => {
+      response.end(PAGE)
+    })
+    const pids = [browser.pid ?? 0]
+    for (const pid of pids) pids.push(...childrenOf(pid))
+    const kept = pids.filter((pid) => {
+      const limit = spawnSync(
+        'prlimit',
+        ['--pid', String(pid), '--core', '--noheadings', '--output', 'SOFT'],
+        { encoding: 'utf8' },
+      )
+      return limit.stdout.trim() !== '0'
+    })
+    // The browser, its zygotes, the GPU and the page, at least.
+    assert.ok(pids.length > 3, `only ${pids.length} processes`)
+    assert.deepEqual(kept, [])
   },
 )
 
