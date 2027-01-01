@@ -272,18 +272,17 @@ export const TOOLS = {
   fill_code: {
     title: 'Fill in a code from a message',
     description:
-      'When the person asks for it, such as "get the code in Gmail": open the message in one tab, as any site, and the page that asks for the code in another. The browser finds the code in the message and types it: you do not say or type it. Use it only when the message is from the site that asks and about this sign-in. It goes only into a code field, never into a password or card field. Use ask_human for an SMS code, a captcha, or when you cannot open the message.',
+      'When the person asks for it, such as "get the code in Gmail": open the message in one tab, as any site, and the page that asks for the code in another. The browser finds the code in the message and types it: you do not say or type it. When the message does not make clear which it is, you get a numbered list of the words around each, the codes hidden: call again with `pick`. Use it only when the message is from the site that asks and about this sign-in. It goes only into a code field, never into a password or card field. Use ask_human for an SMS code, a captcha, or when you cannot open the message.',
     input: z.object({
       into: ref.describe('The code field, or the first of its boxes, by [ref] from read_page.'),
       from_tab: z.number().int().describe('Your tab with the message open.'),
-      near: z
-        .string()
-        .trim()
+      pick: z
+        .number()
+        .int()
         .min(1)
-        .max(80)
         .optional()
         .describe(
-          'A few words that the message shows beside the code, such as "Your code is". Needed when it shows more than one code, or no word for code.',
+          'The number of the right code in the list that the last call answered with. Leave it out on the first call.',
         ),
       submit: z.boolean().default(false).describe('Press Enter afterwards.'),
       tab: tab.describe('Your tab with the code field. Defaults to the tab you used last.'),

@@ -48,7 +48,8 @@ Use the `fresta` MCP tools. The browser opens by itself on the first call, conne
   account, or to test as a fresh visitor, pass `session` instead (`as` and `session` are mutually
   exclusive): its cookies stay separate and vanish when the browser closes.
 - Site emailed a code and the person asked you to get it: open the message as any site, then call
-  `fill_code`. The browser types the code; do not say or type it, unless `fill_code` answers that you may.
+  `fill_code`. The browser types the code; do not say or type it, unless `fill_code` answers that you may. If it
+  answers with a numbered list, call it again with `pick`.
   Use it only when the message is from the site that asks. A link in a test inbox you may open.
 - Only the person can continue (SMS code, captcha, a message you cannot open): call `ask_human` (waits up to 45 s); call
   `wait_for_human` only if it times out. Fresta alerts the person according to their attention setting

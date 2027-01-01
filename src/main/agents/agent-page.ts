@@ -1,7 +1,7 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
-import { findCodes, showsWords } from '../../shared/find-codes.ts'
+import { findCodes, type Codes } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError, PersonHasControl } from './agent-error.ts'
 import {
@@ -1085,21 +1085,19 @@ export class AgentPage {
   }
 
   /**
-   * The codes that fit the field, in what the page shows. A row of a list of messages counts only
-   * with `near`, and only when the rest of the page shows neither those words nor a code that fits:
-   * an old code of the list must not go in place of the one of the open message. The [ref] numbers of the last read
-   * stay as they were.
+   * The codes that fit the field, in what the page shows outside its lists of messages: an old code
+   * of a list must not go in place of the one of the open message. `stamp` changes with the text of
+   * the message. The [ref] numbers of the last read stay as they were.
    */
   async codes(
-    near: string | undefined,
     shape: CodeShape,
     hideSecrets: (text: string) => string,
-  ): Promise<{ codes: string[]; why?: 'only-in-list' | 'words-not-there' }> {
+  ): Promise<Codes & { stamp: string; onlyInList: boolean }> {
     const read = await this.read({ preserveRefs: true, plain: true, scope: 'page', hideSecrets })
     // Lines of the browser, not of the page: an address of a frame has digits too.
-    const lines = read
-      .split('\n')
-      .filter((line) => !/^\s*\[\/?(frame|captcha|page|MODAL)/.test(line))
+    const ofBrowser = /^\s*\[\/?(frame|captcha|page|MODAL)/
+    const all = read.split('\n')
+    const lines = all.filter((line) => !ofBrowser.test(line))
     const message = lines.filter((line) => !line.includes(ROW_MARK)).join('\n')
     const list = lines
       .filter((line) => line.includes(ROW_MARK))
@@ -1109,25 +1107,26 @@ export class AgentPage {
       (shape.boxes > 1 ? code.length === shape.boxes : true) &&
       (shape.longest < 0 || code.length <= shape.longest) &&
       (!shape.digits || /^\d+$/.test(code))
-    if (near !== undefined && !showsWords(message, near)) {
-      if (findCodes(message, { fits, anywhere: true }).length > 0) {
-        return { codes: [], why: 'words-not-there' }
-      }
-      return { codes: findCodes(list, { near, fits }) }
+    const found = findCodes(message, fits)
+    // A part of the page was not read: a code there would not be seen.
+    if (
+      all.some((line) => /^\s*\[(page truncated|frame (truncated|skipped|unavailable))/.test(line))
+    ) {
+      delete found.sure
     }
-    const codes = findCodes(message, { near, fits })
-    if (near === undefined && codes.length === 0 && findCodes(list, { fits }).length > 0) {
-      return { codes, why: 'only-in-list' }
+    return {
+      ...found,
+      stamp: createHash('sha256').update(message).digest('hex'),
+      onlyInList: found.count === 0 && findCodes(list, fits).count > 0,
     }
-    return { codes }
   }
 
-  /** What the field `ref` takes, or why no code from a message goes there. */
-  async codeField(ref: number): Promise<CodeShape> {
+  /** What the field `ref` takes and where it is, or why no code from a message goes there. */
+  async codeField(ref: number): Promise<CodeShape & { page: string }> {
     const { resolved } = await this.#locateTarget(ref)
     const field = await this.#frames.call(resolved.frame, 'codeField', resolved.entry.localRef)
     if (typeof field === 'string') throw codeRefusal(ref, field)
-    return field
+    return { ...field, page: `${resolved.policy.effectiveOrigin} ${resolved.entry.loaderId}` }
   }
 
   /**

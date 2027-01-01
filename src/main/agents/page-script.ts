@@ -2261,6 +2261,8 @@ export function createPageTools(
       }
       walk(document.documentElement, false, false, 1, false, 'none')
       flush()
+      // A code may be in what was left out, so none is taken as the only one of the page.
+      if (plain && visited >= maxNodes) pushLine('[page truncated]')
       return { text: lines.map((entry) => entry.text).join('\n'), lines, refCount, frames }
     })
   }

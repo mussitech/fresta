@@ -37,7 +37,7 @@ const PAGES: Record<string, string> = {
     '<title>Mail</title><h1>Inbox</h1><ul><li><a href="#">Your code is 111222</a></li></ul><iframe src="/message" width="600" height="300"></iframe>',
   '/message': `<h1>Confirm it is you</h1>
     <div>Your verification code is:<br><b>483 920</b><br>It expires in 10 minutes.</div>
-    <p>Acme, 1 Main St, San Francisco, CA 94103. Help: help@example.com</p>`,
+    <p>Questions? Write to help@example.com</p>`,
   '/two': `<title>Mail</title><div><p>Old code: 111222</p><button>Reply to the old</button></div>
     <div><p>New code: ${CODE}<button>Copy</button></p><button>Reply to the new</button></div>`,
   '/one': `<title>Code</title><form><label>Verification code <input autocomplete="one-time-code"></label>
@@ -137,16 +137,6 @@ void test(
     assert.match(refused.text, /password or card field/)
     assert.doesNotMatch(refused.text, /type_text/)
 
-    // The list has the words of `near`, and the open message has another code.
-    const old = await fill({
-      into: refOf(one, 'Verification code'),
-      from_tab: mail,
-      near: 'Your code is',
-      tab: code,
-    })
-    assert.ok(old.isError, old.text)
-    assert.match(old.text, /not in the open message/)
-
     const filled = await fill({ into: refOf(one, 'Verification code'), from_tab: mail, tab: code })
     assert.ok(!filled.isError, filled.text)
     await holds(`${CODE}|`)
@@ -159,11 +149,12 @@ void test(
     const into = refOf(boxes, 'Digit 1')
 
     const unsure = await fill({ into, from_tab: mail, tab: code })
-    assert.ok(unsure.isError, unsure.text)
-    assert.match(unsure.text, /2 different codes/)
+    assert.ok(!unsure.isError, unsure.text)
+    assert.match(unsure.text, /1: "Old code: \[1\]/)
+    assert.match(unsure.text, /New code: \[2\]/)
     assert.doesNotMatch(unsure.text, /111222/)
 
-    const chosen = await fill({ into, from_tab: mail, near: 'New code', tab: code })
+    const chosen = await fill({ into, from_tab: mail, pick: 2, tab: code })
     assert.ok(!chosen.isError, chosen.text)
     await holds('4|8|3|9|2|0')
     answers.push(await call('read_page', { tab: code }))

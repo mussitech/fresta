@@ -2,67 +2,58 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { findCodes } from '../src/shared/find-codes.ts'
 
-/** One message for each rule of the finder. */
-const messages: [what: string, message: string, codes: string[], near?: string][] = [
+/** One message for each rule of the finder: what is listed, and what is filled at once. */
+const messages: [what: string, message: string, codes: string[], sure?: string][] = [
+  ['the only code', 'Your verification code is:\n\n483920\n\nExpires soon.', ['483920'], '483920'],
+  ['split by a space', 'Seu código de acesso é 123 456.', ['123456'], '123456'],
+  ['split by a Unicode dash', 'Introduce este código: 918\u2013273', ['918273'], '918273'],
+  ['digits of another script', 'Your code: \u0664\u0668\u0663\u0669', ['4839'], '4839'],
+  ['unseen characters inside', 'Your code is HJ\u00adJH-AS\u200b9O', ['HJJHAS9O'], 'HJJHAS9O'],
+  ['a number glued to letters', 'Your code is 4821-ABCD', ['4821ABCD'], '4821ABCD'],
+  ['a word glued to a number', 'Your code is 482913-it', ['482913'], '482913'],
+  ['no word for code', 'Votre numéro : 483920', ['483920']],
+  ['no spaces around it', 'コードは483920です', ['483920']],
+  ['another label', 'Customer code: 88231\nUse 483920 to sign in.', ['88231', '483920']],
+  ['two halves and a number', 'Your code is 1234 5678.\nAccount: 88231', ['12345678', '88231']],
+  ['a code in bold', 'Your code is **483920**.\nAccount: 771204', ['483920', '771204']],
+  ['a year is listed', 'Your PIN\n2041\nCard 4821', ['2041', '4821']],
   [
-    'the next line',
-    'Your verification code is:\n\n483920\n\nIt expires in 10 minutes.',
-    ['483920'],
-  ],
-  ['the code before its word', 'G-583014 is your Google verification code.', ['583014']],
-  ['Portuguese, split by a space', 'Seu código de acesso é 123 456. Não compartilhe.', ['123456']],
-  ['Spanish, split by a dash', 'Introduce este código para continuar: 918-273', ['918273']],
-  ['letters and digits', 'Use the code K7QX2M to sign in.', ['K7QX2M']],
-  ['capitals alone after the word', 'Your code is:\nQWKZP', ['QWKZP']],
-  ['capitals in a sentence', 'Your code is READY for you', []],
-  [
-    'with a phone, a date, a price and a link',
-    'Code: 7051. Sent on 12/03/2027 about your R$ 1500 plan. Help: (11) 98765-4321 or +1 800 555 0199, https://example.com/c/998877',
+    'parts of longer numbers, a link and a UUID',
+    'Code: 7051. 12/03/2027, +1 800 555 0199, https://a.example/998877 123e4567-e89b-12d3-a456-426614174000',
     ['7051'],
+    '7051',
   ],
-  ['two codes', 'Old code: 111222\nNew code: 333444', ['111222', '333444']],
-  ['the same code twice', 'Your code 555123. Type the code 555 123.', ['555123']],
-  ['a longer code cut by a dash', 'Code AB12-CD34', []],
-  ['no word for code', 'Your order 483920 has shipped.', []],
-  ['numbers of another kind', 'Zip code 90210. Pedido nº 445566. Código postal 01310100.', []],
-  ['a year as the code', 'Your code is 2041', ['2041']],
-  ['a year elsewhere', 'Code of conduct 2027', []],
-  ['sent to the phone', 'Code sent. On your phone: 483920', ['483920']],
-  ['a phone number', 'For the code, phone number 483920', []],
-  [
-    'an address in the footer',
-    'Your code is 483920\nAcme, 1 Main St, San Francisco, CA 94103',
-    ['483920'],
-  ],
-  ['words that lead to their code', 'Old code: 111222 New code: 483920', ['483920'], 'New code'],
-  ['a code that leads to its words', '483920 is your code, not 111222', ['483920'], 'your code'],
-  ['the only code in any other layout', '483920\nType it to go on', ['483920'], 'Type it'],
-  ['a stack of values', 'Old code\n111222\nNew code\n483920', ['111222', '483920'], 'New code'],
-  [
-    'another number on the line of the words',
-    'Your code for card 4821 is:\n483920',
-    ['4821', '483920'],
-    'Your code',
-  ],
-  [
-    'labels stacked, then values',
-    'Reference:\nVerification code:\n778123\n483920',
-    ['778123', '483920'],
-    'Verification code',
-  ],
-  [
-    'every place that shows the words',
-    'Your code:\n483920\n> Your code: 111222',
-    ['483920', '111222'],
-    'Your code',
-  ],
-  ['the last digits of a card', 'Your code for the card ending in 4821 is:\n483920', ['483920']],
-  ['words that are not there', 'Your code is 483920', [], 'Your PIN is'],
-  ['a run with no end', `${'a@'.repeat(500_000)} code 483920`, []],
 ]
 
-for (const [what, message, codes, near] of messages) {
+for (const [what, message, codes, sure] of messages) {
   void test(`codes of a message: ${what}`, () => {
-    assert.deepEqual(findCodes(message, { near }), codes)
+    const found = findCodes(message)
+    assert.deepEqual(
+      found.listed.map(({ code }) => code),
+      codes,
+    )
+    assert.equal(found.sure, sure)
   })
 }
+
+void test('a field of digits takes a code without its letter, one of text the whole', () => {
+  const message = 'G-123456 is your code'
+  assert.equal(findCodes(message).sure, 'G123456')
+  assert.equal(findCodes(message, (code) => /^\d+$/.test(code)).sure, '123456')
+})
+
+void test('no code is in the words around one, however it is written again', () => {
+  const message =
+    'Code K7QX2M or k 7 q x 2 m, QWKZP (q-w-k-z-p), 483920, 4 8 3 9 2 0, 48.39.20 and \u0664\u0668\u0663\u0669\u0662\u0660'
+  const shown = findCodes(message).listed.map(({ around }) => around)
+  assert.doesNotMatch(shown.join('\n').replace(/\[\d+\]/g, ''), /\d|k.?7.?q|q.?x|q.?w.?k/i)
+})
+
+void test('a text with no end of codes is read at once', () => {
+  for (const text of ['pin 1234 ', 'AB12-', 'A1 ', 'a-', 'QWKZP ', 'code 12 34 ']) {
+    const started = performance.now()
+    findCodes(text.repeat(Math.ceil(50_000 / text.length)))
+    findCodes(`${text.repeat(50_000 / text.length)}é`)
+    assert.ok(performance.now() - started < 2000, text)
+  }
+})
