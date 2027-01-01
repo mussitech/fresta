@@ -1,41 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CertificateAllowlist } from '../src/main/certificates.ts'
-import type { AgentPermission } from '../src/shared/logins.ts'
-import { siteDecisions } from '../src/shared/site-decisions.ts'
 
 const SITE = 'https://meet.example.com'
 
-const permission = (origin: string, action: AgentPermission['action']): AgentPermission => ({
-  id: `${origin} ${action}`,
-  origin,
-  action,
-  agent: null,
-  account: null,
-  at: null,
-})
-
-test('everything decided about a site is one group, agents once', () => {
-  const decisions = siteDecisions({
-    rules: [{ origin: SITE, permission: 'camera', app: '', answer: 'always' }],
-    adBlockAllow: ['meet.example.com', 'news.example.com'],
-    certificates: [SITE],
-    agentPermissions: [permission(SITE, 'sign-in'), permission(SITE, 'upload')],
-  })
-  assert.deepEqual(
-    decisions.map(({ kind, origin }) => [origin, kind]),
-    [
-      [SITE, 'permission'],
-      [SITE, 'ads'],
-      [SITE, 'certificate'],
-      [SITE, 'agents'],
-      ['https://news.example.com', 'ads'],
-    ],
-  )
-  assert.equal(new Set(decisions.map(({ id }) => id)).size, decisions.length)
-})
-
-test('certificate exceptions are listed without private sessions and taken back by origin', () => {
+test('certificate exceptions are listed without private sessions and taken back by origin', async () => {
   let changes = 0
   const allowlist = new CertificateAllowlist(() => changes++)
   const own = { id: 'persist:default' }
@@ -43,7 +12,15 @@ test('certificate exceptions are listed without private sessions and taken back 
   const secret = { id: 'private-1' }
   const other = 'https://other.test'
   const allow = (session: object, origin: string, isPrivate: boolean): void => {
-    allowlist.allow(session, origin, 'sha256/AAAA', false, { error: 'e', isPrivate })
+    const certificate = {
+      subject: 'CN',
+      issuer: 'CN',
+      validFrom: 0,
+      validTo: 0,
+      fingerprint: 'sha256/AAAA',
+      serialNumber: '1',
+    }
+    allowlist.allow(session, origin, 'sha256/AAAA', false, { certificate, error: 'e', isPrivate })
   }
   allow(own, SITE, false)
   allow(account, SITE, false)
@@ -53,11 +30,13 @@ test('certificate exceptions are listed without private sessions and taken back 
   assert.deepEqual(allowlist.listed(), [SITE, other])
 
   // What the profile does not list is not taken back, whatever the screen sends.
-  assert.deepEqual(allowlist.revokeListed('https://only-private.test'), [])
-  assert.equal(allowlist.hasOrigin(secret, 'https://only-private.test'), true)
+  assert.deepEqual(allowlist.listedWith('https://only-private.test'), [])
 
   const before = changes
-  assert.deepEqual(allowlist.revokeListed(SITE), [own, account])
+  assert.deepEqual(allowlist.listedWith(SITE), [own, account])
+  for (const session of [own, account]) {
+    await allowlist.takeBack(session, new Set([SITE]), () => Promise.resolve())
+  }
   assert.ok(changes > before)
   assert.equal(allowlist.isAllowed(own, SITE, 'sha256/AAAA', false), false)
   assert.equal(allowlist.isAllowed(account, SITE, 'sha256/AAAA', false), false)
@@ -67,6 +46,23 @@ test('certificate exceptions are listed without private sessions and taken back 
 
   allowlist.forgetSession(own)
   assert.deepEqual(allowlist.listed(), [])
-  // Another profile has a list of its own.
-  assert.deepEqual(new CertificateAllowlist().listed(), [])
+})
+
+// An agent is kept off a site by `hasOrigin`, and a connection already open asks for no certificate.
+test('a site stays closed to agents until the connections of its exception are gone', async () => {
+  const allowlist = new CertificateAllowlist()
+  const own = {}
+  allowlist.allow(own, SITE, 'sha256/AAAA', false)
+  const closing = Promise.withResolvers<undefined>()
+  const taking = allowlist.takeBack(own, new Set([SITE]), () => closing.promise)
+  assert.equal(allowlist.isAllowed(own, SITE, 'sha256/AAAA', false), false)
+  assert.equal(allowlist.hasOrigin(own, SITE), true)
+  closing.resolve(undefined)
+  await taking
+  assert.equal(allowlist.hasOrigin(own, SITE), false)
+
+  // What could not be closed goes on being kept off.
+  allowlist.allow(own, SITE, 'sha256/AAAA', false)
+  await assert.rejects(allowlist.takeBack(own, new Set([SITE]), () => Promise.reject(new Error())))
+  assert.equal(allowlist.hasOrigin(own, SITE), true)
 })

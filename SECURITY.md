@@ -28,7 +28,8 @@ reproduce it. Only the latest release gets fixes.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, **Privacy**, **Site permissions**, takes any answer back. What Fresta does not know how to ask for
-  is refused.
+  is refused. Taking back camera, microphone or location holds for what a site asks from then on: a page
+  already open may go on using it until it is reloaded.
 - **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
   agent that asked, and "Change it" one password change. The card names the site on a line of its own,
   apart from the names that agents choose. **"Always on this site" is broad:** every program that
@@ -119,8 +120,11 @@ reproduce it. Only the latest release gets fixes.
   site in a private tab lives in memory only and ends when that private session closes.
 - **Invalid-certificate exceptions are temporary and blocked for agents.** Choosing to continue past an
   invalid TLS certificate keeps an exception in memory only, scoped to `(session, origin, fingerprint)`. It
-  ends when that session closes or when you revoke it from the site info card in the address bar. Agent tabs
-  are strictly blocked from loading any origin with an active invalid-certificate exception.
+  ends when that session closes or when you take it back: from the site info card in the address bar, from
+  Settings, **Privacy**, **Site permissions** (which does not list private tabs), or with **Clear data**.
+  Taking it back closes the connections, loads again every tab that shows the site, also in a frame, without
+  letting the page refuse, and closes its pop-ups; until then the tab stays marked as a bad certificate.
+  Agent tabs are strictly blocked from loading any origin with an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the

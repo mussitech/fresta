@@ -730,6 +730,11 @@ export class WindowController {
     this.tabs.onOpened = (tab, opener) => {
       this.profile.tools?.opened(tab, opener)
     }
+    this.tabs.onPassingPageGone = (own) => {
+      const windows = this.#host.windowsForProfile(this.profile.id)
+      if (windows.some((win) => win.tabs.usesSession(own))) return
+      void this.#takeBack(own, this.profile.certificates.originsOf(own))
+    }
     this.tabs.onPopupClosed = (popup) => {
       // As with a tab: what waits for an answer on its behalf goes with it.
       this.profile.desk.dropForTab(popup)
@@ -1459,17 +1464,31 @@ export class WindowController {
       })
   }
 
-  /** Once an exception is gone: no connection or page of this profile goes on using it. */
-  async #leaveBypassed(own: Session, origins: ReadonlySet<string>): Promise<void> {
+  /**
+   * The one way an exception is taken back: no connection or page of this profile goes on using it,
+   * and no agent goes near the site until that is done.
+   */
+  async #takeBack(
+    own: Session,
+    origins: ReadonlySet<string>,
+    awaitedTabId?: number,
+  ): Promise<void> {
     if (origins.size === 0) return
-    await own.closeAllConnections().catch(() => undefined)
-    await Promise.all(
-      this.#host
-        .windowsForProfile(this.profile.id)
-        .map((win) =>
-          win.tabs.revokeSessionCertificates(own, origins, { closeConnections: false }),
-        ),
-    )
+    await this.profile.certificates
+      .takeBack(own, origins, async () => {
+        // Closed first, so that what loads again is checked again.
+        const closed = own.closeAllConnections()
+        try {
+          await closed
+        } finally {
+          for (const win of this.#host.windowsForProfile(this.profile.id)) {
+            win.tabs.leaveOrigins(own, origins, win === this ? awaitedTabId : undefined)
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Connections of a removed certificate exception were not closed:', error)
+      })
   }
 
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
@@ -1746,16 +1765,16 @@ export class WindowController {
       case 'close-site-info':
         this.#closeSiteInfo()
         return
-      case 'revoke-certificate':
+      case 'revoke-certificate': {
         this.#closeSiteInfo()
-        await this.tabs.revokeCertificate(command.tabId)
+        const taken = this.tabs.exceptionOf(command.tabId)
+        if (taken) await this.#takeBack(taken.session, new Set([taken.origin]), command.tabId)
         return
+      }
       case 'revoke-certificate-origin': {
         // Only an origin this profile lists has sessions here: anything else does nothing.
-        const sessions = this.profile.certificates.revokeListed(command.origin)
-        await Promise.all(
-          sessions.map((own) => this.#leaveBypassed(own, new Set([command.origin]))),
-        )
+        const sessions = this.profile.certificates.listedWith(command.origin)
+        await Promise.all(sessions.map((own) => this.#takeBack(own, new Set([command.origin]))))
         return
       }
       case 'security-size':
@@ -2283,9 +2302,7 @@ export class WindowController {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
             await own.clearData()
-            const bypassedOrigins = this.profile.certificates.originsOf(own)
-            this.profile.certificates.forgetSession(own)
-            await this.#leaveBypassed(own, bypassedOrigins)
+            await this.#takeBack(own, this.profile.certificates.originsOf(own))
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()

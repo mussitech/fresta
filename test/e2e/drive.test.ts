@@ -324,53 +324,176 @@ void test(
   },
 )
 
+/** An HTTPS site of `serve`, with a certificate made for it that no one vouches for. */
+async function untrusted(context: TestContext, profile: string, serve: RequestListener) {
+  const certificate = join(profile, 'site.pem')
+  const key = join(profile, 'site.key')
+  const made = spawnSync('openssl', [
+    ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1'],
+    ...['-keyout', key, '-out', certificate],
+  ])
+  assert.ifError(made.error)
+  assert.equal(made.status, 0, String(made.stderr))
+  const site = createSecureServer(
+    { cert: await readFile(certificate), key: await readFile(key) },
+    serve,
+  )
+  // A connection left open is what a page would go on using without being warned.
+  site.keepAliveTimeout = 60_000
+  site.listen(0, '127.0.0.1')
+  await once(site, 'listening')
+  context.after(() => {
+    site.closeAllConnections()
+    site.close()
+  })
+  return `https://127.0.0.1:${(site.address() as AddressInfo).port}/`
+}
+
+const SHOWN = z.array(
+  z.object({
+    url: z.string(),
+    title: z.string(),
+    security: z.string(),
+    loading: z.boolean(),
+    certificateError: z.object({}).nullable(),
+  }),
+)
+
+/** Runs `script` in the page at `url` as on a touch of the person: a hidden tab draws nothing to press. */
+async function touch(profile: string, url: string, script: string): Promise<void> {
+  const ran = await onPage(profile, async (evaluate, send) => {
+    if ((await evaluate('location.href')) !== url) return false
+    await send('Runtime.evaluate', { expression: script, userGesture: true })
+    return true
+  })
+  assert.ok(ran, `No page at ${url}`)
+}
+
+/** What the toolbar says of the tab at `url`. */
+async function tabAt(profile: string, url: string) {
+  let said: string | undefined
+  await onPage(profile, async (evaluate) => {
+    said = await evaluate('window.browser?.getState().then((state) => JSON.stringify(state.tabs))')
+    return said !== undefined
+  })
+  return SHOWN.parse(JSON.parse(said ?? '[]')).find((tab) => tab.url === url)
+}
+
+/** The person goes past the warning of `url`, and later takes that back in Settings. */
+function certificates(context: TestContext, profile: string, press: (on: string) => Promise<void>) {
+  const pressWhenThere = (selector: string): Promise<void> =>
+    until(context.signal, () =>
+      press(selector).then(
+        () => true,
+        () => false,
+      ),
+    )
+  return {
+    pressWhenThere,
+    accept: async (url: string): Promise<void> => {
+      await run(profile, { type: 'new-tab', url })
+      await pressWhenThere('.cert-proceed')
+    },
+    takeBack: async (): Promise<void> => {
+      await run(profile, { type: 'open-settings', section: 'privacy/site-permissions' })
+      await pressWhenThere('li[data-kind="certificate"] button.remove')
+      await run(profile, { type: 'close-settings' })
+    },
+  }
+}
+
 void test(
-  'a certificate accepted by the person is warned about again once taken back in Settings',
+  'a certificate taken back is warned about again, also by a page that refuses to leave',
   { timeout: 90_000 },
   async (context) => {
     const { press, profile } = await drive(context, (_, response) => {
       response.setHeader('content-type', 'text/html').end(PAGE)
     })
-    const certificate = join(profile, 'site.pem')
-    const key = join(profile, 'site.key')
-    const made = spawnSync('openssl', [
-      ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1'],
-      ...['-keyout', key, '-out', certificate],
-    ])
-    assert.equal(made.status, 0, String(made.stderr))
     let served = 0
-    const site = createSecureServer(
-      { cert: await readFile(certificate), key: await readFile(key) },
-      (_, response) => {
-        served++
-        response.setHeader('cache-control', 'no-store').end('<title>Let in</title>')
-      },
-    ).listen(0, '127.0.0.1')
-    await once(site, 'listening')
-    context.after(() => {
-      site.closeAllConnections()
-      site.close()
+    const url = await untrusted(context, profile, (_, response) => {
+      served++
+      response
+        .setHeader('content-type', 'text/html')
+        .setHeader('cache-control', 'no-store')
+        .end(
+          '<title>Let in</title><script>onbeforeunload = (event) => event.preventDefault()</script>',
+        )
     })
-    const url = `https://127.0.0.1:${(site.address() as AddressInfo).port}/`
-
-    const pressWhenThere = (selector: string): Promise<void> =>
-      until(context.signal, () =>
-        press(selector).then(
-          () => true,
-          () => false,
-        ),
-      )
-    await run(profile, { type: 'new-tab', url })
-    await pressWhenThere('.cert-proceed')
-    await until(context.signal, () => Promise.resolve(served > 0))
-
-    await run(profile, { type: 'open-settings', section: 'privacy/site-permissions' })
-    await pressWhenThere('li[data-kind="certificate"] button.remove')
+    const { accept, takeBack, pressWhenThere } = certificates(context, profile, press)
+    await accept(url)
+    await until(context.signal, async () => (await tabAt(profile, url))?.title === 'Let in')
+    // Only a page that was touched may ask to stay.
+    await touch(profile, url, '1')
     const before = served
-    await run(profile, { type: 'close-settings' })
+
+    await takeBack()
+    // Never secure on the way: it is a bad certificate until the warning is back.
+    let tab = await tabAt(profile, url)
+    while (tab?.security === 'bad-cert' && tab.certificateError === null) {
+      await sleep(50, undefined, { signal: context.signal })
+      tab = await tabAt(profile, url)
+    }
+    assert.equal(tab?.security, 'bad-cert')
+    assert.ok(tab.certificateError, 'the page is still there')
+    assert.equal(served, before)
+    // Going on is the person's choice again.
     await pressWhenThere('.cert-proceed')
-    // Warned before the site was asked for anything more; going on is the person's choice again.
     await until(context.signal, () => Promise.resolve(served > before))
+  },
+)
+
+/** The addresses of the pages that are open, pop-ups too. */
+async function openPages(profile: string): Promise<string[]> {
+  const urls: string[] = []
+  await onPage(profile, async (evaluate) => {
+    urls.push((await evaluate('location.href')) ?? '')
+    return false
+  })
+  return urls
+}
+
+void test(
+  'a certificate taken back leaves no frame and no pop-up of the site open',
+  { timeout: 90_000 },
+  async (context) => {
+    let secure = ''
+    const { press, profile } = await drive(context, (request, response) => {
+      response.setHeader('content-type', 'text/html')
+      if (request.url !== '/host') {
+        response.end(PAGE)
+        return
+      }
+      response.end(
+        `<title>Host</title><script>onmessage = () => { document.title = 'Framed' }</script>
+        <iframe src="${secure}"></iframe>`,
+      )
+    })
+    secure = await untrusted(context, profile, (_, response) => {
+      response
+        .setHeader('content-type', 'text/html')
+        .setHeader('cache-control', 'no-store')
+        .end('<title>Let in</title><script>parent.postMessage("in", "*")</script>')
+    })
+    const { accept, takeBack } = certificates(context, profile, press)
+    await accept(secure)
+    await until(context.signal, async () => (await tabAt(profile, secure))?.title === 'Let in')
+    // Another site than the one of `drive`: the same server by another name.
+    const port = (await openPages(profile))
+      .map((url) => /^http:\/\/127\.0\.0\.1:(\d+)\/$/.exec(url)?.[1])
+      .find((found) => found !== undefined)
+    const host = `http://localhost:${port ?? ''}/host`
+    await run(profile, { type: 'new-tab', url: host })
+    await until(context.signal, async () => (await tabAt(profile, host))?.title === 'Framed')
+    const popup = `${secure}popup`
+    await touch(profile, host, `window.open('${popup}', '_blank', 'width=300,height=300')`)
+    await until(context.signal, async () => (await openPages(profile)).includes(popup))
+
+    await takeBack()
+    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
+    await until(deadline, async () => {
+      const tab = await tabAt(profile, host)
+      return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
+    })
   },
 )
 

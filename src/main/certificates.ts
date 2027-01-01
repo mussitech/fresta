@@ -33,6 +33,8 @@ export class CertificateAllowlist<S extends object = object> {
   readonly #allowed = new Map<S, Map<string, Map<string, AllowedCertificate>>>()
   /** The sessions that Settings shows: none of a private tab is among them. */
   readonly #listed = new Set<S>()
+  /** Taken back, with connections that may still be open: how many times each origin is. */
+  readonly #leaving = new Map<S, Map<string, number>>()
   readonly #onChange: () => void
 
   constructor(onChange: () => void = () => undefined) {
@@ -48,7 +50,7 @@ export class CertificateAllowlist<S extends object = object> {
     origin: string,
     fingerprint: string,
     isAgent: boolean,
-    details?: { certificate?: SiteCertificate; error: string; isPrivate?: boolean },
+    details?: { certificate: SiteCertificate; error: string; isPrivate?: boolean },
   ): boolean {
     if (isAgent || origin === '' || origin === 'null' || fingerprint === '') return false
     let origins = this.#allowed.get(session)
@@ -61,10 +63,10 @@ export class CertificateAllowlist<S extends object = object> {
       fingerprints = new Map()
       origins.set(origin, fingerprints)
     }
-    const known = details?.certificate ? details : fingerprints.get(fingerprint)
+    const known = details ?? fingerprints.get(fingerprint)
     const entry: AllowedCertificate = {
       certificate: known?.certificate ? { ...known.certificate } : null,
-      error: details?.error ?? known?.error ?? null,
+      error: known?.error ?? null,
     }
     // Re-insert so the most recently allowed certificate is last for `allowedInfo`.
     fingerprints.delete(fingerprint)
@@ -81,9 +83,9 @@ export class CertificateAllowlist<S extends object = object> {
     return [...new Set([...this.#listed].flatMap((session) => [...this.originsOf(session)]))]
   }
 
-  /** Takes back the listed exceptions of `origin`: answers with the sessions that had one. */
-  revokeListed(origin: string): S[] {
-    return [...this.#listed].filter((session) => this.revoke(session, origin))
+  /** The listed sessions with an exception for `origin`: what Settings may take back. */
+  listedWith(origin: string): S[] {
+    return [...this.#listed].filter((session) => this.hasOrigin(session, origin))
   }
 
   /** Whether `(origin, fingerprint)` was explicitly allowed for this human session. */
@@ -92,9 +94,13 @@ export class CertificateAllowlist<S extends object = object> {
     return this.#allowed.get(session)?.get(origin)?.has(fingerprint) === true
   }
 
-  /** Whether `session` currently has any bypassed invalid-certificate exception for `origin`. */
+  /**
+   * Whether `session` currently has any bypassed invalid-certificate exception for `origin`, or one
+   * taken back that an open connection may still go by.
+   */
   hasOrigin(session: S, origin: string): boolean {
     if (origin === '' || origin === 'null') return false
+    if (this.#leaving.get(session)?.has(origin)) return true
     const fingerprints = this.#allowed.get(session)?.get(origin)
     return fingerprints !== undefined && fingerprints.size > 0
   }
@@ -131,6 +137,32 @@ export class CertificateAllowlist<S extends object = object> {
     if (origins.size === 0) this.#allowed.delete(session)
     this.#onChange()
     return true
+  }
+
+  /**
+   * Takes back the exceptions of `origins` in `session`. Nothing is allowed from this call on, and
+   * `hasOrigin` holds until `close` ends the connections and pages that went by them. If it fails,
+   * it goes on holding.
+   */
+  async takeBack(
+    session: S,
+    origins: ReadonlySet<string>,
+    close: () => Promise<void>,
+  ): Promise<void> {
+    const leaving = this.#leaving.get(session) ?? new Map<string, number>()
+    this.#leaving.set(session, leaving)
+    for (const origin of origins) {
+      leaving.set(origin, (leaving.get(origin) ?? 0) + 1)
+      this.revoke(session, origin)
+    }
+    await close()
+    for (const origin of origins) {
+      const left = (leaving.get(origin) ?? 1) - 1
+      if (left > 0) leaving.set(origin, left)
+      else leaving.delete(origin)
+    }
+    if (leaving.size === 0) this.#leaving.delete(session)
+    this.#onChange()
   }
 
   /** Removes every certificate exception associated with `session`. */
