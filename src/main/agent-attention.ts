@@ -233,6 +233,20 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
 }
 
 /**
+ * The sign-in or permission question that each agent's card says: the one that
+ * `focus-waiting-agent` goes to, as both read the same targets in the same order.
+ */
+export function firstQuestions<W extends WaitingWindowLike>(
+  targets: readonly ResolvedWaitingAgentTarget<W>[],
+): ReadonlyMap<string, string> {
+  const questions = new Map<string, string>()
+  for (const { kind, agentId, body } of targets) {
+    if (kind !== 'ask' && !questions.has(agentId)) questions.set(agentId, body)
+  }
+  return questions
+}
+
+/**
  * Pure, Electron-free rising-edge attention dispatcher for waiting AI agents.
  * Coordinates OS notifications, dock bounce, taskbar flash, soft in-app chime, and optional
  * bring-to-front focus across `ask_human`, `Permissions`, and `LoginDesk` agent prompts while

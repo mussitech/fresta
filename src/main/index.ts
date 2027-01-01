@@ -1135,7 +1135,7 @@ function startApp(): void {
         permissionEntries: targetProfile.permissions.pendingEntries().map((entry) => ({
           id: entry.id,
           pageId: entry.page.id,
-          body: questionOf(entry.permissions, currentTexts),
+          body: questionOf(entry.permissions, currentTexts, entry.origin),
         })),
         windows: windowManager.windowsForProfile(targetProfile.id),
         byPageId: (pageId) => windowManager.byPageId(pageId),

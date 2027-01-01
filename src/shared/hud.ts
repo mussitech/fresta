@@ -1,4 +1,4 @@
-import type { AgentState } from './agents.ts'
+import type { AgentEntry, AgentState } from './agents.ts'
 import { HUD_CORNERS, type HudCorner } from './settings.ts'
 
 export const HUD_WIDTH = 360
@@ -164,8 +164,32 @@ export function updateOverlayBounds(
 
 /** How long a step still counts as what the agent is doing now: as long as a silence. */
 const ACTION_CURRENT = 20_000
+/** The main process writes the times and the screen reads them: their clocks may differ a little. */
+const CLOCK_SKEW = 1000
 
 const readingTime = (text: string): number => 5000 + text.length * 60
+
+// A time well after `now` means that the clock was moved back: that ends the line too.
+const isCurrent = (since: number, lasts: number, now: number): boolean =>
+  now >= since - CLOCK_SKEW && now < since + lasts
+
+const lastOf = (entries: readonly AgentEntry[], kind: AgentEntry['kind']): AgentEntry | undefined =>
+  entries.findLast((entry) => entry.kind === kind && !entry.past)
+
+/** The message still being read, and until when: its reading time from when it could be seen. */
+function readingNow(entries: readonly AgentEntry[], now: number) {
+  const message = lastOf(entries, 'message')
+  if (!message) return null
+  const { id, text, at, from = at } = message
+  const lasts = readingTime(text)
+  return isCurrent(from, lasts, now) ? { id, text, until: from + lasts } : null
+}
+
+/** How long the card still has to stay for the person to read what it says. */
+export function readingLeft(entries: readonly AgentEntry[], now: number): number {
+  const message = readingNow(entries, now)
+  return message ? message.until - now : 0
+}
 
 /** What a card says under the name, and until when if it ends by itself. */
 export type HudLine =
@@ -174,34 +198,29 @@ export type HudLine =
   | { kind: 'message' | 'action'; id: number; text: string; until: number }
 
 /**
- * Decided from the entries alone, so that no new state, remount or change of tab makes a message
- * stay longer or come back.
+ * One rule: a message lives its reading time and a step as long as a silence, counted from when the
+ * person could see it, and what waits for the person takes the place of everything before it.
+ * Decided from the state alone, so that no remount or change of tab brings a line back.
  */
 export function hudLine(
   {
     needs,
+    question,
     paused,
     connected,
     doing,
     entries,
-  }: Pick<AgentState, 'needs' | 'paused' | 'connected' | 'doing' | 'entries'>,
+  }: Pick<AgentState, 'needs' | 'question' | 'paused' | 'connected' | 'doing' | 'entries'>,
   now: number,
 ): HudLine | null {
-  if (needs !== null) return { kind: 'needs', text: needs }
+  const waitsFor = needs ?? question
+  if (waitsFor !== undefined) return { kind: 'needs', text: waitsFor }
   if (paused) return { kind: 'paused' }
-  const last = (kind: 'message' | 'action') =>
-    entries.findLast((entry) => entry.kind === kind && !entry.past)
-  // A time from after `now` means that the clock was moved back: that ends the line too.
-  const current = (since: number, lasts: number): boolean => now >= since && now < since + lasts
-  const message = last('message')
-  if (message) {
-    const { id, text, at, from = at } = message
-    const lasts = readingTime(text)
-    if (current(from, lasts)) return { kind: 'message', id, text, until: from + lasts }
-  }
+  const message = readingNow(entries, now)
+  if (message) return { kind: 'message', ...message }
   if (!connected || doing === null) return null
-  const action = last('action')
-  if (!action || !current(action.at, ACTION_CURRENT)) return null
+  const action = lastOf(entries, 'action')
+  if (!action || !isCurrent(action.at, ACTION_CURRENT, now)) return null
   const { id, text, at } = action
   return { kind: 'action', id, text, until: at + ACTION_CURRENT }
 }

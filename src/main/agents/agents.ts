@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
+import { readingLeft } from '../../shared/hud.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 import { contentStamp } from './approved-files.ts'
 
@@ -48,7 +49,18 @@ export class Agent {
   #needs: string | null = null
   #needId = 0
   #needTabId: number | null = null
+  #question: string | null = null
   #doing: string | null = null
+  /**
+   * The message that the card still owes the person. What a card may say of the messages is one rule,
+   * where `past` says that a message is over:
+   * - only the newest one counts: a new message ends every one before it;
+   * - one said while a request or a question is open ends with the answer, paused or not;
+   * - one said during a pause, or before a request or question and never seen, is held here and
+   *   gets its time to be read when the card can first say it;
+   * - one that was seen never comes back.
+   */
+  #held: AgentEntry | null = null
   #quiet: NodeJS.Timeout | undefined
 
   constructor(
@@ -79,6 +91,7 @@ export class Agent {
       connected: this.connected,
       paused: this.#paused,
       needs: this.#needs,
+      ...(this.#question !== null && { question: this.#question }),
       doing: this.#doing,
       entries: [...this.#entries],
     }
@@ -119,7 +132,10 @@ export class Agent {
   }
 
   log(kind: AgentEntry['kind'], text: string, past = false): void {
-    this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now(), past })
+    const entry = { id: this.#nextEntry++, kind, text, at: Date.now(), past }
+    // The reason of a request is for the history: the card says it as the request itself.
+    if (kind === 'message' && !past) this.#hear(entry)
+    this.#entries.push(entry)
     if (this.#entries.length > KEPT_ENTRIES) this.#entries.shift()
     this.#onChange()
   }
@@ -153,9 +169,19 @@ export class Agent {
     if (paused === this.#paused) return
     this.#paused = paused
     if (paused) this.#settle()
-    // What it said during the pause was never on the card.
-    else for (const entry of this.#entries) if (!entry.past) entry.from = Date.now()
+    else this.#reveal()
     this.#changed()
+  }
+
+  /**
+   * The sign-in or permission question that the person has to answer for it, if any. It takes the
+   * place of what the card said. The caller publishes the state, so nothing is told here.
+   */
+  setQuestion(question: string | null): void {
+    if (question === this.#question) return
+    this.#question = question
+    this.#settle()
+    this.#reveal()
   }
 
   ask(reason: string, tabId: number | null = null): void {
@@ -169,6 +195,9 @@ export class Agent {
   resolveNeed(): void {
     this.#needs = null
     this.#needTabId = null
+    // Nothing that the card said before the answer comes back with it.
+    this.#settle()
+    this.#reveal()
     this.#changed()
   }
 
@@ -232,15 +261,19 @@ export class Agent {
     this.#connected = false
     this.#needs = null
     this.#needTabId = null
+    this.#question = null
     this.#paused = false
-    this.#changed()
+    this.#reveal()
+    // The goodbye first: an agent that is told of as gone and quiet is forgotten.
     this.#show(texts().status.finished, FAREWELL)
+    this.#changed()
   }
 
   dispose(): void {
     this.#connected = false
     this.#needs = null
     this.#needTabId = null
+    this.#question = null
     this.#paused = false
     this.#doing = null
     clearTimeout(this.#quiet)
@@ -250,23 +283,55 @@ export class Agent {
     for (const wake of waiters) wake()
   }
 
+  get #waits(): boolean {
+    return this.#needs !== null || this.#question !== null
+  }
+
+  /** Takes a new message in, as the rule at `#held` says. */
+  #hear(message: AgentEntry): void {
+    for (const entry of this.#entries) if (entry.kind === 'message') entry.past = true
+    message.past = this.#waits
+    this.#held = this.#paused && !this.#waits ? message : null
+  }
+
+  /** Gives the held message its time once the card can say it. The caller publishes the state. */
+  #reveal(): void {
+    if (this.#paused || this.#waits || this.#held === null) return
+    this.#held.from = Date.now()
+    this.#held = null
+    // The silence may have taken the card away before what it said could be read.
+    if (this.#doing === null) this.#arm(texts().status.waiting, 0)
+  }
+
+  /** `forMs` of silence take the card away, but not before what it says was read. */
   #show(doing: string, forMs?: number): void {
+    this.#arm(doing, forMs)
+    this.#onChange()
+  }
+
+  #arm(doing: string, forMs?: number): void {
     clearTimeout(this.#quiet)
     this.#doing = doing
-    if (forMs !== undefined) {
-      this.#quiet = setTimeout(() => {
-        this.#doing = null
-        // The card goes with the silence, and nothing it said comes back with it.
-        if (!this.#paused) this.#settle()
-        this.#onChange()
-      }, forMs)
-    }
-    this.#onChange()
+    if (forMs !== undefined) this.#quietIn(forMs)
+  }
+
+  #quietIn(ms: number): void {
+    this.#quiet = setTimeout(() => {
+      const left = this.#paused ? 0 : readingLeft(this.#entries, Date.now())
+      if (left > 0) {
+        this.#quietIn(left)
+        return
+      }
+      this.#doing = null
+      // The card goes with the silence, and nothing it said comes back with it.
+      if (!this.#paused) this.#settle()
+      this.#onChange()
+    }, ms)
   }
 
   /** Ends what the card was saying: whatever takes its place, it does not come back. */
   #settle(): void {
-    for (const entry of this.#entries) entry.past = true
+    for (const entry of this.#entries) if (entry !== this.#held) entry.past = true
   }
 
   #changed(): void {
