@@ -294,6 +294,17 @@ void test('the agent is told why no account can be used while the vault cannot b
 
 const changing = { account: 'admin', change: true }
 
+void test('an agent can change the password of an account saved with a name of two lines', async (t) => {
+  const { vault, call } = setup(t)
+  const saved = { name: 'ad\nmin', username: 'ana\t@shop.test' }
+  const { id } = await vault.save({ ...own, ...saved })
+  await call('open_tab', { url: site })
+  const input = { account: saved.name, username: saved.username, change: true }
+  const changed = await call('set_password', input, 'now')
+  assert.equal(changed.isError, false, changed.text)
+  assert.notEqual(vault.reveal(id).next, null)
+})
+
 /** The person's account, with a change of password that this agent made and did not confirm. */
 async function withChange(t: TestContext) {
   const tools = setup(t)
