@@ -18,7 +18,8 @@ Use the `fresta` MCP tools. The browser opens by itself on the first call, conne
      `scope: "modal"` explicitly). Pass `include_urls: true` on any read to show link paths inline.
 2. Act by `[ref]` with `click`, `type_text` (with `ref` it replaces all of the field, a signature and quoted
    text too; without `ref` it types into the focused control at the cursor, or over what is selected, and
-   keeps the rest; `""` clears; it dispatches rapid keystrokes on `spinbutton` and segmented widgets),
+   keeps the rest, except in a `spinbutton` input, which is replaced whole; `""` clears; it dispatches rapid
+   keystrokes on `spinbutton` and segmented widgets),
    `select_option`, `drag`, `press_key` and `scroll` (positive goes down; pass `ref` to scroll a
    container). Read again after the page changes: numbers change on every `read_page`.
    - Use `select_option` on native `<select>` lists only. On a `combobox` (`pick from list`), type to

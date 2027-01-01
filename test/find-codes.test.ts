@@ -62,11 +62,13 @@ void test('no code is in the words around one, however it is written again', () 
   assert.doesNotMatch(shown.join('\n').replace(/\[(\d+|-)\]/g, ''), /\d|k.?7.?q|q.?x|q.?w.?k/i)
 })
 
-void test('capitals in parts that no reading takes are hidden all the same', () => {
-  const [only] = findCodes('IS IT OK QW KZ PT: 483920').listed.filter(
-    ({ code }) => code === '483920',
-  )
-  assert.doesNotMatch(only?.around ?? 'none', /QW|KZ|PT/)
+void test('capitals no reading takes are hidden where the field takes letters, and only there', () => {
+  // Parts of two sizes, parts with marks between them, and a word too long to be listed.
+  const message = 'YOUR OTP, REF NO: QWK ZP, QWK - ZPT, QWKZPTRSB: 483920'
+  const aroundCode = (takesLetters: boolean): string =>
+    findCodes(message, (code) => /^\d{6}$/.test(code), takesLetters).listed[0]?.around ?? ''
+  assert.doesNotMatch(aroundCode(true), /QW|ZP/)
+  assert.equal(aroundCode(false), 'YOUR OTP, REF NO: QWK ZP, QWK - ZPT, QWKZPTRSB: [1]')
 })
 
 void test('a list that leaves codes out says how many there are, and a cut text that it was', () => {

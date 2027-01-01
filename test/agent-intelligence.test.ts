@@ -5120,6 +5120,8 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   let describeMode: 'normal' | 'closed' | 'user-agent' | 'missing-node' | 'array-node' = 'normal'
   let activeObjectId: string | null = 'obj-active-1'
   let activeFieldValue: string | null = null
+  /** What the field holds once the text is inserted, where that changes it. */
+  let valueAfterInsert: string | null = null
   let watched = false
   let childFrameMode = false
   let childOwnerSize = 200
@@ -5193,6 +5195,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     }
     if (method === 'Input.insertText') {
       insertCalls.push(strProp(params, 'text'))
+      activeFieldValue = valueAfterInsert ?? activeFieldValue
       return res({})
     }
     if (method === 'DOM.describeNode') {
@@ -5365,6 +5368,10 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     formatTypeResult(mismatchRes),
     'Typed in "Title"\nThe field does not show the typed text as typed: read the page.',
   )
+  // The text was there before and nothing was added to it: that it is there proves nothing.
+  activeFieldValue = 'hello'
+  const ignored = await run(page.do(() => page.type(undefined, 'hello')))
+  assert.equal(formatTypeResult(ignored), formatTypeResult(mismatchRes))
 
   // 3. Offscreen focused control reports clear offscreen error instead of "covered by nothing"
   focusedQueue = [{ status: 'blocked', reason: 'offscreen', label: 'Far Below' }]
@@ -5396,7 +5403,8 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
 
   // Without a ref nothing is selected, so nothing is erased, and the rest of the field is no mismatch
   focusedQueue = [okInsert]
-  activeFieldValue = 'hello\n-- \nAda'
+  activeFieldValue = '-- \nAda'
+  valueAfterInsert = 'hello\n-- \nAda'
   assert.equal(
     formatTypeResult(await run(page.do(() => page.type(undefined, 'hello')))),
     'Typed in "Title"',
@@ -5404,6 +5412,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   assert.equal(selectTextCalls, 0)
   assert.deepEqual(insertCalls, ['hello'])
   insertCalls = []
+  valueAfterInsert = null
 
   // Mid-sequence focus hijack during keys mode aborts after 1st keystroke (zero subsequent keys)
   keyEvents = []
@@ -5563,3 +5572,39 @@ for (const [what, words, attrs, takes, type = 'text', boxes = 1] of codeFields) 
     assert.equal(typeof field === 'object' || (takes === 'not-a-code-field' && field), takes)
   })
 }
+
+void test('masked boxes take a code on a sign-in page, and not where a passcode is made', () => {
+  const pages: [words: string, isChoosing: boolean][] = [
+    ['Sign in with your passcode. Send a new passcode', false],
+    ['Send me a new passcode to sign in', false],
+    ['We sent a new passcode, check your email', false],
+    ['New sign-in: enter the passcode', false],
+    ['Enviamos um novo passcode para entrar', false],
+    ['Solicitar un nuevo passcode. Iniciar sesión', false],
+    ['Sign in: your new passcode', true],
+    ['Create a passcode to sign in', true],
+    ['Reset your passcode, then sign in', true],
+    ['Change passcode. Check your email', true],
+    ['Confirm your new passcode to sign in', true],
+    ['Redefina seu passcode para entrar', true],
+    ['Confirme o passcode para entrar', true],
+    ['Passcode novo para entrar', true],
+    ['Restablece tu passcode para iniciar sesión', true],
+    ['Cambia el passcode para iniciar sesión', true],
+    ['Confirma tu passcode para iniciar sesión', true],
+  ]
+  for (const [words, isChoosing] of pages) {
+    const { doc, el } = makeDoc()
+    const boxes = Array.from({ length: 6 }, () =>
+      el('input', {
+        type: 'password',
+        attrs: { maxlength: '1' },
+        rect: Object.assign({ top: BOX.y }, BOX),
+      }),
+    )
+    doc.documentElement = el('html').append(el('form', { text: words }).append(...boxes))
+    const tools = makeSandbox(doc, 'https://app.test/verify')
+    tools.read()
+    assert.equal(tools.codeField(1) === 'forbidden', isChoosing, words)
+  }
+})

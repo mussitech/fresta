@@ -7,6 +7,7 @@ import {
   readsAsAnother,
   twinOf,
   nicknameOf,
+  nameKey,
   ownerOf,
   type AgentPermission,
   type StillAllowed,
@@ -551,9 +552,7 @@ export class LoginDesk {
       if (covered()) return true
       const once = this.#onceFor(key)
       if (!once) return false
-      const named = this.#vault
-        .list(origin)
-        .find((login) => login.name.toLowerCase() === name.toLowerCase())
+      const named = this.#vault.list(origin).find((login) => sameName(login.name, name))
       return once.created === undefined || once.created === named?.id
     }
     if (allowed()) return 'yes'
@@ -1006,7 +1005,7 @@ export class LoginDesk {
   ): Promise<Outcome | SavedAs> {
     if (this.#isDisposed()) return 'no'
     const asked = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
-    const key = `add ${agent.id} ${asked.origin} ${asked.name.toLowerCase()}`
+    const key = `add ${agent.id} ${asked.origin} ${nameKey(asked.name)}`
     const existingDraft = this.#draftByKey(key)
     const form = existingDraft?.form ?? asked
     // A card or form already up for this answers this call too, whatever nickname it saves.
@@ -1269,8 +1268,9 @@ export class LoginDesk {
         const base = nickname || (owner?.name ?? nicknameOf(typed, origin))
         // A nickname of theirs that is taken is refused, unless it is the one of that account,
         // or of the one the card named before it changed.
-        const ofNamed = this.#vault.find(named ?? '')?.name.toLowerCase()
-        const isKept = nickname !== '' && !owner && nickname.toLowerCase() !== ofNamed
+        const ofNamed = this.#vault.find(named ?? '')?.name
+        const isOfNamed = ofNamed !== undefined && sameName(nickname, ofNamed)
+        const isKept = nickname !== '' && !owner && !isOfNamed
         const name = over?.name ?? (isKept ? nickname : freeName(base, this.#namesOn(origin), '-'))
         const form = { origin, name, username: typed, kind, password, code: '' }
         await this.#writeOnCard(form, over && { ...this.#seen(over), only: 'over' }, context)
@@ -1389,7 +1389,7 @@ export class LoginDesk {
   }
 
   #namesOn(origin: string): Set<string> {
-    return new Set(this.#vault.list(origin).map((login) => login.name.toLowerCase()))
+    return new Set(this.#vault.list(origin).map((login) => nameKey(login.name)))
   }
 
   /** The site took the password: what was for now and led to it is spent. */

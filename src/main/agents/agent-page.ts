@@ -219,6 +219,13 @@ export interface DragOptions {
   steps?: number
 }
 
+/** How many times `part`, which is not empty, is in `text`, also over itself. */
+function timesIn(text: string, part: string): number {
+  let times = 0
+  for (let at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) times += 1
+  return times
+}
+
 export { pngDimensions, type ClickResult, type DragResult, type Screenshot, type TypeResult }
 
 /** How far a scroll has gone after each step, slow at both ends. */
@@ -1124,12 +1131,12 @@ export class AgentPage {
       (shape.boxes > 1 ? code.length === shape.boxes : true) &&
       (shape.longest < 0 || code.length <= shape.longest) &&
       (!shape.digits || /^\d+$/.test(code))
-    const found = findCodes(message, fits)
+    const found = findCodes(message, fits, !shape.digits)
     return {
       ...found,
       partial: seen.partial || found.cut,
       stamp: createHash('sha256').update(message).digest('hex'),
-      onlyInList: found.count === 0 && findCodes(list, fits).count > 0,
+      onlyInList: found.count === 0 && findCodes(list, fits, !shape.digits).count > 0,
     }
   }
 
@@ -1594,6 +1601,11 @@ export class AgentPage {
       }
     }
     await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+    // What the field held: text that was there already is no proof that it was typed.
+    const held =
+      focused.inputMode === 'insert' && !submit && text !== ''
+        ? await this.#callFocusedFrame(focused.frame, 'fieldValue')
+        : null
     const allowSpinbuttonAdvance = focused.inputMode === 'keys' && focused.isSpinbutton
     const verifyFocusedStep = async (): Promise<void> => {
       this.#mustDrive()
@@ -1645,7 +1657,13 @@ export class AgentPage {
             if (normalizedActual !== '') {
               valueMismatch = { actualLength: normalizedActual.length, expectedLength: 0 }
             }
-          } else if (!lines(normalizedActual).includes(lines(expected))) {
+          } else if (
+            // Typed only if the text is there more times than before.
+            typeof held !== 'string' ||
+            (timesIn(normalizedActual, expected) <= timesIn(normalize(held), expected) &&
+              timesIn(lines(normalizedActual), lines(expected)) <=
+                timesIn(lines(normalize(held)), lines(expected)))
+          ) {
             // The field holds other text too, so its length says nothing of what went wrong.
             valueMismatch = 'missing'
           }

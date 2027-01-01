@@ -3786,9 +3786,13 @@ export function createPageTools(
   /** What sites call the code of a card, and also a code to sign in. */
   const SECURITY_CODE = /\b(security ?code|c[oó]digo de (seguran[cç]a|seguridad))\b/i
   const SIGNING_IN =
-    /\b(sign(ing)? ?in|log(ging)? ?in|two[- ]?(factor|step)|2fa|authenticat\w+|verify (your|it'?s)|(sent|emailed|texted) (you|to|a|the)|check your (e-?mail|inbox|phone)|entrar|iniciar sesi[oó]n|enviamos)\b/i
+    /\b(sign(ing)?[ -]?in|log(ging)?[ -]?in|two[- ]?(factor|step)|2fa|authenticat\w+|verify (your|it'?s)|(sent|emailed|texted) (you|to|a|the)|check your (e-?mail|inbox|phone)|entrar|iniciar sesi[oó]n|enviamos)\b/i
+  /**
+   * A page that makes or changes a passcode. "new" counts only right beside it, and not where one
+   * is sent; reset, change and confirm only when what follows them is the passcode.
+   */
   const CHOOSING_PASSCODE =
-    /\b(create|choose|set|new|crie|criar|escolha|escolher|defina|definir|nov[oa]|crea|crear|elige|elegir|nuev[oa])\b[^.!?]{0,30}\bpasscode\b/i
+    /\b(create|choose|set|crie|criar|escolha|escolher|defina|definir|crea|crear|elige|elegir)\b[^.!?]{0,30}\bpasscode\b|\b(reset|change|update|confirm|redefin(a|ir)|alter(e|ar)|mud(e|ar)|troqu?[ea]r?|atualiz(e|ar)|confirm(e|ar)|restablece(r)?|restablezca|cambi(a|e|ar)|actualiz(a|ar)|actualice|confirma(r)?|confirme)( (the|a|an|your|my|this|new|o|um|seu|sua|meu|nov[oa]|el|la|un|tu|su|mi|nuev[oa]|\d+[- ]digit)){0,4} passcode\b|(?<!\b(send|sent|resend|get|got|request|requested|enviar|envie|enviamos|enviado|reenviar|receber|receba|pedir|pe[cç]a|solicitar|solicite|env[ií]a|recibir|recibe|pide|solicita)\b[^.!?]{0,20})(\b(new|nov[oa]|nuev[oa]) (\d+[- ]digit )?passcode\b|\bpasscode (nov[oa]|nuev[oa])\b)/i
   const PAYING =
     /\b(card|cart[aã]o|tarjeta|cvv|cvc|visa|mastercard|amex|payment|checkout|billing|pay|pagamento|pagar|place (your )?order|cart|back of)\b/i
 

@@ -13,7 +13,9 @@ const NEVER =
 const WITH_DIGIT = /[\p{sc=Latin}\p{N}]*\p{N}[\p{sc=Latin}\p{N}]*/gu
 /** Words of a few capitals side by side: how a code of capitals in parts looks. */
 const CAPITALS_IN_PARTS =
-  /(?<![\p{L}\p{N}])[A-Z]{1,4}(?:[^\p{L}\p{N}][A-Z]{1,4}(?![\p{L}\p{N}]))+/gu
+  /(?<![\p{L}\p{N}])[A-Z]{1,4}(?:[^\p{L}\p{N}]{1,3}[A-Z]{1,4}(?![\p{L}\p{N}]))+/gu
+/** One word of more capitals than a listed one: hidden, as it may be a code all the same. */
+const LONG_CAPITALS = /(?<![\p{L}\p{N}])[A-Z]{9,12}(?![\p{L}\p{N}])/gu
 
 /** More than a page gives, and it keeps the search short. */
 const LONGEST_TEXT = 50_000
@@ -160,9 +162,16 @@ function candidatesIn(plain: string): Candidate[] {
 
 /**
  * The text from `from` to `to` with every code hidden, however it is written again: with other marks
- * between its characters or in the other case. So is every other run that shows a digit.
+ * between its characters or in the other case. So is every other run that shows a digit, and,
+ * where the field takes letters, what may be a code of capitals.
  */
-function shownWith(plain: string, labels: Map<string, string>, from: number, to: number): string {
+function shownWith(
+  plain: string,
+  labels: Map<string, string>,
+  takesLetters: boolean,
+  from: number,
+  to: number,
+): string {
   // A code may begin before what is shown and end after it.
   const start = Math.max(0, from - MARGIN)
   const text = plain.slice(start, to + MARGIN)
@@ -185,8 +194,11 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
     hide(match, match[0].replace(/\P{N}/gu, '').length >= 4 ? '[-]' : '•')
   }
   // Also those no reading takes, as with more words beside them.
-  for (const match of text.matchAll(CAPITALS_IN_PARTS)) {
-    if (match[0].replace(/[^A-Z]/g, '').length >= 4) hide(match, '[-]')
+  if (takesLetters) {
+    for (const match of text.matchAll(CAPITALS_IN_PARTS)) {
+      if (match[0].replace(/[^A-Z]/g, '').length >= 4) hide(match, '[-]')
+    }
+    for (const match of text.matchAll(LONG_CAPITALS)) hide(match, '[-]')
   }
   let shown = ''
   const first = Math.max(0, from) - start
@@ -198,8 +210,15 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
   return shown.replaceAll('\n', ' ')
 }
 
-/** The codes of `text` that the field takes, as `fits` says. */
-export function findCodes(text: string, fits: (code: string) => boolean = () => true): Codes {
+/**
+ * The codes of `text` that the field takes, as `fits` says. Where it takes no letters, words in
+ * capitals stay readable: they tell one number from another.
+ */
+export function findCodes(
+  text: string,
+  fits: (code: string) => boolean = () => true,
+  takesLetters = true,
+): Codes {
   const { plain, cut } = plainOf(text)
   const candidates = candidatesIn(plain).sort((one, other) => one.start - other.start)
   /** Each code once: where it is written as it is, or else at its first place. */
@@ -216,14 +235,15 @@ export function findCodes(text: string, fits: (code: string) => boolean = () => 
     (one, other) => rank(one) - rank(other) || one.start - other.start,
   )
   const shortList = ordered.slice(0, MOST_LISTED)
-  const labels = new Map(candidates.map(({ code }) => [code.toLowerCase(), '[-]']))
+  const secret = candidates.filter(({ code }) => takesLetters || /^\d+$/.test(code))
+  const labels = new Map(secret.map(({ code }) => [code.toLowerCase(), '[-]']))
   for (const [at, { code }] of shortList.entries()) labels.set(code.toLowerCase(), `[${at + 1}]`)
   const listed = shortList.map(({ code, start, end }, at) => ({
     code,
     around:
-      shownWith(plain, labels, start - BEFORE, start) +
+      shownWith(plain, labels, takesLetters, start - BEFORE, start) +
       `[${at + 1}]` +
-      shownWith(plain, labels, end, end + AFTER),
+      shownWith(plain, labels, takesLetters, end, end + AFTER),
   }))
   return { listed, count: ordered.length, cut }
 }

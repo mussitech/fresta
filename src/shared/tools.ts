@@ -261,7 +261,7 @@ export const TOOLS = {
   type_text: {
     title: 'Type',
     description:
-      'With `ref`, replace all the text of that field, a signature and quoted text too. Without `ref`, type into the focused control at the cursor, or over what is selected, and keep the rest (refuses password, OTP, payment and blocked-frame fields). Pass "" to clear the field. Dispatches rapid keystrokes for spinbuttons and custom segmented widgets. Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
+      'With `ref`, replace all the text of that field, a signature and quoted text too. Without `ref`, type into the focused control at the cursor, or over what is selected, and keep the rest, except in a spinbutton input, which is replaced whole (refuses password, OTP, payment and blocked-frame fields). Pass "" to clear the field. Dispatches rapid keystrokes for spinbuttons and custom segmented widgets. Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
     input: z.object({
       ref: ref
         .optional()

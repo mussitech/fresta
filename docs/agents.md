@@ -124,7 +124,8 @@ not out of what it can read.
 - `read_page` exposes `spinbutton` and `slider` controls with their values and ranges; `type_text` uses
   rapid keystrokes for segmented controls. With `ref` it replaces all of the field, a signature and quoted
   text too. Without `ref` it types into the currently focused control at the cursor, or over what is
-  selected, and keeps the rest (refusing password, OTP, payment and blocked-frame fields). `""` clears.
+  selected, and keeps the rest, except in a `spinbutton` input, which is replaced whole (refusing password,
+  OTP, payment and blocked-frame fields). `""` clears.
 - When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
   follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
   optional sound toggle) in Settings, **Agents**, **Alerts**.

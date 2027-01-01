@@ -159,7 +159,9 @@ export class ToolRunner {
   readonly #pages = new Map<number, AgentPage>()
   readonly #lastTab = new Map<string, number>()
   /** The field's tab of the last list of codes of each agent, and what it was made from. No code. */
-  readonly #listedFrom = new Map<string, { field: number; from: string }>()
+  readonly #listedFrom = new Map<string, string>()
+  /** How many times each tab was read: a read gives the fields new [ref] numbers. */
+  readonly #reads = new Map<number, number>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
   readonly #leaving = new Map<string, NodeJS.Timeout>()
@@ -1059,8 +1061,8 @@ export class ToolRunner {
     read_page: async (agent, { scope, include_urls: includeUrls, tab }) => {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      // The [ref] numbers change: a list of codes no longer says which field it is for.
-      if (this.#listedFrom.get(agent.id)?.field === id) this.#listedFrom.delete(agent.id)
+      // The [ref] numbers change: a list of codes made before no longer says which field it is for.
+      this.#reads.set(id, (this.#reads.get(id) ?? 0) + 1)
       const text = await page.do(() =>
         page.read({
           scope,
@@ -1123,6 +1125,8 @@ export class ToolRunner {
         )
       }
       const field = this.#pageOf(agent, id)
+      // Counted before the field is looked at, so a read that comes meanwhile voids the list.
+      const reads = this.#reads.get(id) ?? 0
       const shape = await field.do(() => field.codeField(into))
       const mail = this.#pageOf(agent, source)
       const found = await mail.do(() => mail.codes(shape, (raw) => this.#asShown(agent, raw)))
@@ -1137,14 +1141,14 @@ export class ToolRunner {
           : `No code that fits that field was found in tab ${source} outside its lists of messages. Open the message that has it and call fill_code again.`
         throw new AgentError([why, ...unread, TYPE_IT].join(' '))
       }
-      const from = JSON.stringify([source, id, into, shape, found.stamp])
-      const listedFrom = this.#listedFrom.get(agent.id)?.from
+      const from = JSON.stringify([source, id, into, reads, shape, found.stamp])
+      const listedFrom = this.#listedFrom.get(agent.id)
       this.#listedFrom.delete(agent.id)
       // Only a code of a list that was shown, of the same message, tab and field, is filled.
       const code =
         pick === undefined || listedFrom !== from ? undefined : found.listed[pick - 1]?.code
       if (code === undefined) {
-        this.#listedFrom.set(agent.id, { field: id, from })
+        this.#listedFrom.set(agent.id, from)
         let why = 'Pick the code'
         if (pick !== undefined) {
           why =
