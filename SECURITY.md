@@ -130,13 +130,13 @@ reproduce it. Only the latest release gets fixes.
   sees no request. For these, read "before the file arrives" for "before the file is asked for".
 
   Once asked for, a file keeps its owner if the tab closes or changes hands. One exception: a download link
-  that redirects to another site which takes more than five seconds to answer. Its file belongs to whoever
-  used the tab last, so yours can go to the agent, and the agent's can be saved as yours without the
-  question. If Fresta cannot tell whose it is, which a page that floods it with requests can cause even for
-  yours, or the agent left, it is cancelled where it would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
-  **Always on this site** to cover. After its profile closes, only your downloads go on. This asks before
-  the agent gets the file; it is not a sandbox: a program running as your user can read your files without
-  Fresta.
+  that redirects to another site which takes more than five seconds to answer. While the tab is open, its
+  file belongs to whoever used the tab last, so yours can go to the agent, and the agent's can be saved as
+  yours without the question. If Fresta cannot tell whose it is, which a page that floods it with requests
+  can cause even for yours, or the agent left, it is cancelled where it would be asked about. **Retry**
+  makes it yours, where there is one. A sandboxed frame has no site for **Always on this site** to cover.
+  After its profile closes, only your downloads go on. This asks before the agent gets the file; it is not a
+  sandbox: a program running as your user can read your files without Fresta.
 
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
@@ -195,9 +195,10 @@ reproduce it. Only the latest release gets fixes.
   reloaded tab is shown as secure. The site inside a frame of another page is not asked again, and that
   page shows only its own security. While there is an exception, and then until the session ends, what the
   site sends is marked not to be stored: without that mark a later page reused the scripts and images held
-  in memory. What an open page already holds, and the cookies and other data the site stored, stay. To be
-  rid of them, **close every page of the site first, pop-ups too, then use Clear data**. Agent tabs are
-  strictly blocked from loading any origin with an active invalid-certificate exception.
+  in memory. What an open page already holds, and the cookies and other data the site stored, stay, and a
+  later page that uses them is shown as secure. To be rid of them, **close every page of the site first,
+  pop-ups and pages that show it in a frame too, then use Clear data**. Agent tabs are strictly blocked from
+  loading any origin with an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the

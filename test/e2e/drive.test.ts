@@ -193,11 +193,9 @@ async function clickPage(
   // While a navigation commits, the debugger lists its page with no address for a moment.
   let target: z.output<typeof TARGETS>[number] | undefined
   const soon = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-  await until(soon, async () => {
+  await waitFor(soon, `a page at ${at}`, async () => {
     target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
     return target !== undefined
-  }).catch((cause: unknown) => {
-    throw new Error(`no page at ${at}`, { cause })
   })
   assert.ok(target)
   const page = await debuggerOf(target.webSocketDebuggerUrl)
@@ -220,10 +218,7 @@ async function press(
 ): Promise<void> {
   for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
     const { send, click, close } = await debuggerOf(target.webSocketDebuggerUrl)
-    const evaluate = async (expression: string): Promise<string | undefined> =>
-      EVALUATED.parse(
-        await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
-      ).result.value
+    const evaluate = evaluatorOf(send)
     const element = `document.querySelector(${JSON.stringify(selector)})`
     try {
       // A page that has not drawn a frame yet drops what is pressed, without a word.
@@ -314,7 +309,7 @@ const VIEWER_DOWNLOAD = `(() => {
  * the file. Gives what it lists then.
  */
 async function saveFromViewer(signal: AbortSignal, profile: string, url: string): Promise<string> {
-  await until(signal, async () => {
+  await waitFor(signal, `the viewer to save ${url}`, async () => {
     const targets = await targetsOf(profile)
     const viewer = targets.find(
       (target) =>
@@ -342,11 +337,6 @@ async function saveFromViewer(signal: AbortSignal, profile: string, url: string)
     return (await downloads(profile)).includes('doc.pdf')
   })
   return downloads(profile)
-}
-
-/** A test that timed out does not go on asking. */
-async function until(signal: AbortSignal, isSo: () => Promise<boolean>): Promise<void> {
-  while (!(await isSo())) await sleep(100, undefined, { signal })
 }
 
 /** Answers `/later` itself: with nothing to show, and then with a download. */
@@ -402,7 +392,9 @@ void test(
       const path = join(got, name)
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
     }
-    await until(context.signal, async () => (await call('read_page')).includes('ready'))
+    await waitFor(context.signal, 'the worker', async () =>
+      (await call('read_page')).includes('ready'),
+    )
     // The agent's move brought nothing: the address the person then types ends it.
     await call('navigate', { to: `${origin}/later` })
     isLater = true
@@ -421,7 +413,7 @@ void test(
         .split('{')
         .some((item) => item.includes('slow.csv') && item.includes(`"${state}"`))
     const pressWhenThere = (selector: string): Promise<void> =>
-      until(context.signal, () =>
+      waitFor(context.signal, `${selector} to be pressed`, () =>
         press(selector).then(
           () => true,
           () => false,
@@ -430,10 +422,10 @@ void test(
     await press('a[href="/slow"]')
     await press('[aria-label="Downloads"]')
     await pressWhenThere('.download-actions [aria-label="Cancel"]')
-    await until(context.signal, listed('cancelled'))
+    await waitFor(context.signal, 'the download cancelled', listed('cancelled'))
     isWhole = true
     await pressWhenThere('.download[data-state="cancelled"] button.secondary.compact')
-    await until(context.signal, listed('completed'))
+    await waitFor(context.signal, 'the download completed', listed('completed'))
   },
 )
 
@@ -531,8 +523,10 @@ async function hostile(context: TestContext) {
     { agentDownloads: 'ask' },
   )
   const when = (isSo: () => boolean): Promise<void> =>
-    until(context.signal, () => Promise.resolve(isSo()))
-  await until(context.signal, async () => (await driven.call('read_page')).includes('ready'))
+    waitFor(context.signal, String(isSo), () => Promise.resolve(isSo()))
+  await waitFor(context.signal, 'the worker', async () =>
+    (await driven.call('read_page')).includes('ready'),
+  )
   return {
     ...driven,
     asked,
@@ -544,7 +538,7 @@ async function hostile(context: TestContext) {
     },
     /** Waits until the download of that name is done, one way or the other. */
     over: (name: string): Promise<void> =>
-      until(context.signal, async () =>
+      waitFor(context.signal, `${name} to be over`, async () =>
         (await downloads(driven.profile))
           .split('{')
           .some((item) => item.includes(name) && /"(completed|cancelled)"/.test(item)),
@@ -602,7 +596,7 @@ void test(
     )
     await call('navigate', { to: 'reload' })
     // A page that has not drawn yet drops what is pressed.
-    await until(context.signal, async () => {
+    await waitFor(context.signal, 'the PDF asked for', async () => {
       await clickPage('', 'left')
       return asked.has('/doc.pdf')
     })
@@ -626,10 +620,7 @@ async function onPage(
 ): Promise<boolean> {
   for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
     const { send, close } = await debuggerOf(target.webSocketDebuggerUrl)
-    const evaluate: Evaluate = async (expression) =>
-      EVALUATED.parse(
-        await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
-      ).result.value
+    const evaluate = evaluatorOf(send)
     try {
       if (await act(evaluate, send)) return true
     } finally {
@@ -641,6 +632,13 @@ async function onPage(
 
 type Send = (method: string, params: object) => Promise<unknown>
 type Evaluate = (expression: string) => Promise<string | undefined>
+
+const evaluatorOf =
+  (send: Send): Evaluate =>
+  async (expression) =>
+    EVALUATED.parse(
+      await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
+    ).result.value
 
 /** What one of the browser's own screens asks of it, as the person who uses it. */
 async function run(profile: string, command: object): Promise<void> {
@@ -693,6 +691,15 @@ async function certificateIn(folder: string, name: string) {
   assert.ifError(made.error)
   assert.equal(made.status, 0, String(made.stderr))
   return { cert: await readFile(certificate), key: await readFile(key) }
+}
+
+/** A certificate for a good site, and the switch that tells the browser to trust it, and no other. */
+async function trustedCertificate() {
+  const good = await certificateIn(await mkdtemp(join(tmpdir(), 'fresta-good-')), 'good')
+  const spki = createHash('sha256')
+    .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64')
+  return { good, trusting: `--ignore-certificate-errors-spki-list=${spki}` }
 }
 
 /** An HTTPS site of `serve`, with a certificate made for it that no one vouches for. */
@@ -857,19 +864,14 @@ void test(
   'after a removal, a good page is shown as secure and one written from a pop-up is not',
   { timeout: 90_000 },
   async (context) => {
-    const made = await mkdtemp(join(tmpdir(), 'fresta-good-'))
-    const good = await certificateIn(made, 'good')
-    // The one certificate that the browser is told to trust.
-    const trusted = createHash('sha256')
-      .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
-      .digest('base64')
+    const { good, trusting } = await trustedCertificate()
     const { profile } = await drive(
       context,
       (_, response) => {
         response.setHeader('content-type', 'text/html').end(PAGE)
       },
       undefined,
-      [`--ignore-certificate-errors-spki-list=${trusted}`],
+      [trusting],
     )
     const busy = `addEventListener('DOMContentLoaded', () => setTimeout(() => {
       const end = Date.now() + 1000
@@ -909,11 +911,17 @@ void test(
     await waitFor(context.signal, 'the pop-up', async () =>
       (await pagesOf(profile)).some((page) => page.url === popup),
     )
+    const next = `${url}next`
+    await touch(profile, url, `location.href = '${next}'`)
+    await waitFor(context.signal, 'the next page let in', shown('Let in by bad', 'bad-cert', next))
     isGood = true
     site.setSecureContext(good)
     site.setTicketKeys(randomBytes(48))
     await takeBack()
-    await waitFor(context.signal, 'the good page, shown as secure', shown('Good by good', 'secure'))
+    await waitFor(context.signal, 'the good page', shown('Good by good', 'secure', next))
+    // Back to a page that was let in brings it, and its script, from the site again.
+    await touch(profile, next, 'history.back()')
+    await waitFor(context.signal, 'Back, to the good page', shown('Good by good', 'secure'))
     // Opened a second time, the page comes from the cache: nothing of the removed exception is in it.
     const kept = `${url}kept`
     let on = url
@@ -952,18 +960,14 @@ void test(
   'what comes after a removal for a page let in is not used by a later page',
   { timeout: 90_000 },
   async (context) => {
-    const made = await mkdtemp(join(tmpdir(), 'fresta-good-'))
-    const good = await certificateIn(made, 'good')
-    const trusted = createHash('sha256')
-      .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
-      .digest('base64')
+    const { good, trusting } = await trustedCertificate()
     const { profile } = await drive(
       context,
       (_, response) => {
         response.setHeader('content-type', 'text/html').end(PAGE)
       },
       undefined,
-      [`--ignore-certificate-errors-spki-list=${trusted}`],
+      [trusting],
     )
     let isGood = false
     const script = Promise.withResolvers<() => void>()
@@ -1124,7 +1128,9 @@ void test(
     const marked = async (path: string): Promise<void> => {
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
       // There once the file has its name; listed as done only after the mark.
-      await until(context.signal, async () => (await downloads(profile)).includes('"completed"'))
+      await waitFor(context.signal, `${path} listed as done`, async () =>
+        (await downloads(profile)).includes('"completed"'),
+      )
       const mark = markOf(path)
       context.diagnostic(`${path}: ${mark.trim()}`)
       assert.match(mark, MARKED)
@@ -1135,7 +1141,7 @@ void test(
     await press('a[href="/file"]')
     const mine = join(got, 'e2e.csv')
     while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
-    await until(context.signal, async () => {
+    await waitFor(context.signal, 'both listed as done', async () => {
       const done = (await downloads(profile)).split('"completed"').length - 1
       return done === 2
     })
