@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { AccountName } from './AccountName.tsx'
 import { KEY } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import type { BrowserState } from '../shared/types.ts'
@@ -6,7 +7,7 @@ import { useText } from './text.ts'
 
 /** The saved accounts of a site, next to its sign-in field. */
 export function FillList({ state: { fill: offer } }: { state: BrowserState }) {
-  const { fill: words } = useText()
+  const { accounts, fill: words } = useText()
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -20,16 +21,28 @@ export function FillList({ state: { fill: offer } }: { state: BrowserState }) {
             key={login.id}
             role="option"
             aria-selected={index === offer.chosen}
+            className={offer.madeByAgent.includes(login.id) ? 'made-by-agent' : undefined}
             onPointerDown={(event) => {
               if (event.button === 0) void window.browser.run({ type: 'fill-login', id: login.id })
             }}
           >
             <Initials account={login.name} />
             <span className="fill-names">
-              <strong className="label">{login.name}</strong>
+              <strong className="label">
+                <AccountName name={login.name} />
+              </strong>
               <span className="label">
-                {offer.kind === 'code' ? words.code : login.username || words.passwordOnly}
+                {offer.kind === 'code' ? (
+                  words.code
+                ) : login.username ? (
+                  <AccountName name={login.username} />
+                ) : (
+                  words.passwordOnly
+                )}
               </span>
+              {offer.madeByAgent.includes(login.id) && (
+                <span className="label">{accounts.madeByAgent}</span>
+              )}
             </span>
           </li>
         ))}

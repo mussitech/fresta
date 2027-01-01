@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { siteNameOf } from '../../../shared/address.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
 import type { Texts } from '../../../shared/i18n/en.ts'
 import type { AgentPermission } from '../../../shared/logins.ts'
 import type { Permission, RuleSubject, SiteRule } from '../../../shared/permissions.ts'

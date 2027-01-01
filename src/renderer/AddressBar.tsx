@@ -10,6 +10,8 @@ import {
 } from '../shared/extensions.ts'
 import type { ProfileSummary } from '../shared/profiles.ts'
 import { siteHostOf, type AgentAttentionMode } from '../shared/settings.ts'
+import { quotedName } from '../shared/unseen.ts'
+import { AccountName } from './AccountName.tsx'
 import { settingsAddress, type SettingsSection } from '../shared/settings-screens.ts'
 import type { TabState } from '../shared/types.ts'
 import {
@@ -299,9 +301,11 @@ export function AddressBar({
         </span>
       )}
       {tab?.account != null && (
-        <span className="signed-as" title={words.onlyFor(tab.account)}>
+        <span className="signed-as" title={words.onlyFor(quotedName(tab.account, common.account))}>
           <Initials account={tab.account} />
-          <span className="label">{tab.account}</span>
+          <span className="label">
+            <AccountName name={tab.account} />
+          </span>
         </span>
       )}
       <div className="dock">

@@ -1,16 +1,18 @@
 import {
   permissionsToUse,
+  saysMadeByAgent,
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
+import { AccountName } from '../../AccountName.tsx'
 import { useText } from '../../text.ts'
 import { useMounted } from '../../useMounted.ts'
 import { Breadcrumb } from '../Breadcrumb.tsx'
 import { AccountForm } from './AccountForm.tsx'
-import { hostOf } from './login-form.ts'
 import { RemoveAccount } from './RemoveAccount.tsx'
 import { SetAsidePasswords } from './SetAsidePasswords.tsx'
 
@@ -39,19 +41,29 @@ export function AccountScreen({
   const isMounted = useMounted()
   const isNew = form.id === undefined
   const saved = logins.find(({ id }) => id === form.id)
+  const named = <AccountName name={saved?.name ?? form.name} />
   return (
     <>
       <Breadcrumb
         parent={common.accounts}
-        path={isNew ? [words.add] : [hostOf(form.origin), saved?.name ?? form.name]}
+        path={isNew ? [words.add] : [siteNameOf(form.origin), named]}
         onBack={onClose}
       />
       <header>
-        <h1>{isNew ? words.add : (saved?.name ?? form.name)}</h1>
-        <p>{words.addIntro}</p>
+        <h1>{isNew ? words.add : named}</h1>
+        <p>
+          {saved && saysMadeByAgent(saved, logins) && (
+            <>
+              <span className="chip">{words.madeByAgent}</span>
+              <br />
+            </>
+          )}
+          {words.addIntro}
+        </p>
       </header>
       <AccountForm
-        key={`${form.origin} ${form.name}`}
+        // Another account or draft starts clean: a password typed for one never goes to another.
+        key={JSON.stringify([form.id, form.origin, form.name, form.username])}
         start={form}
         sites={sites}
         permissions={saved ? permissionsToUse(permissions, saved) : []}
@@ -65,6 +77,7 @@ export function AccountScreen({
         <RemoveAccount
           key={`remove ${saved.id}`}
           login={saved}
+          logins={logins}
           onRemoved={() => {
             if (isMounted.current) onClose()
           }}

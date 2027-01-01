@@ -173,7 +173,7 @@ export interface ProfileContextHost<
   isPageBehind: (page: Page) => boolean
   isViewingDownloads: () => boolean
   onHumanDownloadStart: (pageId: number) => void
-  callPerson: (agent: { title: string }, request: string, tabId?: number) => void
+  callPerson: () => void
   isPersonTyping: (pageId: number) => boolean
   /** False for a hidden browser, where no question can be answered. */
   canAsk: () => boolean
@@ -299,8 +299,8 @@ export class ProfileContext<
     this.desk = new LoginDesk(
       this.vault,
       notify,
-      (agent, request, target) => {
-        this.#host.callPerson(agent, request, target?.tabId)
+      () => {
+        this.#host.callPerson()
       },
       () => this.#settings.agentAccounts,
       () => this.#settings,

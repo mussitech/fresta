@@ -620,6 +620,7 @@ export const en = {
     notFoundHint: 'Try a site name, username, nickname, or group.',
     emailCode: 'Email code',
     noUsername: 'No username',
+    madeByAgent: 'Created by an agent',
     openHint: 'Open the site in a tab with this account’s own sign-in',
     passwordOf: (name: string) => `Password of ${name}`,
     showPassword: 'Show password',
@@ -712,6 +713,8 @@ export const en = {
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
+    account: (name: string, username: string, site: string) =>
+      `“${name}”${username && ` (${username})`} on ${site}`,
     /** macOS completes it: "Fresta" is trying to … */
     reason: (account: string) => `show the password of ${account}`,
     question: (account: string) => `Show the password of ${account}?`,
@@ -869,15 +872,15 @@ export const en = {
       new: 'This time',
       change: 'Change it',
     },
-    notifyUse: (account: string, site?: string) =>
-      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+    notifyUse: (account: string, site: string) =>
+      `On ${site}: can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string, site?: string) =>
-      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
+    notifyAdd: (account: string, site: string) =>
+      `For ${site}: can you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string, site?: string) =>
-      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+    notifyChange: (account: string, site: string) =>
+      `On ${site}: can it change the password of "${account}"?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',

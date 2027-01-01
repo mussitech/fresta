@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { nicknameOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
+import { visible } from '../shared/unseen.ts'
+import { AccountName } from './AccountName.tsx'
 import { KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -8,7 +10,7 @@ import { useReady } from './use-ready.ts'
 
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
-  const { accountForm, common, save } = useText()
+  const { accountForm, accounts, common, save } = useText()
   const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
@@ -38,14 +40,30 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
       <div className="ask-account">
         <Monogram host={host} />
         <div>
-          <strong className="label">{isNew ? host : prompt.name}</strong>
+          <strong className="label">
+            {isNew ? <bdi>{host}</bdi> : <AccountName name={prompt.name} />}
+          </strong>
           <span className="label">
-            {isNew
-              ? byEmail
-                ? save.byEmail
-                : `${common.password} ••••••••`
-              : [prompt.username, host].filter(Boolean).join(' · ')}
+            {isNew ? (
+              byEmail ? (
+                save.byEmail
+              ) : (
+                `${common.password} ••••••••`
+              )
+            ) : (
+              <>
+                {prompt.username !== '' && (
+                  <>
+                    <AccountName name={prompt.username} /> ·{' '}
+                  </>
+                )}
+                <bdi>{host}</bdi>
+              </>
+            )}
           </span>
+          {prompt.kind === 'update' && prompt.madeByAgent && (
+            <span className="label">{accounts.madeByAgent}</span>
+          )}
         </div>
       </div>
       <form
@@ -73,7 +91,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
               {common.nickname}
               <input
                 value={name}
-                placeholder={nicknameOf(username, prompt.origin)}
+                placeholder={visible(nicknameOf(username, prompt.origin))}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(event) => {

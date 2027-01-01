@@ -117,6 +117,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
               key={site.origin}
               site={site}
               accounts={accounts}
+              logins={logins}
               onEdit={(chosenForm) => {
                 opener.current = chosenForm.id ?? `add ${site.origin}`
                 setChosen(chosenForm)

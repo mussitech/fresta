@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { hostOf, siteNameOf } from '../../shared/address.ts'
+import { hostOf, siteNameOf } from '../../shared/permissions.ts'
 import { Monogram } from '../Monogram.tsx'
 
 /** What is about one site, under its name. */
