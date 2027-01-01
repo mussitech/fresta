@@ -115,8 +115,6 @@ export interface ResolveWaitingAgentsInput<W extends WaitingWindowLike> {
   readonly byPageId: (pageId: number) => W | null
   readonly fallbackWindow: () => W | null
   readonly preferredAgentId?: string
-  /** True for an agent that was registered and has since been forgotten. */
-  readonly hasLeft?: (agentId: string) => boolean
 }
 
 /**
@@ -136,7 +134,6 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
     byPageId,
     fallbackWindow,
     preferredAgentId,
-    hasLeft,
   } = input
   const isLive = (win: W | null): win is W =>
     win !== null && win.profileId === profileId && !win.isDestroyed() && !win.isClosing()
@@ -181,11 +178,10 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
     })
   }
 
-  // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload)
+  // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload; connected agents only)
   for (const entry of loginPrompts) {
     if (preferredAgentId !== undefined && entry.agentId !== preferredAgentId) continue
-    const knownAgent = agentById.get(entry.agentId)
-    if (knownAgent ? !knownAgent.connected : hasLeft?.(entry.agentId)) continue
+    if (!agentById.get(entry.agentId)?.connected) continue
     const explicitWin =
       entry.windowId !== null
         ? (windows.find((win) => win.id === entry.windowId && isLive(win)) ?? null)

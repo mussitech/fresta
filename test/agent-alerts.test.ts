@@ -12,7 +12,6 @@ import {
   type FocusTargetOptions,
   type WaitingWindowLike,
 } from '../src/main/agent-attention.ts'
-import { Agents } from '../src/main/agents/agents.ts'
 import { AppContext } from '../src/main/app-context.ts'
 import {
   Permissions,
@@ -664,34 +663,25 @@ void test('Disconnected agent in BACK_WITHIN window does not trigger permission 
   assert.equal(connectedTarget.tabId, 42)
 })
 
-void test('A sign-in question from a forgotten agent is not alerted; one that precedes its agent is', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const agents = new Agents(() => undefined)
-  const gone = agents.connect('claude-code', '/tmp/project')
-  gone.disconnect()
-  t.mock.timers.runAll()
-  agents.prune(() => false)
-  assert.equal(agents.get(gone.id), undefined)
-  const win = makeFakeWindow(1, {})
+void test('A sign-in question from a forgotten agent is not alerted', () => {
+  const win = makeFakeWindow(1)
   const targets = collectWaitingAgentTargets({
     profileId: 'default',
-    agents: agents.all(),
-    hasLeft: (id) => agents.hasLeft(id),
-    loginPrompts: [gone.id, 'agent-2'].map((agentId, id) => ({
-      id,
-      agentId,
-      agentName: 'Claude',
-      body: 'Sign in?',
-      tabId: null,
-      windowId: 1,
-    })),
+    agents: [],
+    loginPrompts: [
+      {
+        id: 1,
+        agentId: 'agent-1',
+        agentName: 'Claude',
+        body: 'Sign in?',
+        tabId: null,
+        windowId: 1,
+      },
+    ],
     permissionEntries: [],
     windows: [win],
     byPageId: () => null,
     fallbackWindow: () => win,
   })
-  assert.deepEqual(
-    targets.map((target) => target.agentId),
-    ['agent-2'],
-  )
+  assert.deepEqual(targets, [])
 })

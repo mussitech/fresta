@@ -1120,7 +1120,6 @@ function startApp(): void {
       const targets = collectWaitingAgentTargets({
         profileId: targetProfile.id,
         agents: targetProfile.agents.all(),
-        hasLeft: (agentId) => targetProfile.agents.hasLeft(agentId),
         loginPrompts: targetProfile.desk.pendingAgentPrompts(),
         permissionEntries: targetProfile.permissions.pendingEntries().map((entry) => ({
           id: entry.id,

@@ -230,7 +230,6 @@ export class Agent {
 export class Agents {
   readonly #onChange: () => void
   readonly #agents = new Map<string, Agent>()
-  readonly #left = new Set<string>()
   #nextId = 1
 
   constructor(onChange: () => void) {
@@ -247,11 +246,6 @@ export class Agents {
 
   get(id: string | null): Agent | undefined {
     return id === null ? undefined : this.#agents.get(id)
-  }
-
-  /** Whether it was here and is forgotten by now, unlike one that has not arrived yet. */
-  hasLeft(id: string): boolean {
-    return this.#left.has(id)
   }
 
   /** An agent that comes back to the same project gets its name, colour and tabs again. */
@@ -285,9 +279,7 @@ export class Agents {
   /** Forgets agents that left, once their goodbye was shown and none of their tabs is open. */
   prune(hasTabs: (id: string) => boolean): void {
     for (const [id, agent] of this.#agents) {
-      if (agent.connected || agent.doing !== null || hasTabs(id)) continue
-      this.#agents.delete(id)
-      this.#left.add(id)
+      if (!agent.connected && agent.doing === null && !hasTabs(id)) this.#agents.delete(id)
     }
   }
 
