@@ -768,10 +768,20 @@ const TOOL_PARSERS: ToolParsers = {
   fillNewPassword: (value) => (value === null ? null : value === true),
   clearLogin: () => undefined,
   site: (value) => (typeof value === 'string' ? value : 'null'),
-  shownTexts: (value) =>
-    Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [],
+  shownTexts: (value) => {
+    if (Array.isArray(value)) return value.filter((one) => typeof one === 'string')
+    return value === 'too-much' ? value : 'changed'
+  },
   veil: (value) => value === true,
   unveil: () => undefined,
+}
+
+/** A document that `cover.ts` writes in: read and uncovered there, even if it leaves the list. */
+export interface CoveredDocument {
+  frame: Frame
+  veil: (...args: Parameters<PageTools['veil']>) => Promise<boolean>
+  shownTexts: () => Promise<ReturnType<PageTools['shownTexts']>>
+  unveil: () => Promise<void>
 }
 
 function isDescendantOf(frame: Frame, ancestorId: string): boolean {
@@ -1193,13 +1203,49 @@ export class PageFrames {
   }
 
   /** For `cover.ts` alone: a call that holds the frame to the document and origin it was judged by. */
-  async callForVeil<Name extends 'site' | 'shownTexts' | 'veil' | 'unveil'>(
+  async siteForVeil(
     frame: Frame,
-    name: Name,
     options: { expectedOrigin?: string; expectedLoaderId?: string },
+  ): Promise<string> {
+    return this.#callWithOptions(frame, options, 'site')
+  }
+
+  /** For `cover.ts` alone: the document the frame shows now, held to the same as `siteForVeil`. */
+  async documentForVeil(
+    frame: Frame,
+    options: { expectedOrigin?: string; expectedLoaderId?: string },
+  ): Promise<CoveredDocument> {
+    const world = await this.#worldOf(frame, options)
+    const { session } = frame
+    return {
+      frame,
+      veil: (...args) => this.#callIn(world, session, 'veil', ...args),
+      shownTexts: () => this.#callIn(world, session, 'shownTexts'),
+      unveil: () => this.#callIn(world, session, 'unveil'),
+    }
+  }
+
+  async #callIn<Name extends keyof PageTools>(
+    world: CachedWorld,
+    session: string | undefined,
+    name: Name,
     ...args: Parameters<PageTools[Name]>
   ): Promise<ReturnType<PageTools[Name]>> {
-    return this.#callWithOptions(frame, options, name, ...args)
+    const raw = await this.#send(
+      'Runtime.evaluate',
+      {
+        expression: evalExpression(world.installed, name, args),
+        contextId: world.contextId,
+        returnByValue: true,
+      },
+      session,
+      effectOfTool(name, args),
+    )
+    const evalErr = evaluateError(raw)
+    if (evalErr !== null) throw evalErr
+    world.installed = true
+    const parser = TOOL_PARSERS[name]
+    return parser(getField(getField(raw, 'result'), 'value'))
   }
 
   async #callWithOptions<Name extends keyof PageTools>(
@@ -1210,21 +1256,7 @@ export class PageFrames {
   ): Promise<ReturnType<PageTools[Name]>> {
     const invoke = async (forceFresh: boolean): Promise<ReturnType<PageTools[Name]>> => {
       const world = await this.#worldOf(frame, { ...options, forceFresh })
-      const raw = await this.#send(
-        'Runtime.evaluate',
-        {
-          expression: evalExpression(world.installed, name, args),
-          contextId: world.contextId,
-          returnByValue: true,
-        },
-        frame.session,
-        effectOfTool(name, args),
-      )
-      const evalErr = evaluateError(raw)
-      if (evalErr !== null) throw evalErr
-      world.installed = true
-      const parser = TOOL_PARSERS[name]
-      return parser(getField(getField(raw, 'result'), 'value'))
+      return this.#callIn(world, frame.session, name, ...args)
     }
     try {
       return await invoke(false)
@@ -1259,10 +1291,11 @@ export class PageFrames {
   }
 
   /** Uncovers what `cover.ts` covered, whatever became of the covering. */
-  async unveilEach(frames: Frame[]): Promise<void> {
+  async unveilEach(documents: readonly CoveredDocument[]): Promise<void> {
     await Promise.all(
-      frames.map(async (frame) => {
-        const answer = this.callForVeil(frame, 'unveil', {}).catch(() => undefined)
+      documents.map(async ({ frame, unveil }) => {
+        // A frame that is busy gets it after the veil that is still waiting there.
+        const answer = unveil().catch(() => undefined)
         if (frame.parent) await raceTimeout(answer, FRAME_TIMEOUT)
         else await answer
       }),

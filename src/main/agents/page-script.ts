@@ -180,7 +180,7 @@ export interface PageTools extends CursorTools {
   clearLogin: () => void
   /** What this frame may be showing: the values of its fields, and its texts. */
   site: () => string
-  shownTexts: () => string[]
+  shownTexts: () => string[] | 'changed' | 'too-much'
   /**
    * Turns those fields, and any text of this frame with one of the secrets, into dots; or back. With
    * `isCovering`, a frame in it that was not tagged as covered too is not shown at all.
@@ -4070,43 +4070,52 @@ export function createPageTools(
     filled.clear()
   }
 
-  /** The styles to put back. */
-  let veiled: [element: Element, property: string, before: string, priority: string][] = []
+  /** The styles to put back, and what covers while it is there. */
+  let veiled: {
+    element: Element
+    property: string
+    value: string
+    before: string
+    priority: string
+  }[] = []
   /** Whether what cannot be covered must fail the covering. */
   let isStrict = false
   const VEIL_TARGET_SELECTOR =
     'input:not([type="password"]),textarea,[contenteditable],[role="textbox"],[role~="spinbutton" i],[role~="slider" i]'
 
-  const restyle = (element: Element, property: string, value: string): void => {
-    if (veiled.some(([one, set]) => one === element && set === property)) return
+  /** What a method of the element's style answers; null where there is none. */
+  const styled = (element: Element, name: string, ...args: string[]): unknown => {
     const style: unknown = Reflect.get(element, 'style')
-    const call = (name: string, ...args: string[]): unknown => {
-      const method: unknown =
-        typeof style === 'object' && style !== null ? Reflect.get(style, name) : undefined
-      return typeof method === 'function' ? Reflect.apply(method, style, args) : null
-    }
-    const before = call('getPropertyValue', property)
+    const method: unknown =
+      typeof style === 'object' && style !== null ? Reflect.get(style, name) : undefined
+    return typeof method === 'function' ? Reflect.apply(method, style, args) : null
+  }
+
+  const restyle = (element: Element, property: string, value: string): void => {
+    if (veiled.some((one) => one.element === element && one.property === property)) return
+    const before = styled(element, 'getPropertyValue', property)
     if (before === null) {
       if (isStrict) throw new Error('An element cannot be covered.')
       return
     }
-    const priority = call('getPropertyPriority', property)
-    veiled.push([
+    const priority = styled(element, 'getPropertyPriority', property)
+    veiled.push({
       element,
       property,
-      typeof before === 'string' ? before : '',
-      typeof priority === 'string' ? priority : '',
-    ])
-    call('setProperty', property, value, 'important')
+      value,
+      before: typeof before === 'string' ? before : '',
+      priority: typeof priority === 'string' ? priority : '',
+    })
+    styled(element, 'setProperty', property, value, 'important')
   }
 
   const veilElement = (element: Element): void => {
     restyle(element, '-webkit-text-security', 'disc')
   }
 
-  /** The text of the element itself: React and comments leave it in several pieces. */
-  const ownText = (element: Element): string =>
-    [...element.childNodes]
+  /** The text right inside it: React and comments leave it in several pieces. */
+  const ownText = (parent: Element | ShadowRoot): string =>
+    [...parent.childNodes]
       .filter((node) => node.nodeType === Node.TEXT_NODE)
       .map((node) => {
         const data: unknown = Reflect.get(node, 'data')
@@ -4117,19 +4126,26 @@ export function createPageTools(
   const shownBy = (element: Element): string => {
     if (isTag(element, 'input') || isTag(element, 'textarea')) return element.value
     const isNeverDrawn = ['script', 'style', 'noscript', 'template'].includes(element.localName)
-    return isNeverDrawn ? '' : ownText(element)
+    if (isNeverDrawn) return ''
+    // A shadow root is no element: what is right inside it is drawn as its host's.
+    const shadow = element.shadowRoot
+    return ownText(element) + (shadow ? ownText(shadow) : '')
   }
 
   /** Every element, however deep in shadow roots: a password may be in any. */
   const everything = (selector: string): Element[] =>
     all(selector, document, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
 
-  /** 'null' also for a PDF: its viewer draws text that nothing here can read or cover. */
-  const site = (): string => (document.contentType === 'application/pdf' ? 'null' : window.origin)
+  const site = (): string => window.origin
 
   /** What the page shows that nothing covers, for a picture to be checked against. */
-  function shownTexts(): string[] {
-    const covered = new Set(veiled.map(([element]) => element))
+  function shownTexts(): string[] | 'changed' | 'too-much' {
+    // The page may have taken a cover off since.
+    const isStillCovered = veiled.every(
+      ({ element, property, value }) => styled(element, 'getPropertyValue', property) === value,
+    )
+    if (!isStillCovered) return 'changed'
+    const covered = new Set(veiled.map((one) => one.element))
     const texts = new Set<string>()
     let size = 0
     for (const element of everything('*')) {
@@ -4140,7 +4156,7 @@ export function createPageTools(
       // No shorter text holds a password that is hidden.
       if (text.length < 6 || texts.has(text)) continue
       size += text.length
-      if (size > 5_000_000) throw new Error('Too much text to look for passwords in.')
+      if (size > 5_000_000) return 'too-much'
       texts.add(text)
     }
     return [...texts]
@@ -4153,7 +4169,7 @@ export function createPageTools(
       if (frameIds.has(element)) continue
       isSeen ||= isVisible(element)
       // A transition would show it a while longer.
-      restyle(element, 'transition', 'none')
+      restyle(element, 'transition-property', 'none')
       restyle(element, 'visibility', 'hidden')
     }
     return isSeen
@@ -4166,7 +4182,8 @@ export function createPageTools(
       secrets.length > 0 && expectedOrigin !== undefined && window.origin !== expectedOrigin
     const forms = (isElsewhere ? [] : secrets).map((source) => new RegExp(source))
     isStrict = isHiding || forms.length > 0
-    const isBlanked = isHiding && hideOtherFrames()
+    // The frame of a PDF is its viewer: like an image, it stays in the picture.
+    const isBlanked = isHiding && document.contentType !== 'application/pdf' && hideOtherFrames()
     for (const element of filled) {
       if (element.isConnected) veilElement(element)
     }
@@ -4211,13 +4228,8 @@ export function createPageTools(
   }
 
   function unveil(): void {
-    for (const [element, property, before, priority] of veiled) {
-      const style: unknown = Reflect.get(element, 'style')
-      if (typeof style !== 'object' || style === null) continue
-      const setProp: unknown = Reflect.get(style, 'setProperty')
-      if (typeof setProp === 'function') {
-        Reflect.apply(setProp, style, [property, before, priority])
-      }
+    for (const { element, property, before, priority } of veiled) {
+      styled(element, 'setProperty', property, before, priority)
     }
     veiled = []
   }

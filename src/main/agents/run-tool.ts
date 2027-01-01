@@ -1258,10 +1258,10 @@ export class ToolRunner {
       const file = path === undefined ? undefined : await saveAs(path, this.#dataFolder)
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const shot = await page.do(() => {
+      const shot = await page.screenshot(fullPage, () => {
         // Loads what the vault has for the sites of this tab.
         this.#secretsIn(id)
-        return page.screenshot(fullPage, this.#given.any ? this.#given : null)
+        return this.#given.any ? this.#given : null
       })
       if (file !== undefined) await savePicture(file, shot.png)
       agent.log('action', texts().log.screenshot)

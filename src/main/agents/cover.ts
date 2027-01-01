@@ -1,10 +1,17 @@
 /**
  * Covers passwords for the time of one picture. A page learns nothing from it about the passwords of
  * other sites: each frame is covered only for those of its own site, and the others are looked for
- * here, once the picture is taken, in texts read without touching the page.
+ * here, in texts read without touching the page, once it is uncovered again. What is done to the
+ * page, and when, is the same whatever is found.
  */
 import { AgentError } from './agent-error.ts'
-import { FRAME_TIMEOUT, raceTimeout, type Frame, type PageFrames } from './page-frames.ts'
+import {
+  FRAME_TIMEOUT,
+  raceTimeout,
+  type CoveredDocument,
+  type Frame,
+  type PageFrames,
+} from './page-frames.ts'
 
 export interface Passwords {
   isIn: (text: string) => boolean
@@ -20,13 +27,22 @@ export interface CoverTarget {
 const NO_SITE =
   'No picture: this page cannot be looked into, so a password on it could not be hidden.'
 const UNCOVERED =
-  'No picture: this page shows a password that Fresta does not cover, such as one of another site.'
-const CHANGED = 'No picture: the page changed while its passwords were covered. Try again.'
+  'No picture: this page shows a password that Fresta does not cover, such as one of another site. Use read_page instead.'
+const TOO_SLOW =
+  'No picture: a frame of this page was too slow to be searched for passwords. Use read_page instead.'
+const TOO_MUCH =
+  'No picture: this page has too much text to search for passwords. Use read_page instead.'
+/** Of all the frames together: it is searched in the main process, which waits for nothing else. */
+const MOST_TEXT = 5_000_000
 
-const optionsOf = ({ frame, expectedOrigin }: CoverTarget) => ({
-  expectedOrigin,
-  ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
-})
+/** The page did not stay the same all the way: another picture may do. */
+export class PageChanged extends AgentError {
+  constructor() {
+    super('No picture: the page changed while its passwords were covered. Try again.')
+  }
+}
+
+type Shown = Awaited<ReturnType<CoveredDocument['shownTexts']>> | 'slow'
 
 const depthOf = (frame: Frame): number => (frame.parent ? depthOf(frame.parent) + 1 : 0)
 
@@ -34,9 +50,36 @@ const depthOf = (frame: Frame): number => (frame.parent ? depthOf(frame.parent) 
 const inTime = <T>(frame: Frame, work: Promise<T>): Promise<T | null> =>
   frame.parent ? raceTimeout(work, FRAME_TIMEOUT) : work
 
+/** Never fails: what went wrong is judged later, with the rest. */
+async function shownIn({ frame, shownTexts }: CoveredDocument): Promise<Shown> {
+  const answer = shownTexts().catch((): Shown => 'changed')
+  return frame.parent ? ((await raceTimeout(answer, FRAME_TIMEOUT)) ?? 'slow') : answer
+}
+
+/** What is not covered must hold no password at all, and no new frame may have come. */
+async function judgePicture(
+  frames: PageFrames,
+  before: readonly Frame[],
+  covered: ReadonlyMap<string, CoveredDocument>,
+  shown: readonly Shown[],
+  passwords: Passwords,
+): Promise<void> {
+  const known = new Set(before.map((frame) => frame.id))
+  const came = (await frames.all()).some(
+    (frame) => !known.has(frame.id) && (!frame.parent || covered.has(frame.parent.id)),
+  )
+  if (came || shown.includes('changed')) throw new PageChanged()
+  if (shown.includes('slow')) throw new AgentError(TOO_SLOW)
+  const texts = shown.flatMap((one) => (Array.isArray(one) ? one : []))
+  const length = texts.reduce((total, text) => total + text.length, 0)
+  if (shown.includes('too-much') || length > MOST_TEXT) throw new AgentError(TOO_MUCH)
+  if (texts.some((text) => passwords.isIn(text))) throw new AgentError(UNCOVERED)
+}
+
 /**
  * Takes the picture with `capture` while `targets` are covered, and uncovers them whatever happens.
- * `before` are all the frames the page had. With no `passwords` there are only fields to mask.
+ * `before` are all the frames the page had. With no `passwords` there are only fields to mask. The
+ * picture may be used only once `judge` allows it.
  */
 export async function pictureCovered<T>(
   frames: PageFrames,
@@ -44,21 +87,27 @@ export async function pictureCovered<T>(
   targets: readonly CoverTarget[],
   passwords: Passwords | null,
   capture: () => Promise<T>,
-): Promise<{ taken: T; isPartlyBlank: boolean }> {
-  const touched: Frame[] = []
-  const covered = new Map<string, CoverTarget>()
+): Promise<{ taken: T; isPartlyBlank: boolean; judge: () => Promise<void> }> {
+  const touched: CoveredDocument[] = []
+  const covered = new Map<string, CoveredDocument>()
   let isPartlyBlank = false
 
-  const cover = async (target: CoverTarget): Promise<void> => {
-    const { frame } = target
-    const options = optionsOf(target)
-    let origin = target.expectedOrigin
+  const cover = async ({ frame, expectedOrigin }: CoverTarget): Promise<void> => {
+    const options = {
+      expectedOrigin,
+      ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
+    }
+    let origin = expectedOrigin
+    let secrets: string[] = []
     if (passwords) {
-      const site = await inTime(frame, frames.callForVeil(frame, 'site', options))
-      // A sandbox gives a frame no site: it is not touched inside, and its parent blanks it.
-      if (site === 'null' && !frame.parent) throw new AgentError(NO_SITE)
-      if (site === null || site === 'null') return
-      origin = site
+      const site = await inTime(frame, frames.siteForVeil(frame, options))
+      // A sandbox gives a frame no site: it is not touched inside, and its parent blanks it. The
+      // page itself has no parent: none of the passwords is its own, so they are only looked for.
+      if (site === null || (site === 'null' && frame.parent)) return
+      if (site !== 'null') {
+        origin = site
+        secrets = passwords.patternsOf(site)
+      }
     }
     const children = targets.filter((one) => one.frame.parent?.id === frame.id)
     const ready = children.filter((one) => covered.has(one.frame.id))
@@ -69,32 +118,13 @@ export async function pictureCovered<T>(
       const tagged = await inTime(frame, frames.tagFrameOwners(frame, ids))
       if (tagged === null) return
     }
-    touched.push(frame)
-    const secrets = passwords?.patternsOf(origin) ?? []
-    const blanked = await inTime(
-      frame,
-      frames.callForVeil(frame, 'veil', options, secrets, origin, isHiding),
-    )
+    const document = await inTime(frame, frames.documentForVeil(frame, options))
+    if (document === null) return
+    touched.push(document)
+    const blanked = await inTime(frame, document.veil(secrets, origin, isHiding))
     if (blanked === null) return
     isPartlyBlank ||= blanked
-    covered.set(frame.id, target)
-  }
-
-  /** What is not covered must hold no password at all, and no new frame may have come. */
-  const check = async (all: Passwords): Promise<void> => {
-    const known = new Set(before.map((frame) => frame.id))
-    const came = (await frames.all()).some(
-      (frame) => !known.has(frame.id) && (!frame.parent || covered.has(frame.parent.id)),
-    )
-    if (came) throw new AgentError(CHANGED)
-    await Promise.all(
-      [...covered.values()].map(async (target) => {
-        const read = frames.callForVeil(target.frame, 'shownTexts', optionsOf(target))
-        const texts = await raceTimeout(read, FRAME_TIMEOUT)
-        if (texts === null) throw new AgentError(CHANGED)
-        if (texts.some((text) => all.isIn(text))) throw new AgentError(UNCOVERED)
-      }),
-    )
+    covered.set(frame.id, document)
   }
 
   try {
@@ -106,10 +136,15 @@ export async function pictureCovered<T>(
     ) {
       await Promise.all(targets.filter((one) => depthOf(one.frame) === depth).map(cover))
     }
-    if (![...covered.values()].some(({ frame }) => !frame.parent)) throw new AgentError(NO_SITE)
+    const isPageCovered = [...covered.values()].some(({ frame }) => !frame.parent)
+    if (passwords && !isPageCovered) throw new AgentError(NO_SITE)
     const taken = await capture()
-    if (passwords) await check(passwords)
-    return { taken, isPartlyBlank }
+    // Only read here: deciding now would tell the page, by when it is uncovered, what was found.
+    const shown = passwords ? await Promise.all([...covered.values()].map(shownIn)) : []
+    const judge = async (): Promise<void> => {
+      if (passwords) await judgePicture(frames, before, covered, shown, passwords)
+    }
+    return { taken, isPartlyBlank, judge }
   } finally {
     await frames.unveilEach(touched)
   }

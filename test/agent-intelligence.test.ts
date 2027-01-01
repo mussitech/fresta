@@ -1848,14 +1848,8 @@ void test('PageFrames avoids double-counting across session boundaries, interpol
   assert.deepEqual(isolatedWorlds, [])
 
   // CAPTCHA and chrome:// frames are NEVER injected even during screenshot veiling with secrets
-  await assert.rejects(
-    () => frames.callForVeil(captcha, 'veil', {}, ['secret-value']),
-    /Frame policy blocked/,
-  )
-  await assert.rejects(
-    () => frames.callForVeil(internal, 'veil', {}, ['secret']),
-    /Frame policy blocked/,
-  )
+  await assert.rejects(() => frames.documentForVeil(captcha, {}), /Frame policy blocked/)
+  await assert.rejects(() => frames.documentForVeil(internal, {}), /Frame policy blocked/)
   assert.deepEqual(isolatedWorlds, [])
 
   // Unknown frames fail closed before creating any isolated world
@@ -2310,12 +2304,10 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
   isolatedWorlds.length = 0
   veiledContexts.length = 0
   await tickUntil(
-    page.do(() =>
-      page.screenshot(false, {
-        isIn: (text) => text === 'google-secret-pw',
-        patternsOf: () => [],
-      }),
-    ),
+    page.screenshot(false, () => ({
+      isIn: (text) => text === 'google-secret-pw',
+      patternsOf: () => [],
+    })),
   )
   assert.ok(!isolatedWorlds.includes('recaptcha'))
   assert.ok(veiledContexts.includes(1) && veiledContexts.includes(2))
@@ -2836,6 +2828,14 @@ void test('walk skips inert, avoids card text duplication, collapses duplicate l
   assert.equal(other.style['visibility'], 'hidden')
   tools.unveil()
   assert.equal(other.style['visibility'], 'visible')
+
+  // Text right inside an open shadow root is covered on the element that holds it.
+  const host = withStyleFns(el('x-note', {}))
+  host.attachShadowRoot('open sesame 22')
+  doc.documentElement.append(host)
+  tools.veil(['open sesame'])
+  assert.equal(host.style['-webkit-text-security'], 'disc')
+  tools.unveil()
 })
 
 void test('combobox button trigger, stale aria-expanded, multi-alert feedback, and ES/PT login heuristics work accurately', () => {
@@ -3320,7 +3320,7 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   assert.equal(setFilesCalled, 0)
 })
 
-void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ignores secrets on mismatched window.origin', async () => {
+void test('covering refuses stale loaderId/no forceFresh retry and veil() ignores secrets on mismatched window.origin', async () => {
   // 1. PageFrames.callForVeil refuses stale loaderId and refuses forceFresh retry on stale execution context
   let createWorlds = 0
   let failEvalStale = false
@@ -3353,52 +3353,33 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
   const [root] = await frames.all()
   assert.ok(root)
   // Matching loaderId + origin succeeds
-  await frames.callForVeil(
-    root,
-    'veil',
-    { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
-    ['s3cr3t'],
-    'https://app.test',
-  )
+  const asJudged = { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' }
+  const covered = await frames.documentForVeil(root, asJudged)
+  await covered.veil(['s3cr3t'], 'https://app.test')
   assert.equal(createWorlds, 1)
 
   // Stale context with expectedLoaderId set MUST fail closed without retrying with forceFresh
   failEvalStale = true
-  await assert.rejects(
-    () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
-        ['s3cr3t'],
-        'https://app.test',
-      ),
-    /Cannot find context/,
-  )
+  await assert.rejects(() => frames.siteForVeil(root, asJudged), /Cannot find context/)
+  await assert.rejects(() => covered.veil(['s3cr3t'], 'https://app.test'), /Cannot find context/)
   assert.equal(createWorlds, 1)
   failEvalStale = false
 
   // Mismatched loaderId or origin fails before any isolated world / evaluate
   await assert.rejects(
     () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-OLD' },
-        ['s3cr3t'],
-        'https://app.test',
-      ),
+      frames.documentForVeil(root, {
+        expectedOrigin: 'https://app.test',
+        expectedLoaderId: 'L-OLD',
+      }),
     /stale loaderId/,
   )
   await assert.rejects(
     () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { expectedOrigin: 'https://other.test', expectedLoaderId: 'L-1' },
-        ['s3cr3t'],
-        'https://other.test',
-      ),
+      frames.documentForVeil(root, {
+        expectedOrigin: 'https://other.test',
+        expectedLoaderId: 'L-1',
+      }),
     /origin mismatch/,
   )
 
@@ -3634,7 +3615,7 @@ void test('screenshot() skips descendants of transient about:blank CAPTCHA paren
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
 
-  await page.do(() => page.screenshot(false, null))
+  await page.screenshot(false, () => null)
   // Only root was veiled; NEITHER cap-blank NOR cap-grandchild got an isolated world or owner inspection!
   assert.deepEqual(isolatedWorlds, ['root'])
   assert.deepEqual(ownerInspectParents, ['cap-blank'])

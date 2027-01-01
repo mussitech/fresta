@@ -15,7 +15,7 @@ import {
   type Screenshot,
   type TypeResult,
 } from './click-screenshot.ts'
-import { pictureCovered, type CoverTarget, type Passwords } from './cover.ts'
+import { PageChanged, pictureCovered, type CoverTarget, type Passwords } from './cover.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
 import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
 import { keyStepsForText, parseKey, type KeyPress, type KeyStep } from './keys.ts'
@@ -1836,8 +1836,28 @@ export class AgentPage {
     return target.label
   }
 
-  /** What the browser typed comes out as dots, and so do the passwords, as `cover.ts` says. */
-  async screenshot(fullPage: boolean, passwords: Passwords | null): Promise<Screenshot> {
+  /**
+   * What the browser typed comes out as dots, and so do the passwords, as `cover.ts` says. It takes
+   * its own turn, and the picture is judged after it: what is done to the page must not tell it what
+   * was found. A page that changed meanwhile is pictured again, at most twice.
+   */
+  async screenshot(fullPage: boolean, passwords: () => Passwords | null): Promise<Screenshot> {
+    for (let again = 2; ; again--) {
+      const { shot, judge } = await this.do(() => this.#shoot(fullPage, passwords()))
+      await this.#pendingCursor
+      try {
+        await judge()
+        return shot
+      } catch (error: unknown) {
+        if (again === 0 || !(error instanceof PageChanged)) throw error
+      }
+    }
+  }
+
+  async #shoot(
+    fullPage: boolean,
+    passwords: Passwords | null,
+  ): Promise<{ shot: Screenshot; judge: () => Promise<void> }> {
     const hideCursor = this.#cursorShown
     if (hideCursor) await this.#call('showCursor', false).catch(() => undefined)
     try {
@@ -1896,7 +1916,7 @@ export class AgentPage {
           targets.push({ frame, expectedOrigin: policy.effectiveOrigin })
         }
       }
-      const { taken, isPartlyBlank } = await pictureCovered(
+      const { taken, isPartlyBlank, judge } = await pictureCovered(
         this.#frames,
         allFrames,
         targets,
@@ -1936,7 +1956,7 @@ export class AgentPage {
             metrics.layoutViewport?.pageY,
         ),
       }
-      return {
+      const shot: Screenshot = {
         png,
         mime: 'image/png',
         viewport,
@@ -1945,6 +1965,7 @@ export class AgentPage {
         fullPage,
         isPartlyBlank,
       }
+      return { shot, judge }
     } finally {
       if (hideCursor) {
         if (!this.#resting && this.#isWatched()) {

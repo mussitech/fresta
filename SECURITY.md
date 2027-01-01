@@ -21,15 +21,17 @@ reproduce it. Only the latest release gets fixes.
   agents ask to save without asking it again, until you try yourself. The exception is an agent that
   creates or changes a password without asking you, as **Create without asking** and **Always on this
   site** allow: before the first try of a run, that may open the window of the system.
-- **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
-  each account signs in; the username only of one you allowed. The browser fills in the form
-  and clears the password from it after a sign-in. If a
-  site shows the password back, it is hidden from what the agent reads and from its screenshots. A
-  screenshot covers, in each frame, the passwords of that frame's own site. A frame that Fresta cannot
-  look into is left blank, and no picture is given of a page it cannot look into, such as a PDF, nor of one that shows
-  the password of another site: that page is not told which of its texts it was. Agents have no key that
-  copies, cuts or pastes; a page's own Copy button still works when an agent clicks it, and puts what the
-  page chooses on your clipboard.
+- **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how each
+  account signs in; the username only of one you allowed. The browser fills in the form and clears the
+  password from it after a sign-in. If a site shows the password back, it is hidden from what the agent
+  reads and from its screenshots. A screenshot covers, in each frame, the passwords of that frame's own
+  site; a frame inside a page that Fresta cannot look into, such as a sandboxed one, is left blank. PDFs and
+  images are not looked into: they are pictured as they are. Once a password is known, no picture is given,
+  and the agent is told why, of a page that shows the password of another site (that page is not told which
+  of its texts it was), of a page that Fresta may not look into or cannot cover, of one with a frame too
+  slow to be searched or with too much text to search, or of one that keeps changing while it is covered.
+  Agents have no key that copies, cuts or pastes; a page's own Copy button still works when an agent clicks
+  it, and puts what the page chooses on your clipboard.
 - **Passwords an agent creates are made up by the browser**, at random. The agent sends that form itself, so
   the password stays in the page, hidden from the agent, until then.
 - **A saved password is shown or copied only for its owner.** The system asks who is there: Touch ID or the
@@ -258,7 +260,7 @@ reproduce it. Only the latest release gets fixes.
 - **Passwords that are hard to recognise.** One of fewer than six characters is not hidden if a page shows
   it. Nor is one that a page shows in other letter case, splits into several elements or blocks, or writes
   in a way of its own; in a screenshot, neither is one drawn as an image, on a canvas, by a style sheet, as
-  a placeholder, or inside a closed shadow root.
+  a placeholder, inside a closed shadow root, or in a PDF.
 - **Guesses at a weak password.** What is hidden is shown as `[hidden password]`, so whoever can make a
   page show a guess learns whether it is right, from that or from a
   screenshot that is refused. A made-up or long random password is out of reach of that.
