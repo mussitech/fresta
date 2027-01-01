@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
+import { findCodes } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError, PersonHasControl } from './agent-error.ts'
 import {
@@ -1061,6 +1062,50 @@ export class AgentPage {
       ...(feedback.length > 0 ? { feedback } : {}),
       ...(valueMismatch !== undefined ? { valueMismatch } : {}),
     }
+  }
+
+  /**
+   * The codes in what read_page shows here; with `ref`, those in the nearest box around it that has
+   * one. The [ref] numbers of the last read stay as they were.
+   */
+  async codes(ref: number | undefined, hideSecrets: (text: string) => string): Promise<string[]> {
+    const read = await this.read({ preserveRefs: true, hideSecrets })
+    const shown = findCodes(read.replace(/\[\d+\]/g, ' '))
+    if (ref === undefined) return shown
+    const { entry, frame } = await this.#resolveRef(ref)
+    for (const text of await this.#frames.call(frame, 'textsAround', entry.localRef)) {
+      const near = findCodes(text).filter((code) => shown.includes(code))
+      if (near.length > 0) return near
+    }
+    return []
+  }
+
+  /** Fills a code in without saying it: no error of this quotes what was sent to the page. */
+  async fillCode(ref: number, code: string, { submit = false } = {}): Promise<void> {
+    const { target, resolved } = await this.#locateTarget(ref)
+    await this.#glide(target)
+    const end = await this.act(() =>
+      this.#frames.call(resolved.frame, 'fillCode', resolved.entry.localRef, code),
+    ).catch(() => {
+      this.#mustDrive()
+      throw new AgentError('The page did not take the code: call read_page again.')
+    })
+    if (end === 'not-a-code-field') {
+      throw new AgentError(
+        `[${ref}] is not a code field. Give \`into\` the code field, or the first of its boxes. A code from a message never goes into a password or payment field.`,
+      )
+    }
+    if (end === 'wrong-length') {
+      throw new AgentError('The code in the message does not fit that field. Nothing was filled.')
+    }
+    if (end === 'not-taken') {
+      throw new AgentError('The field did not take the whole code: read the page.')
+    }
+    if (!submit) return
+    // The keys go to the frame that was last clicked.
+    if (resolved.frame.parent) await this.clickAt(target.x, target.y, { settleMs: 30 })
+    await this.press('Enter')
+    await this.settle()
   }
 
   async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {

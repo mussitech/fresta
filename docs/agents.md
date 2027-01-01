@@ -47,11 +47,21 @@ On Windows, connect any supported program and copy its settings.
 | Tabs                | `open_tab` `list_tabs` `close_tab` `keep_tab` `release_tab` `navigate`                               |
 | Reading             | `read_page` `screenshot` `scroll` `wait_for_text` `page_problems`                                    |
 | Acting              | `click` `click_at` `drag` `type_text` `press_key` `select_option` `upload_files` `wait_for_download` |
-| Signing in          | `list_logins` `login` `request_login` `set_password` `confirm_password`                              |
+| Signing in          | `list_logins` `login` `request_login` `set_password` `confirm_password` `fill_code`                  |
 | Talking to a person | `say` `ask_human` `wait_for_human`                                                                   |
 
 Each tool describes itself to the agent. The definitions are in
 [`src/shared/tools.ts`](../src/shared/tools.ts).
+
+## Codes sent by email
+
+Ask for it: "get the code in Gmail". The agent opens the message as any site, and `fill_code` takes the
+code from it and types it in the code field. It never goes into a password or payment field. With more
+than one code there, nothing is filled until the agent says which. For an SMS, a captcha, or a message it
+cannot open, the agent uses `ask_human`.
+
+The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
+not out of what it can read.
 
 ## How it behaves
 

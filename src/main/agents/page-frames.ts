@@ -105,6 +105,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   choose: 'acts',
   scrollLocalTo: 'acts',
   fillLogin: 'acts',
+  fillCode: 'acts',
   fillNewPassword: 'acts',
   loginField: 'acts',
   loginButton: 'acts',
@@ -121,6 +122,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   toggleState: 'reads',
   fieldValue: 'reads',
   viewLogin: 'reads',
+  textsAround: 'reads',
   viewNewPassword: 'reads',
   veil: 'reads',
   unveil: 'reads',
@@ -739,6 +741,12 @@ const TOOL_PARSERS: ToolParsers = {
   viewLogin: parseLoginView,
   loginField: parsePointOrNull,
   fillLogin: (value) => value === true,
+  fillCode: (value) =>
+    value === 'filled' || value === 'wrong-length' || value === 'not-taken'
+      ? value
+      : 'not-a-code-field',
+  textsAround: (value) =>
+    Array.isArray(value) ? value.filter((text) => typeof text === 'string') : [],
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,

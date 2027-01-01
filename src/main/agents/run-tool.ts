@@ -93,9 +93,9 @@ function describeSignIn(result: SignIn, { name, username }: LoginInfo): string {
     case 'done':
       return `Signed in as "${name}": the site took it and its form is gone`
     case 'email-sent':
-      return `Gave the site the email of "${name}": ${username}. It should send a code or a link there: read the page, get it from that inbox if it is a test one you can read, or use ask_human`
+      return `Gave the site the email of "${name}": ${username}. It should send a code or a link there: read the page. If the person asked you to get the code, open the message and call fill_code. A link in a test inbox you can read, you may open. Otherwise use ask_human`
     case 'needs-code':
-      return `The site asks for a code and "${name}" has no 2FA key saved. If it went to a test inbox you can read${username && ` (${username})`}, type it yourself; otherwise use ask_human`
+      return `The site asks for a code and "${name}" has no 2FA key saved. If it went by email${username && ` (${username})`} and the person asked you to get it, or to a test inbox of yours, open the message and call fill_code; otherwise use ask_human`
     case 'needs-username':
       return `The site asks for a username and "${name}" has only a password. Tell the person to add it in Settings, Accounts`
     case 'refused':
@@ -1110,6 +1110,31 @@ export class ToolRunner {
           shown: texts().log.dragged(result.fromLabel, result.toLabel),
         }
       }),
+    fill_code: async (agent, { into, from_tab: fromTab, from, submit, tab }) => {
+      const id = this.#tabOf(agent, tab)
+      const source = this.#tabOf(agent, fromTab)
+      // The tab of the field stays the one used last, also when there is no code.
+      this.#lastTab.set(agent.id, id)
+      const mail = this.#pageOf(agent, source)
+      const codes = await mail.do(() => mail.codes(from, (raw) => this.#asShown(agent, raw)))
+      const [code, another] = codes
+      if (code === undefined) {
+        throw new AgentError(
+          `No code found in tab ${source}. Open the message that has it, then call fill_code again; if you cannot, use ask_human.`,
+        )
+      }
+      if (another !== undefined) {
+        throw new AgentError(
+          `There are ${codes.length} different codes there, and nothing was filled. Give \`from\` the [ref] of something next to the right one.`,
+        )
+      }
+      const answer = await this.#act(agent, id, async (page) => {
+        await page.fillCode(into, code, { submit })
+        return { told: 'Filled in the code from the message', shown: texts().log.filledCode }
+      })
+      // A page may put it in its address or its title once it has it.
+      return answer.replaceAll(code, '••••')
+    },
     type_text: (agent, { ref, text, submit, tab }) =>
       // The text itself is not shown: it can be private.
       this.#act(agent, tab, async (page) => {

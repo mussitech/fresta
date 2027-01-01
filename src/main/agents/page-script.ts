@@ -112,6 +112,7 @@ export interface NewPasswordView {
   longest: number | null
 }
 export type LoginField = 'username' | 'password' | 'code'
+export type CodeFill = 'filled' | 'not-a-code-field' | 'wrong-length' | 'not-taken'
 export type LoginStep = LoginField | 'use-password'
 
 export interface PageTools extends CursorTools {
@@ -140,6 +141,10 @@ export interface PageTools extends CursorTools {
   loginField: (field: LoginField) => Point | null
   /** Fills a field only if the page is still of that site. */
   fillLogin: (origin: string, field: LoginField, value: string) => boolean
+  /** Fills in a code, only where `ref` is the code field of the page or the first of its boxes. */
+  fillCode: (ref: number, code: string) => CodeFill
+  /** The text of that element, then of each box around it, from the nearest out. */
+  textsAround: (ref: number) => string[]
   /** The button of that step; null while there is none that works. */
   loginButton: (step: LoginStep) => Point | null
   /** The form to create an account or, for a change, to replace its password. */
@@ -3687,8 +3692,11 @@ export function createPageTools(
     // Unlike the address, this also tells a frame that was cut off from its site.
     if (window.origin !== origin) return false
     const inputs = loginFields()[field]
-    if (inputs.length === 0) return false
-    const isSecret = field !== 'username'
+    return inputs.length > 0 && fillInputs(inputs, value, field !== 'username')
+  }
+
+  /** One value in one field, or one character in each of the boxes. */
+  function fillInputs(inputs: HTMLInputElement[], value: string, isSecret: boolean): boolean {
     let allMatched = true
     inputs.forEach((input, index) => {
       if (isSecret) filled.add(input)
@@ -3696,10 +3704,58 @@ export function createPageTools(
       setValue(input, expected, isSecret)
       const matched =
         input.value === expected ||
-        (field === 'username' && input.type === 'email' && input.value === expected.trim())
+        (!isSecret && input.type === 'email' && input.value === expected.trim())
       if (!matched) allMatched = false
     })
     return allMatched
+  }
+
+  const PAYMENT_FIELD =
+    /\b(card ?(number|num|no)|credit ?card|debit ?card|cvv|cvc|n[uú]mero (do cart[aã]o|de (la )?tarjeta))\b/i
+  const NOT_FOR_A_CODE =
+    /\b(password|passwd|senha|contrase[nñ]a|passphrase|card|cart[aã]o|tarjeta)\b/i
+
+  const isCardInput = (input: Element): boolean =>
+    isTag(input, 'input') &&
+    (autocompleteTokens(input).some((token) => token.startsWith('cc-')) ||
+      PAYMENT_FIELD.test(hintOf(input)))
+
+  /** A field that may also be for a password or a card takes no code from a message. */
+  const isForbiddenForCode = (input: HTMLInputElement): boolean =>
+    input.type === 'password' ||
+    hasAutocomplete(input, 'current-password') ||
+    hasAutocomplete(input, 'new-password') ||
+    NOT_FOR_A_CODE.test(hintOf(input)) ||
+    // A card's security code looks like any other code: the fields around it tell.
+    [...(contextScopeOf(input) ?? document).querySelectorAll('input')].some(isCardInput)
+
+  function fillCode(ref: number, code: string): CodeFill {
+    const inputs = loginFields().code
+    const [first] = inputs
+    if (!first || refs[ref - 1] !== first || inputs.some(isForbiddenForCode)) {
+      return 'not-a-code-field'
+    }
+    const fits =
+      inputs.length > 1
+        ? code.length === inputs.length
+        : first.maxLength < 0 || code.length <= first.maxLength
+    if (!fits) return 'wrong-length'
+    // Kept in `filled`: read_page and screenshot hide what these hold.
+    return fillInputs(inputs, code, true) ? 'filled' : 'not-taken'
+  }
+
+  function textsAround(ref: number): string[] {
+    const texts: string[] = []
+    let element: Element | null = refs[ref - 1] ?? null
+    while (element?.isConnected && element !== document.documentElement) {
+      const text: unknown = Reflect.get(element, 'innerText')
+      if (typeof text === 'string') {
+        if (text.length > 8000) break
+        texts.push(text)
+      }
+      element = parentAcrossShadow(element)
+    }
+    return texts
   }
 
   function loginButton(step: LoginStep): Point | null {
@@ -3927,6 +3983,8 @@ export function createPageTools(
     viewLogin,
     loginField,
     fillLogin,
+    fillCode,
+    textsAround,
     loginButton,
     viewNewPassword,
     newPasswordField,
