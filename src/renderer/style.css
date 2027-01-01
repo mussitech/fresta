@@ -2350,6 +2350,9 @@ html.hud.compact-hud #root {
   margin: 0;
 }
 .ask-card h1 {
+  /* A long name of a site breaks: what follows it is never cut off. */
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.01em;
@@ -2359,6 +2362,10 @@ html.hud.compact-hud #root {
 }
 .ask-card header p {
   color: var(--agent);
+}
+.ask-card p.ask-scope {
+  color: var(--text);
+  font-size: 12.5px;
 }
 .ask-key {
   position: relative;
@@ -2394,6 +2401,11 @@ html.hud.compact-hud #root {
 .ask-account div span.label {
   color: var(--muted);
 }
+/* Which account it is, whole: the title names the site only. */
+.ask-account div .label {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .ask-card header > div {
   min-width: 0;
 }
@@ -2420,6 +2432,15 @@ html.hud.compact-hud #root {
 }
 .ask-files li {
   flex: none;
+}
+.ask-files button {
+  display: block;
+  margin-top: 4px;
+  height: 26px;
+  padding: 0 10px;
+  font:
+    500 12px/1 system-ui,
+    sans-serif;
 }
 .ask-files li + li {
   padding-top: 8px;
@@ -2550,11 +2571,13 @@ html.hud.compact-hud #root {
   font-weight: 600;
 }
 .ask-card footer {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
 .ask-card footer button {
+  padding-inline: 12px;
   white-space: nowrap;
   height: 36px;
   border-radius: 11px;

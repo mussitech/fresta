@@ -755,41 +755,41 @@ export const es: Texts = {
     forget: (name, site) => `Olvidar la respuesta sobre ${name} en ${site}`,
   },
   ask: {
-    use: (agent) => `¿Dejar entrar a ${agent}?`,
-    useWhy: (agent) =>
-      `El navegador escribe la contraseña; ${agent} nunca la ve. Una vez dentro, puede actuar como esta cuenta.`,
-    files: (agent, count) =>
-      count === 1 ? `¿Dejar que ${agent} envíe un archivo?` : `¿Dejar que ${agent} envíe archivos?`,
-    filesWhy:
-      'El sitio tendrá una copia. Permítelo solo si lo esperabas. “Siempre aquí” deja que los agentes envíen cualquier archivo a este sitio sin preguntar.',
-    download: (agent, count) =>
-      count === 1
-        ? `¿Dejar que ${agent} descargue un archivo?`
-        : `¿Dejar que ${agent} descargue archivos?`,
-    downloadWhy: (agent) =>
-      `${agent} podrá leer lo que permitas. “Siempre aquí” deja que todos tus agentes descarguen cualquier archivo de este sitio sin preguntar.`,
+    use: (agent, site) => `${agent} quiere iniciar sesión en ${site}`,
+    useWhy: (agent) => `${agent} podrá actuar como esta cuenta, sin ver la contraseña.`,
+    useAlways:
+      '“Siempre en este sitio” vale para todas las cuentas de este sitio y todos tus agentes.',
+    files: (agent, count, site) =>
+      `${agent} quiere enviar ${count === 1 ? 'un archivo' : `${count} archivos`} a ${site}`,
+    filesWhy: 'El sitio se queda con una copia.',
+    filesAlways:
+      '“Siempre en este sitio” deja que todos tus agentes envíen cualquier archivo aquí.',
+    download: (agent, count, site) =>
+      `${agent} quiere descargar ${count === 1 ? 'un archivo' : `${count} archivos`}${site && ` de ${site}`}`,
+    downloadWhy: (agent, count) =>
+      `${agent} podrá leer ${count === 1 ? 'el archivo' : 'los archivos'}.`,
+    downloadAlways:
+      '“Siempre en este sitio” deja que todos tus agentes descarguen cualquier archivo de aquí.',
     add: (agent) => `${agent} necesita una cuenta`,
     addWhy: (agent) =>
       `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
-    new: (agent) => `¿Dejar que ${agent} cree una cuenta?`,
-    newWhy: (agent) =>
-      `El navegador crea una contraseña segura y la guarda aquí. ${agent} nunca la ve.`,
+    new: (agent, site) => `${agent} quiere crear una cuenta en ${site}`,
+    newAlways: '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí.',
+    newWhy: (agent) => `Fresta crea y guarda la contraseña; ${agent} no la ve.`,
     change: (agent) => `¿Dejar que ${agent} cambie esta contraseña?`,
     changeWhy: (agent) =>
       `El navegador crea la nueva; ${agent} nunca la ve. La antigua sigue guardada hasta que el sitio acepte el cambio.`,
     alwaysHere: 'Siempre aquí',
-    useAlways: '“Siempre en este sitio” vale para todos los agentes y todas las cuentas del sitio.',
-    newAlways:
-      '“Siempre en este sitio” permite a todos los agentes crear cuentas aquí y entrar en las cuentas creadas por agentes aquí.',
     moreOptions: 'Más opciones',
     worksIn: (folder) => `Trabaja en ${folder}`,
     waiting: 'Está esperando tu respuesta',
     notEncrypted: 'Este sitio no está cifrado: otras personas en la red pueden leer los datos.',
+    failed: 'No se pudo guardar tu respuesta. Inténtalo de nuevo.',
     deny: 'No',
     always: 'Siempre en este sitio',
     yes: {
       use: 'Solo esta vez',
-      files: 'Enviar',
+      files: 'Solo esta vez',
       download: 'Solo esta vez',
       add: 'Guardar',
       new: 'Solo esta vez',

@@ -28,7 +28,7 @@ reproduce it. Only the latest release gets fixes.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
-- **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
+- **Agents ask before they use an account.** "This time" is one sign-in, one new account or one
   password change, by the agent that asked. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
   vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
@@ -44,9 +44,9 @@ reproduce it. Only the latest release gets fixes.
   includes a file from this computer or your network (`localhost`, a private IP address or one of this
   computer's, a name with no dot or ending in `.local`, `.localdomain`, `.internal`, `.lan`, `.home` or
   `.home.arpa`), from a `data:` address, or made up by such a page: an agent could serve itself any
-  file. **Just this time** is for one send of those files. Fresta makes one private copy of each for the
+  file. **This time** is for one send of those files. Fresta makes one private copy of each for the
   question: **Show in folder** on the card shows it, marked on macOS and Windows as a downloaded file,
-  and it is what is sent, whatever happens to the file meanwhile. **Always here** lets every agent and
+  and it is what is sent, whatever happens to the file meanwhile. **Always on this site** lets every agent and
   project send any file to that site. Settings, **Agents**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
   goes from where it is, with no copy.
@@ -71,13 +71,13 @@ reproduce it. Only the latest release gets fixes.
   that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
   you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
   Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
-  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
+  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always on this site**
   covers it. This is a question before the agent gets the file, not a sandbox: a program running as your
   user can read your files without Fresta.
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
-  you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
+  you can remove it. Without a working vault, **Always on this site** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
   and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.

@@ -20,24 +20,35 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
 }
 
+/** What the card says. `scope` is what "Always on this site" covers, when the card offers it. */
 function wordsOf(
   prompt: AgentPrompt,
   agent: string,
+  site: string,
   { ask }: Texts,
-): { title: string; why: string } {
+): { title: string; why: string; scope: string | null } {
   switch (prompt.kind) {
     case 'use':
-      return { title: ask.use(agent), why: `${ask.useWhy(agent)} ${ask.useAlways}` }
+      return { title: ask.use(agent, site), why: ask.useWhy(agent), scope: ask.useAlways }
     case 'files':
-      return { title: ask.files(agent, prompt.paths.length), why: ask.filesWhy }
+      return {
+        title: ask.files(agent, prompt.paths.length, site),
+        why: ask.filesWhy,
+        scope: ask.filesAlways,
+      }
     case 'download':
-      return { title: ask.download(agent, prompt.names.length), why: ask.downloadWhy(agent) }
+      return {
+        title: ask.download(agent, prompt.names.length, site),
+        why: ask.downloadWhy(agent, prompt.names.length),
+        // Without a site to name there is nothing to keep.
+        scope: site === '' ? null : ask.downloadAlways,
+      }
     case 'add':
-      return { title: ask.add(agent), why: ask.addWhy(agent) }
+      return { title: ask.add(agent), why: ask.addWhy(agent), scope: null }
     case 'new':
-      return { title: ask.new(agent), why: `${ask.newWhy(agent)} ${ask.newAlways}` }
+      return { title: ask.new(agent, site), why: ask.newWhy(agent), scope: ask.newAlways }
     case 'change':
-      return { title: ask.change(agent), why: ask.changeWhy(agent) }
+      return { title: ask.change(agent), why: ask.changeWhy(agent), scope: null }
   }
 }
 
@@ -51,7 +62,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const host = parsed?.host ?? origin
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
-  const { title, why } = wordsOf(prompt, agent, texts)
+  const { title, why, scope } = wordsOf(prompt, agent, host, texts)
   const listed =
     prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null
   const button = (
@@ -63,11 +74,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       className={look}
       onClick={() => {
         if (!isReady) return
-        window.browser
-          .run({ type: 'answer-login', id: prompt.id, answer: { type } })
-          .catch((failure: unknown) => {
-            setError(messageOf(failure))
-          })
+        window.browser.run({ type: 'answer-login', id: prompt.id, answer: { type } }).catch(() => {
+          setError(ask.failed)
+        })
       }}
     >
       {label}
@@ -87,18 +96,19 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           <p className="label">{'folder' in prompt ? ask.worksIn(prompt.folder) : ask.waiting}</p>
         </div>
       </header>
-      <div className="ask-account">
-        <Monogram host={host} />
-        <div>
-          <strong className="label">{'name' in prompt ? prompt.name : host}</strong>
-          {'name' in prompt && (
-            <span className="label">
-              {prompt.kind === 'new' ? `${prompt.username} · ${host}` : host}
-            </span>
-          )}
+      {'name' in prompt && (
+        <div className="ask-account">
+          <Monogram host={host} />
+          <div>
+            <strong className="label">{prompt.name}</strong>
+            {/* The title names the site, except where it asks about the account alone. */}
+            {prompt.kind !== 'use' && (
+              <span className="label">{prompt.kind === 'new' ? prompt.username : host}</span>
+            )}
+          </div>
+          {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
         </div>
-        {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
-      </div>
+      )}
       {listed && (
         <ul className="ask-files">
           {listed.map((filePath, index) => {
@@ -127,6 +137,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </ul>
       )}
       <p id="why">{why}</p>
+      {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>
       )}
@@ -136,8 +147,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       ) : (
         <footer>
           {button(ask.deny, 'no')}
-          {(prompt.kind === 'use' || prompt.kind === 'new') && button(ask.always, 'always')}
-          {listed && origin !== '' && button(ask.alwaysHere, 'always')}
+          {scope !== null && button(ask.always, 'always')}
           {button(ask.yes[prompt.kind], 'now', 'primary')}
         </footer>
       )}
