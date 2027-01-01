@@ -16,6 +16,7 @@ import {
   GLOBE,
   INFO,
   MICROPHONE,
+  NETWORK,
   ORBIT,
   SCREEN,
   SEARCH,
@@ -43,6 +44,7 @@ const ICONS: Record<RuleSubject, ReactNode> = {
   openExternal: WINDOW,
   files: FILE,
   'display-capture': SCREEN,
+  'local-network': NETWORK,
 } satisfies Record<Permission | 'files', ReactNode>
 
 interface Row {
@@ -58,7 +60,11 @@ function rowOf(decision: SiteDecision, { adBlock }: Settings, words: Texts): Row
     return {
       icon: ICONS[permission],
       label: [words.permission.names[permission], app].join(' ').trim(),
-      detail: words.permission.answers[answer],
+      // Only of the local network is a no kept; of the others it ends with the browser.
+      detail:
+        permission === 'local-network' && answer === 'no'
+          ? words.permission.alwaysBlocked
+          : words.permission.answers[answer],
     }
   }
   if (decision.kind === 'ads') {
@@ -88,7 +94,12 @@ function removeLabelOf(decision: SiteDecision, { label }: Row, words: Texts): st
 }
 
 /** A page already open goes on with what these gave it, such as a camera that is recording. */
-const HELD_BY_PAGES: readonly RuleSubject[] = ['camera', 'microphone', 'geolocation']
+const HELD_BY_PAGES: readonly RuleSubject[] = [
+  'camera',
+  'microphone',
+  'geolocation',
+  'local-network',
+]
 
 /** The choices by which agents do not ask, and the screen where the first of them is made. */
 function generalChoicesOf({ agentAccounts, agentUploads, agentDownloads }: Settings, words: Texts) {

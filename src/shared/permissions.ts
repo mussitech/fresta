@@ -14,6 +14,8 @@ export interface PermissionPrompt {
   app: string
   /** Whether the answer can be kept: nothing of a private tab is. */
   canKeep: boolean
+  /** Whether an answer can be taken back later: a No is kept also where no yes is. */
+  canChange: boolean
   /** Owning agent ID when the requesting page belongs to an agent tab. */
   agentId?: string
   /** Owning agent display name when the requesting page belongs to an agent tab. */

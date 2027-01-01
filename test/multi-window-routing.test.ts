@@ -104,6 +104,7 @@ const permPage = (id: number, session: FakePermSession): FakePermPage => ({
   isDestroyed: () => false,
   send: noop,
   once: noop,
+  on: noop,
   off: noop,
 })
 

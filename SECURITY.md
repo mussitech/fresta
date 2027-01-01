@@ -33,6 +33,23 @@ reproduce it. Only the latest release gets fixes.
   Settings, **Privacy**, **Site permissions**, takes any answer back. What Fresta does not know how to ask for
   is refused. Taking back camera, microphone or location holds for what a site asks from then on: a page
   already open may go on using it until it is reloaded.
+- **Sites ask before reaching your computer or network.** A page of the web that sends a request to
+  `localhost`, a private IP address or a local name (no dot, or ending in `.local`, `.internal`, `.lan`,
+  `.home`, `.localdomain` or `.home.arpa`) waits until you answer. Outside private tabs, `No` is kept,
+  and so is `Always here`, which is offered only to sites with HTTPS: anyone on the network can write
+  the pages of one without it, so there a yes lasts until Fresta closes. Only the site of the tab asks;
+  frames of other sites, workers and agents' tabs are refused unless you said yes, and no yes given
+  elsewhere counts in a tab with a session of its own. A sandboxed frame loaded from an address counts
+  as the site of that address, and an `srcdoc` one as the page that wrote it; a `data:` frame has no site
+  and is refused. An `<object>` or `<embed>` counts as a frame. A frame that goes back to the
+  local site of the tab itself, as after a sign-in or a payment elsewhere, passes. It keeps common sites
+  from probing your network, and is not a wall. It goes by the name, so a public name that leads to a
+  private address passes, as does a global IPv6 address of your network. WebSockets of shared and
+  service workers, WebRTC, WebTransport and a bare connection with no request (`preconnect`) are not
+  seen, nor are the reports a site asks the browser to send on its own (`Reporting-Endpoints`), which
+  can reach an HTTPS server with a trusted certificate. A service worker of a local site that passes on
+  what it is asked for asks in the name of that site, not of the page that asked it. A link or form that
+  loads a whole page passes, and an agent can open a local address itself.
 - **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
   agent that asked, and "Change it" one password change. The card names the site on a line of its own,
   apart from the names that agents choose. **"Always on this site" is broad:** every program that

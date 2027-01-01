@@ -323,6 +323,7 @@ void test('Permissions.promptFor attaches agentName only for agent-owned pages',
     isDestroyed: () => false,
     send: () => undefined,
     once: () => undefined,
+    on: () => undefined,
     off: () => undefined,
   })
 
