@@ -1,6 +1,6 @@
 import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
-import { UNMARKED } from './unseen.ts'
+import { apart, quotedName, UNMARKED } from './unseen.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -380,11 +380,10 @@ export function ownerOf<Account extends Pick<ShownOwner, 'name' | 'username'>>(
   nickname: string,
 ): Account | undefined {
   const typed = username.trim()
-  const name = nickname.trim().toLowerCase()
   if (typed === '') return undefined
   const named = accounts.filter((account) => account.username === typed)
-  if (name === '') return named.length === 1 ? named[0] : undefined
-  return named.find((account) => account.name.toLowerCase() === name)
+  if (nameKey(nickname) === '') return named.length === 1 ? named[0] : undefined
+  return named.find((account) => sameName(account.name, nickname))
 }
 
 /** What the browser offers after the person signed in by hand. */
@@ -439,6 +438,18 @@ export const twinOf = <Account extends { name: string }>(
   accounts: readonly Account[],
   name: string,
 ): Account | undefined => accounts.find((other) => readingOf(other.name) === readingOf(name))
+
+/** A nickname as the vault keeps it: 60 characters, with no blank left at the cut. */
+export const keptName = (name: string): string => name.trim().slice(0, 60).trim()
+
+/** What tells two nicknames apart: blanks around and letter case do not count. */
+export const nameKey = (name: string): string => name.trim().toLowerCase()
+
+/** Whether two nicknames are of one account. */
+export const sameName = (one: string, other: string): boolean => nameKey(one) === nameKey(other)
+
+/** An account name in a line of the agent's log. */
+export const inLog = (name: string): string => apart(quotedName(name, ''))
 
 /** Said to the agent that chose such a name. */
 export const readsAsAnother = (name: string, other: string): string =>

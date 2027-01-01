@@ -18,6 +18,9 @@ import {
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
+  keptName,
+  nameKey,
+  sameName,
 } from '../../shared/logins.ts'
 import {
   addingGrants,
@@ -133,7 +136,7 @@ export class ChangedSinceSeenError extends Error {}
 /** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
 export function freeName(base: string, taken: ReadonlySet<string>, separator: string): string {
   let name = base.slice(0, 60).trim()
-  for (let count = 2; taken.has(name.toLowerCase()); count++) {
+  for (let count = 2; taken.has(nameKey(name)); count++) {
     const suffix = `${separator}${count}`
     name = `${base.slice(0, 60 - suffix.length).trim()}${suffix}`
   }
@@ -421,10 +424,10 @@ export class Vault {
       if (origin === site.origin) return { logins, sites: this.#sitesWith(site, logins) }
       const { host } = new URL(origin)
       const there = new Set(
-        logins.filter((login) => login.origin === origin).map(({ name }) => name.toLowerCase()),
+        logins.filter((login) => login.origin === origin).map(({ name }) => nameKey(name)),
       )
       const twin = logins.find(
-        (login) => login.origin === site.origin && there.has(login.name.toLowerCase()),
+        (login) => login.origin === site.origin && there.has(nameKey(login.name)),
       )
       if (twin) throw new Error(texts().vault.taken(quotedName(twin.name, host)))
       const others = this.#sites.filter((other) => other.origin !== site.origin)
@@ -512,7 +515,7 @@ export class Vault {
    */
   async save(form: LoginForm, byAgent = false, over?: Over, asked?: Asked): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
-    const name = form.name.trim().slice(0, 60)
+    const name = keptName(form.name)
     const code = form.code.trim()
     if (typed === null) throw new Error(texts().vault.notASite)
     if (name === '') throw new Error(texts().vault.noNickname)
@@ -525,7 +528,7 @@ export class Vault {
       let known = logins.find((login) => login.id === id)
       const wanted = known && !over ? this.#edited(form, known) : form
       const username = wanted.username.trim()
-      let nickname = wanted.name.trim().slice(0, 60)
+      let nickname = keptName(wanted.name)
       const isChanged = over !== undefined && !isStill(known, origin, over, form.password)
       if (isChanged && over.only === 'over') {
         throw new ChangedSinceSeenError(texts().vault.changedElsewhere)
@@ -534,17 +537,14 @@ export class Vault {
         id = randomUUID()
         known = undefined
         const there = logins.filter((login) => login.origin === origin)
-        nickname = freeName(name, new Set(there.map((login) => login.name.toLowerCase())), '-')
+        nickname = freeName(name, new Set(there.map((login) => nameKey(login.name))), '-')
       }
       // An account that was to be changed must still be there.
       if ((id === form.id || id === over?.id) && known?.origin !== origin) {
         throw new Error(texts().vault.gone)
       }
       const isTaken = logins.some(
-        (login) =>
-          login !== known &&
-          login.origin === origin &&
-          login.name.toLowerCase() === nickname.toLowerCase(),
+        (login) => login !== known && login.origin === origin && sameName(login.name, nickname),
       )
       if (isTaken) {
         throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
@@ -556,7 +556,7 @@ export class Vault {
       const isAgentsWord = (chosen: string | undefined, now: string): boolean =>
         chosen !== undefined && readingOf(chosen) === readingOf(now)
       // Only a nickname is kept cut short; a username is compared whole.
-      const chosenName = given?.name?.trim().slice(0, 60)
+      const chosenName = given?.name === undefined ? undefined : keptName(given.name)
       const hasAgentsName = isAgentsWord(chosenName, known ? nickname : name)
       // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
       // writes take turns, two names that read alike cannot both get in.
@@ -643,7 +643,7 @@ export class Vault {
           names = new Set()
           takenByOrigin.set(home, names)
         }
-        names.add(login.name.toLowerCase())
+        names.add(nameKey(login.name))
       }
       const pickName = (origin: string, rawBase: string): string => {
         let names = takenByOrigin.get(origin)
@@ -653,7 +653,7 @@ export class Vault {
         }
         const base = rawBase.slice(0, 60).trim() || new URL(origin).hostname.slice(0, 60)
         const candidate = freeName(base, names, ' ')
-        names.add(candidate.toLowerCase())
+        names.add(nameKey(candidate))
         return candidate
       }
 

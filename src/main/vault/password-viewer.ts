@@ -1,7 +1,7 @@
 import { SECRET_SHOWN_FOR, type LoginInfo, type SeenPassword } from '../../shared/logins.ts'
 import { hostOf } from '../../shared/address.ts'
 import { siteLabel } from '../../shared/permissions.ts'
-import { quotedName } from '../../shared/unseen.ts'
+import { apart, quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 import type { Vault } from './vault.ts'
 
@@ -15,12 +15,6 @@ const shortened = (text: string): string => {
   const all = Array.from(text)
   return all.length <= 32 ? text : `${all.slice(0, 20).join('')}…${all.slice(-11).join('')}`
 }
-
-/**
- * One value of a sentence. Anything but plain ASCII keeps its direction to itself: no list of the
- * scripts written right to left to fall behind.
- */
-const apart = (text: string): string => (/^[ -~]*$/.test(text) ? text : `\u2068${text}\u2069`)
 
 /** Which account the system asks the person about. One without encryption shows it. */
 const namedFor = ({ origin, name, username }: LoginInfo): string =>

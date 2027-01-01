@@ -2489,7 +2489,11 @@ export class WindowController {
         // A new form, also over one left behind; a plain yes makes none.
         if (answered && form !== undefined && form !== formBefore) {
           // Over another form, what to go back to is still what was there before the first.
+          // A form left behind means the person is on a tab now: they are not sent into Settings.
           if (formBefore === undefined) this.#beforeDraft = this.#settingsTab
+          else if (this.#settingsTab?.active !== true && this.#beforeDraft !== null) {
+            this.#beforeDraft = { ...this.#beforeDraft, active: false }
+          }
           this.#openSettings('accounts')
         }
         return

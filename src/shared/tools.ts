@@ -42,6 +42,7 @@ export const TOOLS = {
       url: z.string().optional(),
       as: z
         .string()
+        .trim()
         .optional()
         .describe(
           'Nickname of a saved account (see list_logins; requires url and cannot be combined with session). The tab then has its own separate sign-in, so several accounts can be used side by side.',
@@ -69,7 +70,10 @@ export const TOOLS = {
     title: 'Sign in',
     description:
       'Sign in with a saved account. Go to the sign-in page first. The browser fills the page in, step by step, with the password and the 2FA code, and tells you how it ended. The person may be asked to allow it.',
-    input: z.object({ account: z.string().describe('Its nickname, from list_logins.'), tab }),
+    input: z.object({
+      account: z.string().trim().describe('Its nickname, from list_logins.'),
+      tab,
+    }),
   },
   request_login: {
     title: 'Ask for an account',
@@ -257,12 +261,12 @@ export const TOOLS = {
   type_text: {
     title: 'Type',
     description:
-      'Replace the text of a field by `ref` (pass "" to clear it), or omit `ref` to type into the currently focused control (refuses password, OTP, payment and blocked-frame fields). Dispatches rapid keystrokes for spinbuttons and custom segmented widgets. Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
+      'With `ref`, replace all the text of that field, a signature and quoted text too. Without `ref`, type into the focused control at the cursor, or over what is selected, and keep the rest, except in a spinbutton input, which is replaced whole (refuses password, OTP, payment and blocked-frame fields). Pass "" to clear the field. Dispatches rapid keystrokes for spinbuttons and custom segmented widgets. Reports inline feedback when the resulting field value differs, an alert or modal stays open, or a combobox dropdown opens.',
     input: z.object({
       ref: ref
         .optional()
         .describe(
-          'The number shown in [brackets] by read_page. Omit to type into the currently focused control.',
+          'The number shown in [brackets] by read_page: replaces all of that field. Omit to type at the cursor of the focused control.',
         ),
       text: z.string().describe('Text to enter, or "" to clear the field.'),
       submit: z.boolean().default(false).describe('Press Enter afterwards.'),
@@ -385,7 +389,12 @@ export const TOOLS = {
     openWorld: false,
     description:
       'Ask the person to do something only they can, such as an SMS code, a captcha or a sign-in. They get a notification. Waits a while for them.',
-    input: z.object({ request: z.string().min(1).max(200), tab }),
+    input: z.object({
+      request: z.string().min(1).max(200),
+      tab: tab.describe(
+        'The tab where the person has to act. Required when you have more than one.',
+      ),
+    }),
   },
   wait_for_human: {
     title: 'Wait for the person',

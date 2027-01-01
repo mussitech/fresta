@@ -40,6 +40,8 @@ const waiting = new Map<number, (result: ToolResult) => void>()
 let nextId = 1
 let connection: Promise<Socket> | null = null
 let toldName: string | null = null
+// Read once: the folder of a session can be deleted while it runs, and `cwd` then throws.
+const folder = process.cwd()
 
 const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
 const send = (socket: Socket, message: ToBrowser): void => {
@@ -65,7 +67,7 @@ async function join(path: string): Promise<Socket> {
       send(socket, {
         type: 'hello',
         client: server.server.getClientVersion()?.name ?? 'Agent',
-        folder: process.cwd(),
+        folder,
       })
       toldName = null
       tellName(socket)

@@ -60,7 +60,8 @@ answers with a numbered list of the words around each code it found, with the co
 filled yet. The agent says which with `pick`, and `fill_code` types it in the code field, if the message,
 the tab and the field are still the same. It refuses the password and card fields it recognises. The list
 says when a part of the page was not read, or when it leaves codes out. When `fill_code` cannot find the
-code or does not know the field, the agent may type the code with `type_text`, as you asked for it. For an
+code or does not know the field, the agent may type the code with `type_text`, only if you asked for this
+code and the message is from the site that asks. For an
 SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
@@ -121,8 +122,10 @@ not out of what it can read.
   tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
   recent `default` window, and moving a tab between windows preserves agent routing).
 - `read_page` exposes `spinbutton` and `slider` controls with their values and ranges; `type_text` uses
-  rapid keystrokes for segmented controls and accepts an omitted `ref` to type into the currently focused
-  control (refusing password, OTP, payment and blocked-frame fields).
+  rapid keystrokes for segmented controls. With `ref` it replaces all of the field, a signature and quoted
+  text too. Without `ref` it types into the currently focused control at the cursor, or over what is
+  selected, and keeps the rest, except in a `spinbutton` input, which is replaced whole (refusing password,
+  OTP, payment and blocked-frame fields). `""` clears.
 - When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
   follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
   optional sound toggle) in Settings, **Agents**, **Alerts**.
