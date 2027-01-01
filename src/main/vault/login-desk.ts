@@ -26,6 +26,7 @@ import {
   hostOf,
   makeTargets,
   ownerWindowOfTargets,
+  quotedName,
   type AnswerLoginOptions,
   type LoginOwnerResolver,
   type LoginPromptTarget,
@@ -396,7 +397,7 @@ export class LoginDesk {
       answer: ({ type }) =>
         this.#grant(type, key, { agent: agent.id, account: login.id }, login.origin, 'sign-in'),
       notify: () => {
-        this.#notify(agent, texts().ask.notifyUse(login.name), target)
+        this.#notify(agent, texts().ask.notifyUse(quotedName(login.name, login.origin)), target)
       },
     })
   }
@@ -525,7 +526,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyChange(name), target)
+        this.#notify(agent, texts().ask.notifyChange(quotedName(name, origin)), target)
       },
     })
   }
@@ -964,7 +965,7 @@ export class LoginDesk {
         record.name = login.name
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyAdd(form.name), target)
+        this.#notify(agent, texts().ask.notifyAdd(quotedName(form.name, form.origin)), target)
       },
     })
     return told(outcome)

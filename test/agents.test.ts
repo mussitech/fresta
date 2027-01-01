@@ -5,6 +5,7 @@ import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
 import { insideQuotes, visible } from '../src/shared/unseen.ts'
+import { bodyOfAgentPrompt } from '../src/main/vault/prompt-targets.ts'
 import { cleanName } from '../src/shared/profiles.ts'
 
 void test('agents get a short name, and a number when it is taken', () => {
@@ -171,6 +172,21 @@ void test('names written in any script stay whole', () => {
   assert.equal(visible('اب\u200C.exe'), 'اب⟨U+200C⟩.exe')
 })
 
+void test('a notification does not pass one account for another, nor let its name close quotes', () => {
+  const asked = (name: string): string =>
+    bodyOfAgentPrompt({
+      kind: 'use',
+      agentId: 'agent-1',
+      agent: 'Claude',
+      id: 1,
+      folder: '~/x',
+      name,
+      origin: 'https://github.com',
+      env: '',
+    })
+  assert.equal(asked('admin\u200B"'), 'Can it use the account "admin⟨U+200B⟩\'" on github.com?')
+})
+
 void test('the name of an agent cannot close the quotes around it', () => {
   for (const marks of [
     '”',
@@ -196,7 +212,29 @@ void test('the name of an agent cannot close the quotes around it', () => {
   for (const marks of ['`', '\u226B', 'ߴߵ', '\u0374\uA78B', 'ᑊᛌ', 'a\u0315\u0315', 'ʼ\u0301ʼ']) {
     assert.match(insideQuotes(`Claude${marks} x`), /^Claudea?' x$/u, JSON.stringify(marks))
   }
+  // Also drawn as quotes, or as apostrophes: the Japanese and Hebrew ones outside their own script.
+  for (const marks of [
+    '\u309B',
+    '\u1FCD',
+    '\u1FCE',
+    '\u1FDD',
+    '\u1FDE',
+    '\u1CD3',
+    '\u27EA',
+    '\u27EB',
+    '\u05F2',
+    '\u3099',
+    '\uFF9E',
+  ]) {
+    assert.equal(insideQuotes(`Claude${marks} x`), "Claude' x", JSON.stringify(marks))
+  }
+  for (const marks of ['\uFF40', '\u1FEF', '\u02F4', '\u055A']) {
+    assert.equal(insideQuotes(`Claude${marks}${marks} x`), "Claude' x", JSON.stringify(marks))
+  }
   for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
+    assert.equal(insideQuotes(name), name)
+  }
+  for (const name of ['あ\u309B', 'か\u3099', 'ﾊﾞﾝｸ', 'ײַנגל', 'דײ']) {
     assert.equal(insideQuotes(name), name)
   }
   // Cleaned first, so that a name with nothing to read in it is left empty, for who asks to name.

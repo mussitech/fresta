@@ -45,13 +45,14 @@ const lengthOf = (run: string): number => run.match(/⟨[^⟩]+⟩|./gu)?.length
 /**
  * What reads as a whole quotation mark: the quotation marks but the apostrophe, and what is drawn as
  * two of them or as an angle quote. No class says so, hence the list. Any other sign is itself.
+ * The voiced marks of Japanese and the double yod of Yiddish are themselves in their own script.
  */
 const LIKE_A_QUOTE =
-  /(?!['’])\p{Quotation_Mark}|[`¨\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u2033\u2034\u2036\u2037\u2057\u226A\u226B\u275B-\u2760\u276E\u276F\u3003\u300A\u300B\u{1F676}-\u{1F678}]/gu
+  /(?!['’])\p{Quotation_Mark}|(?<![\p{sc=Hira}\p{sc=Kana}])[\u3099\u309B\uFF9E]|(?<!\p{sc=Hebr})\u05F2(?!\p{sc=Hebr})|[`¨\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u1FCD\u1FCE\u1FDD\u1FDE\u2033\u2034\u2036\u2037\u2057\u226A\u226B\u275B-\u2760\u276E\u276F\u27EA\u27EB\u3003\u300A\u300B\u{1F676}-\u{1F678}]/gu
 /** A mark with no letter under it stands by itself, and may be drawn as a quote. */
 const LOOSE_MARKS = /(?<![\p{L}\p{N}\p{M}\p{Emoji}\u200C\u200D])\p{M}+/gu
 /** What is drawn as an apostrophe. One is what it is; two read as a double quote. */
-const APOSTROPHE = String.raw`(?:\u0315|['’´\u02B9-\u02C1\u02C8-\u02CB\u0374\u0384\u05F3\u07F4\u07F5\u144A\u16CC\u1FBD\u1FBF\u1FFD\u1FFE\u2032\u2035\uA78B\uA78C])`
+const APOSTROPHE = String.raw`(?:\u0315|['’´\u02B9-\u02C1\u02C8-\u02CB\u02F4\u0374\u0384\u055A\u05F3\u07F4\u07F5\u144A\u16CC\u1FBD\u1FBF\u1FEF\u1FFD\u1FFE\u2032\u2035\uA78B\uA78C\uFF40])`
 const PAIRED_APOSTROPHES = new RegExp(
   String.raw`${APOSTROPHE}(?:[\p{Zs}\p{M}\p{Default_Ignorable_Code_Point}]*${APOSTROPHE})+`,
   'gu',

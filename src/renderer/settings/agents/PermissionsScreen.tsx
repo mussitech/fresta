@@ -9,7 +9,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { insideQuotes } from '../../../shared/unseen.ts'
+import { insideQuotes, visible } from '../../../shared/unseen.ts'
 import {
   CHECK,
   DOWNLOAD,
@@ -47,7 +47,7 @@ function labelOf(
 ): { text: string; names: string[] } {
   if (action !== 'sign-in') return { text: record[action], names: [] }
   if (!account) return { text: record.anyAccount, names: [] }
-  const name = insideQuotes(account.name) || siteNameOf(origin)
+  const name = insideQuotes(visible(account.name)) || siteNameOf(origin)
   return { text: record.oneAccount(name), names: [name] }
 }
 
