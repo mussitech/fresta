@@ -23,13 +23,14 @@ import {
   DEFAULT_PROFILE_NAME,
   isDeletablePartitionDir,
   isPartitionOwnedByProfile,
-  isProfileColor,
   isValidAccountId,
   isValidProfileId,
+  MAX_PROFILE_AVATAR_BYTES,
+  MAX_PROFILE_AVATAR_DATA_URL_LEN,
   MAX_PROFILES,
-  normalizeProfileAvatar,
   normalizeProfileName,
   parsePartitionOwner,
+  parseProfileColor,
   partitionDirName,
   partitionOfAccount,
   partitionOfProfile,
@@ -42,6 +43,7 @@ import {
 
 export const PROFILES_FILE_NAME = 'profiles.json'
 export const PROFILES_DIR_NAME = 'profiles'
+export const PROFILE_AVATAR_FILE_NAME = 'avatar.png'
 export const PARTITIONS_DIR_NAME = 'Partitions'
 export const MIGRATION_MARKER_NAME = '.migrated-v1'
 
@@ -78,19 +80,106 @@ export interface UpdateProfileInput {
   avatar?: unknown
 }
 
+export type AvatarSanitizer = (bytes: Buffer, format: 'png' | 'webp') => Buffer
+
 export interface ProfileManagerOptions {
   readonly now?: () => number
   /** Optional directory-removal hook for deterministic unit testing (e.g. simulating `EBUSY`). */
   readonly removeDir?: (targetPath: string) => void
+  /** Optional image sanitizer (e.g. Electron `nativeImage` decode/resize/re-encode to PNG). */
+  readonly sanitizeAvatar?: AvatarSanitizer
+}
+
+interface StoredProfileRecord {
+  id: string
+  name: string
+  color: ProfileColor
+  createdAt: number
+  lastUsedAt: number
 }
 
 interface StoredProfilesFile {
   version: 1
-  profiles: ProfileRecord[]
+  profiles: StoredProfileRecord[]
   pendingDelete: PendingProfileDelete[]
 }
 
 const NOFOLLOW_FLAG = process.platform === 'win32' ? 0 : constants.O_NOFOLLOW
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const IHDR_TAG = Buffer.from('IHDR', 'ascii')
+const RIFF_TAG = Buffer.from('RIFF', 'ascii')
+const WEBP_TAG = Buffer.from('WEBP', 'ascii')
+const WEBP_CHUNK_TAGS = new Set(['VP8 ', 'VP8L', 'VP8X'])
+const MAX_PNG_HEADER_DIMENSION = 8192
+const AVATAR_DATA_URL_PATTERN = /^data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})$/
+
+/**
+ * Verifies real PNG magic bytes, IHDR chunk header, sane positive dimensions, and byte size cap.
+ */
+export function isValidPngBuffer(bytes: Buffer): boolean {
+  if (bytes.byteLength < 33 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return false
+  if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return false
+  if (bytes.readUInt32BE(8) !== 13) return false
+  if (!bytes.subarray(12, 16).equals(IHDR_TAG)) return false
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  return (
+    width >= 1 &&
+    width <= MAX_PNG_HEADER_DIMENSION &&
+    height >= 1 &&
+    height <= MAX_PNG_HEADER_DIMENSION
+  )
+}
+
+/** Verifies real WebP RIFF/WEBP container magic bytes, VP8 chunk header, and byte size cap. */
+export function isValidWebpBuffer(bytes: Buffer): boolean {
+  if (bytes.byteLength < 16 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return false
+  if (!bytes.subarray(0, 4).equals(RIFF_TAG)) return false
+  const riffSize = bytes.readUInt32LE(4)
+  if (riffSize < 8 || riffSize + 8 > bytes.byteLength) return false
+  if (!bytes.subarray(8, 12).equals(WEBP_TAG)) return false
+  const chunkTag = bytes.subarray(12, 16).toString('ascii')
+  return WEBP_CHUNK_TAGS.has(chunkTag)
+}
+
+/**
+ * Strictly parses and validates an uploaded profile avatar data URL (`image/png` or `image/webp`
+ * base64 only), enforcing canonical base64, decoded byte cap, and real raster magic bytes.
+ */
+export function decodeProfileAvatarDataUrl(raw: unknown): {
+  readonly bytes: Buffer
+  readonly format: 'png' | 'webp'
+} {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    throw new Error('Invalid profile avatar')
+  }
+  if (raw.length > MAX_PROFILE_AVATAR_DATA_URL_LEN) {
+    throw new Error('Profile avatar exceeds maximum size')
+  }
+  const match = AVATAR_DATA_URL_PATTERN.exec(raw)
+  if (match === null) {
+    throw new Error('Invalid profile avatar')
+  }
+  const format = match[1] === 'webp' ? 'webp' : 'png'
+  const base64 = match[2]
+  if (base64 === undefined || base64.length % 4 !== 0) {
+    throw new Error('Invalid profile avatar')
+  }
+  const bytes = Buffer.from(base64, 'base64')
+  if (bytes.byteLength === 0 || bytes.toString('base64') !== base64) {
+    throw new Error('Invalid profile avatar')
+  }
+  if (bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) {
+    throw new Error('Profile avatar exceeds maximum size')
+  }
+  if (format === 'png' && !isValidPngBuffer(bytes)) {
+    throw new Error('Invalid profile avatar')
+  }
+  if (format === 'webp' && !isValidWebpBuffer(bytes)) {
+    throw new Error('Invalid profile avatar')
+  }
+  return { bytes, format }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -242,12 +331,22 @@ function copyRegularFileSynced(srcPath: string, dstPath: string): void {
   }
 }
 
-function cloneRecord(record: ProfileRecord): ProfileRecord {
+function toStoredRecord(record: ProfileRecord): StoredProfileRecord {
   return {
     id: record.id,
     name: record.name,
     color: record.color,
-    ...(record.avatar !== undefined ? { avatar: record.avatar } : {}),
+    createdAt: record.createdAt,
+    lastUsedAt: record.lastUsedAt,
+  }
+}
+
+function cloneRecord(record: ProfileRecord, avatar?: string): ProfileRecord {
+  return {
+    id: record.id,
+    name: record.name,
+    color: record.color,
+    ...(avatar !== undefined ? { avatar } : {}),
     createdAt: record.createdAt,
     lastUsedAt: record.lastUsedAt,
   }
@@ -313,13 +412,11 @@ function parseStoredProfiles(
     }
     if (rawName !== entry['name']) needsRewrite = true
 
-    const color: ProfileColor = isProfileColor(entry['color'])
-      ? entry['color']
-      : DEFAULT_PROFILE_COLOR
-    if (!isProfileColor(entry['color'])) needsRewrite = true
+    const parsedColor = parseProfileColor(entry['color'])
+    const color: ProfileColor = parsedColor ?? DEFAULT_PROFILE_COLOR
+    if (parsedColor === null || parsedColor !== entry['color']) needsRewrite = true
 
-    const avatar = normalizeProfileAvatar(entry['avatar'])
-    if (entry['avatar'] !== undefined && avatar !== entry['avatar']) needsRewrite = true
+    if (entry['avatar'] !== undefined) needsRewrite = true
 
     const createdAt = parseTimestamp(entry['createdAt'], now)
     const lastUsedAt = parseTimestamp(entry['lastUsedAt'], createdAt)
@@ -332,7 +429,6 @@ function parseStoredProfiles(
       id,
       name,
       color,
-      ...(avatar !== undefined ? { avatar } : {}),
       createdAt,
       lastUsedAt,
     })
@@ -468,6 +564,8 @@ export class ProfileManager {
   readonly partitionsRoot: string
   readonly #now: () => number
   readonly #removeDir: (targetPath: string) => void
+  readonly #sanitizeAvatar: AvatarSanitizer | undefined
+  readonly #avatars = new Map<string, string>()
   #profiles: ProfileRecord[] = []
   #pendingDelete: PendingProfileDelete[] = []
 
@@ -482,8 +580,10 @@ export class ProfileManager {
       ((targetPath) => {
         rmSync(targetPath, { recursive: true, force: true })
       })
+    this.#sanitizeAvatar = options.sanitizeAvatar
 
     this.#boot()
+    this.#loadAvatars()
   }
 
   /** Returns all profiles with live open window counts and `isDefault` flags. */
@@ -496,7 +596,7 @@ export class ProfileManager {
       return 0
     }
     return this.#profiles.map((record) => ({
-      ...cloneRecord(record),
+      ...cloneRecord(record, this.#avatars.get(record.id)),
       isDefault: record.id === DEFAULT_PROFILE_ID,
       openWindows: countOf(record.id),
     }))
@@ -505,7 +605,7 @@ export class ProfileManager {
   get(id: string): ProfileRecord | undefined {
     if (!isValidProfileId(id)) return undefined
     const found = this.#profiles.find((profile) => profile.id === id)
-    return found ? cloneRecord(found) : undefined
+    return found ? cloneRecord(found, this.#avatars.get(found.id)) : undefined
   }
 
   summaryOf(id: string, openWindows = 0): ProfileSummary | undefined {
@@ -557,10 +657,12 @@ export class ProfileManager {
     if (name === null) {
       throw new Error('Profile name must not be empty')
     }
-    if (!isProfileColor(input.color)) {
+    const color = parseProfileColor(input.color)
+    if (color === null) {
       throw new Error('Invalid profile color')
     }
-    const avatar = normalizeProfileAvatar(input.avatar)
+    const preparedAvatar =
+      input.avatar !== undefined && input.avatar !== null ? this.#prepareAvatar(input.avatar) : null
     const reserved = new Set<string>([
       DEFAULT_PROFILE_ID,
       ...this.#profiles.map((profile) => profile.id),
@@ -611,8 +713,7 @@ export class ProfileManager {
     const record: ProfileRecord = {
       id,
       name,
-      color: input.color,
-      ...(avatar !== undefined ? { avatar } : {}),
+      color,
       createdAt: now,
       lastUsedAt: now,
     }
@@ -624,6 +725,9 @@ export class ProfileManager {
 
     const nextProfiles = [...this.#profiles, record]
     try {
+      if (preparedAvatar !== null) {
+        this.#writeAvatarFile(id, preparedAvatar.png)
+      }
       this.#persist(nextProfiles, this.#pendingDelete)
     } catch (error: unknown) {
       try {
@@ -634,7 +738,10 @@ export class ProfileManager {
       throw error
     }
     this.#profiles = nextProfiles
-    return cloneRecord(record)
+    if (preparedAvatar !== null) {
+      this.#avatars.set(id, preparedAvatar.dataUrl)
+    }
+    return cloneRecord(record, preparedAvatar?.dataUrl)
   }
 
   /** Updates validated profile metadata (`name`, `color`, `avatar`) and persists atomically. */
@@ -654,33 +761,49 @@ export class ProfileManager {
 
     let nextColor = existing.color
     if (patch.color !== undefined) {
-      if (!isProfileColor(patch.color)) throw new Error('Invalid profile color')
-      nextColor = patch.color
+      const parsedColor = parseProfileColor(patch.color)
+      if (parsedColor === null) throw new Error('Invalid profile color')
+      nextColor = parsedColor
     }
 
-    let nextAvatar = existing.avatar
-    if ('avatar' in patch) {
-      nextAvatar = normalizeProfileAvatar(patch.avatar)
+    let avatarAction:
+      | { readonly kind: 'keep' }
+      | { readonly kind: 'remove' }
+      | { readonly kind: 'set'; readonly png: Buffer; readonly dataUrl: string } = { kind: 'keep' }
+    if ('avatar' in patch && patch.avatar !== undefined) {
+      if (patch.avatar === null) {
+        avatarAction = { kind: 'remove' }
+      } else {
+        const prepared = this.#prepareAvatar(patch.avatar)
+        avatarAction = { kind: 'set', png: prepared.png, dataUrl: prepared.dataUrl }
+      }
     }
 
     const updated: ProfileRecord = {
       id: existing.id,
       name: nextName,
       color: nextColor,
-      ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
       createdAt: existing.createdAt,
       lastUsedAt: existing.lastUsedAt,
     }
-    const changed =
-      updated.name !== existing.name ||
-      updated.color !== existing.color ||
-      updated.avatar !== existing.avatar
-    if (!changed) return cloneRecord(existing)
+    const metaChanged = updated.name !== existing.name || updated.color !== existing.color
 
-    const nextProfiles = this.#profiles.map((item, i) => (i === index ? updated : item))
-    this.#persist(nextProfiles, this.#pendingDelete)
-    this.#profiles = nextProfiles
-    return cloneRecord(updated)
+    if (metaChanged) {
+      const nextProfiles = this.#profiles.map((item, i) => (i === index ? updated : item))
+      this.#persist(nextProfiles, this.#pendingDelete)
+      this.#profiles = nextProfiles
+    }
+
+    if (avatarAction.kind === 'set') {
+      const dir = this.dataDirOf(id)
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      this.#writeAvatarFile(id, avatarAction.png)
+      this.#avatars.set(id, avatarAction.dataUrl)
+    } else if (avatarAction.kind === 'remove') {
+      this.#removeAvatarFile(id)
+      this.#avatars.delete(id)
+    }
+    return cloneRecord(updated, this.#avatars.get(id))
   }
 
   /** Records `lastUsedAt` for an existing profile (best-effort durable write). */
@@ -728,6 +851,7 @@ export class ProfileManager {
     this.#persist(nextProfiles, nextPending)
     this.#profiles = nextProfiles
     this.#pendingDelete = nextPending
+    this.#avatars.delete(id)
 
     // Best-effort immediate removal of profile data folder; EBUSY/EPERM is retried next boot.
     try {
@@ -1026,13 +1150,95 @@ export class ProfileManager {
     }
   }
 
+  #prepareAvatar(raw: unknown): { readonly png: Buffer; readonly dataUrl: string } {
+    const decoded = decodeProfileAvatarDataUrl(raw)
+    let png: Buffer
+    if (this.#sanitizeAvatar !== undefined) {
+      png = this.#sanitizeAvatar(decoded.bytes, decoded.format)
+    } else if (decoded.format === 'png') {
+      png = decoded.bytes
+    } else {
+      throw new Error('Invalid profile avatar')
+    }
+    if (!isValidPngBuffer(png)) {
+      throw new Error('Invalid profile avatar')
+    }
+    return {
+      png,
+      dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+    }
+  }
+
+  #avatarPathOf(id: string): string {
+    const dir = this.dataDirOf(id)
+    return assertSafeChildPath(dir, PROFILE_AVATAR_FILE_NAME)
+  }
+
+  #writeAvatarFile(id: string, png: Buffer): void {
+    const avatarPath = this.#avatarPathOf(id)
+    assertNotSymlink(avatarPath)
+    writeFileAtomic(avatarPath, png)
+  }
+
+  #removeAvatarFile(id: string): void {
+    const avatarPath = this.#avatarPathOf(id)
+    const info = lstatOrNull(avatarPath)
+    if (info === null) return
+    if (info.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink at "${avatarPath}"`)
+    }
+    if (!info.isFile()) {
+      throw new Error(`Avatar path "${avatarPath}" is not a regular file`)
+    }
+    rmSync(avatarPath, { force: true })
+    tryFsyncDir(dirname(avatarPath))
+  }
+
+  #readAvatarDataUrl(id: string): string | undefined {
+    let fd: number | null = null
+    try {
+      const avatarPath = this.#avatarPathOf(id)
+      const info = lstatOrNull(avatarPath)
+      if (info === null || info.isSymbolicLink() || !info.isFile()) return undefined
+      if (info.size <= 0 || info.size > MAX_PROFILE_AVATAR_BYTES) return undefined
+      fd = openSync(avatarPath, constants.O_RDONLY | NOFOLLOW_FLAG)
+      const opened = fstatSync(fd)
+      if (!opened.isFile() || opened.size <= 0 || opened.size > MAX_PROFILE_AVATAR_BYTES) {
+        return undefined
+      }
+      const bytes = readFileSync(fd)
+      if (!isValidPngBuffer(bytes)) return undefined
+      return `data:image/png;base64,${bytes.toString('base64')}`
+    } catch {
+      return undefined
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd)
+        } catch {
+          // Ignore close error on read path.
+        }
+      }
+    }
+  }
+
+  #loadAvatars(): void {
+    this.#avatars.clear()
+    for (const profile of this.#profiles) {
+      const dataUrl = this.#readAvatarDataUrl(profile.id)
+      if (dataUrl !== undefined) {
+        this.#avatars.set(profile.id, dataUrl)
+      }
+    }
+  }
+
   #persist(
     profiles: readonly ProfileRecord[],
     pendingDelete: readonly PendingProfileDelete[],
   ): void {
     const payload: StoredProfilesFile = {
       version: 1,
-      profiles: profiles.map(cloneRecord),
+      profiles: profiles.map(toStoredRecord),
       pendingDelete: pendingDelete.map((entry) => ({
         id: entry.id,
         partitionDirs: [...entry.partitionDirs],

@@ -1,8 +1,11 @@
+import type { CSSProperties } from 'react'
 import type { Texts } from '../shared/i18n/en.ts'
 import {
+  isSafeProfileAvatarDataUrl,
   MAX_PROFILES,
   PROFILE_COLORS,
   profileInitials,
+  resolveProfileColorCss,
   type ProfileColor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
@@ -10,23 +13,43 @@ import { messageOf } from './message-of.ts'
 
 export type ProfileAvatarSize = 'sm' | 'md' | 'lg'
 
-/** Circular color-tinted avatar badge showing a profile's custom avatar or crisp 1-2 char initials. */
+export interface ProfileColorStyle extends CSSProperties {
+  '--profile-color': string
+}
+
+/** Returns a strictly typed, CSS-injection-safe inline style setting `--profile-color`. */
+export function profileColorStyle(color: ProfileColor): ProfileColorStyle {
+  return { '--profile-color': resolveProfileColorCss(color) }
+}
+
+/** Circular color-tinted avatar badge showing a profile's uploaded image or crisp 1-2 char initials. */
 export function ProfileAvatar({
   profile,
+  avatar,
   size = 'md',
 }: {
   profile: Pick<ProfileSummary, 'name' | 'color' | 'avatar'>
+  avatar?: string | null
   size?: ProfileAvatarSize
 }) {
-  const glyph =
-    profile.avatar && profile.avatar !== '' ? profile.avatar : profileInitials(profile.name)
+  const resolvedAvatar = avatar !== undefined ? avatar : profile.avatar
+  const imageSrc = isSafeProfileAvatarDataUrl(resolvedAvatar) ? resolvedAvatar : null
   return (
     <span
-      className={`profile-avatar profile-avatar-${size}`}
+      className={
+        imageSrc !== null
+          ? `profile-avatar profile-avatar-${size} has-image`
+          : `profile-avatar profile-avatar-${size}`
+      }
       data-profile-color={profile.color}
+      style={profileColorStyle(profile.color)}
       aria-hidden="true"
     >
-      {glyph}
+      {imageSrc !== null ? (
+        <img className="profile-avatar-img" src={imageSrc} alt="" draggable={false} />
+      ) : (
+        profileInitials(profile.name)
+      )}
     </span>
   )
 }
@@ -46,6 +69,8 @@ export function profileErrorMessage(
   words: Texts['profiles'],
 ): string {
   const raw = messageOf(error)
+  if (/avatar/i.test(raw)) return words.errorInvalidAvatar
+  if (/color/i.test(raw)) return words.errorInvalidColor
   if (/maximum/i.test(raw)) return words.limitReached(MAX_PROFILES)
   if (/empty/i.test(raw)) return words.errorNameRequired
   return fallback

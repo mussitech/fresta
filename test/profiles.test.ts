@@ -18,28 +18,39 @@ import type { DownloadSession } from '../src/main/downloads.ts'
 import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
+  decodeProfileAvatarDataUrl,
+  isValidPngBuffer,
+  isValidWebpBuffer,
   LEGACY_PROFILE_FILES,
   lstatOrNull,
   MIGRATION_MARKER_NAME,
+  PROFILE_AVATAR_FILE_NAME,
   PROFILES_FILE_NAME,
   ProfileManager,
   savedPartitionsForProfile,
 } from '../src/main/profiles.ts'
 import type { Cipher } from '../src/main/vault/vault.ts'
 import { isExtensionPartition } from '../src/shared/extensions.ts'
+import { en } from '../src/shared/i18n/en.ts'
 import {
   DEFAULT_PROFILE_ID,
+  isCustomProfileColor,
   isDeletablePartitionDir,
   isPartitionOwnedByProfile,
+  isPresetProfileColor,
   isProfileColor,
+  isSafeProfileAvatarDataUrl,
+  isValidProfileColor,
   isValidProfileId,
+  MAX_PROFILE_AVATAR_BYTES,
   MAX_PROFILES,
-  normalizeProfileAvatar,
+  normalizeProfileColor,
   normalizeProfileName,
   parsePartitionOwner,
   partitionDirName,
   partitionOfAccount,
   partitionOfProfile,
+  profileColorDisplayLabel,
   PROFILES_POPOVER_DOCK_INSET,
   PROFILES_POPOVER_EDGE,
   PROFILES_POPOVER_GAP,
@@ -48,6 +59,7 @@ import {
   PROFILES_POPOVER_WIDTH,
   profileInitials,
   profilesPopoverBounds,
+  resolveProfileColorCss,
 } from '../src/shared/profiles.ts'
 import { settingsSectionOf, VISIBLE_SETTINGS_SECTIONS } from '../src/shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
@@ -328,8 +340,8 @@ void test('ProfileManager CRUD validation, pendingDelete next-boot cleanup, EBUS
   }
   assert.equal(normalizeProfileName('  Work\n\x00\u202eTeam  '), 'Work Team')
   assert.equal(normalizeProfileName('   \x00  '), null)
-  assert.equal(normalizeProfileAvatar('  🚀\x00 '), '🚀')
   assert.equal(isProfileColor('emerald'), true)
+  assert.equal(isProfileColor('#FF6B35'), true)
   assert.equal(isProfileColor('neon'), false)
   assert.equal(isDeletablePartitionDir('profile-work', 'work'), true)
   assert.equal(isDeletablePartitionDir('p-work-account-abc', 'work'), true)
@@ -346,15 +358,15 @@ void test('ProfileManager CRUD validation, pendingDelete next-boot cleanup, EBUS
     /Cannot delete the default profile/,
   )
 
-  const work = manager.create({ name: 'Work', color: 'emerald', avatar: '💼' })
+  const work = manager.create({ name: 'Work', color: 'emerald' })
   assert.equal(work.id, 'work')
-  assert.equal(work.avatar, '💼')
+  assert.equal(work.avatar, undefined)
   const work2 = manager.create({ name: 'Work', color: 'amber' })
   assert.equal(work2.id, 'work-2')
   const defaultNamed = manager.create({ name: 'Default', color: 'sky' })
   assert.notEqual(defaultNamed.id, DEFAULT_PROFILE_ID)
 
-  const updated = manager.update(work.id, { name: 'Engineering', color: 'rose', avatar: '' })
+  const updated = manager.update(work.id, { name: 'Engineering', color: 'rose' })
   assert.ok(updated !== null)
   assert.equal(updated.name, 'Engineering')
   assert.equal(updated.color, 'rose')
@@ -983,4 +995,243 @@ void test('profileInitials, profilesPopoverBounds, and fresta://profiles setting
   assert.equal(narrow.x, PROFILES_POPOVER_EDGE)
   assert.equal(narrow.width, 300 - 2 * PROFILES_POPOVER_EDGE)
   assert.equal(narrow.y + narrow.height, 240)
+})
+
+const SAMPLE_PNG_RED_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const SAMPLE_PNG_GREEN_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+const SAMPLE_PNG_RED_URL = `data:image/png;base64,${SAMPLE_PNG_RED_BASE64}`
+const SAMPLE_PNG_GREEN_URL = `data:image/png;base64,${SAMPLE_PNG_GREEN_BASE64}`
+
+function makeMinimalWebpBuffer(): Buffer {
+  const buf = Buffer.alloc(20)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(12, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8 ', 12, 'ascii')
+  return buf
+}
+
+void test('custom hex profile colors validate strictly, reject CSS injection, normalize, and persist', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-color-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  // Preset vs custom classification
+  assert.equal(isPresetProfileColor('indigo'), true)
+  assert.equal(isPresetProfileColor('#ff6b35'), false)
+  assert.equal(isCustomProfileColor('#ff6b35'), true)
+  assert.equal(isCustomProfileColor('  #FF6B35  '), true)
+  assert.equal(isCustomProfileColor('indigo'), false)
+
+  // Valid colors & normalization
+  assert.equal(isValidProfileColor('emerald'), true)
+  assert.equal(isValidProfileColor('#FF6B35'), true)
+  assert.equal(normalizeProfileColor('#FF6B35'), '#ff6b35')
+  assert.equal(normalizeProfileColor('  #00AbCd  '), '#00abcd')
+  assert.equal(normalizeProfileColor('sky'), 'sky')
+  assert.equal(normalizeProfileColor('invalid', '#123456'), '#123456')
+  assert.equal(normalizeProfileColor('invalid', '#nothex'), 'indigo')
+
+  // CSS resolution and display labels
+  assert.equal(resolveProfileColorCss('emerald'), 'var(--profile-emerald)')
+  assert.equal(resolveProfileColorCss('#FF6B35'), '#ff6b35')
+  assert.equal(profileColorDisplayLabel('emerald', en.profiles), 'Emerald')
+  assert.equal(profileColorDisplayLabel('emerald', en.profiles.colors), 'Emerald')
+  assert.equal(profileColorDisplayLabel('#ff6b35', en.profiles), '#FF6B35')
+
+  // Strict rejection of 3-digit hex, alpha hex, named colors, CSS functions, and injection strings
+  for (const invalid of [
+    '#fff',
+    '#12345678',
+    '#12345',
+    '#gggggg',
+    'ff6b35',
+    'red',
+    'rgb(255, 0, 0)',
+    'var(--danger)',
+    'red; background:url(javascript:alert(1))',
+    '#ff6b35; color: red',
+    '',
+    null,
+    42,
+  ]) {
+    assert.equal(isCustomProfileColor(invalid), false, String(invalid))
+    assert.equal(isValidProfileColor(invalid), false, String(invalid))
+    assert.equal(resolveProfileColorCss(invalid), 'var(--profile-indigo)', String(invalid))
+  }
+
+  // Persistence and uppercase normalization in ProfileManager
+  const manager = new ProfileManager(root, { now: () => 1000 })
+  const created = manager.create({ name: 'Design', color: '#FF6B35' })
+  assert.equal(created.color, '#ff6b35')
+
+  assert.throws(() => manager.create({ name: 'Bad', color: '#fff' }), /Invalid profile color/)
+  assert.throws(
+    () => manager.create({ name: 'Bad2', color: 'red; background:url(x)' }),
+    /Invalid profile color/,
+  )
+  assert.throws(() => manager.update(created.id, { color: '#12345678' }), /Invalid profile color/)
+
+  const updated = manager.update(created.id, { color: '#00C2A8' })
+  assert.ok(updated !== null)
+  assert.equal(updated.color, '#00c2a8')
+
+  // Reloading from disk preserves custom hex and normalizes hand-edited uppercase hex.
+  const manifestPath = join(root, PROFILES_FILE_NAME)
+  const rawManifest = readFileSync(manifestPath, 'utf8').replace('#00c2a8', '#00C2A8')
+  writeFileSync(manifestPath, rawManifest)
+  const rebooted = new ProfileManager(root, { now: () => 2000 })
+  assert.equal(rebooted.get(created.id)?.color, '#00c2a8')
+  assert.equal(readFileSync(manifestPath, 'utf8').includes('#00c2a8'), true)
+})
+
+void test('profile avatar validates PNG/WebP magic bytes and size, writes atomically, reloads, removes, and cleans up on delete', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-avatar-'))
+  const outside = mkdtempSync(join(tmpdir(), 'fresta-prof-avatar-out-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  const redPng = Buffer.from(SAMPLE_PNG_RED_BASE64, 'base64')
+  const greenPng = Buffer.from(SAMPLE_PNG_GREEN_BASE64, 'base64')
+  const webpBuf = makeMinimalWebpBuffer()
+  const webpUrl = `data:image/webp;base64,${webpBuf.toString('base64')}`
+
+  // Pure buffer and data-URL validation
+  assert.equal(isValidPngBuffer(redPng), true)
+  assert.equal(isValidPngBuffer(Buffer.from('not-a-png')), false)
+  assert.equal(isValidWebpBuffer(webpBuf), true)
+  assert.equal(isValidWebpBuffer(redPng), false)
+  assert.equal(isSafeProfileAvatarDataUrl(SAMPLE_PNG_RED_URL), true)
+  assert.equal(isSafeProfileAvatarDataUrl(webpUrl), true)
+  assert.equal(
+    isSafeProfileAvatarDataUrl(
+      `data:image/svg+xml;base64,${Buffer.from('<svg></svg>').toString('base64')}`,
+    ),
+    false,
+  )
+
+  const decodedPng = decodeProfileAvatarDataUrl(SAMPLE_PNG_RED_URL)
+  assert.equal(decodedPng.format, 'png')
+  assert.deepEqual(decodedPng.bytes, redPng)
+  const decodedWebp = decodeProfileAvatarDataUrl(webpUrl)
+  assert.equal(decodedWebp.format, 'webp')
+  assert.deepEqual(decodedWebp.bytes, webpBuf)
+
+  // Reject SVG, HTML, plain text, bad magic bytes, zero dimensions, and oversized payloads
+  const zeroDimPng = Buffer.from(redPng)
+  zeroDimPng.writeUInt32BE(0, 16)
+  const oversizedPng = Buffer.concat([redPng, Buffer.alloc(MAX_PROFILE_AVATAR_BYTES)])
+  for (const bad of [
+    '',
+    'hello world',
+    '💼',
+    '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`,
+    `data:text/html;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`,
+    `data:image/png;base64,${Buffer.from('plain text masquerading as png').toString('base64')}`,
+    `data:image/png;base64,${zeroDimPng.toString('base64')}`,
+    `data:image/png;base64,${oversizedPng.toString('base64')}`,
+    'https://evil.test/avatar.png',
+    123,
+  ]) {
+    assert.throws(() => decodeProfileAvatarDataUrl(bad), /avatar/i, String(bad).slice(0, 40))
+  }
+
+  // Create with valid PNG -> atomic write to profiles/<id>/avatar.png, NOT in profiles.json
+  let sanitizedCount = 0
+  const manager = new ProfileManager(root, {
+    now: () => 5000,
+    sanitizeAvatar: (bytes, format) => {
+      sanitizedCount++
+      if (format === 'webp') return greenPng
+      return bytes
+    },
+  })
+  const work = manager.create({ name: 'Work', color: 'emerald', avatar: SAMPLE_PNG_RED_URL })
+  assert.equal(sanitizedCount, 1)
+  assert.equal(work.avatar, SAMPLE_PNG_RED_URL)
+  const avatarPath = join(manager.dataDirOf(work.id), PROFILE_AVATAR_FILE_NAME)
+  assert.equal(existsSync(avatarPath), true)
+  assert.deepEqual(readFileSync(avatarPath), redPng)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(avatarPath).mode & 0o777, 0o600)
+  }
+  // profiles.json must never embed base64 avatar blobs.
+  assert.equal(readFileSync(join(root, PROFILES_FILE_NAME), 'utf8').includes('data:image'), false)
+
+  // Invalid avatar on create fails closed without leaving a directory behind.
+  assert.throws(
+    () =>
+      manager.create({
+        name: 'Rejected',
+        color: 'rose',
+        avatar: `data:image/svg+xml;base64,${Buffer.from('<svg/>').toString('base64')}`,
+      }),
+    /Invalid profile avatar/,
+  )
+  assert.equal(manager.has('rejected'), false)
+  assert.equal(existsSync(join(root, 'profiles', 'rejected')), false)
+
+  // Rename/recolor with `avatar: undefined` preserves existing avatar.png untouched.
+  const renamed = manager.update(work.id, { name: 'Studio', color: '#ff6b35' })
+  assert.ok(renamed !== null)
+  assert.equal(renamed.name, 'Studio')
+  assert.equal(renamed.color, '#ff6b35')
+  assert.equal(renamed.avatar, SAMPLE_PNG_RED_URL)
+  assert.deepEqual(readFileSync(avatarPath), redPng)
+
+  // Update with WebP goes through sanitizeAvatar -> re-encoded PNG stored on disk.
+  const recoloredWithWebp = manager.update(work.id, { avatar: webpUrl })
+  assert.ok(recoloredWithWebp !== null)
+  assert.equal(sanitizedCount, 2)
+  assert.equal(recoloredWithWebp.avatar, SAMPLE_PNG_GREEN_URL)
+  assert.deepEqual(readFileSync(avatarPath), greenPng)
+
+  // Reloading across restart caches avatar.png on summary/list/get.
+  const rebooted = new ProfileManager(root, { now: () => 6000 })
+  assert.equal(rebooted.get(work.id)?.avatar, SAMPLE_PNG_GREEN_URL)
+  assert.equal(rebooted.summaryOf(work.id)?.avatar, SAMPLE_PNG_GREEN_URL)
+  assert.equal(rebooted.list().find((item) => item.id === work.id)?.avatar, SAMPLE_PNG_GREEN_URL)
+
+  // Corrupt or symlinked avatar.png on disk is safely ignored at startup (no crash).
+  const secretPng = join(outside, 'secret.png')
+  writeFileSync(secretPng, redPng)
+  const defaultAvatarPath = join(rebooted.dataDirOf(DEFAULT_PROFILE_ID), PROFILE_AVATAR_FILE_NAME)
+  symlinkSync(secretPng, defaultAvatarPath)
+  const afterSymlink = new ProfileManager(root, { now: () => 6500 })
+  assert.equal(afterSymlink.get(DEFAULT_PROFILE_ID)?.avatar, undefined)
+  assert.throws(
+    () => afterSymlink.update(DEFAULT_PROFILE_ID, { avatar: SAMPLE_PNG_RED_URL }),
+    /symlink/i,
+  )
+  rmSync(defaultAvatarPath, { force: true })
+
+  writeFileSync(defaultAvatarPath, 'corrupt-not-png')
+  const afterCorrupt = new ProfileManager(root, { now: () => 6600 })
+  assert.equal(afterCorrupt.get(DEFAULT_PROFILE_ID)?.avatar, undefined)
+
+  // Removing avatar (`avatar: null`) deletes avatar.png and reverts to initials.
+  const cleared = afterCorrupt.update(work.id, { avatar: null })
+  assert.ok(cleared !== null)
+  assert.equal(cleared.avatar, undefined)
+  assert.equal(existsSync(avatarPath), false)
+  const afterClearBoot = new ProfileManager(root, { now: () => 7000 })
+  assert.equal(afterClearBoot.get(work.id)?.avatar, undefined)
+
+  // Deleting profile removes avatar.png along with profile dir and invalidates cache.
+  const withAvatar = afterClearBoot.create({
+    name: 'Temp',
+    color: 'sky',
+    avatar: SAMPLE_PNG_RED_URL,
+  })
+  const tempAvatarPath = join(afterClearBoot.dataDirOf(withAvatar.id), PROFILE_AVATAR_FILE_NAME)
+  assert.equal(existsSync(tempAvatarPath), true)
+  assert.equal(afterClearBoot.queueDelete(withAvatar.id, []), true)
+  assert.equal(existsSync(tempAvatarPath), false)
+  assert.equal(afterClearBoot.get(withAvatar.id), undefined)
 })

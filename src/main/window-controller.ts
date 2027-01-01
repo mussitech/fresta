@@ -280,10 +280,14 @@ export interface WindowControllerHost {
   readonly getProfileSummary: (profileId: string) => ProfileSummary
   readonly listProfiles: () => ProfileSummary[]
   readonly switchProfile: (profileId: string) => void
-  readonly createProfile: (input: { name: string; color: ProfileColor; avatar?: string }) => void
+  readonly createProfile: (input: {
+    name: string
+    color: ProfileColor
+    avatar?: string | null
+  }) => void
   readonly updateProfile: (
     profileId: string,
-    patch: { name?: string; color?: ProfileColor; avatar?: string },
+    patch: { name?: string; color?: ProfileColor; avatar?: string | null },
   ) => void
   readonly deleteProfile: (profileId: string) => Promise<void>
 }

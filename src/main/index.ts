@@ -6,6 +6,7 @@ import {
   BrowserWindow,
   clipboard,
   ipcMain,
+  nativeImage,
   Notification,
   screen,
   session,
@@ -22,6 +23,8 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   isValidProfileId,
+  MAX_PROFILE_AVATAR_BYTES,
+  MAX_PROFILE_AVATAR_DIMENSION,
   partitionDirName,
   type ProfileColor,
   type ProfileSummary,
@@ -219,11 +222,34 @@ function createIpcHost(appContext: AppContext, windowManager: BrowserWindowManag
   }
 }
 
+function sanitizeProfileAvatar(bytes: Buffer): Buffer {
+  const image = nativeImage.createFromBuffer(bytes)
+  if (image.isEmpty()) {
+    throw new Error('Invalid profile avatar')
+  }
+  const { width, height } = image.getSize()
+  if (width <= 0 || height <= 0) {
+    throw new Error('Invalid profile avatar')
+  }
+  let sized = image
+  if (width > MAX_PROFILE_AVATAR_DIMENSION || height > MAX_PROFILE_AVATAR_DIMENSION) {
+    sized =
+      width >= height
+        ? image.resize({ width: MAX_PROFILE_AVATAR_DIMENSION, quality: 'best' })
+        : image.resize({ height: MAX_PROFILE_AVATAR_DIMENSION, quality: 'best' })
+  }
+  const png = sized.toPNG()
+  if (png.byteLength === 0 || png.byteLength > MAX_PROFILE_AVATAR_BYTES) {
+    throw new Error('Profile avatar exceeds maximum size')
+  }
+  return png
+}
+
 function startApp(): void {
   const userDataDir = app.getPath('userData')
   // Boot ProfileManager first: flushes pendingDelete[] and completes atomic v1.0.3 migration
   // into `<userDataDir>/profiles/default/` before any ProfileContext or Electron Session opens.
-  const profileManager = new ProfileManager(userDataDir)
+  const profileManager = new ProfileManager(userDataDir, { sanitizeAvatar: sanitizeProfileAvatar })
   const preloadPath = join(__dirname, '../preload/index.js')
   const rendererPagePath = join(__dirname, '../renderer/index.html')
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -519,7 +545,11 @@ function startApp(): void {
     openProfileWindows(targetProfile, { userInitiated: true })
   }
 
-  const createProfile = (input: { name: string; color: ProfileColor; avatar?: string }): void => {
+  const createProfile = (input: {
+    name: string
+    color: ProfileColor
+    avatar?: string | null
+  }): void => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     const created = profileManager.create(input)
     const targetProfile = ensureProfileContext(created.id)
@@ -535,7 +565,7 @@ function startApp(): void {
 
   const updateProfile = (
     profileId: string,
-    patch: { name?: string; color?: ProfileColor; avatar?: string },
+    patch: { name?: string; color?: ProfileColor; avatar?: string | null },
   ): void => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     if (!isValidProfileId(profileId) || deletingProfiles.has(profileId)) return

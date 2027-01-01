@@ -6137,6 +6137,33 @@ button.chip {
   height: 36px;
   font-size: 13.5px;
 }
+.profile-avatar.has-image {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: none;
+}
+.profile-avatar.has-image::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 78%, transparent);
+}
+.profile-avatar-sm.has-image::after {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 82%, transparent);
+}
+.profile-avatar-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  pointer-events: none;
+}
 
 .dock .profile-pill {
   display: inline-flex;
@@ -6446,11 +6473,20 @@ button.chip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 4px 0;
+  gap: 9px;
+  padding: 4px 2px;
 }
 .profiles-create-form .profile-swatches {
   justify-content: space-between;
+  gap: 6px;
+  padding: 4px;
+}
+.profile-swatch-custom-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
 }
 .profile-swatch {
   position: relative;
@@ -6466,16 +6502,56 @@ button.chip {
     transform var(--motion-fast) var(--ease-out),
     box-shadow var(--motion-fast) var(--ease-out);
 }
+.profile-swatch-custom {
+  background:
+    radial-gradient(circle, var(--surface-overlay) 0 3.5px, transparent 4px),
+    conic-gradient(
+      from 0deg,
+      #f08365,
+      #e8b44c,
+      #52c994,
+      #5eb8ee,
+      #7c8cf8,
+      #a78bfa,
+      #ec7594,
+      #f08365
+    );
+  box-shadow:
+    inset 0 0 0 1px #ffffff24,
+    inset 0 0 0 2px #00000026;
+}
+.settings .profile-swatch-custom {
+  background:
+    radial-gradient(circle, var(--surface) 0 3.5px, transparent 4px),
+    conic-gradient(
+      from 0deg,
+      #f08365,
+      #e8b44c,
+      #52c994,
+      #5eb8ee,
+      #7c8cf8,
+      #a78bfa,
+      #ec7594,
+      #f08365
+    );
+}
+.profile-swatch-custom.active,
+.settings .profile-swatch-custom.active {
+  background: var(--profile-color, var(--profile-indigo));
+  box-shadow: inset 0 0 0 1px #00000033;
+}
 .profile-swatch:hover:enabled {
   transform: scale(1.1);
 }
-.profile-swatch[aria-checked='true'] {
+.profile-swatch[aria-checked='true'],
+.profile-swatch-custom.active[aria-checked='true'] {
   box-shadow:
     inset 0 0 0 2px #0e0e1166,
     0 0 0 2px var(--surface-overlay),
     0 0 0 3.5px var(--profile-color, var(--profile-indigo));
 }
-.settings .profile-swatch[aria-checked='true'] {
+.settings .profile-swatch[aria-checked='true'],
+.settings .profile-swatch-custom.active[aria-checked='true'] {
   box-shadow:
     inset 0 0 0 2px #0e0e1166,
     0 0 0 2px var(--surface),
@@ -6488,6 +6564,18 @@ button.chip {
 .profile-swatch:disabled {
   opacity: 0.45;
   cursor: default;
+}
+.profile-color-native-input {
+  position: absolute;
+  inset: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .profiles-error {
@@ -6831,6 +6919,320 @@ button.chip {
   gap: 12px;
 }
 
+.profile-avatar-file-input {
+  display: none;
+}
+.profile-avatar-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.profile-avatar-trigger {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+.profile-avatar-trigger .profile-avatar-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+.profile-avatar-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #0e0e11a8;
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.profile-avatar-badge .glyph {
+  width: 16px;
+  height: 16px;
+}
+.profile-avatar-trigger:hover:enabled .profile-avatar-badge,
+.profile-avatar-trigger:focus-visible .profile-avatar-badge,
+.profile-avatar-trigger.drag-over .profile-avatar-badge {
+  opacity: 1;
+}
+.profile-avatar-trigger.drag-over {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+  transform: scale(1.04);
+}
+.profile-avatar-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.profile-avatar-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.profile-avatar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-avatar-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+.profile-avatar-upload-btn .glyph {
+  width: 13px;
+  height: 13px;
+}
+.profile-avatar-remove-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.profile-avatar-remove-btn:hover:enabled {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger-text);
+}
+
+/* Circular profile avatar cropper modal */
+.avatar-crop-dialog {
+  width: min(376px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--border-overlay),
+    0 24px 70px #000000b8;
+  color: var(--text);
+  overflow: hidden;
+}
+.avatar-crop-dialog[open] {
+  animation: arrive 0.18s var(--ease-out);
+}
+.avatar-crop-dialog::backdrop {
+  background: #08080aa6;
+  backdrop-filter: blur(4px);
+}
+.avatar-crop-panel {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px 20px;
+}
+.avatar-crop-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.avatar-crop-titles {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.avatar-crop-titles h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.avatar-crop-titles p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.avatar-crop-header > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.avatar-crop-header > .icon:hover {
+  color: var(--text);
+}
+.avatar-crop-stage-wrap {
+  display: flex;
+  justify-content: center;
+}
+.avatar-crop-stage {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.avatar-crop-stage.dragging {
+  cursor: grabbing;
+}
+.avatar-crop-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.avatar-crop-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  will-change: transform;
+}
+.avatar-crop-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.avatar-crop-ring {
+  fill: none;
+  stroke: #ffffffcc;
+  stroke-width: 1.5;
+}
+.avatar-crop-crosshair {
+  opacity: 0;
+  stroke: #ffffff4a;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  fill: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.avatar-crop-crosshair.visible {
+  opacity: 1;
+}
+.avatar-crop-error {
+  text-align: center;
+}
+.avatar-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.avatar-crop-zoom > .icon {
+  flex: none;
+  color: var(--muted);
+}
+.avatar-crop-zoom > .icon:hover:enabled {
+  color: var(--text);
+}
+.avatar-crop-slider {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.avatar-crop-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.avatar-crop-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.avatar-crop-previews {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.avatar-crop-preview-label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.avatar-crop-preview-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.avatar-crop-preview {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--bg);
+}
+.avatar-crop-preview::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 82%, transparent);
+}
+.avatar-crop-preview img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+}
+.avatar-crop-utils {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.avatar-crop-util-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.avatar-crop-util-btn .glyph {
+  width: 13px;
+  height: 13px;
+}
+.avatar-crop-util-btn:disabled {
+  opacity: 0.4;
+}
+.avatar-crop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+.avatar-crop-footer button {
+  height: 34px;
+  padding: 0 16px;
+}
+.avatar-crop-footer .primary:disabled {
+  opacity: 0.45;
+}
+
 @container (width < 580px) {
   .profile-card-main {
     flex-wrap: wrap;
@@ -6865,7 +7267,11 @@ button.chip {
   .profiles-create-form,
   .profile-create-card,
   .profile-card,
-  .profiles-row {
+  .profiles-row,
+  .profile-avatar-trigger,
+  .profile-avatar-badge,
+  .avatar-crop-dialog,
+  .avatar-crop-crosshair {
     animation: none;
     transition: none;
   }

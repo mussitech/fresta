@@ -406,13 +406,13 @@ export type BrowserCommand =
   | { type: 'revoke-login'; id: string; agent: string }
   | { type: 'open-login'; id: string }
   | { type: 'switch-profile'; profileId: string }
-  | { type: 'create-profile'; name: string; color: ProfileColor; avatar?: string }
+  | { type: 'create-profile'; name: string; color: ProfileColor; avatar?: string | null }
   | {
       type: 'update-profile'
       profileId: string
       name?: string
       color?: ProfileColor
-      avatar?: string
+      avatar?: string | null
     }
   | { type: 'delete-profile'; profileId: string }
   | { type: 'open-profiles'; x?: number; y?: number; width?: number; height?: number }

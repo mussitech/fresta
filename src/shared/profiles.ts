@@ -36,13 +36,27 @@ export const PROFILE_COLORS = [
   'slate',
 ] as const
 
-export type ProfileColor = (typeof PROFILE_COLORS)[number]
+export type ProfilePresetColor = (typeof PROFILE_COLORS)[number]
+export type CustomProfileColor = `#${string}`
+export type ProfileColor = ProfilePresetColor | CustomProfileColor
 
-export const DEFAULT_PROFILE_COLOR: ProfileColor = 'indigo'
+export const PROFILE_PRESET_HEX: Readonly<Record<ProfilePresetColor, CustomProfileColor>> = {
+  indigo: '#7c8cf8',
+  emerald: '#52c994',
+  amber: '#e8b44c',
+  rose: '#ec7594',
+  sky: '#5eb8ee',
+  violet: '#a78bfa',
+  coral: '#f08365',
+  slate: '#94a0b8',
+}
+
+export const DEFAULT_PROFILE_COLOR: ProfilePresetColor = 'indigo'
 export const MAX_PROFILES = 20
 export const MAX_PROFILE_NAME_LEN = 40
-export const MAX_PROFILE_AVATAR_CODEPOINTS = 8
-export const MAX_PROFILE_AVATAR_CODE_UNITS = 32
+export const MAX_PROFILE_AVATAR_BYTES = 256 * 1024
+export const MAX_PROFILE_AVATAR_DIMENSION = 160
+export const MAX_PROFILE_AVATAR_DATA_URL_LEN = Math.ceil((MAX_PROFILE_AVATAR_BYTES * 4) / 3) + 64
 
 /** Persisted profile metadata stored in `<userDataDir>/profiles.json`. */
 export interface ProfileRecord {
@@ -80,15 +94,88 @@ const DELETABLE_PARTITION_DIR_PATTERN =
   /^(?:profile-[a-z0-9-]+|p-[a-z0-9-]+-account-[A-Za-z0-9_-]+)$/
 
 const PROFILE_COLOR_SET: ReadonlySet<string> = new Set(PROFILE_COLORS)
+const CUSTOM_PROFILE_COLOR_HEX = /^#([0-9a-f]{6})$/
+const PROFILE_AVATAR_DATA_URL_PATTERN = /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+={0,2}$/
 
 // Control characters (Unicode Cc: C0/DEL/C1) and invisible bidi/format characters stripped from labels.
 const LINE_BREAK_OR_TAB = /[\r\n\t]+/g
 const CONTROL_AND_FORMAT_CHARS =
   /[\p{Cc}\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu
 
-/** Whether `value` is a valid profile color token. */
-export function isProfileColor(value: unknown): value is ProfileColor {
+/** Whether `value` is one of the 8 built-in profile preset color tokens. */
+export function isPresetProfileColor(value: unknown): value is ProfilePresetColor {
   return typeof value === 'string' && PROFILE_COLOR_SET.has(value)
+}
+
+/**
+ * Whether `value` is a strict 6-digit hex color (`#rrggbb` after trim/lowercase).
+ * Rejects 3-digit hex, alpha hex, named colors, and CSS functions/expressions.
+ */
+export function isCustomProfileColor(value: unknown): value is CustomProfileColor {
+  if (typeof value !== 'string') return false
+  return CUSTOM_PROFILE_COLOR_HEX.test(value.trim().toLowerCase())
+}
+
+/** Parses and normalizes a preset token or 6-digit hex color to lowercase `#rrggbb`, or `null`. */
+export function parseProfileColor(value: unknown): ProfileColor | null {
+  if (isPresetProfileColor(value)) return value
+  if (typeof value !== 'string') return null
+  const match = CUSTOM_PROFILE_COLOR_HEX.exec(value.trim().toLowerCase())
+  const hex = match?.[1]
+  return hex !== undefined ? `#${hex}` : null
+}
+
+/** Whether `value` is a valid preset or custom `#rrggbb` profile color. */
+export function isValidProfileColor(value: unknown): value is ProfileColor {
+  return isPresetProfileColor(value) || isCustomProfileColor(value)
+}
+
+/** Alias of `isValidProfileColor` for compatibility across callers. */
+export function isProfileColor(value: unknown): value is ProfileColor {
+  return isValidProfileColor(value)
+}
+
+/** Normalizes any valid preset or custom hex color, falling back safely when invalid. */
+export function normalizeProfileColor(
+  value: unknown,
+  fallback: ProfileColor = DEFAULT_PROFILE_COLOR,
+): ProfileColor {
+  return parseProfileColor(value) ?? parseProfileColor(fallback) ?? DEFAULT_PROFILE_COLOR
+}
+
+/**
+ * Resolves a profile color into a CSS-injection-safe value for `--profile-color`:
+ * `var(--profile-<preset>)` for presets, or a strictly validated `#rrggbb` hex string.
+ */
+export function resolveProfileColorCss(color: unknown): string {
+  const parsed = parseProfileColor(color)
+  if (parsed === null) return `var(--profile-${DEFAULT_PROFILE_COLOR})`
+  if (isPresetProfileColor(parsed)) return `var(--profile-${parsed})`
+  return parsed
+}
+
+/** Returns the localized preset name for built-in colors, or uppercase `#RRGGBB` for custom colors. */
+export function profileColorDisplayLabel(
+  color: ProfileColor,
+  texts:
+    | Readonly<Record<ProfilePresetColor, string>>
+    | { readonly colors: Readonly<Record<ProfilePresetColor, string>> },
+): string {
+  const palette = 'colors' in texts ? texts.colors : texts
+  const parsed = parseProfileColor(color)
+  if (parsed === null) return palette[DEFAULT_PROFILE_COLOR]
+  if (isPresetProfileColor(parsed)) return palette[parsed]
+  return parsed.toUpperCase()
+}
+
+/** Whether `value` is a bounded PNG or WebP base64 data URL safe to render as a profile avatar. */
+export function isSafeProfileAvatarDataUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_PROFILE_AVATAR_DATA_URL_LEN &&
+    PROFILE_AVATAR_DATA_URL_PATTERN.test(value)
+  )
 }
 
 /**
@@ -119,17 +206,6 @@ export function normalizeProfileName(raw: unknown): string | null {
     .slice(0, MAX_PROFILE_NAME_LEN)
     .trim()
   return cleaned === '' ? null : cleaned
-}
-
-/** Sanitizes an optional short profile avatar string (emoji or badge), returning `undefined` when empty. */
-export function normalizeProfileAvatar(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const cleaned = raw.replace(LINE_BREAK_OR_TAB, '').replace(CONTROL_AND_FORMAT_CHARS, '').trim()
-  if (cleaned === '') return undefined
-  const sliced = Array.from(cleaned).slice(0, MAX_PROFILE_AVATAR_CODEPOINTS).join('')
-  return sliced.length <= MAX_PROFILE_AVATAR_CODE_UNITS
-    ? sliced
-    : sliced.slice(0, MAX_PROFILE_AVATAR_CODE_UNITS)
 }
 
 /**

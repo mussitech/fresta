@@ -34,7 +34,7 @@ import {
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
 import { Initials } from './Monogram.tsx'
-import { ProfileAvatar } from './ProfileAvatar.tsx'
+import { ProfileAvatar, profileColorStyle } from './ProfileAvatar.tsx'
 import { useBookmarks } from './useBookmarks.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { useText } from './text.ts'
@@ -475,6 +475,7 @@ export function AddressBar({
           data-testid="profiles-button"
           data-profile-id={profile.id}
           data-profile-color={profile.color}
+          style={profileColorStyle(profile.color)}
           aria-label={profileLabel}
           aria-expanded={profilesOpen}
           aria-haspopup="dialog"
@@ -498,7 +499,7 @@ export function AddressBar({
             })
           }}
         >
-          <ProfileAvatar profile={profile} size="sm" />
+          <ProfileAvatar profile={profile} avatar={profile.avatar} size="sm" />
           {showProfileLabel && <span className="profile-pill-name">{profile.name}</span>}
         </button>
         <button

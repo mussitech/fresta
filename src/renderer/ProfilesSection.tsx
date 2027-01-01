@@ -2,17 +2,168 @@ import { useEffect, useId, useRef, useState } from 'react'
 import {
   MAX_PROFILE_NAME_LEN,
   MAX_PROFILES,
+  profileColorDisplayLabel,
   type ProfileColor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
-import { PENCIL, PLUS, TRASH, WARN } from './icons.tsx'
-import { nextProfileColor, ProfileAvatar, profileErrorMessage } from './ProfileAvatar.tsx'
+import { PENCIL, PHOTO, PLUS, TRASH, UPLOAD, WARN } from './icons.tsx'
+import {
+  nextProfileColor,
+  ProfileAvatar,
+  profileColorStyle,
+  profileErrorMessage,
+} from './ProfileAvatar.tsx'
+import { ProfileAvatarCropper } from './ProfileAvatarCropper.tsx'
 import { ProfileColorPicker } from './ProfileColorPicker.tsx'
 import { useText } from './text.ts'
 
 interface Props {
   currentProfile: ProfileSummary
   profiles: ProfileSummary[]
+}
+
+type AvatarTarget = 'create' | 'edit'
+
+const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
+const ACCEPTED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+async function hasRasterImageSignature(file: File): Promise<boolean> {
+  try {
+    const header = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+    const isPng =
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a
+    if (isPng) return true
+    const isJpeg =
+      header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff
+    if (isJpeg) return true
+    const isGif =
+      header.length >= 6 &&
+      header[0] === 0x47 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x38 &&
+      (header[4] === 0x37 || header[4] === 0x39) &&
+      header[5] === 0x61
+    if (isGif) return true
+    const isWebp =
+      header.length >= 12 &&
+      header[0] === 0x52 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x46 &&
+      header[8] === 0x57 &&
+      header[9] === 0x45 &&
+      header[10] === 0x42 &&
+      header[11] === 0x50
+    return isWebp
+  } catch {
+    return false
+  }
+}
+
+function ProfileAvatarField({
+  name,
+  color,
+  avatar,
+  disabled,
+  testPrefix,
+  onPickClick,
+  onDropFile,
+  onRemove,
+}: {
+  name: string
+  color: ProfileColor
+  avatar: string | null
+  disabled: boolean
+  testPrefix: 'create' | 'edit'
+  onPickClick: () => void
+  onDropFile: (file: File) => void
+  onRemove: () => void
+}) {
+  const { profiles: words } = useText()
+  const [dragOver, setDragOver] = useState(false)
+  const hasAvatar = avatar !== null
+  const uploadLabel = hasAvatar ? words.changeAvatar : words.uploadAvatar
+
+  return (
+    <div className="profile-settings-field profile-avatar-field">
+      <span>{words.avatarLabel}</span>
+      <div className="profile-avatar-editor">
+        <button
+          type="button"
+          className={dragOver ? 'profile-avatar-trigger drag-over' : 'profile-avatar-trigger'}
+          data-profile-avatar-trigger={testPrefix}
+          aria-label={uploadLabel}
+          title={uploadLabel}
+          disabled={disabled}
+          onClick={onPickClick}
+          onDragEnter={(event) => {
+            if (disabled) return
+            event.preventDefault()
+            setDragOver(true)
+          }}
+          onDragOver={(event) => {
+            if (disabled) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+            if (!dragOver) setDragOver(true)
+          }}
+          onDragLeave={(event) => {
+            if (
+              event.relatedTarget instanceof Node &&
+              event.currentTarget.contains(event.relatedTarget)
+            ) {
+              return
+            }
+            setDragOver(false)
+          }}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragOver(false)
+            if (disabled) return
+            const file = event.dataTransfer.files[0]
+            if (file !== undefined) onDropFile(file)
+          }}
+        >
+          <ProfileAvatar profile={{ name, color }} avatar={avatar} size="lg" />
+          <span className="profile-avatar-badge" aria-hidden="true">
+            {PHOTO}
+          </span>
+        </button>
+        <div className="profile-avatar-actions">
+          <button
+            type="button"
+            className="secondary profile-avatar-upload-btn"
+            data-profile-avatar-upload={testPrefix}
+            disabled={disabled}
+            onClick={onPickClick}
+          >
+            {UPLOAD}
+            <span>{uploadLabel}</span>
+          </button>
+          {hasAvatar && (
+            <button
+              type="button"
+              className="secondary profile-avatar-remove-btn"
+              data-profile-avatar-remove={testPrefix}
+              disabled={disabled}
+              onClick={onRemove}
+            >
+              {words.removeAvatar}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /** Full profile management screen inside Settings -> Profiles. */
@@ -23,6 +174,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const newButtonRef = useRef<HTMLButtonElement>(null)
   const createInputRef = useRef<HTMLInputElement>(null)
   const editInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const fileTargetRef = useRef<AvatarTarget>('create')
   const returnFocusToNewRef = useRef(false)
   const createCardId = useId()
   const createHeadingId = useId()
@@ -33,6 +186,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState<ProfileColor>(() => nextProfileColor(profiles))
+  const [newAvatar, setNewAvatar] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const creatingRef = useRef(false)
@@ -41,9 +195,15 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editColor, setEditColor] = useState<ProfileColor>('indigo')
+  const [editAvatar, setEditAvatar] = useState<string | null>(null)
+  const [editAvatarDirty, setEditAvatarDirty] = useState(false)
   const [savingEdit, setSavingEdit] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const savingEditRef = useRef(false)
+
+  // Circular avatar crop modal state
+  const [cropFile, setCropFile] = useState<{ target: AvatarTarget; file: File } | null>(null)
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null)
 
   // 2-step inline delete confirmation state
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -59,9 +219,24 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }, [])
 
   useEffect(() => {
+    if (cropFile === null) {
+      setCropSourceUrl(null)
+      return
+    }
+    const objectUrl = URL.createObjectURL(cropFile.file)
+    setCropSourceUrl(objectUrl)
+    return () => {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }, [cropFile])
+
+  useEffect(() => {
     if (editingId !== null && !profiles.some((item) => item.id === editingId)) {
       setEditingId(null)
+      setEditAvatar(null)
+      setEditAvatarDirty(false)
       setEditError(null)
+      setCropFile((prev) => (prev?.target === 'edit' ? null : prev))
     }
     if (confirmDeleteId !== null && !profiles.some((item) => item.id === confirmDeleteId)) {
       setConfirmDeleteId(null)
@@ -89,23 +264,67 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const atLimit = profiles.length >= MAX_PROFILES
   const hasInFlightMutation = creating || savingEdit || deletingId !== null
 
+  const setTargetError = (target: AvatarTarget, message: string | null): void => {
+    if (target === 'create') setCreateError(message)
+    else setEditError(message)
+  }
+
+  const openFilePicker = (target: AvatarTarget): void => {
+    if (creatingRef.current || savingEditRef.current || deletingRef.current) return
+    fileTargetRef.current = target
+    const input = fileInputRef.current
+    if (!input) return
+    input.value = ''
+    input.click()
+  }
+
+  const handleSelectedImageFile = (target: AvatarTarget, file: File): void => {
+    setTargetError(target, null)
+    if (file.size === 0) {
+      setTargetError(target, words.invalidImage)
+      return
+    }
+    if (file.size > MAX_UPLOAD_IMAGE_BYTES) {
+      setTargetError(target, words.imageTooLarge)
+      return
+    }
+    if (file.type !== '' && !ACCEPTED_AVATAR_MIME_TYPES.has(file.type)) {
+      setTargetError(target, words.invalidImage)
+      return
+    }
+    void hasRasterImageSignature(file).then((valid) => {
+      if (!mountedRef.current) return
+      if (!valid) {
+        setTargetError(target, words.invalidImage)
+        return
+      }
+      setCropFile({ target, file })
+    })
+  }
+
   const closeCreateSilently = (): void => {
     returnFocusToNewRef.current = false
     setIsCreateOpen(false)
     setNewName('')
+    setNewAvatar(null)
     setCreateError(null)
+    setCropFile((prev) => (prev?.target === 'create' ? null : prev))
   }
 
   const beginCreate = (): void => {
     if (atLimit || creatingRef.current || savingEditRef.current || deletingRef.current) return
     returnFocusToNewRef.current = false
     setEditingId(null)
+    setEditAvatar(null)
+    setEditAvatarDirty(false)
     setEditError(null)
     setConfirmDeleteId(null)
     setDeleteError(null)
     setNewName('')
     setNewColor(nextProfileColor(profiles))
+    setNewAvatar(null)
     setCreateError(null)
+    setCropFile(null)
     setIsCreateOpen(true)
   }
 
@@ -114,7 +333,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     returnFocusToNewRef.current = true
     setIsCreateOpen(false)
     setNewName('')
+    setNewAvatar(null)
     setCreateError(null)
+    setCropFile((prev) => (prev?.target === 'create' ? null : prev))
   }
 
   const beginEdit = (item: ProfileSummary): void => {
@@ -125,13 +346,19 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     setEditingId(item.id)
     setEditName(item.name)
     setEditColor(item.color)
+    setEditAvatar(item.avatar ?? null)
+    setEditAvatarDirty(false)
     setEditError(null)
+    setCropFile(null)
   }
 
   const cancelEdit = (): void => {
     if (creatingRef.current || savingEditRef.current || deletingRef.current) return
     setEditingId(null)
+    setEditAvatar(null)
+    setEditAvatarDirty(false)
     setEditError(null)
+    setCropFile((prev) => (prev?.target === 'edit' ? null : prev))
   }
 
   const commitEdit = (profileId: string): void => {
@@ -145,10 +372,18 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     savingEditRef.current = true
     setSavingEdit(true)
     setEditError(null)
-    void run({ type: 'update-profile', profileId, name: trimmed, color: editColor })
+    void run({
+      type: 'update-profile',
+      profileId,
+      name: trimmed,
+      color: editColor,
+      ...(editAvatarDirty ? { avatar: editAvatar } : {}),
+    })
       .then(() => {
         if (!mountedRef.current) return
         setEditingId(null)
+        setEditAvatar(null)
+        setEditAvatarDirty(false)
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return
@@ -164,6 +399,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     if (creatingRef.current || deletingRef.current || savingEditRef.current) return
     closeCreateSilently()
     setEditingId(null)
+    setEditAvatar(null)
+    setEditAvatarDirty(false)
     setEditError(null)
     setConfirmDeleteId(profileId)
     setDeleteError(null)
@@ -210,12 +447,18 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     creatingRef.current = true
     setCreating(true)
     setCreateError(null)
-    void run({ type: 'create-profile', name: trimmed, color: newColor })
+    void run({
+      type: 'create-profile',
+      name: trimmed,
+      color: newColor,
+      ...(newAvatar !== null ? { avatar: newAvatar } : {}),
+    })
       .then(() => {
         if (!mountedRef.current) return
         returnFocusToNewRef.current = false
         setIsCreateOpen(false)
         setNewName('')
+        setNewAvatar(null)
         setCreateError(null)
         setNewColor(nextProfileColor([...profiles, { color: newColor }]))
       })
@@ -231,6 +474,23 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   return (
     <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="profile-avatar-file-input"
+        data-profile-avatar-file-input=""
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0]
+          if (file !== undefined) {
+            handleSelectedImageFile(fileTargetRef.current, file)
+          }
+          event.currentTarget.value = ''
+        }}
+      />
+
       <header className="profiles-settings-header">
         <h1>{common.profiles}</h1>
         <p>{words.intro}</p>
@@ -300,6 +560,23 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
               commitCreate()
             }}
           >
+            <ProfileAvatarField
+              name={newName.trim() || words.newProfile}
+              color={newColor}
+              avatar={newAvatar}
+              disabled={creating || atLimit}
+              testPrefix="create"
+              onPickClick={() => {
+                openFilePicker('create')
+              }}
+              onDropFile={(file) => {
+                handleSelectedImageFile('create', file)
+              }}
+              onRemove={() => {
+                setNewAvatar(null)
+                if (createError !== null) setCreateError(null)
+              }}
+            />
             <div className="profile-inline-fields">
               <label className="profile-settings-field">
                 <span>{words.nameLabel}</span>
@@ -362,7 +639,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
           const isEditing = editingId === item.id
           const isConfirmingDelete = confirmDeleteId === item.id
           const isDeleting = deletingId === item.id
-          const colorName = words.colors[item.color]
+          const colorName = profileColorDisplayLabel(item.color, words.colors)
 
           return (
             <li
@@ -370,15 +647,20 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
               className={isCurrent ? 'profile-card current' : 'profile-card'}
               data-profile-card={item.id}
               data-profile-color={item.color}
+              style={profileColorStyle(item.color)}
             >
               <div className="profile-card-main">
-                <ProfileAvatar profile={item} size="lg" />
+                <ProfileAvatar profile={item} avatar={item.avatar} size="lg" />
                 <div className="profile-card-body">
                   <div className="profile-card-title">
                     <span className="profile-card-name label" title={item.name}>
                       {item.name}
                     </span>
-                    <span className="profile-color-pill" data-profile-color={item.color}>
+                    <span
+                      className="profile-color-pill"
+                      data-profile-color={item.color}
+                      style={profileColorStyle(item.color)}
+                    >
                       <span className="profile-color-dot" aria-hidden="true" />
                       <span>{colorName}</span>
                     </span>
@@ -457,6 +739,24 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     commitEdit(item.id)
                   }}
                 >
+                  <ProfileAvatarField
+                    name={editName.trim() || item.name}
+                    color={editColor}
+                    avatar={editAvatar}
+                    disabled={savingEdit}
+                    testPrefix="edit"
+                    onPickClick={() => {
+                      openFilePicker('edit')
+                    }}
+                    onDropFile={(file) => {
+                      handleSelectedImageFile('edit', file)
+                    }}
+                    onRemove={() => {
+                      setEditAvatar(null)
+                      setEditAvatarDirty(true)
+                      if (editError !== null) setEditError(null)
+                    }}
+                  />
                   <div className="profile-inline-fields">
                     <label className="profile-settings-field">
                       <span>{words.nameLabel}</span>
@@ -562,6 +862,30 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
           )
         })}
       </ul>
+
+      {cropFile !== null && cropSourceUrl !== null && (
+        <ProfileAvatarCropper
+          sourceUrl={cropSourceUrl}
+          color={cropFile.target === 'create' ? newColor : editColor}
+          onChangePhoto={() => {
+            openFilePicker(cropFile.target)
+          }}
+          onCancel={() => {
+            setCropFile(null)
+          }}
+          onApply={(dataUrl) => {
+            if (cropFile.target === 'create') {
+              setNewAvatar(dataUrl)
+              setCreateError(null)
+            } else {
+              setEditAvatar(dataUrl)
+              setEditAvatarDirty(true)
+              setEditError(null)
+            }
+            setCropFile(null)
+          }}
+        />
+      )}
     </>
   )
 }

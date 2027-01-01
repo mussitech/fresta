@@ -8,7 +8,12 @@ import {
 import type { BrowserState } from '../shared/types.ts'
 import { CLOSE, PLUS, SLIDERS } from './icons.tsx'
 import { OverlayCard } from './OverlayCard.tsx'
-import { nextProfileColor, ProfileAvatar, profileErrorMessage } from './ProfileAvatar.tsx'
+import {
+  nextProfileColor,
+  ProfileAvatar,
+  profileColorStyle,
+  profileErrorMessage,
+} from './ProfileAvatar.tsx'
 import { ProfileColorPicker } from './ProfileColorPicker.tsx'
 import { useText } from './text.ts'
 import { useOverlayFit } from './useOverlayFit.ts'
@@ -180,8 +185,12 @@ function ProfilesPanel({
       aria-labelledby="profiles-popover-title"
       data-profiles-popover=""
     >
-      <header className="profiles-hero" data-profile-color={profile.color}>
-        <ProfileAvatar profile={profile} size="lg" />
+      <header
+        className="profiles-hero"
+        data-profile-color={profile.color}
+        style={profileColorStyle(profile.color)}
+      >
+        <ProfileAvatar profile={profile} avatar={profile.avatar} size="lg" />
         <div className="profiles-hero-body">
           <h1 id="profiles-popover-title" className="label" title={profile.name}>
             {profile.name}
@@ -217,6 +226,7 @@ function ProfilesPanel({
                   className="profiles-row"
                   data-profile-row={item.id}
                   data-profile-color={item.color}
+                  style={profileColorStyle(item.color)}
                   title={
                     item.openWindows > 0
                       ? `${item.name} · ${words.windowCount(item.openWindows)}`
@@ -226,7 +236,7 @@ function ProfilesPanel({
                     void run({ type: 'switch-profile', profileId: item.id })
                   }}
                 >
-                  <ProfileAvatar profile={item} size="md" />
+                  <ProfileAvatar profile={item} avatar={item.avatar} size="md" />
                   <span className="profiles-row-name label">{item.name}</span>
                   {item.isDefault && <span className="profiles-row-tag">{words.defaultBadge}</span>}
                   {item.openWindows > 0 && (
