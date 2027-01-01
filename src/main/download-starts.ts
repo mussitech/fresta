@@ -3,7 +3,8 @@
  * the page, the tab or the agent still being there when the file arrives.
  *
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
- *   windows are pages alike.
+ *   windows are pages alike. The request of an address an agent loads is the agent's, whoever pressed
+ *   in the page meanwhile.
  * - No request seen (`blob:`, `data:`): whoever drives the live page the file comes from.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
  *   got the file, if it is still connected when the file comes; else the person.
@@ -97,7 +98,7 @@ interface Retry {
 }
 
 /** What follows `#` does not ask for another file. */
-const bare = (url: string): string => url.split('#', 1)[0] ?? ''
+export const bare = (url: string): string => url.split('#', 1)[0] ?? ''
 
 const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
   author.by === 'agent' ? { by: 'agent', agent: author.agent, page, isRetry: false } : author

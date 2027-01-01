@@ -63,6 +63,8 @@ interface Site {
   longest: number | null
   signIn: (password: string) => Promise<SignIn>
   fill: () => Promise<boolean | null>
+  /** What happens between a load of the agent and its request. */
+  loading: () => void
   openFails: boolean
 }
 
@@ -127,6 +129,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     longest: null,
     signIn: () => Promise.resolve({ end: 'done' }),
     fill: () => Promise.resolve(true),
+    loading: () => undefined,
     openFails: false,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
@@ -146,7 +149,11 @@ function setup(t: TestContext, { damaged = false } = {}) {
     'do',
     <T>(step: () => Promise<T>): Promise<T> => step(),
   )
-  t.mock.method(AgentPage.prototype, 'navigate', () => Promise.resolve())
+  t.mock.method(AgentPage.prototype, 'navigate', (_url: string, starting?: () => void) => {
+    starting?.()
+    web.loading()
+    return Promise.resolve()
+  })
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
     Promise.resolve({ secret: [here()], other: [] }),
   )
@@ -658,6 +665,19 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(99), undefined)
 })
 
+void test('what an agent loads is its request, though the person pressed before it left', async (t) => {
+  const { done, runner, web } = setup(t)
+  await done('open_tab', { url: site })
+  // The page held the load back, as a slow `beforeunload` does, and the person pressed meanwhile.
+  web.loading = () => {
+    runner.touched(1)
+  }
+  await done('navigate', { to: `${site}/file#part` })
+  assert.equal(runner.senderOf(1, `${site}/other`, 'mainFrame'), undefined)
+  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), 'agent-1')
+  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), undefined, 'one load, one request')
+})
+
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
   const { done, popUp, runner } = setup(t)
   await done('open_tab', { url: site })
@@ -862,7 +882,7 @@ void test('a copy the disk cannot mark is not sent, and the error names no priva
   const fail = (): never => {
     throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
   }
-  // Only what reaches the page is not the test's matter.
+  // What reaches the page is not what this tests.
   t.mock.method(AgentPage.prototype, 'upload', () => Promise.resolve('Resume'))
   const { writeFile: write } = fs.promises
   t.mock.method(childProcess, 'execFile', fail)
@@ -1509,7 +1529,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     async (b) => {
       await b.key()
       for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
-      // The first one forgotten ends as its tab would tell, the others as a closed one does.
       // The last one dropped had no room left: it ends as its tab tells, the others as closed ones do.
       b.ends(501)
       for (let id = 1; id <= 1001; id++) if (id !== 501) b.endsAfterClose(id)

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
 import { sleep } from '../sleep.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, PersonHasControl } from './agent-error.ts'
 import {
   dropPointFor,
   formatActionFeedback,
@@ -392,7 +392,7 @@ export class AgentPage {
   /** The person may take the page while steps wait for their turn, or in the middle of one. */
   #mustDrive(): void {
     if (this.#isWithPerson) {
-      throw new AgentError('The person has control of this tab. Call wait_for_human.')
+      throw new PersonHasControl()
     }
   }
 
@@ -416,8 +416,12 @@ export class AgentPage {
     await this.settle()
   }
 
-  async navigate(url: string): Promise<void> {
-    const loading = this.act(() => this.#page.loadURL(url))
+  /** `starting` is called only if the agent may go there, right before it does. */
+  async navigate(url: string, starting: () => void = () => undefined): Promise<void> {
+    const loading = this.act(() => {
+      starting()
+      return this.#page.loadURL(url)
+    })
     this.#refs.clear()
     this.#cursorShown = false
     this.#frames.clearWorlds()

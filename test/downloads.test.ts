@@ -2012,6 +2012,43 @@ void test('a profile that closes while a download is marked loses nothing', asyn
   await marked()
 })
 
+void test('a file whose mark does not fit in the time to close is not handed over', async (t) => {
+  const { downloads, open, start, answer, agentFolder, got, refused } = asking(t, agentPage)
+  t.mock.method(console, 'error', () => undefined)
+  const mine = start(personPage)
+  const held = start()
+  held.finish('completed')
+  void answer(true)
+  await Promise.resolve()
+  mine.finish('completed')
+  // Each look at the clock is ten seconds later: the time to close is over before a mark.
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => (now += 10_000))
+  downloads.dispose()
+  await marked()
+  // Linux has no mark to wait for, so none is late.
+  const isMarking = process.platform !== 'linux'
+  assert.deepEqual(
+    open()
+      .list()
+      .map(({ state, savePath }) => [state, savePath === '']),
+    isMarking
+      ? [
+          ['interrupted', true],
+          ['interrupted', true],
+        ]
+      : [
+          ['completed', false],
+          ['completed', false],
+        ],
+  )
+  // The person's file stays where it was saved; the held one goes, and the agent learns of none.
+  assert.equal(readFileSync(mine.savePath, 'utf8'), 'data')
+  assert.equal(existsSync(held.savePath), false)
+  assert.deepEqual(got, isMarking ? [] : [join(agentFolder, 'a.csv')])
+  assert.deepEqual(refused, isMarking ? ['a.csv'] : [])
+})
+
 void test('a file for the agent is marked before it gets its name', async (t) => {
   const { start, answer, agentFolder, got } = asking(t, agentPage)
   const rename = fs.renameSync
@@ -2067,7 +2104,10 @@ void test('what starts after its profile closed is let through only if it is the
   const { downloads, session, folder, open } = asking(t, agentPage)
   const from = (url: string): FakeDownload =>
     new FakeDownload({ filename: 'a.csv', url, initiatorOrigin: 'https://a.test' })
-  downloads.requested('https://files.test/mine.csv', 'mainFrame', personPage, { by: 'person' })
+  for (const name of ['mine', 'twin']) {
+    const url = `https://files.test/${name}.csv`
+    downloads.requested(url, 'mainFrame', personPage, { by: 'person' })
+  }
   downloads.dispose()
   const emit = (item: FakeDownload, page: DownloadPage): void => {
     session.emit(item, page)
@@ -2075,6 +2115,10 @@ void test('what starts after its profile closed is let through only if it is the
   const mine = from('https://files.test/mine.csv')
   emit(mine, personPage)
   assert.deepEqual([mine.getState(), dirname(mine.savePath)], ['progressing', join(folder, 'mine')])
+  // Neither is on the disk yet, and both are called the same.
+  const twin = from('https://files.test/twin.csv')
+  emit(twin, personPage)
+  assert.deepEqual([basename(mine.savePath), basename(twin.savePath)], ['a.csv', 'a 2.csv'])
   writeFileSync(mine.savePath, 'data')
   mine.finish('completed')
   assert.match(markOf(mine.savePath), MARKED)

@@ -20,7 +20,7 @@ import {
 } from '../shared/downloads.ts'
 import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
-import { markDownload, markDownloadNow } from './agents/quarantine.ts'
+import { isUnmarked, markDownload, markDownloadNow, markWaitingNow } from './agents/quarantine.ts'
 import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
@@ -32,6 +32,11 @@ const SAVE_AFTER = 1000
 const PROGRESS_THROTTLE = 200
 /** Which of these a session tells of its downloads now: a profile opened again watches it too. */
 const WATCHERS = new WeakMap<DownloadSession, Downloads>()
+/**
+ * Where a download will be, before a file is there. One list for all profiles, which share the
+ * downloads folder, and past the closing of each: what it was saving goes on.
+ */
+const RESERVED = new Set<string>()
 
 interface StoredDownload extends Omit<DownloadItemInfo, 'exists' | 'canRetry' | 'canResume'> {
   partition: string | null
@@ -270,7 +275,6 @@ export class Downloads {
   readonly #live = new Map<number, LiveDownload>()
   readonly #sessions = new Map<number, WeakRef<DownloadSession>>()
   readonly #endedSessions = new WeakSet<DownloadSession>()
-  readonly #reserved = new Set<string>()
   readonly #watched = new WeakSet<DownloadSession>()
   /** What ends each download that waits for the yes of the person, question and file. */
   readonly #held = new Map<number, () => void>()
@@ -548,7 +552,9 @@ export class Downloads {
   dispose(): void {
     if (this.#disposed) return
     try {
-      // What arrived is not lost: marked now, and on the list as completed.
+      // What arrived is not lost: marked now, and on the list as completed, as far as the time to
+      // close allows.
+      markWaitingNow()
       for (const end of [...this.#marking.values()]) end()
       for (const item of this.#items) {
         if (!this.#held.has(item.id)) continue
@@ -571,7 +577,6 @@ export class Downloads {
       this.#getters.clear()
       this.#live.clear()
       this.#sessions.clear()
-      this.#reserved.clear()
     }
   }
 
@@ -643,16 +648,20 @@ export class Downloads {
       item.cancel()
       return
     }
+    let reservedPath: string | null = null
     if (!this.#deps.askWhereToSave()) {
       try {
         const folder = this.#deps.userDownloadsFolder()
         mkdirSync(folder, { recursive: true })
-        item.setSavePath(freePath(folder, item.getFilename(), this.#reserved))
+        reservedPath = freePath(folder, item.getFilename(), RESERVED)
+        RESERVED.add(reservedPath)
+        item.setSavePath(reservedPath)
       } catch (error: unknown) {
         console.error('Could not prepare download path:', codeOf(error))
       }
     }
     item.once('done', (_event, state) => {
+      if (reservedPath !== null) RESERVED.delete(reservedPath)
       // The browser may be quitting: it cannot wait.
       if (state === 'completed') markDownloadNow(item.getSavePath())
     })
@@ -709,12 +718,12 @@ export class Downloads {
       try {
         const folder = agent ? this.#deps.agentFolder() : this.#deps.userDownloadsFolder()
         mkdirSync(folder, { recursive: true })
-        candidate = freePath(folder, item.getFilename(), this.#reserved)
-        this.#reserved.add(candidate)
+        candidate = freePath(folder, item.getFilename(), RESERVED)
+        RESERVED.add(candidate)
         item.setSavePath(candidate)
         reservedPath = candidate
       } catch (error: unknown) {
-        if (candidate !== null) this.#reserved.delete(candidate)
+        if (candidate !== null) RESERVED.delete(candidate)
         reservedPath = null
         if (agent) agentSaveFailed = true
         console.error('Could not prepare download path:', codeOf(error))
@@ -790,8 +799,8 @@ export class Downloads {
       why: NotDownloaded,
       { received, total }: { received: number; total: number },
     ): void => {
+      if (reservedPath !== null) RESERVED.delete(reservedPath)
       if (this.#disposed) return
-      if (reservedPath !== null) this.#reserved.delete(reservedPath)
       this.#live.delete(id)
       if (this.#items.includes(entry)) {
         if (finalPath !== '') {
@@ -856,12 +865,17 @@ export class Downloads {
       }
       // Marked before it is completed, and before an agent learns where it is.
       const end = (): void => {
-        if (this.#marking.delete(id)) settle(state, finalPath, why, bytes)
+        if (!this.#marking.delete(id)) return
+        if (!isUnmarked(finalPath)) {
+          settle(state, finalPath, why, bytes)
+          return
+        }
+        // Closing could not wait for its mark: it stays where it is, and nothing here opens it,
+        // shows it or tells of it.
+        entry.savePath = ''
+        settle('interrupted', '', why, bytes)
       }
-      this.#marking.set(id, () => {
-        markDownloadNow(finalPath)
-        end()
-      })
+      this.#marking.set(id, end)
       void markDownload(finalPath).then(end)
     }
 
@@ -936,12 +950,12 @@ export class Downloads {
       // too long to make while it closes.
       this.#marking.set(id, () => {
         if (!this.#marking.delete(id) || !this.#held.has(id)) return
-        markDownloadNow(held)
         try {
-          const moved = this.#renameToAgent(held)
+          // One that closing could not mark is not handed over.
+          const moved = isUnmarked(held) ? '' : this.#renameToAgent(held)
           if (moved === null) return
           this.#held.delete(id)
-          finish('completed', moved, 'failed', true)
+          finish(moved === '' ? 'interrupted' : 'completed', moved, 'failed', true)
           this.#discard(folder)
         } catch (error: unknown) {
           report(error)
@@ -951,7 +965,9 @@ export class Downloads {
         // Marked while nothing can reach it: a move keeps the mark.
         await markDownload(held)
         this.#marking.delete(id)
-        if (this.#held.has(id)) path = await this.#moveToAgent(held, () => this.#held.has(id))
+        if (this.#held.has(id) && !isUnmarked(held)) {
+          path = await this.#moveToAgent(held, () => this.#held.has(id))
+        }
       } catch (error: unknown) {
         report(error)
       }
@@ -992,7 +1008,7 @@ export class Downloads {
   #renameToAgent(held: string): string | null {
     const folder = this.#deps.agentFolder()
     mkdirSync(folder, { recursive: true })
-    const path = freePath(folder, parse(held).base, this.#reserved)
+    const path = freePath(folder, parse(held).base, RESERVED)
     try {
       renameSync(held, path)
       return path
@@ -1015,8 +1031,8 @@ export class Downloads {
     try {
       await copyFile(held, part, constants.COPYFILE_EXCL)
       await markDownload(part)
-      if (!isWanted()) return ''
-      const name = freePath(folder, parse(held).base, this.#reserved)
+      if (!isWanted() || isUnmarked(part)) return ''
+      const name = freePath(folder, parse(held).base, RESERVED)
       renameSync(part, name)
       return name
     } finally {

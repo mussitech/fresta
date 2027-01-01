@@ -66,7 +66,8 @@ reproduce it. Only the latest release gets fixes.
   started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
   agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
   acting), or your
-  click, key or toolbar. It stays so if the tab closes or changes hands before the file comes, and then
+  click, key or toolbar. An address an agent loads stays its own, though you press in the page before
+  the request leaves. It stays so if the tab closes or changes hands before the file comes, and then
   the card shows in the window in front. What you download is not asked about. In a tab an agent is
   driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
   and one of yours both still wait for the same address, a link or script goes before a page that was
@@ -84,7 +85,10 @@ reproduce it. Only the latest release gets fixes.
   Fresta lets them be opened or tells an agent where they are, so that the system warns before one runs.
   A file held for your yes is marked before it gets its name in `Downloads/Fresta`; one saved straight to
   its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
-  file without it. Not marked: what is left of a download that did not finish. Linux has no such mark.
+  file without it. Closing a profile or Fresta waits a few seconds, in all, for the marks still to be
+  written; a file whose mark did not fit is listed as interrupted, with nothing to open it, and no agent
+  is told where it is: one held for your yes is deleted, any other stays unmarked where it was saved.
+  Not marked either: what is left of a download that did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
   you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,

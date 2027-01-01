@@ -787,8 +787,9 @@ function startApp(): void {
           }
           const page = details.webContents
           if (page) {
-            const author = profileAuthorOf(target, page.id)
             const { url, resourceType, id } = details
+            const sender = target.tools?.senderOf(page.id, url, resourceType)
+            const author = authorOf(sender, (agent) => target.agents.get(agent))
             target.downloads.requested(url, resourceType, page, author, id)
           }
           const decision = decideBeforeRequest({
