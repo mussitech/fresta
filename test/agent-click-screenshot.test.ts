@@ -327,12 +327,12 @@ void test('AgentPage click checks toggle state post-settle and screenshot guards
   assert.equal(formatClickResult(await click(2)), 'Clicked "Save"')
   assert.equal(toggleCalls, 1)
 
-  const shot = await page.do(() => page.screenshot(true, () => []))
+  const shot = await page.screenshot(true, () => null)
   assert.deepEqual([shot.viewport.width, shot.image?.width], [1280, 2560])
   const clip = { x: 0, y: 0, width: 1280, height: 16_000, scale: 1 }
   assert.deepEqual(lastCapture, { format: 'png', captureBeyondViewport: true, clip })
   metrics = { cssContentSize: { width: 0, height: 0 } }
-  await page.do(() => page.screenshot(true, () => []))
+  await page.screenshot(true, () => null)
   assert.deepEqual(lastCapture, { format: 'png', captureBeyondViewport: true })
 })
 

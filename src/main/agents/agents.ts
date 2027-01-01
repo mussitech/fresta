@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename } from 'node:path'
+import { basename, sep } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { readingLeft } from '../../shared/hud.ts'
@@ -370,7 +370,8 @@ export class Agents {
   /** An agent that comes back to the same project gets its name, colour and tabs again. */
   connect(client: string, path: string): Agent {
     const home = homedir()
-    const folder = path.startsWith(home) ? `~${path.slice(home.length)}` : path
+    const isHome = path === home || path.startsWith(home + sep)
+    const folder = isHome ? `~${path.slice(home.length)}` : path
     const agents = [...this.#agents.values()]
     const known = agents.findLast(
       (agent) => !agent.connected && agent.client === client && agent.folder === folder,

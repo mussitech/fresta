@@ -1,11 +1,39 @@
-import { chmodSync, rmSync } from 'node:fs'
-import { createServer, type Socket } from 'node:net'
+import { chmodSync, rmSync, statSync } from 'node:fs'
+import { createServer, type Server, type Socket } from 'node:net'
+import { dirname } from 'node:path'
 import { onMessages } from '../../shared/lines.ts'
 import type { FromBrowser, ToBrowser, ToolResult } from '../../shared/tools.ts'
 import { newAddress } from './address.ts'
 import type { Agent, Agents } from './agents.ts'
 
 const isWindows = process.platform === 'win32'
+
+/**
+ * A socket is for its owner alone from the moment it is there: the file is made as the call is, with
+ * the umask of then. Its folder takes no one else's writing either. Where that cannot be had, no
+ * agent connects.
+ */
+function listenAsOwners(server: Server, address: string, path: string): void {
+  if (isWindows) {
+    server.listen(address)
+    return
+  }
+  try {
+    const folder = dirname(path)
+    const { mode } = statSync(folder)
+    if (mode & 0o022) chmodSync(folder, mode & 0o7755)
+    const before = process.umask(0o077)
+    try {
+      server.listen(address)
+    } finally {
+      process.umask(before)
+    }
+    chmodSync(path, 0o600)
+  } catch (error: unknown) {
+    console.error('Agents cannot connect:', error)
+    server.close()
+  }
+}
 
 /**
  * Listens for the connectors that agents start. Web pages can never reach it, and neither can
@@ -68,9 +96,7 @@ export function listenForAgents(
   }
   // Nothing left behind for another program to answer on.
   process.once('exit', cleanup)
-  server.listen(newAddress(path), () => {
-    if (!isWindows && !disposed) chmodSync(path, 0o600)
-  })
+  listenAsOwners(server, newAddress(path), path)
 
   return () => {
     if (disposed) return
