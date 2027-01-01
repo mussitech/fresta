@@ -547,6 +547,10 @@ export const es: Texts = {
     close: 'Cerrar',
     whatHappened: '¿Qué estabas haciendo cuando ocurrió?',
   },
+  sandbox: {
+    title: 'Fresta no funciona sin su sandbox',
+    text: 'El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado.\n\nEn Linux, el AppImage lo desactiva cuando el sistema no le deja crear uno: instala el .deb de github.com/mussitech/fresta/releases. Si no, quita la opción que lo desactiva, como --no-sandbox.',
+  },
   personCheck: {
     reason: (account) => `mostrar la contraseña de ${account}`,
     question: (account) => `¿Mostrar la contraseña de ${account}?`,

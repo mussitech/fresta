@@ -74,6 +74,9 @@ With the script, the installer runs by itself: only step 2 is yours.
 - **Others:** make the `.AppImage` executable and run it. Agents cannot connect to it, because its path
   changes on every start: use the `.deb`, or build it from source.
 
+Fresta does not run without its sandbox. The AppImage cannot make one where the system restricts it, as
+Ubuntu 23.10 and later do: it then says so and closes. Install the `.deb`.
+
 Saving accounts needs an unlocked keyring, such as GNOME Keyring or KWallet. Without one, as on many
 servers, Fresta browses normally but refuses to save accounts.
 

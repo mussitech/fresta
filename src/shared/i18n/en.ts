@@ -578,6 +578,11 @@ export const en = {
     close: 'Close',
     whatHappened: 'What were you doing when it happened?',
   },
+  /** Shown instead of the browser, when something turned its sandbox off. */
+  sandbox: {
+    title: 'Fresta cannot run without its sandbox',
+    text: 'The sandbox keeps web pages away from your computer, and it is turned off.\n\nOn Linux, the AppImage turns it off where the system does not let it make one: install the .deb from github.com/mussitech/fresta/releases instead. Otherwise, remove the option that turns it off, such as --no-sandbox.',
+  },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
     /** macOS completes it: "Fresta" is trying to … */

@@ -10,6 +10,10 @@ npm run package:dir     # the packaged app, in dist/
 npm run test:e2e        # an agent drives the packaged app, with no window
 ```
 
+Fresta does not start with `--no-sandbox`. On Linux, if the system does not let programs make a sandbox
+(Ubuntu 23.10 and later), `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` does until
+the next restart.
+
 `npm run dev` uses the same data folder as the installed app, and only one of them can run at a time. To
 keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
 

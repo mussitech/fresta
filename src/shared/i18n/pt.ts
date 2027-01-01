@@ -547,6 +547,10 @@ export const pt: Texts = {
     close: 'Fechar',
     whatHappened: 'O que você estava fazendo quando aconteceu?',
   },
+  sandbox: {
+    title: 'O Fresta não roda sem o sandbox',
+    text: 'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nNo Linux, o AppImage o desliga quando o sistema não deixa criar um: instale o .deb de github.com/mussitech/fresta/releases. Fora isso, tire a opção que o desliga, como --no-sandbox.',
+  },
   personCheck: {
     reason: (account) => `mostrar a senha de ${account}`,
     question: (account) => `Mostrar a senha de ${account}?`,

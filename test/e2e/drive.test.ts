@@ -60,14 +60,7 @@ test(
     // Only now, so that the agent has already looked for a browser that was closed.
     const browser = spawn(
       program,
-      [
-        '--hidden',
-        '--use-mock-keychain',
-        '--quiet',
-        `--user-data-dir=${profile}`,
-        // Hosted Linux machines do not let programs make their own sandbox.
-        ...(process.platform === 'linux' && process.env['CI'] ? ['--no-sandbox'] : []),
-      ],
+      ['--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
       { stdio: 'inherit' },
     )
     after(async () => {
@@ -96,6 +89,18 @@ test(
     assert.match(await call('read_page'), /Hello Ada/)
   },
 )
+
+test('it refuses to run without its sandbox, and leaves the profile unopened', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+  const { status, stderr } = spawnSync(
+    program,
+    ['--no-sandbox', '--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
+    { encoding: 'utf8', timeout: 30_000 },
+  )
+  assert.equal(status, 1, stderr)
+  assert.match(stderr, /does not run without its sandbox/)
+  assert.ok(!existsSync(join(profile, 'profiles')))
+})
 
 // Hosted machines have no Windows Hello, so the answer must be that it cannot ask.
 test(

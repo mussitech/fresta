@@ -32,6 +32,9 @@ linux:
   category: Network
   icon: build/icon-full.png
   maintainer: Mussi Tech <noreply@mussi.tech>
+# Without this, the menu entry of the AppImage always starts it with `--no-sandbox`.
+appImage:
+  executableArgs: []
 # What lets Fresta ask the system who is there before it shows a password.
 deb:
   fpm:

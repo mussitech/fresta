@@ -41,6 +41,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package:dir
+      # Fresta does not run without its sandbox, and Ubuntu restricts what makes one.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum npm run test:e2e
       - if: runner.os != 'Linux'
