@@ -4,11 +4,12 @@
  *
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
  *   windows are pages alike. A redirect does not ask again: one request id has one author.
- * - In a tab that an agent was the last to send somewhere from the browser's side, a download that
- *   no page and no gesture is behind is that agent's, whatever its address and whoever pressed in the
- *   page since: `AgentMoves`.
+ * - In a tab that an agent was the last to send somewhere from the browser's side, what answers that
+ *   move is the agent's, whoever pressed in the page since: `AgentMoves`.
  * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever sends that address
  *   from the live page the file comes from, as above.
+ * - Several requests of one page for one address: an agent's comes first, then an unknown one. The
+ *   person's alone does not speak for a page an agent drives by now.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
  *   got the file, if it is still connected when the file comes; else the person.
  * - No page, but a site that started it: a page that is gone. A link or a script of it goes on without
@@ -63,29 +64,59 @@ export function authorOf(
 /** What follows `#` does not ask for another file. */
 const bare = (url: string): string => url.split('#', 1)[0] ?? ''
 
+interface Move {
+  agent: string
+  isHistory: boolean
+  /** The addresses the browser itself began to load since the move. */
+  loaded: Set<string>
+  /** The one of the main frame whose request is not sent yet. */
+  awaited: string | undefined
+}
+
 /**
  * The tabs that an agent was the last to send somewhere from the browser's side: by an address, Back,
  * Forward or Reload.
  *
  * - A page that starts a download is named by it. What answers an address never is, so in such a tab
  *   a download that names none and has no gesture behind it is the agent's.
- * - After Back, Forward or Reload the answer may name the site that first asked for the page, which
- *   looks like a download of a script: any with no gesture is the agent's.
+ * - After Back, Forward or Reload the answer may name the site that first asked for the page. It is
+ *   the agent's too if its first address is one the browser itself began to load since then.
  * - Only the person's own move from the browser's side, the agent's next one and the end of the tab
  *   change this. Nothing a page does ends it or uses it up, so none can take the agent's file.
  */
 export class AgentMoves {
-  readonly #moves = new Map<number, { agent: string; isHistory: boolean }>()
+  readonly #moves = new Map<number, Move>()
 
   byAgent(tab: number, agent: string, isHistory: boolean): void {
-    this.#moves.set(tab, { agent, isHistory })
+    this.#moves.set(tab, { agent, isHistory, loaded: new Set(), awaited: undefined })
   }
 
-  /** The agent whose move this download may answer. */
-  ownerOf(tab: number, { initiator, hasUserGesture }: Asking): string | undefined {
+  /** A new document begins to load in the tab, in any frame, by the browser itself or by a page. */
+  began(tab: number, address: string, isBrowsers: boolean, isMainFrame: boolean): void {
+    const move = this.#moves.get(tab)
+    if (!move) return
+    const url = bare(sanitizeDownloadUrl(address))
+    if (isBrowsers && url !== '') move.loaded.add(url)
+    if (isMainFrame) move.awaited = isBrowsers ? url : undefined
+  }
+
+  /**
+   * The agent whose move this request of the main frame is: kept with the request, which outlives the
+   * tab.
+   */
+  sentBy(tab: number, address: string): string | undefined {
+    const move = this.#moves.get(tab)
+    if (!move || move.awaited !== bare(sanitizeDownloadUrl(address))) return undefined
+    move.awaited = undefined
+    return move.agent
+  }
+
+  /** The agent whose move this download may answer. `url` is its first address. */
+  ownerOf(tab: number, url: string, { initiator, hasUserGesture }: Asking): string | undefined {
     const move = this.#moves.get(tab)
     if (!move || hasUserGesture) return undefined
-    return initiator === '' || move.isHistory ? move.agent : undefined
+    const isAnswer = initiator === '' || (move.isHistory && move.loaded.has(url))
+    return isAnswer ? move.agent : undefined
   }
 
   /** The tab is gone, or the person moved it. */
@@ -114,7 +145,7 @@ export interface Asking {
 /** Who a download of a live page is from, when none of its requests was seen. */
 export interface PageAuthors {
   /** The agent whose move of the page this download may answer. */
-  ofMove: (pageId: number, asking: Asking) => Author | undefined
+  ofMove: (pageId: number, url: string, asking: Asking) => Author | undefined
   /** Who drives the page. */
   now: (pageId: number) => Author
 }
@@ -261,10 +292,22 @@ export class DownloadStarts {
     if (page) {
       const tab = tabOf(page)
       // Before the requests: one of the same address must not speak for what the agent asked.
-      const moved = authors.ofMove(tab.id, { initiator, hasUserGesture })
-      if (moved) return byRequest({ author: moved, page: tab })
-      const request = this.#requests.findLast((one) => one.url === first && one.page.id === tab.id)
-      if (request) return byRequest(take(this.#requests, request))
+      const moved = authors.ofMove(tab.id, first, { initiator, hasUserGesture })
+      const seen = this.#requests.filter((one) => one.url === first && one.page.id === tab.id)
+      if (moved) {
+        // Its request, if one was seen, is used up with it.
+        const own = seen.find(({ author }) => author.by === moved.by)
+        if (own) take(this.#requests, own)
+        return byRequest({ author: moved, page: tab })
+      }
+      const request = firstToAnswer(seen)
+      if (request) {
+        const now = request.author.by === 'person' ? authors.now(tab.id) : request.author
+        if (now.by === 'agent' && request.author.by === 'person') {
+          return byRequest({ author: now, page: tab })
+        }
+        return byRequest(take(this.#requests, request))
+      }
       const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
       if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
       return byRequest({ author: authors.now(tab.id), page: tab })

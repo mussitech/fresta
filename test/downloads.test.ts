@@ -51,7 +51,7 @@ import { settingsSectionOf } from '../src/shared/settings-screens.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const person: Author = { by: 'person' }
-/** A page with no load of an agent waiting in it. */
+/** A page no agent sent anywhere. */
 const driven = (now: PageAuthors['now']): PageAuthors => ({ ofMove: () => undefined, now })
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 

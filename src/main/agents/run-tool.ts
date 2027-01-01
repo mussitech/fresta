@@ -45,6 +45,15 @@ type Handlers = {
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
+  on(
+    event: 'did-start-navigation',
+    listener: (details: {
+      url: string
+      isMainFrame: boolean
+      isSameDocument: boolean
+      initiator?: object | null | undefined
+    }) => void,
+  ): unknown
   readonly mainFrame?: WebFrameMain
   readonly navigationHistory?: Pick<
     WebContents['navigationHistory'],
@@ -157,6 +166,9 @@ export class ToolRunner {
   /** Who last drove each tab: an agent, or null once the person used it after that. */
   readonly #drivers = new Map<number, string | null>()
   readonly #moves = new AgentMoves()
+  /** The tabs the person used a control of the browser on, until something loads for it. */
+  readonly #leavingByPerson = new Set<number>()
+  readonly #watched = new Set<number>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
@@ -273,12 +285,40 @@ export class ToolRunner {
   }
 
   #drive(tab: number, agent: string | null): void {
-    if (!this.#drivers.has(tab)) {
-      this.#tabs.contentsOf(tab)?.once('destroyed', () => {
-        this.#drivers.delete(tab)
-      })
-    }
+    this.#watch(tab)
+    if (agent !== null) this.#leavingByPerson.delete(tab)
     this.#drivers.set(tab, agent)
+  }
+
+  /** Hears what begins to load in a tab, and forgets it with the tab. */
+  #watch(tab: number): void {
+    const contents = this.#tabs.contentsOf(tab)
+    if (!contents || this.#watched.has(tab)) return
+    this.#watched.add(tab)
+    contents.on('did-start-navigation', ({ url, isMainFrame, isSameDocument, initiator }) => {
+      // None: the browser itself. A page's `replaceState` or `#` says so too, and loads nothing.
+      const isBrowsers = !initiator
+      if (this.#disposed) return
+      if (isBrowsers && this.#leavingByPerson.has(tab)) {
+        this.touched(tab)
+        if (isSameDocument) return
+        this.#leavingByPerson.delete(tab)
+        this.#moves.forget(tab)
+      }
+      if (!isSameDocument) this.#moves.began(tab, url, isBrowsers, isMainFrame)
+    })
+    contents.once('destroyed', () => {
+      this.#watched.delete(tab)
+      this.#drivers.delete(tab)
+      this.#moves.forget(tab)
+      this.#leavingByPerson.delete(tab)
+    })
+  }
+
+  /** Who sends a request of a tab: for the main frame, maybe what the agent's move asked for. */
+  senderOf(tab: number, url: string, resourceType: string): string | undefined {
+    const moved = resourceType === 'mainFrame' ? this.#moves.sentBy(tab, url) : undefined
+    return moved ?? this.driverOf(tab)
   }
 
   /**
@@ -293,14 +333,18 @@ export class ToolRunner {
   }
 
   /** The agent whose move of the tab this download may answer. */
-  moveOf(tab: number, asking: Asking): string | undefined {
-    return this.#moves.ownerOf(tab, asking)
+  moveOf(tab: number, url: string, asking: Asking): string | undefined {
+    return this.#moves.ownerOf(tab, url, asking)
   }
 
-  /** The person moved the tab with the browser's controls: what it loads now is not the agent's. */
+  /**
+   * The person used a control of the browser that moves the tab. It counts once something loads for
+   * it: one with nowhere to go, or that the page refuses or cancels, changes nothing.
+   */
   moved(tab: number): void {
-    this.touched(tab)
-    this.#moves.forget(tab)
+    if (this.#disposed) return
+    this.#watch(tab)
+    this.#leavingByPerson.add(tab)
   }
 
   /** The tab stops being the agent's, for good. */
@@ -324,6 +368,8 @@ export class ToolRunner {
     this.#taken.clear()
     this.#drivers.clear()
     this.#moves.clear()
+    this.#leavingByPerson.clear()
+    this.#watched.clear()
     this.#given.clear()
     this.#asked.clear()
     this.#approved.clear()
@@ -716,9 +762,9 @@ export class ToolRunner {
       },
     )
     this.#pages.set(id, page)
+    this.#watch(id)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
-      this.#moves.forget(id)
       this.#kept.delete(id)
       this.#taken.delete(id)
     })

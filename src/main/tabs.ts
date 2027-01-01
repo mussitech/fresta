@@ -1162,6 +1162,7 @@ export class Tabs {
     const onMouse = (_event: Electron.Event, { type, button }: Electron.MouseInputEvent): void => {
       if (type !== 'mouseDown') return
       touched()
+      // Always the person's: an agent's mouse has only the left button.
       if (button !== undefined && HISTORY_BUTTONS.has(button)) this.onTabMoved(id)
     }
     page.on('before-mouse-event', onMouse)
