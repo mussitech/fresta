@@ -22,14 +22,15 @@ reproduce it. Only the latest release gets fixes.
   leaves the clipboard then, though a clipboard manager may keep a copy.
 - **A password you did not type or import is not thrown away.** When another takes its place, or a change
   is not confirmed, it stays in the vault, shown with the saved one. It goes only if the page never got it,
-  or with the account when you remove it, or when you clear it.
+  or with the account when you remove it, or when you clear it, and then only the ones the list showed you.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
-- **Agents ask before they use an account.** "This time" is one sign-in, one new account or one
-  password change, by the agent that asked. **"Always on this site" is broad:** every program that
+- **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
+  agent that asked, and "Change it" one password change. The card names the site on a line of its own,
+  apart from the names that agents choose. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
   vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
   permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
