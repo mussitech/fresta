@@ -15,7 +15,7 @@ import { AgentError } from './agent-error.ts'
 
 const XATTR = '/usr/bin/xattr'
 const LONGEST = 5000
-/** What closing may hold the browser, in all, however many profiles and files close together. */
+/** What the closing of one profile, and the quit, may each hold the browser. */
 const CLOSING = 3000
 /** So that the names of one call fit in what the system takes. */
 const MOST_AT_ONCE = 500
@@ -35,14 +35,8 @@ const waiting = new Set<Waiting>()
 /** What the time to close ran out for. */
 const late = new Set<string>()
 let writing: Promise<void> | undefined
-let closeBy = 0
-
-/** A new time only once the last one is long over: those that close together share it. */
-function closingDeadline(): number {
-  const now = Date.now()
-  if (now > closeBy + CLOSING || closeBy > now + CLOSING) closeBy = now + CLOSING
-  return closeBy
-}
+/** How long files that ended after their profile closed have held the browser, since the start. */
+let heldSinceClosed = 0
 
 /** Once: closing may have answered it already. */
 function answer(one: Waiting, error?: unknown): void {
@@ -101,16 +95,12 @@ export function markDownload(path: string, owner?: object): Promise<void> {
 
 export const isUnmarked = (path: string): boolean => late.has(path)
 
-/**
- * Writes, holding the browser, every mark of `owner` still waiting, within the time to close. What
- * others wait for is left as it is.
- */
-export function markWaitingNow(owner: object): void {
-  const own = [...waiting].filter((one) => one.owner === owner)
-  for (const one of own) waiting.delete(one)
-  const deadline = closingDeadline()
-  for (let from = 0; from < own.length; from += MOST_AT_ONCE) {
-    const batch = own.slice(from, from + MOST_AT_ONCE)
+/** Writes these now, holding the browser, as far as `CLOSING` from when it begins. */
+function writeNow(taken: readonly Waiting[]): void {
+  for (const one of taken) waiting.delete(one)
+  const deadline = Date.now() + CLOSING
+  for (let from = 0; from < taken.length; from += MOST_AT_ONCE) {
+    const batch = taken.slice(from, from + MOST_AT_ONCE)
     const errors = markAllNow(
       batch.map(({ path }) => path),
       deadline,
@@ -123,12 +113,24 @@ export function markWaitingNow(owner: object): void {
   }
 }
 
+/** For a profile that closes. What others wait for is left as it is. */
+export function markWaitingNow(owner: object): void {
+  writeNow([...waiting].filter((one) => one.owner === owner))
+}
+
+/** At quit, before the profiles close: every mark still waiting, whether a profile has it or not. */
+export function markAllWaitingNow(): void {
+  writeNow([...waiting])
+}
+
 /**
- * The same for one file that starts to wait as its profile is gone. Once the time to close is over
- * the browser is not quitting, or can wait no longer: it is marked in turn.
+ * The same for one file that starts to wait as its profile is gone. Once those have held the browser
+ * for the time to close, the rest are marked in turn: the quit writes what still waits.
  */
 export function markDownloadNow(path: string): void {
-  const error = markAllNow([path], closingDeadline()).get(path)
+  const from = Date.now()
+  const error = markAllNow([path], from + CLOSING - heldSinceClosed).get(path)
+  heldSinceClosed += Date.now() - from
   if (codeOf(error) === 'ETIMEDOUT') void markDownload(path)
   else if (error !== undefined) report('A download', error)
 }

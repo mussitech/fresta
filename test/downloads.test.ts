@@ -18,7 +18,7 @@ import os, { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
-import { markDownload } from '../src/main/agents/quarantine.ts'
+import { markAllWaitingNow, markDownload } from '../src/main/agents/quarantine.ts'
 import { authorOf, type Author } from '../src/main/download-starts.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
@@ -2080,6 +2080,30 @@ void test('closing one profile leaves the files of an open one as they were', as
   await marked()
   assert.equal(staying.downloads.list()[0]?.state, 'completed')
   assert.match(markOf(other.savePath), MARKED)
+})
+
+void test('a profile closed with nothing to mark takes no time from the next one', async (t) => {
+  const empty = asking(t, agentPage)
+  const next = asking(t, agentPage)
+  next.start(personPage).finish('completed')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  empty.downloads.dispose()
+  now += 4000
+  next.downloads.dispose()
+  assert.equal(next.downloads.list()[0]?.state, 'completed')
+  await marked()
+})
+
+void test('the quit also marks what no profile waits for', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-quit-'))
+  const path = join(folder, 'a.csv')
+  writeFileSync(path, 'data')
+  const waiting = markDownload(path)
+  markAllWaitingNow()
+  assert.match(markOf(path), MARKED)
+  await waiting
+  rmSync(folder, { recursive: true, force: true })
 })
 
 void test('a file for the agent is marked before it gets its name', async (t) => {
