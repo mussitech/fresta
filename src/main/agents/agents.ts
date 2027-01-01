@@ -51,6 +51,8 @@ export class Agent {
   #needTabId: number | null = null
   #question: string | null = null
   #doing: string | null = null
+  /** Messages said during a pause that the card has not said yet. */
+  readonly #unseen = new Set<AgentEntry>()
   #quiet: NodeJS.Timeout | undefined
 
   constructor(
@@ -122,7 +124,9 @@ export class Agent {
   }
 
   log(kind: AgentEntry['kind'], text: string, past = false): void {
-    this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now(), past })
+    const entry = { id: this.#nextEntry++, kind, text, at: Date.now(), past }
+    if (this.#paused && kind === 'message' && !past) this.#unseen.add(entry)
+    this.#entries.push(entry)
     if (this.#entries.length > KEPT_ENTRIES) this.#entries.shift()
     this.#onChange()
   }
@@ -154,16 +158,9 @@ export class Agent {
 
   setPaused(paused: boolean): void {
     if (paused === this.#paused) return
-    if (paused) {
-      this.#paused = true
-      this.#settle()
-    } else {
-      this.#endPause()
-      // The silence may have taken the card away before what it said could be read.
-      if (this.#doing === null && readingLeft(this.#entries, Date.now()) > 0) {
-        this.#show(texts().status.waiting, 0)
-      }
-    }
+    this.#paused = paused
+    if (paused) this.#settle()
+    else this.#reveal()
     this.#changed()
   }
 
@@ -175,6 +172,7 @@ export class Agent {
     if (question === this.#question) return
     this.#question = question
     this.#settle()
+    this.#reveal()
   }
 
   ask(reason: string, tabId: number | null = null): void {
@@ -190,6 +188,7 @@ export class Agent {
     this.#needTabId = null
     // What it said while it waited for the person is old once they answered.
     this.#settle()
+    this.#reveal()
     this.#changed()
   }
 
@@ -254,9 +253,11 @@ export class Agent {
     this.#needs = null
     this.#needTabId = null
     this.#question = null
-    this.#endPause()
-    this.#changed()
+    this.#paused = false
+    this.#reveal()
+    // The goodbye first: an agent that is told of as gone and quiet is forgotten.
     this.#show(texts().status.finished, FAREWELL)
+    this.#changed()
   }
 
   dispose(): void {
@@ -273,19 +274,30 @@ export class Agent {
     for (const wake of waiters) wake()
   }
 
-  /** What it said during a pause was never on the card: its time to be read starts now. */
-  #endPause(): void {
-    if (!this.#paused) return
-    this.#paused = false
-    for (const entry of this.#entries) if (!entry.past) entry.from = Date.now()
+  /**
+   * What it said during a pause gets its time to be read when the card can first say it: after
+   * Continue, and after what waits for the person. The caller publishes the state.
+   */
+  #reveal(): void {
+    if (this.#paused || this.#needs !== null || this.#question !== null) return
+    if (this.#unseen.size === 0) return
+    const from = Date.now()
+    for (const entry of this.#unseen) entry.from = from
+    this.#unseen.clear()
+    // The silence may have taken the card away before what it said could be read.
+    if (this.#doing === null) this.#arm(texts().status.waiting, 0)
   }
 
   /** `forMs` of silence take the card away, but not before what it says was read. */
   #show(doing: string, forMs?: number): void {
+    this.#arm(doing, forMs)
+    this.#onChange()
+  }
+
+  #arm(doing: string, forMs?: number): void {
     clearTimeout(this.#quiet)
     this.#doing = doing
     if (forMs !== undefined) this.#quietIn(forMs)
-    this.#onChange()
   }
 
   #quietIn(ms: number): void {
@@ -304,7 +316,7 @@ export class Agent {
 
   /** Ends what the card was saying: whatever takes its place, it does not come back. */
   #settle(): void {
-    for (const entry of this.#entries) entry.past = true
+    for (const entry of this.#entries) if (!this.#unseen.has(entry)) entry.past = true
   }
 
   #changed(): void {
