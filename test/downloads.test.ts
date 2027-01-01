@@ -10,6 +10,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -1661,4 +1663,47 @@ void test('C1 C3: a file is on the card as long as it waits, and goes with it', 
   assert.equal(profile.desk.prompt, null, 'the card goes when it is empty')
   assert.equal(existsSync(cancelled.savePath), false)
   assert.equal(page.isDestroyed(), false)
+})
+
+void test('D2: removed while it is copied to another disk, it does not reach the agent', async (t) => {
+  const { dir, profile, agent, start, settled, answer } = browsing(t)
+  const rename = fs.renameSync
+  t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+    if (from.endsWith('.csv')) throw Object.assign(new Error('another disk'), { code: 'EXDEV' })
+    rename(from, to)
+  })
+  const copy = fs.promises.copyFile
+  /** Each copy is done, and then waits to be told so. */
+  const waiting: (() => void)[] = []
+  t.mock.method(fs.promises, 'copyFile', async (from: string, to: string, mode: number) => {
+    await copy(from, to, mode)
+    const gate = Promise.withResolvers<undefined>()
+    waiting.push(() => {
+      gate.resolve(undefined)
+    })
+    await gate.promise
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  const arrive = async (): Promise<void> => {
+    await settled(start())
+    await answer('now')
+  }
+  const letThrough = async (): Promise<void> => {
+    while (waiting.length === 0) await new Promise(setImmediate)
+    waiting.shift()?.()
+    await new Promise(setImmediate)
+  }
+  await arrive()
+  assert.equal(agent.takeDownload(), undefined, 'still on its way')
+  await letThrough()
+  assert.equal(readFileSync(agent.takeDownload() ?? '', 'utf8'), 'data')
+  await arrive()
+  profile.downloads.remove(profile.downloads.list()[0]?.id ?? 0)
+  await letThrough()
+  assert.deepEqual([agent.takeDownload(), agent.takeRefused()?.why], [undefined, 'not-allowed'])
+  assert.equal(existsSync(join(dir, 'Fresta', 'a 2.csv')), false)
 })

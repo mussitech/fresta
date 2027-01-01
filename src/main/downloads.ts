@@ -1,13 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import {
-  constants,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-} from 'node:fs'
+import { constants, existsSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { copyFile, rm } from 'node:fs/promises'
 import { join, parse } from 'node:path'
 import {
   isDownloadActive,
@@ -18,6 +11,7 @@ import {
 } from '../shared/downloads.ts'
 import { freePath } from './agents/downloads.ts'
 import { DownloadStarts, type ByAgent, type Start } from './download-starts.ts'
+import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
 import type { Asker } from './vault/vault.ts'
@@ -161,9 +155,6 @@ const originOf = (raw: string): string => {
   return clean === '' ? '' : new URL(clean).origin
 }
 
-const codeOf = (error: unknown): string =>
-  typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'unknown'
-
 function parseDownloads(
   value: unknown,
   isAllowedPartition: (partition: string) => boolean,
@@ -275,7 +266,7 @@ export class Downloads {
     this.#items = parseDownloads(readJson(path), (partition) => this.#isAllowedPartition(partition))
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
     // Nothing of what was waiting when the browser closed, or stopped, is left.
-    this.#removeHeld(deps.heldFolder)
+    this.#discard(deps.heldFolder)
   }
 
   /** A page sent a request, which may turn into a download: `agent` drives its tab, if one does. */
@@ -538,7 +529,7 @@ export class Downloads {
         this.#progressTimer = undefined
       }
       for (const end of [...this.#held.values()]) end()
-      this.#removeHeld(this.#deps.heldFolder)
+      this.#discard(this.#deps.heldFolder)
       this.#getters.clear()
       this.#starts.clear()
       this.#live.clear()
@@ -829,17 +820,25 @@ export class Downloads {
       question.abort()
       finish(state, '', why)
       item.cancel()
-      this.#removeHeld(folder)
+      this.#discard(folder)
     }
-    const handOver = (): void => {
-      if (!isAllowed || !hasArrived || this.#disposed || !this.#held.delete(id)) return
+    let isMoving = false
+    const handOver = async (): Promise<void> => {
+      if (!isAllowed || !hasArrived || isMoving || this.#disposed || !this.#held.has(id)) return
+      isMoving = true
+      let path = ''
       try {
-        finish('completed', this.#moveToAgent(item.getSavePath()))
+        path = await this.#moveToAgent(item.getSavePath())
       } catch (error: unknown) {
         console.error('Could not hand a download over:', codeOf(error))
-        finish('interrupted', '')
       }
-      this.#removeHeld(folder)
+      // Cancelled, removed or closed while it was on its way: nothing of it stays.
+      if (!this.#held.delete(id)) {
+        if (path !== '') this.#discard(path)
+        return
+      }
+      finish(path === '' ? 'interrupted' : 'completed', path)
+      this.#discard(folder)
     }
     this.#held.set(id, () => {
       drop('cancelled', 'not-allowed')
@@ -850,7 +849,7 @@ export class Downloads {
         return
       }
       hasArrived = true
-      handOver()
+      void handOver()
     })
     verdict
       .then((yes) => {
@@ -859,14 +858,14 @@ export class Downloads {
           return
         }
         isAllowed = true
-        handOver()
+        return handOver()
       })
       .catch((error: unknown) => {
         console.error('A held download was not settled:', codeOf(error))
       })
   }
 
-  #moveToAgent(held: string): string {
+  async #moveToAgent(held: string): Promise<string> {
     const folder = this.#deps.agentFolder()
     mkdirSync(folder, { recursive: true })
     const path = freePath(folder, parse(held).base, this.#reserved)
@@ -874,16 +873,29 @@ export class Downloads {
       renameSync(held, path)
     } catch (error: unknown) {
       if (codeOf(error) !== 'EXDEV') throw error
-      copyFileSync(held, path, constants.COPYFILE_EXCL)
+      // Another disk: copied while the browser goes on, its name taken meanwhile.
+      // shortcut: closing in the middle of the copy leaves a part of the file, which the agent was
+      // not told of; copy under another name and rename if that ever matters.
+      this.#reserved.add(path)
+      try {
+        await copyFile(held, path, constants.COPYFILE_EXCL)
+      } finally {
+        this.#reserved.delete(path)
+      }
     }
     return path
   }
 
-  #removeHeld(folder: string): void {
-    try {
-      rmSync(folder, { recursive: true, force: true })
-    } catch (error: unknown) {
+  #discard(path: string): void {
+    const options = { recursive: true, force: true }
+    const report = (error: unknown): void => {
       console.error('A held download was not removed:', codeOf(error))
+    }
+    try {
+      rmSync(path, options)
+    } catch {
+      // Windows keeps a file open for a moment after its download is cancelled.
+      rm(path, { ...options, maxRetries: 10, retryDelay: 100 }).catch(report)
     }
   }
 
