@@ -123,6 +123,7 @@ export const es: Texts = {
     connected: 'Conectado',
     thinking: 'Pensando',
     agentNeedsYou: (agent) => `${agent} te necesita`,
+    agentsNeedYou: (count) => `${count} agentes te necesitan`,
   },
   panel: {
     openTab: 'Abrir esta pestaña',
@@ -135,6 +136,7 @@ export const es: Texts = {
     hint: 'Pide a uno de ellos que abra una página y síguelo aquí, en vivo.',
   },
   hud: {
+    goToTab: 'Ir a la pestaña',
     watch: 'Seguir a este agente',
     answer: 'Ir a lo que necesita, o abrir el panel si ya está delante',
     openPanel: 'Abrir el panel de agentes',

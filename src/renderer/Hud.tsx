@@ -14,10 +14,13 @@ import {
   hudLine,
   type HudLine,
 } from '../shared/hud.ts'
+import { hostOf, siteLabel } from '../shared/permissions.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { MINUS } from './icons.tsx'
+import { Initials } from './Monogram.tsx'
+import { SiteIcon } from './SiteIcon.tsx'
 import { useText } from './text.ts'
 
 const MAX_CARDS = 3
@@ -281,6 +284,8 @@ interface CardProps {
   agent: AgentState
   tab: TabState | undefined
   watching: boolean
+  /** The tab in sight in this window; null while Settings is. */
+  onScreenId: number | null
   showCollapse: boolean
   agentAttention: AgentAttentionMode
 }
@@ -288,7 +293,7 @@ interface CardProps {
 const isWaitingAgent = (agent: AgentState): boolean =>
   agent.connected && (agent.needs !== null || agent.question !== undefined)
 
-function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps) {
+function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }: CardProps) {
   const texts = useText()
   const { common, hud: words, status } = texts
   const { run } = window.browser
@@ -297,6 +302,9 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
   const isPaused = agent.paused && !isWaiting
   const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
   const alertPulse = isWaiting && agentAttention !== 'quiet'
+  const elsewhere = isWaiting && agent.asked?.id !== onScreenId ? agent.asked : undefined
+  // Said apart from the title, which is what the page wrote. A page with no host has none to say.
+  const site = elsewhere && hostOf(elsewhere.url) !== '' ? siteLabel(elsewhere.url) : null
   const cardClass = [
     'hud-card',
     isWaiting ? 'waiting' : isPaused ? 'paused' : '',
@@ -346,7 +354,7 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         {agent.needs !== null ? (
           <button
             type="button"
-            className="primary compact hud-action"
+            className={`${elsewhere ? 'secondary' : 'primary'} compact hud-action`}
             onClick={() => void run({ type: 'resolve-agent', id: agent.id })}
           >
             {common.done}
@@ -390,6 +398,29 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
             {line.text}
           </p>
         )
+      )}
+      {elsewhere && (
+        <div className="hud-asked">
+          {elsewhere.account === null ? (
+            <SiteIcon tab={elsewhere} busy={false} />
+          ) : (
+            <Initials account={elsewhere.account} live={false} />
+          )}
+          <span className="hud-asked-title" title={elsewhere.title}>
+            {elsewhere.title}
+          </span>
+          {site !== null && <span className="hud-asked-site">{site}</span>}
+          <button
+            type="button"
+            className="primary compact hud-action"
+            aria-label={[`${words.goToTab}: ${elsewhere.title}`, site].filter(Boolean).join(' · ')}
+            onClick={() =>
+              void run({ type: 'focus-waiting-agent', agentId: agent.id, fromCard: true })
+            }
+          >
+            {words.goToTab}
+          </button>
+        </div>
       )}
     </section>
   )
@@ -503,6 +534,7 @@ export function Hud({ state }: { state: BrowserState }) {
           agent={agent}
           tab={tabOf(agent)}
           watching={active?.agentId === agent.id}
+          onScreenId={state.settingsTab?.active ? null : state.activeId}
           showCollapse={index === 0}
           agentAttention={state.agentAttention}
         />
