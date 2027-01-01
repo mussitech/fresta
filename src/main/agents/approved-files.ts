@@ -102,7 +102,7 @@ export class ApprovedFiles {
       files.map(({ path }) => path),
       async (path, copy) => {
         if ((await contentStamp(path, copy)) !== stamps.get(path)) throw changed(path)
-        if (isShown) markAsFromOutside(copy)
+        if (isShown) await markAsFromOutside(copy)
         return copy
       },
     )

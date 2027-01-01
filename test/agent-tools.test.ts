@@ -862,11 +862,13 @@ void test('a copy the disk cannot mark is not sent, and the error names no priva
   const fail = (): never => {
     throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
   }
-  const { writeFileSync: write } = fs
-  t.mock.method(childProcess, 'execFileSync', fail)
-  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
-    if (String(args[0]).endsWith(':Zone.Identifier')) fail()
-    write(...args)
+  // Only what reaches the page is not the test's matter.
+  t.mock.method(AgentPage.prototype, 'upload', () => Promise.resolve('Resume'))
+  const { writeFile: write } = fs.promises
+  t.mock.method(childProcess, 'execFile', fail)
+  t.mock.method(fs.promises, 'writeFile', async (...args: Parameters<typeof write>) => {
+    if (typeof args[0] === 'string' && args[0].endsWith(':Zone.Identifier')) fail()
+    await write(...args)
   })
   syncBuiltinESMExports()
   t.after(() => {
@@ -964,15 +966,28 @@ void test('what a tab does as its agent closes it is the agent doing', async (t)
 function takenAt(isPress: (method: string, params: string) => boolean) {
   const did: string[] = []
   const driver = { title: 'Claude', color: '#5aa9ff', paused: false, doing: null }
+  let emit: (method: string, params: object) => void = () => undefined
+  type Listener = (event: unknown, method: string, params: unknown, sessionId?: string) => void
+  function on(event: 'detach', listener: () => void): void
+  function on(event: 'message', listener: Listener): void
+  function on(event: 'detach' | 'message', listener: Listener): void {
+    if (event === 'message')
+      emit = (method, params) => {
+        listener({}, method, params)
+      }
+  }
   const page = new AgentPage(
     {
       debugger: {
-        on: () => undefined,
+        on,
         attach: () => undefined,
         isAttached: () => true,
         sendCommand: (method, params) => {
           const script = JSON.stringify(params)
           if (method.startsWith('Input.')) did.push('input')
+          if (method === 'DOM.setFileInputFiles' || script.includes('.fillNewPassword(')) {
+            did.push('written')
+          }
           if (!driver.paused && isPress(method, script)) {
             driver.paused = true
             did.push('person')
@@ -987,10 +1002,35 @@ function takenAt(isPress: (method: string, params: string) => boolean) {
           if (method === 'Page.getLayoutMetrics') {
             return Promise.resolve({ cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } })
           }
-          return Promise.resolve({ result: { value: script.includes('.locate(') ? size : 0 } })
+          if (script.includes('mouseReleased')) {
+            queueMicrotask(() => {
+              emit('Page.fileChooserOpened', { backendNodeId: 5, frameId: 'm' })
+            })
+          }
+          const line = '[1] input:file "Resume"'
+          const value = script.includes('.readFrame(')
+            ? { text: line, lines: [{ text: line, refs: [1] }], refCount: 1, frames: [] }
+            : script.includes('.viewNewPassword(')
+              ? { origin: site, current: false, longest: null }
+              : script.includes('.locate(')
+                ? {
+                    ...size,
+                    x: 1,
+                    y: 1,
+                    rect: { left: 0, top: 0, ...size },
+                    kind: 'file',
+                    label: 'Resume',
+                    coveredBy: null,
+                    toggle: null,
+                  }
+                : 0
+          return Promise.resolve({ result: { value } })
         },
       },
-      loadURL: () => Promise.resolve(),
+      loadURL: () => {
+        did.push('load')
+        return Promise.resolve()
+      },
       isDestroyed: () => false,
       isLoading: () => false,
       isLoadingMainFrame: () => false,
@@ -1001,7 +1041,10 @@ function takenAt(isPress: (method: string, params: string) => boolean) {
     () => void did.push('agent'),
   )
   const after = (): string[] => did.slice(did.indexOf('person') + 1)
-  return { page, after }
+  const dialog = (): void => {
+    emit('Page.javascriptDialogOpening', { type: 'alert', message: 'Saved' })
+  }
+  return { page, after, did, dialog }
 }
 
 void test("the person's press during the cursor's glide keeps the page theirs", async () => {
@@ -1027,6 +1070,48 @@ void test('input still on its way when the person takes the page does not take i
   await page.do(() => page.clickAt(1, 1))
   // The button is released, and the page stays the person's.
   assert.deepEqual(after(), ['input'])
+})
+
+void test("the person's press before a page is loaded or left stops the load", async () => {
+  for (const isMove of [false, true]) {
+    const { page, after } = takenAt((_method, script) => script.includes('.placeCursor('))
+    const moved: string[] = []
+    await assert.rejects(
+      page.do(() => (isMove ? page.move(() => void moved.push('moved')) : page.navigate(site))),
+      /has control/,
+    )
+    assert.deepEqual([after(), moved], [[], []])
+  }
+})
+
+void test("the person's press on the file button's release keeps the files out", async (t) => {
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  const { page, after } = takenAt((_method, script) => script.includes('mouseReleased'))
+  await page.do(() => page.read())
+  await assert.rejects(
+    page.do(() => page.upload(1, [path], site)),
+    /has control/,
+  )
+  assert.deepEqual(after(), [])
+})
+
+void test("the person's press as a form is looked for writes nothing into it", async () => {
+  const { page, after } = takenAt((_method, script) => script.includes('.viewNewPassword('))
+  const password = { isChange: false, origins: [site], current: '', fresh: 'correct horse' }
+  await assert.rejects(
+    page.do(() => page.fillNewPassword(password)),
+    /has control/,
+  )
+  assert.deepEqual(after(), [])
+})
+
+void test('a dialog that comes while the agent does nothing is not its doing', async () => {
+  const { page, did, dialog } = takenAt(() => false)
+  await page.do(() => page.read())
+  dialog()
+  await new Promise(setImmediate)
+  assert.deepEqual(did, [])
 })
 
 const APP = 'https://a.test'
@@ -1089,6 +1174,13 @@ async function browser(t: TestContext) {
     },
     close: (tab = 1) => {
       closed.add(tab)
+    },
+    /** As Electron tells the end of a request whose tab closed: with no tab. */
+    endsAfterClose: (id: number) => {
+      starts.ended(id, undefined)
+    },
+    later: () => {
+      now += 60_000
     },
     /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
     arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
@@ -1397,6 +1489,45 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.asks('a')
       b.close()
       return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "an old navigation of the person's that ended after its tab closed",
+    'unknown',
+    (b) => {
+      b.person()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.close()
+      b.endsAfterClose(1)
+      b.later()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    'what no request tells of, long after the requests too many to remember ended',
+    'person',
+    async (b) => {
+      await b.key()
+      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      // The first one forgotten ends as its tab would tell, the others as a closed one does.
+      // The last one dropped had no room left: it ends as its tab tells, the others as closed ones do.
+      b.ends(501)
+      for (let id = 1; id <= 1001; id++) if (id !== 501) b.endsAfterClose(id)
+      b.later()
+      b.person()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    'what no request tells of, in a tab with a forgotten request still on its way',
+    'unknown',
+    async (b) => {
+      await b.key()
+      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      for (let id = 1; id <= 1001; id++) if (id !== 501) b.ends(id)
+      b.later()
+      b.person()
+      return b.arrives(['a'])
     },
   ],
   [

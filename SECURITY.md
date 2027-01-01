@@ -75,14 +75,16 @@ reproduce it. Only the latest release gets fixes.
   you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
   Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
   then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
-  covers it. This is a question before the agent gets the file, not a sandbox: a program running as your
+  covers it. A download that starts after its profile closed goes on only if it is yours; any other is
+  cancelled. This is a question before the agent gets the file, not a sandbox: a program running as your
   user can read your files without Fresta.
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
 - **Downloads are marked as files from the internet** on macOS and Windows, yours and an agent's, before
   Fresta lets them be opened or tells an agent where they are, so that the system warns before one runs.
-  A disk that cannot hold the mark keeps the file without it. Not marked: what is left of a download that
-  did not finish. Linux has no such mark.
+  A file held for your yes is marked before it gets its name in `Downloads/Fresta`; one saved straight to
+  its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
+  file without it. Not marked: what is left of a download that did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
   you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,

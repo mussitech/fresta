@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import {
+  readdirSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,9 +15,10 @@ import {
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import os, { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
+import { markDownload } from '../src/main/agents/quarantine.ts'
 import { authorOf, type Author } from '../src/main/download-starts.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
@@ -40,7 +42,7 @@ import {
   downloadsPopoverBounds,
   sanitizeDownloadUrl,
 } from '../src/shared/downloads.ts'
-import { MARKED, markOf } from './mark.ts'
+import { MARKED, markOf, marked } from './mark.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
 import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
@@ -533,6 +535,7 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   assert.equal(updatedA.receivedBytes, 75)
   dlA.receivedBytes = 100
   dlA.finish('completed')
+  await marked()
   assert.deepEqual(dlA.setSavePathCalls, [])
   const completedA = downloads.list().find((item) => item.id === idA)
   assert.ok(completedA)
@@ -561,7 +564,7 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   downloads.flush()
 })
 
-void test('agent downloads preserve auto-save, dedup, logging, and addDownload', (t) => {
+void test('agent downloads preserve auto-save, dedup, logging, and addDownload', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'fresta-dl-agent-'))
   t.after(() => {
     rmSync(folder, { recursive: true, force: true })
@@ -598,6 +601,7 @@ void test('agent downloads preserve auto-save, dedup, logging, and addDownload',
   writeFileSync(one.savePath, 'a,b\n1,2\n')
   one.finish('completed')
   two.finish('interrupted')
+  await marked()
 
   assert.deepEqual(added, [realpathSync(one.savePath)])
   assert.equal(logs.length, 2)
@@ -993,6 +997,8 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   syncDownloads.flush()
 
   downloads.flush()
+  // Before the folder goes: it ends what still waits for a mark, and saves no more.
+  downloads.dispose()
 })
 
 void test('parseSettings validates and persists askWhereToSave with false default', (t) => {
@@ -1126,6 +1132,7 @@ void test('tracks unseen downloads, monotonic latestCompletedAt, and respects is
   session.emit(img1, null)
   writeFileSync(img1.savePath, 'png-1')
   img1.finish('completed')
+  await marked()
   const firstCompletedAt = downloads.summary().latestCompletedAt
   assert.equal(typeof firstCompletedAt, 'number')
   assert.equal(downloads.summary().unseen, 1)
@@ -1133,6 +1140,7 @@ void test('tracks unseen downloads, monotonic latestCompletedAt, and respects is
   session.emit(img2, null)
   writeFileSync(img2.savePath, 'png-2')
   img2.finish('completed')
+  await marked()
   const secondCompletedAt = downloads.summary().latestCompletedAt
   assert.ok(secondCompletedAt !== null && firstCompletedAt !== null)
   assert.ok(secondCompletedAt > firstCompletedAt)
@@ -1157,6 +1165,7 @@ void test('tracks unseen downloads, monotonic latestCompletedAt, and respects is
   session.emit(live, null)
   writeFileSync(live.savePath, 'png-live')
   live.finish('completed')
+  await marked()
   const liveItem = downloads.list().find((item) => item.filename === 'live.png')
   assert.equal(liveItem?.unseen, false)
   assert.equal(downloads.summary().unseen, 3)
@@ -1407,7 +1416,7 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
   }
   const answer = async (allowed: boolean): Promise<void> => {
     verdicts.shift()?.(allowed)
-    await new Promise(setImmediate)
+    await marked()
   }
   return {
     ...base,
@@ -1566,14 +1575,14 @@ function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
   const settled = async (item: FakeDownload): Promise<string> => {
     if (item.savePath !== '') writeFileSync(item.savePath, 'data')
     item.finish('completed')
-    await new Promise(setImmediate)
+    await marked()
     return item.getState()
   }
   const answer = async (type: 'no' | 'now'): Promise<void> => {
     const { prompt } = profile.desk
     assert.ok(prompt, 'there is a question')
     await profile.desk.answer(prompt.id, { type })
-    await new Promise(setImmediate)
+    await marked()
   }
   const close = (): void => {
     closed = true
@@ -1710,7 +1719,7 @@ void test('D2: removed while it is copied to another disk, it does not reach the
     done = Promise.withResolvers()
     return async () => {
       release()
-      await new Promise(setImmediate)
+      await marked()
     }
   }
   await arrive()
@@ -1892,6 +1901,7 @@ void test('every finished download is marked as from outside, its bytes untouche
   const { downloads, start, answer, got, folder } = asking(t, agentPage)
   const mine = start(personPage)
   mine.finish('completed')
+  await marked()
   assert.match(markOf(mine.savePath), MARKED)
   assert.equal(readFileSync(mine.savePath, 'utf8'), 'data')
 
@@ -1909,7 +1919,7 @@ void test('every finished download is marked as from outside, its bytes untouche
   assert.match(markOf(late.savePath), MARKED)
 })
 
-void test("an agent's download that was not asked about is marked before the agent has it", (t) => {
+void test("an agent's download that was not asked about is marked before the agent has it", async (t) => {
   const { session, downloads, folder } = asking(t, agentPage)
   const marks: string[] = []
   const agent: DownloadAgent = {
@@ -1929,6 +1939,8 @@ void test("an agent's download that was not asked about is marked before the age
   other.emit(item, agentPage)
   writeFileSync(item.savePath, 'data')
   item.finish('completed')
+  assert.equal(marks.length, 0, 'not before it is marked')
+  await marked()
   assert.equal(marks.length, 1)
   assert.match(marks[0] ?? '', MARKED)
   assert.deepEqual([session.downloadedUrls, downloads.list()], [[], []])
@@ -1941,11 +1953,11 @@ void test('a disk that cannot hold the mark keeps the download and hands it over
   const fail = (): never => {
     throw Object.assign(new Error('no attributes here'), { code: 'ENOTSUP' })
   }
-  const { writeFileSync: write } = fs
-  t.mock.method(childProcess, 'execFileSync', fail)
-  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
-    if (String(args[0]).endsWith(':Zone.Identifier')) fail()
-    write(...args)
+  const { writeFile: write } = fs.promises
+  t.mock.method(childProcess, 'execFile', fail)
+  t.mock.method(fs.promises, 'writeFile', async (...args: Parameters<typeof write>) => {
+    if (typeof args[0] === 'string' && args[0].endsWith(':Zone.Identifier')) fail()
+    await write(...args)
   })
   t.mock.method(console, 'error', () => undefined)
   syncBuiltinESMExports()
@@ -1957,4 +1969,122 @@ void test('a disk that cannot hold the mark keeps the download and hands it over
   await answer(true)
   assert.equal(readFileSync(got[0] ?? '', 'utf8'), 'data')
   assert.equal(downloads.list()[0]?.state, 'completed')
+})
+
+void test('the browser goes on while downloads are marked, and they end in order', async (t) => {
+  const { downloads, start, got } = asking(t, agentPage)
+  const items = [start(personPage), start(personPage), start(personPage)]
+  for (const item of items) item.finish('completed')
+  assert.deepEqual(
+    downloads.list().map(({ state }) => state),
+    ['progressing', 'progressing', 'progressing'],
+    'completed only once marked',
+  )
+  await marked()
+  const done = downloads.list().toReversed()
+  assert.deepEqual(
+    done.map(({ state, savePath }) => [state, savePath]),
+    items.map((item) => ['completed', item.savePath]),
+  )
+  for (const item of items) assert.match(markOf(item.savePath), MARKED)
+  assert.deepEqual(got, [])
+})
+
+void test('a profile that closes while a download is marked loses nothing', async (t) => {
+  const { downloads, open, start, answer, agentFolder, got } = asking(t, agentPage)
+  const mine = start(personPage)
+  const held = start()
+  held.finish('completed')
+  // The yes has been given, and neither mark is written yet.
+  void answer(true)
+  await Promise.resolve()
+  mine.finish('completed')
+  downloads.dispose()
+  assert.match(markOf(mine.savePath), MARKED)
+  assert.match(markOf(join(agentFolder, 'a.csv')), MARKED)
+  assert.deepEqual(got, [join(agentFolder, 'a.csv')])
+  assert.deepEqual(
+    open()
+      .list()
+      .map(({ state }) => state),
+    ['completed', 'completed'],
+  )
+  await marked()
+})
+
+void test('a file for the agent is marked before it gets its name', async (t) => {
+  const { start, answer, agentFolder, got } = asking(t, agentPage)
+  const rename = fs.renameSync
+  let isAcross = false
+  const named: string[] = []
+  t.mock.method(fs, 'renameSync', (from: string, to: string) => {
+    if (dirname(to) === agentFolder) {
+      if (isAcross && from.endsWith('.csv')) {
+        throw Object.assign(new Error('another disk'), { code: 'EXDEV' })
+      }
+      named.push(markOf(from))
+    }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  for (const across of [false, true]) {
+    isAcross = across
+    start().finish('completed')
+    await answer(true)
+    // A copy to another disk takes its time.
+    await gone(() => got.length === (across ? 2 : 1))
+  }
+  assert.equal(named.length, 2)
+  for (const mark of named) assert.match(mark, MARKED)
+  assert.deepEqual(readdirSync(agentFolder).toSorted(), ['a 2.csv', 'a.csv'])
+})
+
+void test('a mark that warns of nothing is written again', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-zone-'))
+  const { platform } = process
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  t.after(() => {
+    Object.defineProperty(process, 'platform', { value: platform })
+    rmSync(folder, { recursive: true, force: true })
+  })
+  // Elsewhere than on Windows the stream is a file of that name.
+  const zoneAfter = async (name: string, zone: number): Promise<string> => {
+    const path = join(folder, name)
+    writeFileSync(path, 'data')
+    writeFileSync(`${path}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=${zone}\r\nHostUrl=x\r\n`)
+    await markDownload(path)
+    return readFileSync(`${path}:Zone.Identifier`, 'utf8')
+  }
+  assert.equal(await zoneAfter('local.csv', 0), '[ZoneTransfer]\r\nZoneId=3\r\n')
+  assert.match(await zoneAfter('restricted.csv', 4), /ZoneId=4\r\nHostUrl=x/)
+})
+
+void test('what starts after its profile closed is let through only if it is the person doing', async (t) => {
+  const { downloads, session, folder, open } = asking(t, agentPage)
+  const from = (url: string): FakeDownload =>
+    new FakeDownload({ filename: 'a.csv', url, initiatorOrigin: 'https://a.test' })
+  downloads.requested('https://files.test/mine.csv', 'mainFrame', personPage, { by: 'person' })
+  downloads.dispose()
+  const emit = (item: FakeDownload, page: DownloadPage): void => {
+    session.emit(item, page)
+  }
+  const mine = from('https://files.test/mine.csv')
+  emit(mine, personPage)
+  assert.deepEqual([mine.getState(), dirname(mine.savePath)], ['progressing', join(folder, 'mine')])
+  writeFileSync(mine.savePath, 'data')
+  mine.finish('completed')
+  assert.match(markOf(mine.savePath), MARKED)
+  const other = from('https://files.test/other.csv')
+  emit(other, agentPage)
+  assert.deepEqual([other.getState(), other.savePath], ['cancelled', ''])
+  // The profile opened again watches the same session: the closed one leaves its downloads alone.
+  open().watch(session, () => ({ by: 'person' }))
+  const next = from('https://files.test/next.csv')
+  emit(next, personPage)
+  assert.equal(next.getState(), 'progressing')
+  await marked()
 })
