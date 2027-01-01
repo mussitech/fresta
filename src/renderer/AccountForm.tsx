@@ -1,5 +1,11 @@
 import { useState } from 'react'
-import { siteOf, type AgentPermission, type LoginForm, type SiteInfo } from '../shared/logins.ts'
+import {
+  isFileAction,
+  siteOf,
+  type AgentPermission,
+  type LoginForm,
+  type SiteInfo,
+} from '../shared/logins.ts'
 import { CLOSE } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -22,27 +28,32 @@ interface Props {
 }
 
 /** Takes effect at once: it does not wait for the form to be saved. */
-function Grants({ permissions }: { permissions: AgentPermission[] }) {
+export function Grants({ permissions }: { permissions: AgentPermission[] }) {
   const { accountForm: words } = useText()
   if (permissions.length === 0) return null
   return (
     <ul className="wide grants">
-      {permissions.map(({ id, action, agent }) => {
+      {permissions.map(({ id, action, agent, origin, at }) => {
         const [name = '', ...project] = (agent ?? words.allAgents).split(' in ')
         const covers = action === 'create' ? words.mayCreate : words.anyAccount
         const isNamed = agent === null || action === 'create'
-        const detail = [project.join(' in '), isNamed ? covers : ''].filter(Boolean).join(' · ')
+        // A file permission is about its site, which no form around it names.
+        const host = isFileAction(action) ? new URL(origin).host : null
+        const parts = isFileAction(action)
+          ? [words.mayFiles[action], words.allAgents, at && new Date(at).toLocaleDateString()]
+          : [project.join(' in '), isNamed ? covers : '']
+        const detail = parts.filter(Boolean).join(' · ')
         return (
           <li key={id}>
-            <Monogram host={name} />
+            <Monogram host={host ?? name} />
             <span className="grant">
-              <strong className="label">{agent === null ? words.allAgents : name}</strong>
+              <strong className="label">{host ?? (agent === null ? words.allAgents : name)}</strong>
               <small className="label">{detail}</small>
             </span>
             <button
               type="button"
               className="icon remove"
-              aria-label={words.revoke(agent === null ? words.allAgents : name)}
+              aria-label={words.revoke(host ?? (agent === null ? words.allAgents : name))}
               title={words.revokeHint}
               onClick={() => void window.browser.run({ type: 'remove-agent-permission', id })}
             >

@@ -204,6 +204,27 @@ export const pt: Texts = {
       create:
         'Também cria contas em qualquer site sem perguntar. Trocar sua senha sempre pergunta.',
     },
+    files: {
+      upload: {
+        name: 'Enviar arquivos',
+        level: { ask: 'Sempre perguntar', 'any-site': 'Enviar sem perguntar' },
+        meaning: {
+          ask: 'Um agente mostra os arquivos e espera seu sim.',
+          'any-site': 'Uma página pode enganar um agente e levar arquivos deste computador.',
+        },
+      },
+      download: {
+        name: 'Baixar arquivos',
+        level: { ask: 'Sempre perguntar', 'any-site': 'Baixar sem perguntar' },
+        meaning: {
+          ask: 'Um agente espera seu sim para baixar.',
+          'any-site': 'De qualquer site. Os agentes podem ler o arquivo.',
+        },
+      },
+    },
+    neverOpens: 'O Fresta nunca abre um arquivo sozinho.',
+    given: 'Permissões que você deu',
+    givenHint: 'Se remover, volta a perguntar.',
     attention: 'Quando um agente precisar de você',
     attentionModes: {
       quiet: 'Silencioso',
@@ -580,6 +601,7 @@ export const pt: Texts = {
     openToAll: 'Em Ajustes, Agentes, todo agente pode entrar sem perguntar.',
     allAgents: 'Todos os agentes',
     anyAccount: 'Qualquer conta deste site',
+    mayFiles: { upload: 'Enviar arquivos', download: 'Baixar arquivos' },
     mayCreate: 'Pode criar contas neste site',
     allowAgents: 'Todos os agentes podem entrar neste site sem perguntar, com qualquer conta dele',
     save: 'Salvar conta',

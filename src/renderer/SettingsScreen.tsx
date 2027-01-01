@@ -117,7 +117,9 @@ export function SettingsScreen({
       title: common.agents,
       icon: ORBIT,
       count: agents.filter((agent) => agent.connected).length,
-      show: () => <AgentsSection agents={agents} settings={settings} />,
+      show: () => (
+        <AgentsSection agents={agents} settings={settings} permissions={agentPermissions} />
+      ),
     },
     bookmarks: {
       group: 'library',

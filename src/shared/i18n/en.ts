@@ -242,6 +242,27 @@ export const en = {
       create:
         'Also creates accounts on any site without asking. Changing your password always asks.',
     },
+    files: {
+      upload: {
+        name: 'Sending files',
+        level: { ask: 'Always ask', 'any-site': 'Send without asking' },
+        meaning: {
+          ask: 'An agent shows the files and waits for your yes.',
+          'any-site': 'A page can trick an agent and take files from this computer.',
+        },
+      },
+      download: {
+        name: 'Downloading files',
+        level: { ask: 'Always ask', 'any-site': 'Download without asking' },
+        meaning: {
+          ask: 'An agent waits for your yes to download.',
+          'any-site': 'From any site. Agents can read the file.',
+        },
+      },
+    },
+    neverOpens: 'Fresta never opens a file by itself.',
+    given: 'Permissions you gave',
+    givenHint: 'Once removed, it asks again.',
     attention: 'When an agent needs you',
     attentionModes: {
       quiet: 'Quiet',
@@ -614,6 +635,7 @@ export const en = {
     openToAll: 'Settings, Agents lets every agent sign in without asking.',
     allAgents: 'All agents',
     anyAccount: 'Any account of this site',
+    mayFiles: { upload: 'Send files', download: 'Download files' },
     mayCreate: 'May create accounts on this site',
     allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',

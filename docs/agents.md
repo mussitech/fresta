@@ -87,8 +87,14 @@ Each tool describes itself to the agent. The definitions are in
 - Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
   for. What lets agents use an account is listed when you edit it, in Settings, **Accounts**, where you
   can remove it. The permission to create accounts on a site shows with every account of that site.
-- It asks before it sends a file to a site, unless its own tabs downloaded the file or you chose
-  **Always here** for that site (which you can take back in Settings, **Privacy**).
+- It asks before it sends a file to a site, unless its own tabs downloaded the file, you chose
+  **Always here** for that site, or Settings, **Agents**, says **Send without asking**. A missing file, a
+  folder or a file with no read access is an error, with nothing asked.
+- Downloads go to `Downloads/Fresta` without a question. With **Downloading files** on **Always ask**,
+  the file has no path until the person says yes: `wait_for_download` says it is still waiting, or that it
+  was refused. Do not try another way to get a refused file.
+- What you allow with **Always here**, for sending or downloading, covers every agent and project on that
+  site, and is listed in Settings, **Agents**, where it can be removed.
 - Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
   tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
   recent `default` window, and moving a tab between windows preserves agent routing).
