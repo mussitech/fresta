@@ -262,6 +262,22 @@ function Tab({
         )}
         {!tab.pinned && <span className="label">{tab.title}</span>}
       </button>
+      {!tab.pinned && (
+        <button
+          type="button"
+          className="icon small tab-close"
+          aria-label={words.closeTab(tab.title)}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+          }}
+          onClick={(event) => {
+            event.stopPropagation()
+            void run({ type: 'close-tab', id: tab.id })
+          }}
+        >
+          {CLOSE}
+        </button>
+      )}
       {showAudio && (
         <button
           type="button"
@@ -278,22 +294,6 @@ function Tab({
           }}
         >
           {tab.muted ? VOLUME_OFF : VOLUME}
-        </button>
-      )}
-      {!tab.pinned && (
-        <button
-          type="button"
-          className="icon small tab-close"
-          aria-label={words.closeTab(tab.title)}
-          onPointerDown={(event) => {
-            event.stopPropagation()
-          }}
-          onClick={(event) => {
-            event.stopPropagation()
-            void run({ type: 'close-tab', id: tab.id })
-          }}
-        >
-          {CLOSE}
         </button>
       )}
     </div>
@@ -353,7 +353,10 @@ function TabGroup({
   tabDropIndex,
   onTabPointerDown,
   onTabContextMenu,
+  reveal,
 }: Pick<Props, 'tabs' | 'activeId' | 'agentAttention' | 'tabDropIndex'> & {
+  /** Brings the tab on screen into sight. */
+  reveal: () => void
   agent: AgentState
   enteringTabIds: ReadonlySet<number>
   drag: DragVisual | null
@@ -389,7 +392,13 @@ function TabGroup({
     '--tabs': shown.length,
   }
   return (
-    <div className={groupClass} role="group" aria-label={titleOf(agent)} style={style}>
+    <div
+      className={groupClass}
+      role="group"
+      aria-label={titleOf(agent)}
+      data-agent-id={agent.id}
+      style={style}
+    >
       <button
         type="button"
         className="group-name"
@@ -397,13 +406,8 @@ function TabGroup({
         title={`${titleOf(agent)}: ${statusOf(agent, tabs.length, texts)}`}
         onClick={() => {
           setFolded(!folded)
-          // After it unfolds, the tab on screen comes back into sight.
-          if (folded)
-            setTimeout(() =>
-              document
-                .querySelector('.tab.active')
-                ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-            )
+          // After it unfolds, the tab on screen comes back into sight, if it is one of these.
+          if (folded && activeInGroup) setTimeout(reveal)
         }}
       >
         {backgroundWaiting && <span className="group-alert-dot" aria-hidden="true" />}
@@ -971,28 +975,65 @@ export function TabStrip({
       ?.querySelector('.tab.active')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+  // While the pointer or the keyboard is in the strip, it does not move by itself.
+  const inUse = (): boolean => navRef.current?.matches(':hover, :focus-within') === true
   useLayoutEffect(() => {
     const changed = shownRef.current !== onScreen
     shownRef.current = onScreen
-    // A tab that opens or closes by itself does not pull the strip from under the pointer.
-    if (changed || !navRef.current?.matches(':hover')) reveal()
+    // A tab that opens or closes by itself does not pull the strip away from the person.
+    if (changed || !inUse()) reveal()
   }, [onScreen, activeAt, tabs.length])
+  // A tab dragged here from another window is placed by the main process, which asks this strip
+  // where its tabs are: only the screen knows its sizes and how far it has scrolled.
+  const saidRef = useRef('')
+  const sayCenters = (): void => {
+    const nav = navRef.current
+    // A drag within the strip moves its tabs about for a while.
+    if (!nav || sessionRef.current?.active) return
+    const centers: [number, number][] = []
+    for (const tab of tabsRef.current) {
+      const element =
+        nav.querySelector(`[data-tab-id="${tab.id}"]`) ??
+        // Folded away: it counts as being where its group is.
+        nav.querySelector(`[data-agent-id="${CSS.escape(tab.agentId ?? '')}"]`)
+      if (!element) continue
+      const { left, width } = element.getBoundingClientRect()
+      centers.push([tab.id, Math.round(left + width / 2)])
+    }
+    const said = JSON.stringify(centers)
+    if (said === saidRef.current) return
+    saidRef.current = said
+    void window.browser.run({ type: 'tab-strip-layout', centers })
+  }
+  const dragging = drag !== null
+  useLayoutEffect(sayCenters, [tabs, dragging])
   // Watches the strip and what is in it: a group that folds changes only itself.
   const widthRef = useRef(0)
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
-    const observer = new ResizeObserver(() => {
+    const onResize = (): void => {
       nav.toggleAttribute('data-more', nav.scrollWidth > nav.clientWidth)
+      sayCenters()
       if (widthRef.current === nav.clientWidth) return
       widthRef.current = nav.clientWidth
-      reveal()
-    })
-    for (const element of [nav, ...nav.children]) observer.observe(element)
-    return () => {
-      observer.disconnect()
+      if (!inUse()) reveal()
     }
-  })
+    const sizes = new ResizeObserver(onResize)
+    for (const element of [nav, ...nav.children]) sizes.observe(element)
+    const children = new MutationObserver((changes) => {
+      for (const { addedNodes, removedNodes } of changes) {
+        for (const node of removedNodes) if (node instanceof Element) sizes.unobserve(node)
+        for (const node of addedNodes) if (node instanceof Element) sizes.observe(node)
+      }
+      onResize()
+    })
+    children.observe(nav, { childList: true })
+    return () => {
+      sizes.disconnect()
+      children.disconnect()
+    }
+  }, [])
 
   const groupedTabs: { group: [TabState, ...TabState[]]; startIndex: number }[] = []
   let nextSlot = 0
@@ -1020,6 +1061,7 @@ export function TabStrip({
         className="tabs"
         aria-label={toolbar.tabs}
         data-tab-drop-index={tabDropIndex ?? undefined}
+        onScroll={sayCenters}
         // A mouse wheel only turns up and down: here that goes sideways.
         onWheel={({ currentTarget, deltaX, deltaY }) => {
           if (Math.abs(deltaY) > Math.abs(deltaX)) currentTarget.scrollBy({ left: deltaY })
@@ -1060,6 +1102,7 @@ export function TabStrip({
                 tabDropIndex={tabDropIndex}
                 onTabPointerDown={onTabPointerDown}
                 onTabContextMenu={onTabContextMenu}
+                reveal={reveal}
               />
             </Fragment>
           )

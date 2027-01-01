@@ -65,28 +65,17 @@
 }
 /* Only with more than fits: Chromium would hold the last edge when there is nothing left to scroll. */
 .tabs[data-more] {
+  /* The soft edge follows the scroll, not the clock: less motion does not take it away. */
   animation:
     tabs-fade-start linear both,
-    tabs-fade-end linear both;
-  animation-timeline: scroll(self inline);
+    tabs-fade-end linear both !important;
+  animation-timeline: scroll(self inline) !important;
   animation-range:
     0px 24px,
-    calc(100% - 24px) 100%;
+    calc(100% - 24px) 100% !important;
 }
 .tabs::-webkit-scrollbar {
   display: none;
-}
-/* The soft edge follows the scroll, not the clock: it is not motion to take away. */
-@media (prefers-reduced-motion: reduce) {
-  .tabs[data-more] {
-    animation:
-      tabs-fade-start linear both,
-      tabs-fade-end linear both !important;
-    animation-timeline: scroll(self inline) !important;
-    animation-range:
-      0px 24px,
-      calc(100% - 24px) 100% !important;
-  }
 }
 @keyframes tab-fade-in {
   from {
@@ -326,7 +315,7 @@
   color: var(--text);
 }
 /* The audio button keeps the end, always in sight. */
-.tab > .audio-button ~ .tab-close {
+.tab > .tab-close:has(~ .audio-button) {
   right: 32px;
 }
 .tab > .icon.audio-button {

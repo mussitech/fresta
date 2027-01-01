@@ -1,6 +1,6 @@
 import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
 import type { Language } from '../shared/i18n/languages.ts'
-import { insertTabIdAt, tabZoneOf, type TabOrderItem } from '../shared/tab-order.ts'
+import { insertTabIdAt, type TabOrderItem } from '../shared/tab-order.ts'
 import type { TabDropPreview, TabGhostState } from '../shared/types.ts'
 import { DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, type WindowBounds } from './saved-tabs.ts'
 import type { TabTransferDestination } from './window-manager.ts'
@@ -25,14 +25,6 @@ const MAX_GRAB_OFFSET_X = 212
 const MIN_GRAB_OFFSET_Y = 6
 const MAX_GRAB_OFFSET_Y = 32
 
-const MAC_LEFT_INSET = 84
-const DEFAULT_LEFT_INSET = 12
-const RIGHT_INSET = 48
-const PINNED_TAB_WIDTH = 36
-const NORMAL_TAB_MAX_WIDTH = 220
-const NORMAL_TAB_MIN_WIDTH = 64
-const AGENT_GROUP_HEADER_WIDTH = 72
-const TAB_GAP = 4
 const PREVIEW_SENTINEL_ID = -1
 
 /** Minimal metadata of a tab being dragged across windows or torn off into a new window. */
@@ -196,63 +188,21 @@ function isWindowInteractive(win: TabDragWindowLike, hidden: boolean): boolean {
   return true
 }
 
+/** Where the middle of each tab is, from the left of its window, as its strip last said. */
+export type TabCenters = ReadonlyMap<number, number>
+
 /**
- * Estimates the insertion index in `targetTabs` from pointer `screenX` and clamps it strictly
- * through `insertTabIdAt` so pinned, agent-group, and normal zone invariants always hold.
+ * The insertion index in `targetTabs` for the pointer at `localX`, clamped through `insertTabIdAt`
+ * so that pinned, agent-group, and normal zone invariants always hold.
  */
-export function computeTabDropIndex(
+function computeTabDropIndex(
   targetTabs: readonly TabOrderItem[],
   dragged: Pick<TabOrderItem, 'agentId' | 'pinned'>,
-  screenX: number,
-  targetBounds: WindowBounds,
-  options: { readonly isMac?: boolean; readonly isFullScreen?: boolean } = {},
+  localX: number,
+  centers: TabCenters,
 ): number {
-  const localX = screenX - targetBounds.x
-  const startX =
-    options.isMac === true && options.isFullScreen !== true ? MAC_LEFT_INSET : DEFAULT_LEFT_INSET
-  const available = Math.max(NORMAL_TAB_MIN_WIDTH, targetBounds.width - startX - RIGHT_INSET)
-
-  let pinnedCount = 0
-  let flexCount = 0
-  const agentGroups = new Set<string>()
-  for (const tab of targetTabs) {
-    const zone = tabZoneOf(tab)
-    if (zone === 'pinned') {
-      pinnedCount++
-    } else {
-      flexCount++
-      if (zone === 'agent' && tab.agentId !== null) agentGroups.add(tab.agentId)
-    }
-  }
-
-  const fixedWidth =
-    pinnedCount * PINNED_TAB_WIDTH +
-    agentGroups.size * (AGENT_GROUP_HEADER_WIDTH + TAB_GAP) +
-    Math.max(0, targetTabs.length - 1) * TAB_GAP
-  const flexWidth =
-    flexCount > 0
-      ? clamp((available - fixedWidth) / flexCount, NORMAL_TAB_MIN_WIDTH, NORMAL_TAB_MAX_WIDTH)
-      : NORMAL_TAB_MAX_WIDTH
-
-  let cursor = startX
-  let rawIndex = targetTabs.length
-  let prevAgentId: string | null = null
-  for (let i = 0; i < targetTabs.length; i++) {
-    const tab = targetTabs[i]
-    if (!tab) continue
-    const zone = tabZoneOf(tab)
-    if (zone === 'agent' && tab.agentId !== null && tab.agentId !== prevAgentId) {
-      cursor += AGENT_GROUP_HEADER_WIDTH + TAB_GAP
-    }
-    prevAgentId = zone === 'agent' ? tab.agentId : null
-    const width = zone === 'pinned' ? PINNED_TAB_WIDTH : flexWidth
-    const center = cursor + width / 2
-    if (localX < center) {
-      rawIndex = i
-      break
-    }
-    cursor += width + TAB_GAP
-  }
+  const before = targetTabs.findIndex((tab) => localX < (centers.get(tab.id) ?? -Infinity))
+  const rawIndex = before === -1 ? targetTabs.length : before
 
   const order = targetTabs.map((tab) => tab.id)
   const byId = new Map<number, TabOrderItem>(targetTabs.map((tab) => [tab.id, tab]))
@@ -278,7 +228,11 @@ export function hitTestTabDropTarget(
   dragged: Pick<TabOrderItem, 'agentId' | 'pinned'>,
   screenX: number,
   screenY: number,
-  options: { readonly isMac?: boolean; readonly hidden?: boolean } = {},
+  options: {
+    readonly isMac?: boolean
+    readonly hidden?: boolean
+    readonly centersOf?: (windowId: number) => TabCenters | undefined
+  } = {},
 ): TabDragHit {
   const hidden = options.hidden === true
   if (options.isMac === true && !hidden && source.isFullScreen) return { kind: 'desktop' }
@@ -302,10 +256,8 @@ export function hitTestTabDropTarget(
 
     if (insideStrip) {
       if (candidate.profileId !== source.profileId) return { kind: 'cross-profile-blocked' }
-      const index = computeTabDropIndex(candidate.tabs, dragged, screenX, bounds, {
-        ...(options.isMac !== undefined ? { isMac: options.isMac } : {}),
-        isFullScreen: candidate.isFullScreen,
-      })
+      const centers = options.centersOf?.(candidate.id) ?? new Map<number, number>()
+      const index = computeTabDropIndex(candidate.tabs, dragged, screenX - bounds.x, centers)
       return { kind: 'dock', target: candidate, bounds, index }
     }
 
@@ -321,6 +273,7 @@ export function hitTestTabDropTarget(
 export class TabDragCoordinator {
   readonly #host: TabDragHost
   readonly #ghost: TabDragGhost
+  readonly #centers = new Map<number, TabCenters>()
   #active: ActiveTabDrag | null = null
   #disposed = false
 
@@ -343,6 +296,19 @@ export class TabDragCoordinator {
       targetWindowId: current.targetWindowId,
       targetDropIndex: current.targetDropIndex,
     }
+  }
+
+  /** What the strip of a window says of itself; it alone knows its sizes and its scroll. */
+  setTabCenters(windowId: number, said: unknown): void {
+    if (!Array.isArray(said)) return
+    const centers = new Map<number, number>()
+    for (const pair of said) {
+      if (!Array.isArray(pair)) continue
+      const values: readonly unknown[] = pair
+      const [id, x] = values
+      if (typeof id === 'number' && typeof x === 'number' && Number.isFinite(x)) centers.set(id, x)
+    }
+    this.#centers.set(windowId, centers)
   }
 
   hasDockCandidate(windowId: number): boolean {
@@ -415,10 +381,7 @@ export class TabDragCoordinator {
       MAX_GRAB_OFFSET_Y,
     )
 
-    const hit = hitTestTabDropTarget(windows, source, meta, input.screenX, input.screenY, {
-      ...(this.#host.isMac !== undefined ? { isMac: this.#host.isMac } : {}),
-      ...(this.#host.hidden !== undefined ? { hidden: this.#host.hidden } : {}),
-    })
+    const hit = this.#hitTest(windows, source, meta, input.screenX, input.screenY)
     const dockTarget = hit.kind === 'dock' ? hit.target : null
     const dockIndex = hit.kind === 'dock' ? hit.index : null
 
@@ -487,10 +450,7 @@ export class TabDragCoordinator {
 
     const prevTargetId = current.targetWindowId
     const prevDropIndex = current.targetDropIndex
-    const hit = hitTestTabDropTarget(windows, source, meta, screenX, screenY, {
-      ...(this.#host.isMac !== undefined ? { isMac: this.#host.isMac } : {}),
-      ...(this.#host.hidden !== undefined ? { hidden: this.#host.hidden } : {}),
-    })
+    const hit = this.#hitTest(windows, source, meta, screenX, screenY)
     const nextTargetId = hit.kind === 'dock' ? hit.target.id : null
     const nextDropIndex = hit.kind === 'dock' ? hit.index : null
 
@@ -528,10 +488,7 @@ export class TabDragCoordinator {
         : null
     const hit: TabDragHit =
       source && liveMeta
-        ? hitTestTabDropTarget(windows, source, liveMeta, finalX, finalY, {
-            ...(this.#host.isMac !== undefined ? { isMac: this.#host.isMac } : {}),
-            ...(this.#host.hidden !== undefined ? { hidden: this.#host.hidden } : {}),
-          })
+        ? this.#hitTest(windows, source, liveMeta, finalX, finalY)
         : { kind: 'desktop' }
 
     // Clear active drag & hide ghost BEFORE materializing so no stale preview or ghost persists.
@@ -588,6 +545,7 @@ export class TabDragCoordinator {
 
   onWindowClosed(windowId: number): void {
     if (this.#disposed) return
+    this.#centers.delete(windowId)
     const current = this.#active
     if (current !== null) {
       if (current.sourceWindowId === windowId) {
@@ -623,6 +581,20 @@ export class TabDragCoordinator {
     }
     this.#disposed = true
     this.#ghost.dispose()
+  }
+
+  #hitTest(
+    windows: readonly TabDragWindowLike[],
+    source: TabDragWindowLike,
+    dragged: TabDragTabMeta,
+    screenX: number,
+    screenY: number,
+  ): TabDragHit {
+    return hitTestTabDropTarget(windows, source, dragged, screenX, screenY, {
+      ...(this.#host.isMac !== undefined ? { isMac: this.#host.isMac } : {}),
+      ...(this.#host.hidden !== undefined ? { hidden: this.#host.hidden } : {}),
+      centersOf: (windowId) => this.#centers.get(windowId),
+    })
   }
 
   #hasSameProfileDockCandidate(

@@ -244,11 +244,20 @@ void test('hitTestTabDropTarget enforces z-order front-to-back, skips inactive/m
     { x: -1200, y: -40, width: 800, height: 600 },
     [{ id: 90 }, { id: 91 }],
   )
-  const leftHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -1150, -20)
+  const centersOf = (): ReadonlyMap<number, number> =>
+    new Map([
+      [90, 160],
+      [91, 390],
+    ])
+  const leftHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -1150, -20, {
+    centersOf,
+  })
   assert.equal(leftHit.kind, 'dock')
   assert.equal(leftHit.target.id, leftMonitorPeer.id)
   assert.equal(leftHit.index, 0)
-  const rightHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -450, -20)
+  const rightHit = hitTestTabDropTarget([source, leftMonitorPeer], source, normalTab, -450, -20, {
+    centersOf,
+  })
   assert.equal(rightHit.kind, 'dock')
   assert.equal(rightHit.index, 2)
 
@@ -342,6 +351,13 @@ void test('TabDragCoordinator docks with zone clamping, materializes new windows
     },
     ghost,
   )
+
+  // The peer's strip: a pinned tab, then two more.
+  coordinator.setTabCenters(peer.id, [
+    [201, 30],
+    [202, 160],
+    [203, 390],
+  ])
 
   // 1. Cross-profile hover shows NO preview and dropping over cross-profile strip makes ZERO transfers.
   assert.equal(
@@ -729,4 +745,30 @@ void test('shouldTearOffTab enforces TEAR_OFF_Y = 36px threshold, REDOCK_Y = 24p
     }),
     false,
   )
+})
+
+void test('a tab from another window lands where the target strip says its tabs are', () => {
+  const source = makeDragWindow(1, 'default', { x: 0, y: 0, width: 800, height: 600 }, [
+    { id: 10 },
+    { id: 11 },
+  ])
+  const target = makeDragWindow(2, 'default', { x: 900, y: 0, width: 800, height: 600 }, [
+    { id: 20 },
+    { id: 21 },
+    { id: 22 },
+    { id: 23 },
+  ])
+  const coordinator = new TabDragCoordinator(
+    { windowsInZOrder: () => [source, target], transferTab: () => true, language: () => 'en' },
+    makeFakeGhost(),
+  )
+  // Scrolled: the first two tabs are out of sight, to the left.
+  coordinator.setTabCenters(target.id, [
+    [20, -180],
+    [21, -60],
+    [22, 60],
+    [23, 180],
+  ])
+  assert.equal(coordinator.start(source.id, { tabId: 10, screenX: 1000, screenY: 20 }), true)
+  assert.deepEqual(coordinator.dropPreviewFor(target.id), { index: 3, title: 'Tab 10' })
 })
