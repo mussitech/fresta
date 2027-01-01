@@ -191,7 +191,7 @@ export class Tabs {
     if (type === 'keyDown') this.#awaited = null
   }
   readonly icons: SiteIcons
-  readonly certificates: CertificateAllowlist
+  readonly certificates: CertificateAllowlist<Session>
   readonly siteCerts: SiteCertStore
   readonly adBlock: AdBlocker
   readonly privateAdBlock: SessionAllowlist
@@ -244,7 +244,7 @@ export class Tabs {
       new SiteIcons(() => {
         this.#onChange()
       })
-    this.certificates = services?.certificates ?? new CertificateAllowlist()
+    this.certificates = services?.certificates ?? new CertificateAllowlist<Session>()
     this.siteCerts = services?.siteCerts ?? new SiteCertStore()
     this.adBlock =
       services?.adBlock ??
@@ -433,6 +433,7 @@ export class Tabs {
       !this.certificates.allow(page.session, pending.origin, pending.fingerprint, false, {
         certificate: pending.certificate,
         error: pending.error,
+        isPrivate: this.isPrivateSession(page.session),
       })
     ) {
       return false

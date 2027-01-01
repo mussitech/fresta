@@ -151,7 +151,7 @@ export class PrivateSessionTracker<Sess extends object = Session> {
 export interface TabProfileServices<Sess extends PrivateSessionLike = Session> {
   readonly profileId: string
   readonly icons: SiteIcons
-  readonly certificates: CertificateAllowlist
+  readonly certificates: CertificateAllowlist<Sess>
   readonly siteCerts: SiteCertStore
   readonly adBlock: AdBlocker
   readonly privateAdBlock: SessionAllowlist
@@ -226,7 +226,7 @@ export class ProfileContext<
   readonly downloads: Downloads
   readonly savedTabs: SavedTabs
   readonly closedHistory: ClosedTabHistory
-  readonly certificates: CertificateAllowlist
+  readonly certificates: CertificateAllowlist<Sess>
   readonly siteCerts: SiteCertStore
   readonly privateAdBlock: SessionAllowlist
   readonly adBlock: AdBlocker
@@ -290,7 +290,7 @@ export class ProfileContext<
       this.#host.getSavedSession(),
     )
     this.closedHistory = new ClosedTabHistory()
-    this.certificates = new CertificateAllowlist()
+    this.certificates = new CertificateAllowlist<Sess>(notify)
     this.siteCerts = new SiteCertStore()
     this.privateAdBlock = new SessionAllowlist()
     this.adBlock = new AdBlocker(notify)

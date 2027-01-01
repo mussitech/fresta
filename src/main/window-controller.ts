@@ -1016,6 +1016,7 @@ export class WindowController {
       settingsTab: this.#settingsTab,
       prompt: this.#permissionPrompt(),
       siteRules: permissions.rules,
+      certificateExceptions: this.profile.certificates.listed(),
       logins: vault.list(),
       agentPermissions: vault.permissions(),
       sites: vault.sites(),
@@ -1458,6 +1459,19 @@ export class WindowController {
       })
   }
 
+  /** Once an exception is gone: no connection or page of this profile goes on using it. */
+  async #leaveBypassed(own: Session, origins: ReadonlySet<string>): Promise<void> {
+    if (origins.size === 0) return
+    await own.closeAllConnections().catch(() => undefined)
+    await Promise.all(
+      this.#host
+        .windowsForProfile(this.profile.id)
+        .map((win) =>
+          win.tabs.revokeSessionCertificates(own, origins, { closeConnections: false }),
+        ),
+    )
+  }
+
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
     if (this.isDestroyed()) return
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
@@ -1736,6 +1750,14 @@ export class WindowController {
         this.#closeSiteInfo()
         await this.tabs.revokeCertificate(command.tabId)
         return
+      case 'revoke-certificate-origin': {
+        // Only an origin this profile lists has sessions here: anything else does nothing.
+        const sessions = this.profile.certificates.revokeListed(command.origin)
+        await Promise.all(
+          sessions.map((own) => this.#leaveBypassed(own, new Set([command.origin]))),
+        )
+        return
+      }
       case 'security-size':
         this.#securityCard.setHeight(command.height)
         return
@@ -2263,17 +2285,7 @@ export class WindowController {
             await own.clearData()
             const bypassedOrigins = this.profile.certificates.originsOf(own)
             this.profile.certificates.forgetSession(own)
-            if (bypassedOrigins.size > 0) {
-              await own.closeAllConnections().catch(() => undefined)
-              const profileWindows = this.#host.windowsForProfile(this.profile.id)
-              await Promise.all(
-                profileWindows.map((win) =>
-                  win.tabs.revokeSessionCertificates(own, bypassedOrigins, {
-                    closeConnections: false,
-                  }),
-                ),
-              )
-            }
+            await this.#leaveBypassed(own, bypassedOrigins)
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()

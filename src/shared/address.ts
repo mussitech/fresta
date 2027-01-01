@@ -60,6 +60,10 @@ export function brandNameOf(host: string): string {
 export const hostOf = (origin: string): string =>
   URL.canParse(origin) ? new URL(origin).host : origin
 
+/** An http address is another site than the https one of the same name: it says so. */
+export const siteNameOf = (origin: string): string =>
+  origin.startsWith('https://') ? hostOf(origin) : origin
+
 /**
  * A host as the parts a line may break before: its first labels one by one, and the end, which names
  * who the site is, in one piece.

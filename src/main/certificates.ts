@@ -29,16 +29,26 @@ export interface AllowedCertificate {
  * Scoped to `(session, origin, fingerprint)` to match Chromium's TLS socket pool boundary,
  * cleared when a session ends, never persisted to disk, and never usable by agent tabs.
  */
-export class CertificateAllowlist {
-  readonly #allowed = new WeakMap<object, Map<string, Map<string, AllowedCertificate>>>()
+export class CertificateAllowlist<S extends object = object> {
+  readonly #allowed = new Map<S, Map<string, Map<string, AllowedCertificate>>>()
+  /** The sessions that Settings shows: none of a private tab is among them. */
+  readonly #listed = new Set<S>()
+  readonly #onChange: () => void
 
-  /** Allows `(origin, fingerprint)` for one human session. Agent tabs and empty values are rejected. */
+  constructor(onChange: () => void = () => undefined) {
+    this.#onChange = onChange
+  }
+
+  /**
+   * Allows `(origin, fingerprint)` for one human session. Agent tabs and empty values are rejected.
+   * Only what says it is not private is ever listed.
+   */
   allow(
-    session: object,
+    session: S,
     origin: string,
     fingerprint: string,
     isAgent: boolean,
-    details?: { certificate: SiteCertificate; error: string },
+    details?: { certificate?: SiteCertificate; error: string; isPrivate?: boolean },
   ): boolean {
     if (isAgent || origin === '' || origin === 'null' || fingerprint === '') return false
     let origins = this.#allowed.get(session)
@@ -51,36 +61,46 @@ export class CertificateAllowlist {
       fingerprints = new Map()
       origins.set(origin, fingerprints)
     }
-    const existing = fingerprints.get(fingerprint)
-    const entry: AllowedCertificate = details
-      ? { certificate: { ...details.certificate }, error: details.error }
-      : existing
-        ? {
-            certificate: existing.certificate ? { ...existing.certificate } : null,
-            error: existing.error,
-          }
-        : { certificate: null, error: null }
+    const known = details?.certificate ? details : fingerprints.get(fingerprint)
+    const entry: AllowedCertificate = {
+      certificate: known?.certificate ? { ...known.certificate } : null,
+      error: details?.error ?? known?.error ?? null,
+    }
     // Re-insert so the most recently allowed certificate is last for `allowedInfo`.
     fingerprints.delete(fingerprint)
     fingerprints.set(fingerprint, entry)
+    if (details?.isPrivate === false) {
+      this.#listed.add(session)
+      this.#onChange()
+    }
     return true
   }
 
+  /** The origins with an exception in a session that is not private. */
+  listed(): string[] {
+    return [...new Set([...this.#listed].flatMap((session) => [...this.originsOf(session)]))]
+  }
+
+  /** Takes back the listed exceptions of `origin`: answers with the sessions that had one. */
+  revokeListed(origin: string): S[] {
+    return [...this.#listed].filter((session) => this.revoke(session, origin))
+  }
+
   /** Whether `(origin, fingerprint)` was explicitly allowed for this human session. */
-  isAllowed(session: object, origin: string, fingerprint: string, isAgent: boolean): boolean {
+  isAllowed(session: S, origin: string, fingerprint: string, isAgent: boolean): boolean {
     if (isAgent || origin === '' || origin === 'null' || fingerprint === '') return false
     return this.#allowed.get(session)?.get(origin)?.has(fingerprint) === true
   }
 
   /** Whether `session` currently has any bypassed invalid-certificate exception for `origin`. */
-  hasOrigin(session: object, origin: string): boolean {
+  hasOrigin(session: S, origin: string): boolean {
     if (origin === '' || origin === 'null') return false
     const fingerprints = this.#allowed.get(session)?.get(origin)
     return fingerprints !== undefined && fingerprints.size > 0
   }
 
   /** Snapshot of every origin with a bypassed invalid-certificate exception in `session`. */
-  originsOf(session: object): Set<string> {
+  originsOf(session: S): Set<string> {
     const origins = this.#allowed.get(session)
     if (!origins) return new Set()
     const result = new Set<string>()
@@ -91,7 +111,7 @@ export class CertificateAllowlist {
   }
 
   /** Stored certificate details and error for an allowed bad-cert origin in `session`. */
-  allowedInfo(session: object, origin: string): AllowedCertificate | null {
+  allowedInfo(session: S, origin: string): AllowedCertificate | null {
     if (origin === '' || origin === 'null') return null
     const fingerprints = this.#allowed.get(session)?.get(origin)
     if (!fingerprints || fingerprints.size === 0) return null
@@ -104,18 +124,22 @@ export class CertificateAllowlist {
   }
 
   /** Removes a session's certificate exception for `origin`. Returns whether one existed. */
-  revoke(session: object, origin: string): boolean {
+  revoke(session: S, origin: string): boolean {
     if (origin === '' || origin === 'null') return false
     const origins = this.#allowed.get(session)
-    if (!origins) return false
-    const removed = origins.delete(origin)
+    if (!origins?.delete(origin)) return false
     if (origins.size === 0) this.#allowed.delete(session)
-    return removed
+    this.#onChange()
+    return true
   }
 
   /** Removes every certificate exception associated with `session`. */
-  forgetSession(session: object): void {
-    this.#allowed.delete(session)
+  forgetSession(ended: object): void {
+    for (const session of [...this.#allowed.keys(), ...this.#listed]) {
+      if (session !== ended) continue
+      this.#allowed.delete(session)
+      if (this.#listed.delete(session)) this.#onChange()
+    }
   }
 }
 

@@ -177,6 +177,8 @@ export interface BrowserState extends TabsState {
   settingsTab: SettingsTab | null
   prompt: PermissionPrompt | null
   siteRules: SiteRule[]
+  /** Origins whose certificate warning the person went past, until the browser closes. */
+  certificateExceptions: string[]
   logins: LoginInfo[]
   /** Every "always" given to agents in this profile. */
   agentPermissions: AgentPermission[]
@@ -381,6 +383,7 @@ export type BrowserCommand =
   | { type: 'toggle-site-info'; x: number; y: number; width: number; height: number }
   | { type: 'close-site-info' }
   | { type: 'revoke-certificate'; tabId: number }
+  | { type: 'revoke-certificate-origin'; origin: string }
   | { type: 'hud-size'; height: number; width?: number }
   | { type: 'hud-compact'; compact: boolean }
   | { type: 'hud-drag'; dx: number; dy: number }
