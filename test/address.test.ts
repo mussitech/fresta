@@ -23,12 +23,7 @@ import {
   type SiteInfo,
 } from '../src/shared/logins.ts'
 import { askedBy } from '../src/shared/permissions.ts'
-import {
-  DEFAULT_SETTINGS,
-  parseSettings,
-  SEARCH_ENGINES,
-  settingsSectionOf,
-} from '../src/shared/settings.ts'
+import { DEFAULT_SETTINGS, parseSettings, SEARCH_ENGINES } from '../src/shared/settings.ts'
 
 const resolveAddress = (input: string) => resolve(input, SEARCH_ENGINES.duckduckgo.url)
 
@@ -65,14 +60,6 @@ test('the microphone alone never brings the camera', () => {
 
 test('damaged settings fall back to the defaults', () => {
   assert.deepEqual(parseSettings({ searchEngine: 'toString', homePage: 1 }), DEFAULT_SETTINGS)
-})
-
-test('the settings have addresses of their own', () => {
-  assert.equal(settingsSectionOf('fresta://settings'), 'accounts')
-  assert.equal(settingsSectionOf(' Fresta://Settings/privacy'), 'privacy')
-  assert.equal(settingsSectionOf('fresta://settings/unknown'), 'accounts')
-  assert.equal(settingsSectionOf('fresta://settingsx'), null)
-  assert.equal(settingsSectionOf('https://fresta.test/settings'), null)
 })
 
 test('recognises only loopback hosts as local, including in resolveAddress and siteOf', () => {

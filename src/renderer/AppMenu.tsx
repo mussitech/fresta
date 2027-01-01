@@ -606,7 +606,7 @@ function MenuPanel({
                 data-submenu-row=""
                 title={menu.viewAllBookmarks}
                 onClick={() => {
-                  choose({ type: 'open-settings', section: 'bookmarks' })
+                  choose({ type: 'open-settings', section: 'library/bookmarks' })
                 }}
               >
                 <span className="menu-item-icon" aria-hidden="true">
@@ -626,7 +626,7 @@ function MenuPanel({
                 data-submenu-row=""
                 title={menu.viewAllHistory}
                 onClick={() => {
-                  choose({ type: 'open-settings', section: 'history' })
+                  choose({ type: 'open-settings', section: 'library/history' })
                 }}
               >
                 <span className="menu-item-icon" aria-hidden="true">
@@ -754,7 +754,7 @@ function MenuPanel({
             hint={shortcut('⌥⌘L', 'Ctrl+J')}
             onHover={hoverOtherRow}
             onSelect={() => {
-              choose({ type: 'open-settings', section: 'downloads' })
+              choose({ type: 'open-settings', section: 'library/downloads' })
             }}
           />
         </div>

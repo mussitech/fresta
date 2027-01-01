@@ -9,12 +9,8 @@ import {
   type ExtensionActionItem,
 } from '../shared/extensions.ts'
 import type { ProfileSummary } from '../shared/profiles.ts'
-import {
-  settingsAddress,
-  siteHostOf,
-  type AgentAttentionMode,
-  type SettingsSection,
-} from '../shared/settings.ts'
+import { siteHostOf, type AgentAttentionMode } from '../shared/settings.ts'
+import { settingsAddress, type SettingsSection } from '../shared/settings-screens.ts'
 import type { TabState } from '../shared/types.ts'
 import {
   BACK,
@@ -388,7 +384,7 @@ export function AddressBar({
             isIndeterminate ? 'indeterminate' : '',
             hasUnseenDownloads ? 'has-unseen' : '',
             completionPulse.active ? 'just-completed' : '',
-            settings === 'downloads' ? 'on-page' : '',
+            settings === 'library/downloads' ? 'on-page' : '',
           ]
             .filter(Boolean)
             .join(' ')}

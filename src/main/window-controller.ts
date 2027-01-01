@@ -39,13 +39,12 @@ import {
   type ProfileSummary,
 } from '../shared/profiles.ts'
 import {
-  activeSettingsSection,
   normalizeAdBlockHost,
   parseAppSettings,
   SEARCH_ENGINES,
-  settingsSectionOf,
   siteHostOf,
 } from '../shared/settings.ts'
+import { activeSettingsSection, settingsSectionOf } from '../shared/settings-screens.ts'
 import {
   PANEL_WIDTH,
   TAB_ROW_HEIGHT,
@@ -703,7 +702,7 @@ export class WindowController {
               this.tabs.open(url)
             },
             openExtensionsSettings: () => {
-              void this.handleCommand({ type: 'open-settings', section: 'extensions' })
+              void this.handleCommand({ type: 'open-settings', section: 'browser/extensions' })
             },
             isPinnedTab: (tabId) => this.tabs.isPinned(tabId),
           },
@@ -991,7 +990,7 @@ export class WindowController {
       window: this.window,
       downloadsOpen: this.#downloadsOpen,
       settingsDownloadsActive:
-        this.#settingsTab?.active === true && this.#settingsTab.section === 'downloads',
+        this.#settingsTab?.active === true && this.#settingsTab.section === 'library/downloads',
     })
   }
 

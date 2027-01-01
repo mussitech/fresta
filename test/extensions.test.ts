@@ -32,9 +32,8 @@ import {
   activeSettingsSection,
   settingsAddress,
   settingsSectionOf,
-  VISIBLE_SETTINGS_SECTIONS,
   visibleSettingsSections,
-} from '../src/shared/settings.ts'
+} from '../src/shared/settings-screens.ts'
 
 const VALID_ID = 'abcdefghijklmnopabcdefghijklmnop'
 const UPPER_ID = 'ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP'
@@ -154,9 +153,9 @@ test('parseExtensionsState sanitizes, deduplicates, and falls back cleanly on co
     },
   )
 
-  const expectedExtensionsSection = EXTENSIONS_ENABLED ? 'extensions' : 'accounts'
+  const expectedExtensionsSection = EXTENSIONS_ENABLED ? 'browser/extensions' : 'accounts'
   assert.equal(settingsSectionOf('fresta://extensions'), expectedExtensionsSection)
-  assert.equal(settingsSectionOf(settingsAddress('extensions')), expectedExtensionsSection)
+  assert.equal(settingsSectionOf(settingsAddress('browser/extensions')), expectedExtensionsSection)
   assert.equal(isSafePngDataUrl('data:image/png;base64,AAAA'), true)
   assert.equal(isSafePngDataUrl('data:image/svg+xml,<svg/>'), false)
   assert.equal(badgeTextColorFor('#ffffff'), '#0e0e11')
@@ -779,26 +778,26 @@ test('authorizeRouterCall blocks prototype pollution tabId, cookie parent-domain
 })
 
 test('EXTENSIONS_ENABLED feature flag gates visible settings sections and extension URL routing', () => {
-  const expectedExtensionsSection = EXTENSIONS_ENABLED ? 'extensions' : 'accounts'
+  const expectedExtensionsSection = EXTENSIONS_ENABLED ? 'browser/extensions' : 'accounts'
   assert.equal(EXTENSIONS_DISABLED_ERROR, 'Extensions are temporarily disabled')
 
   // Default exports track the active EXTENSIONS_ENABLED flag.
-  assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('extensions'), EXTENSIONS_ENABLED)
-  assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('accounts'), true)
-  assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('bookmarks'), true)
-  assert.equal(activeSettingsSection('extensions'), expectedExtensionsSection)
-  assert.equal(activeSettingsSection('privacy'), 'privacy')
+  assert.equal(visibleSettingsSections().includes('browser/extensions'), EXTENSIONS_ENABLED)
+  assert.equal(visibleSettingsSections().includes('accounts'), true)
+  assert.equal(visibleSettingsSections().includes('library/bookmarks'), true)
+  assert.equal(activeSettingsSection('browser/extensions'), expectedExtensionsSection)
+  assert.equal(activeSettingsSection('privacy/clear-data'), 'privacy/clear-data')
   assert.equal(settingsSectionOf('fresta://extensions'), expectedExtensionsSection)
   assert.equal(settingsSectionOf('fresta://settings/extensions'), expectedExtensionsSection)
-  assert.equal(settingsSectionOf('fresta://settings/bookmarks'), 'bookmarks')
+  assert.equal(settingsSectionOf('fresta://settings/bookmarks'), 'library/bookmarks')
 
   // Helper behavior when extensions are disabled vs enabled.
-  assert.equal(visibleSettingsSections(false).includes('extensions'), false)
-  assert.equal(visibleSettingsSections(true).includes('extensions'), true)
-  assert.equal(activeSettingsSection('extensions', false), 'accounts')
-  assert.equal(activeSettingsSection('extensions', true), 'extensions')
+  assert.equal(visibleSettingsSections(false).includes('browser/extensions'), false)
+  assert.equal(visibleSettingsSections(true).includes('browser/extensions'), true)
+  assert.equal(activeSettingsSection('browser/extensions', false), 'accounts')
+  assert.equal(activeSettingsSection('browser/extensions', true), 'browser/extensions')
   assert.equal(settingsSectionOf('fresta://extensions', false), 'accounts')
   assert.equal(settingsSectionOf('fresta://settings/extensions', false), 'accounts')
-  assert.equal(settingsSectionOf('fresta://extensions', true), 'extensions')
-  assert.equal(settingsSectionOf('fresta://settings/extensions', true), 'extensions')
+  assert.equal(settingsSectionOf('fresta://extensions', true), 'browser/extensions')
+  assert.equal(settingsSectionOf('fresta://settings/extensions', true), 'browser/extensions')
 })

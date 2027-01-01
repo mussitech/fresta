@@ -181,7 +181,7 @@ export function AgentPanel({ agents, tabs, activeId }: PanelProps) {
             className="icon"
             aria-label={words.manage}
             title={words.manage}
-            onClick={() => void run({ type: 'open-settings', section: 'agents' })}
+            onClick={() => void run({ type: 'open-settings', section: 'agents/accounts' })}
           >
             {SLIDERS}
           </button>

@@ -224,19 +224,29 @@ export const en = {
       `${path} has a format this browser does not know, so it was not changed`,
   },
   settings: {
-    groups: { access: 'Access', library: 'Library', browser: 'Browser' },
-    browsing: 'Browsing',
+    library: 'Library',
+    browser: 'Browser',
     privacy: 'Privacy',
     about: 'About',
+    files: 'Files',
+    permissions: 'Permissions given',
+    alerts: 'Alerts',
+    connect: 'Connect programs',
+    appearance: 'Language and appearance',
+    start: 'Start and search',
+    adBlocking: 'Ad blocking',
+    sitePermissions: 'Site permissions',
+    clearData: 'Clear data',
     breadcrumb: 'Breadcrumb',
   },
   agents: {
-    intro: 'They use this browser in the background, and open it when it is closed.',
+    intro: 'Agents use this browser in the background, and open it when it is closed.',
+    accountsIntro: 'What agents on this profile may do with accounts without asking.',
+    filesIntro: 'What agents on this profile may send and download without asking.',
+    alertsIntro: 'How Fresta calls you when an agent is waiting.',
     hereNow: 'Here now',
     may: {
-      title: 'What agents may do',
-      hint: 'For every agent on this profile.',
-      accounts: 'Accounts',
+      accounts: 'Signing in and creating accounts',
       account: {
         ask: {
           name: 'Always ask',
@@ -272,13 +282,12 @@ export const en = {
       failed: 'Could not change what agents may do. Try again.',
     },
     record: {
-      title: 'Permissions you gave',
       hint: 'Once removed, it asks again.',
       emptyHint: 'Every “Always on this site” shows up here.',
       none: 'No permissions yet',
       noneHint: 'Agents ask first, and you decide.',
       noneSaved: 'No permissions saved',
-      noneSavedHint: 'Because of the choice above, nobody needs to ask.',
+      noneSavedHint: 'Because of your general choices, nobody needs to ask.',
       unreadableHint: 'What you allowed for single sites cannot be shown or used.',
       search: 'Search permissions',
       searchHint: 'Search site, agent or project',
@@ -293,11 +302,11 @@ export const en = {
       inFolder: (agent: string, folder: string): string => `${agent} in ${folder}`,
       undated: 'date not recorded',
       covered: 'Already allowed for all',
-      coveredNote: 'The choice above already allows the marked ones.',
+      coveredNote: 'Your general choices already allow the marked ones.',
       remove: (permission: string, site: string): string => `Remove “${permission}” on ${site}`,
       removed: 'Removed. Agents will ask again.',
       removedFor: (agent: string): string => `Removed. ${agent} will ask again.`,
-      removedCovered: 'Removed. The choice above still allows it.',
+      removedCovered: 'Removed. Your general choice still allows it.',
       failed: 'Could not remove the permission. Try again.',
     },
     attention: 'When an agent needs you',
@@ -381,7 +390,8 @@ export const en = {
   },
   profiles: {
     intro:
-      'Keep work, personal, and client browsing separate. Each profile has its own tabs, accounts, bookmarks, history, and cookies.',
+      'Keep work, personal and client browsing apart, each with its own tabs, accounts and cookies.',
+    editIntro: 'Its name, color and photo.',
     defaultBadge: 'Default',
     defaultAgentsBadge: 'Default · Agents',
     isolatedBadge: 'Isolated',
@@ -446,6 +456,7 @@ export const en = {
   },
   browsing: {
     intro: 'What the browser opens with, and where searches go.',
+    appearanceIntro: 'The language of Fresta and what sits under the address bar.',
     language: 'Language',
     languageHint: 'Of the browser. Sites choose their own',
     systemLanguage: 'Same as the system',
@@ -510,7 +521,6 @@ export const en = {
     oldCopy: 'An older copy of this data is still on your computer',
     oldCopyText: (files: string, folder: string): string =>
       `Fresta kept or could not remove these files from a previous version: ${files}. They are in ${folder}. Delete them by hand if you no longer need them.`,
-    intro: 'What sites may use, and what they keep on this computer.',
     adBlock: 'Ad and tracker blocker',
     adBlockHint: 'Blocks common ad networks and trackers as pages load.',
     adBlockOn: 'On',
@@ -522,6 +532,7 @@ export const en = {
     data: 'Browsing data',
     dataHint:
       'Cookies, cache, history and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
+    clearIntro: 'Start over with what sites left on this computer.',
     agentsLink: 'Agent permissions are in Agents.',
     openAgents: 'Open Agents',
     clear: {
@@ -771,7 +782,6 @@ export const en = {
     once: 'This time',
     systemBlocks: (name: string) =>
       `The system is not letting Fresta use this: ${name}. Turn it on in System Settings, Privacy & Security.`,
-    title: 'What each site may use',
     hint: 'Answers you gave. Without one, the site has to ask.',
     none: 'No site has asked for anything yet.',
     answers: {

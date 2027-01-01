@@ -94,15 +94,15 @@ interface Props {
 }
 
 /** Every "always" the person gave, site by site, and the one place to take each back. */
-export function PermissionRecord({ permissions, settings, isOpen, isReadable }: Props) {
-  const { agents: words, accounts, vault, locale } = useText()
+export function PermissionsScreen({ permissions, settings, isOpen, isReadable }: Props) {
+  const { agents: words, accounts, settings: titles, vault, locale } = useText()
   const { record } = words
   const [query, setQuery] = useState('')
   const [removed, setRemoved] = useState<Removed[]>([])
   const [failed, setFailed] = useState('')
   const [said, setSaid] = useState('')
   const section = useRef<HTMLElement>(null)
-  const title = useRef<HTMLSpanElement>(null)
+  const title = useRef<HTMLHeadingElement>(null)
   /** The permission whose button had the focus, until its row is gone. */
   const leaving = useRef<string | null>(null)
 
@@ -161,120 +161,122 @@ export function PermissionRecord({ permissions, settings, isOpen, isReadable }: 
   const isKnown = isOpen && isReadable
 
   return (
-    <section className="card record" ref={section}>
-      <div className="setting">
-        <span ref={title} tabIndex={-1}>
-          {record.title}
-          <small>{isKnown && rows.length === 0 ? record.emptyHint : record.hint}</small>
+    <>
+      <header>
+        <h1 ref={title} tabIndex={-1}>
+          {titles.permissions}
+        </h1>
+        <p>{isKnown && rows.length === 0 ? record.emptyHint : record.hint}</p>
+      </header>
+      <section className="card record" ref={section}>
+        <span className="sr-only" role="status" aria-live="polite">
+          {said}
         </span>
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">
-        {said}
-      </span>
-      {!isOpen ? (
-        <Empty icon={KEY} title={accounts.locked} text={accounts.lockedHint} />
-      ) : !isReadable ? (
-        <div role="alert">
-          <Empty icon={WARN} title={vault.unreadable} text={record.unreadableHint} />
-        </div>
-      ) : rows.length === 0 ? (
-        <Empty
-          icon={SHIELD}
-          title={isAllOpen ? record.noneSaved : record.none}
-          text={isAllOpen ? record.noneSavedHint : record.noneHint}
-        />
-      ) : (
-        <>
-          {permissions.some((permission) => isCovered(permission, settings)) && (
-            <p className="record-note">
-              {INFO}
-              <span>{record.coveredNote}</span>
-            </p>
-          )}
-          {isSearched && (
-            <div className="record-search">
-              <SearchField
-                value={query}
-                label={record.search}
-                placeholder={record.searchHint}
-                onChange={setQuery}
-              />
-            </div>
-          )}
-          {sites.length === 0 && (
-            <Empty icon={SEARCH} title={record.notFound} text={record.notFoundHint} />
-          )}
-          {sites.map(([origin, own]) => {
-            const site = siteNameOf(origin)
-            return (
-              <ul key={origin} className="grants site-rules" aria-label={site}>
-                <li className="site-head">
-                  <Monogram host={new URL(origin).host} />
-                  <strong className="site-name">{site}</strong>
-                </li>
-                {own.map(({ permission, isRemoved, index }) => {
-                  const { id, action, agent, at } = permission
-                  const label = labelOf(permission, words)
-                  if (isRemoved) {
+        {!isOpen ? (
+          <Empty icon={KEY} title={accounts.locked} text={accounts.lockedHint} />
+        ) : !isReadable ? (
+          <div role="alert">
+            <Empty icon={WARN} title={vault.unreadable} text={record.unreadableHint} />
+          </div>
+        ) : rows.length === 0 ? (
+          <Empty
+            icon={SHIELD}
+            title={isAllOpen ? record.noneSaved : record.none}
+            text={isAllOpen ? record.noneSavedHint : record.noneHint}
+          />
+        ) : (
+          <>
+            {permissions.some((permission) => isCovered(permission, settings)) && (
+              <p className="record-note">
+                {INFO}
+                <span>{record.coveredNote}</span>
+              </p>
+            )}
+            {isSearched && (
+              <div className="record-search">
+                <SearchField
+                  value={query}
+                  label={record.search}
+                  placeholder={record.searchHint}
+                  onChange={setQuery}
+                />
+              </div>
+            )}
+            {sites.length === 0 && (
+              <Empty icon={SEARCH} title={record.notFound} text={record.notFoundHint} />
+            )}
+            {sites.map(([origin, own]) => {
+              const site = siteNameOf(origin)
+              return (
+                <ul key={origin} className="grants site-rules" aria-label={site}>
+                  <li className="site-head">
+                    <Monogram host={new URL(origin).host} />
+                    <strong className="site-name">{site}</strong>
+                  </li>
+                  {own.map(({ permission, isRemoved, index }) => {
+                    const { id, action, agent, at } = permission
+                    const label = labelOf(permission, words)
+                    if (isRemoved) {
+                      return (
+                        <li key={id} className="permission removed" data-id={id}>
+                          <span className="permission-icon">{CHECK}</span>
+                          <span className="grant">
+                            <strong>
+                              {isCovered(permission, settings)
+                                ? record.removedCovered
+                                : agent === null
+                                  ? record.removed
+                                  : record.removedFor(agentOf(agent).name)}
+                            </strong>
+                            <small>{label}</small>
+                          </span>
+                        </li>
+                      )
+                    }
                     return (
-                      <li key={id} className="permission removed" data-id={id}>
-                        <span className="permission-icon">{CHECK}</span>
+                      <li key={id} className="permission" data-id={id}>
+                        <span className="permission-icon">{ICONS[action]}</span>
                         <span className="grant">
                           <strong>
-                            {isCovered(permission, settings)
-                              ? record.removedCovered
-                              : agent === null
-                                ? record.removed
-                                : record.removedFor(agentOf(agent).name)}
+                            {label}
+                            {isCovered(permission, settings) && (
+                              <span className="chip-covered">{record.covered}</span>
+                            )}
                           </strong>
-                          <small>{label}</small>
+                          <small>
+                            {whoOf(permission, words)} ·{' '}
+                            {at === null ? (
+                              <span className="undated">{record.undated}</span>
+                            ) : (
+                              new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
+                            )}
+                          </small>
+                          {failed === id && (
+                            <small className="permission-error" role="alert">
+                              {record.failed}
+                            </small>
+                          )}
                         </span>
+                        <button
+                          type="button"
+                          className="icon remove"
+                          aria-label={record.remove(label, site)}
+                          title={record.remove(label, site)}
+                          onClick={() => {
+                            remove(permission, index)
+                          }}
+                        >
+                          {TRASH}
+                        </button>
                       </li>
                     )
-                  }
-                  return (
-                    <li key={id} className="permission" data-id={id}>
-                      <span className="permission-icon">{ICONS[action]}</span>
-                      <span className="grant">
-                        <strong>
-                          {label}
-                          {isCovered(permission, settings) && (
-                            <span className="chip-covered">{record.covered}</span>
-                          )}
-                        </strong>
-                        <small>
-                          {whoOf(permission, words)} ·{' '}
-                          {at === null ? (
-                            <span className="undated">{record.undated}</span>
-                          ) : (
-                            new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-                          )}
-                        </small>
-                        {failed === id && (
-                          <small className="permission-error" role="alert">
-                            {record.failed}
-                          </small>
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        className="icon remove"
-                        aria-label={record.remove(label, site)}
-                        title={record.remove(label, site)}
-                        onClick={() => {
-                          remove(permission, index)
-                        }}
-                      >
-                        {TRASH}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )
-          })}
-        </>
-      )}
-    </section>
+                  })}
+                </ul>
+              )
+            })}
+          </>
+        )}
+      </section>
+    </>
   )
 }

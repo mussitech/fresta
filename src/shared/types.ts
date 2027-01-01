@@ -29,7 +29,8 @@ import type {
   SeenPassword,
 } from './logins.ts'
 import type { ProfileColor, ProfileSummary } from './profiles.ts'
-import type { AgentAttentionMode, Settings, SettingsSection } from './settings.ts'
+import type { AgentAttentionMode, Settings } from './settings.ts'
+import type { SettingsSection } from './settings-screens.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
 export type {

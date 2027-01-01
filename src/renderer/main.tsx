@@ -20,6 +20,7 @@ import { TextContext } from './text.ts'
 import { useBrowserState } from './useBrowserState.ts'
 import { IS_MAC } from './system.ts'
 import './style.css'
+import './settings/menu.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing #root')

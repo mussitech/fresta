@@ -64,7 +64,13 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
         <button
           type="button"
           className="secondary compact"
-          onClick={() => void window.browser.run({ type: 'open-settings', section: 'agents' })}
+          onClick={() =>
+            void window.browser.run({
+              type: 'open-settings',
+              // Where what the card shows is changed: a permission given, or the general choice.
+              section: site || own.size > 0 ? 'agents/permissions' : 'agents/accounts',
+            })
+          }
         >
           {words.open}
         </button>

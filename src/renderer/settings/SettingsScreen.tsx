@@ -4,37 +4,31 @@ import type { BookmarkItem } from '../../shared/bookmarks.ts'
 import type { DownloadsSummary } from '../../shared/downloads.ts'
 import { EXTENSIONS_ENABLED } from '../../shared/extensions.ts'
 import type { AgentPermission, LoginForm, LoginInfo, SiteInfo } from '../../shared/logins.ts'
-import type { ProfileSummary } from '../../shared/profiles.ts'
-import {
-  activeSettingsSection,
-  VISIBLE_SETTINGS_SECTIONS,
-  type Settings,
-  type SettingsSection,
-} from '../../shared/settings.ts'
-import { BookmarksSection } from './library/BookmarksSection.tsx'
-import { DownloadsSection } from './library/DownloadsSection.tsx'
-import { ExtensionsSection } from './browser/ExtensionsSection.tsx'
-import { HistorySection } from './library/HistorySection.tsx'
-import { Accounts } from './accounts/Accounts.tsx'
-import { AgentsSection } from '../AgentsSection.tsx'
-import {
-  BOOKMARK,
-  CLOCK,
-  DOWNLOAD,
-  GLOBE,
-  INFO,
-  KEY,
-  ORBIT,
-  PUZZLE,
-  SHIELD,
-  USERS,
-} from '../icons.tsx'
-import { About, Browsing, Privacy } from '../Preferences.tsx'
-import { ProfilesSection } from './profiles/ProfilesSection.tsx'
 import type { SiteRule } from '../../shared/permissions.ts'
-import { useText } from '../text.ts'
+import type { ProfileSummary } from '../../shared/profiles.ts'
+import { activeSettingsSection, type SettingsSection } from '../../shared/settings-screens.ts'
+import type { Settings } from '../../shared/settings.ts'
 import type { UpdateState } from '../../shared/types.ts'
 import { useExtensions } from '../useExtensions.ts'
+import { AboutScreen } from './about/AboutScreen.tsx'
+import { Accounts } from './accounts/Accounts.tsx'
+import { AccountsScreen } from './agents/AccountsScreen.tsx'
+import { AlertsScreen } from './agents/AlertsScreen.tsx'
+import { ConnectScreen } from './agents/ConnectScreen.tsx'
+import { FilesScreen } from './agents/FilesScreen.tsx'
+import { PermissionsScreen } from './agents/PermissionsScreen.tsx'
+import { AppearanceScreen } from './browser/AppearanceScreen.tsx'
+import { ExtensionsSection } from './browser/ExtensionsSection.tsx'
+import { StartScreen } from './browser/StartScreen.tsx'
+import { BookmarksSection } from './library/BookmarksSection.tsx'
+import { DownloadsSection } from './library/DownloadsSection.tsx'
+import { HistorySection } from './library/HistorySection.tsx'
+import { AdBlockScreen } from './privacy/AdBlockScreen.tsx'
+import { ClearDataScreen } from './privacy/ClearDataScreen.tsx'
+import { SitePermissionsScreen } from './privacy/SitePermissionsScreen.tsx'
+import { ProfilesSection } from './profiles/ProfilesSection.tsx'
+import { SettingsMenu, type SettingsCounts } from './SettingsMenu.tsx'
+import { useSettingsTitles } from './titles.ts'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */
@@ -60,162 +54,72 @@ interface Props {
   update: UpdateState
 }
 
-/** What each part of the menu answers for, in its order. */
-const GROUPS = ['access', 'library', 'browser'] as const
-
-interface Area {
-  group: (typeof GROUPS)[number]
-  title: string
-  icon: ReactNode
-  count?: number
-  show: () => ReactNode
-}
-
-/** The control center. A new area needs its name in `SETTINGS_SECTIONS` and an entry here. */
-export function SettingsScreen({
-  hidden,
-  section,
-  siteRules,
-  agentPermissions,
-  settings,
-  accountsOpen,
-  accountsReadable,
-  logins,
-  sites,
-  draft,
-  agents,
-  historyVersion,
-  bookmarkItems,
-  downloadsVersion,
-  downloadsSummary,
-  extensionsVersion,
-  profile,
-  profiles,
-  update,
-}: Props) {
-  const { common, settings: words } = useText()
-  const resolvedSection = activeSettingsSection(section)
-  const extensions = useExtensions(extensionsVersion, EXTENSIONS_ENABLED)
-  const enabledExtensions = extensions?.filter((item) => item.enabled).length ?? 0
-  const areas: Record<SettingsSection, Area> = {
-    accounts: {
-      group: 'access',
-      title: common.accounts,
-      icon: KEY,
-      count: logins.length,
-      show: () => (
-        <Accounts
-          isOpen={accountsOpen}
-          logins={logins}
-          sites={sites}
-          draft={draft}
-          permissions={agentPermissions}
-          level={settings.agentAccounts}
-        />
-      ),
-    },
-    agents: {
-      group: 'access',
-      title: common.agents,
-      icon: ORBIT,
-      count: agents.filter((agent) => agent.connected).length,
-      show: () => (
-        <AgentsSection
-          agents={agents}
-          settings={settings}
-          permissions={agentPermissions}
-          isVaultOpen={accountsOpen}
-          isVaultReadable={accountsReadable}
-        />
-      ),
-    },
-    bookmarks: {
-      group: 'library',
-      title: common.bookmarks,
-      icon: BOOKMARK,
-      show: () => <BookmarksSection items={bookmarkItems} />,
-    },
-    history: {
-      group: 'library',
-      title: common.history,
-      icon: CLOCK,
-      show: () => <HistorySection version={historyVersion} />,
-    },
-    downloads: {
-      group: 'library',
-      title: common.downloads,
-      icon: DOWNLOAD,
-      count: downloadsSummary.active,
-      show: () => (
-        <DownloadsSection version={downloadsVersion} summary={downloadsSummary} active={!hidden} />
-      ),
-    },
-    profiles: {
-      group: 'browser',
-      title: common.profiles,
-      icon: USERS,
-      count: profiles.length,
-      show: () => <ProfilesSection currentProfile={profile} profiles={profiles} />,
-    },
-    browsing: {
-      group: 'browser',
-      title: words.browsing,
-      icon: GLOBE,
-      show: () => <Browsing settings={settings} />,
-    },
-    extensions: {
-      group: 'browser',
-      title: common.extensions,
-      icon: PUZZLE,
-      count: enabledExtensions,
-      show: () => <ExtensionsSection extensions={extensions} />,
-    },
-    privacy: {
-      group: 'browser',
-      title: words.privacy,
-      icon: SHIELD,
-      show: () => <Privacy rules={siteRules} settings={settings} />,
-    },
-    about: {
-      group: 'browser',
-      title: words.about,
-      icon: INFO,
-      show: () => <About settings={settings} update={update} />,
-    },
+/** The control center: one menu, and one subject on each screen. */
+export function SettingsScreen(props: Props) {
+  const { hidden, settings, logins, agents, profiles, downloadsSummary } = props
+  const current = activeSettingsSection(props.section)
+  const titles = useSettingsTitles()
+  const extensions = useExtensions(props.extensionsVersion, EXTENSIONS_ENABLED)
+  const screens: Record<SettingsSection, () => ReactNode> = {
+    'agents/accounts': () => <AccountsScreen settings={settings} />,
+    'agents/files': () => <FilesScreen settings={settings} />,
+    'agents/permissions': () => (
+      <PermissionsScreen
+        permissions={props.agentPermissions}
+        settings={settings}
+        isOpen={props.accountsOpen}
+        isReadable={props.accountsReadable}
+      />
+    ),
+    'agents/alerts': () => <AlertsScreen settings={settings} />,
+    'agents/connect': () => <ConnectScreen agents={agents} />,
+    accounts: () => (
+      <Accounts
+        isOpen={props.accountsOpen}
+        logins={logins}
+        sites={props.sites}
+        draft={props.draft}
+        permissions={props.agentPermissions}
+        level={settings.agentAccounts}
+      />
+    ),
+    'library/bookmarks': () => <BookmarksSection items={props.bookmarkItems} />,
+    'library/history': () => <HistorySection version={props.historyVersion} />,
+    'library/downloads': () => (
+      <DownloadsSection
+        settings={settings}
+        version={props.downloadsVersion}
+        summary={downloadsSummary}
+        active={!hidden}
+      />
+    ),
+    profiles: () => <ProfilesSection currentProfile={props.profile} profiles={profiles} />,
+    'browser/appearance': () => <AppearanceScreen settings={settings} />,
+    'browser/start': () => <StartScreen settings={settings} />,
+    'browser/extensions': () => <ExtensionsSection extensions={extensions} />,
+    'privacy/ad-blocking': () => <AdBlockScreen settings={settings} />,
+    'privacy/site-permissions': () => <SitePermissionsScreen rules={props.siteRules} />,
+    'privacy/clear-data': () => <ClearDataScreen />,
+    about: () => <AboutScreen settings={settings} update={props.update} />,
+  }
+  const counts: SettingsCounts = {
+    agents: agents.filter((agent) => agent.connected).length,
+    accounts: logins.length,
+    profiles: profiles.length,
+    'library/downloads': downloadsSummary.active,
+    'browser/extensions': extensions?.filter((item) => item.enabled).length ?? 0,
   }
   return (
     <div className="settings" hidden={hidden}>
-      <nav aria-label={common.settings}>
-        {GROUPS.map((group) => (
-          <section key={group} aria-label={words.groups[group]}>
-            <h2 className="group-label">{words.groups[group]}</h2>
-            {VISIBLE_SETTINGS_SECTIONS.filter((id) => areas[id].group === group).map((id) => {
-              const { title, icon, count = 0 } = areas[id]
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  title={title}
-                  aria-label={title}
-                  aria-current={id === resolvedSection ? 'page' : undefined}
-                  onClick={() => void window.browser.run({ type: 'open-settings', section: id })}
-                >
-                  <span className="app-icon">{icon}</span>
-                  <span className="label">{title}</span>
-                  {count > 0 && <span className="count">{count}</span>}
-                </button>
-              )
-            })}
-          </section>
-        ))}
-      </nav>
-      {resolvedSection !== 'accounts' && (
-        <main key={resolvedSection}>{areas[resolvedSection].show()}</main>
-      )}
-      {/* Always there: a form half filled in must survive a look at another section. */}
-      <main key="accounts" hidden={resolvedSection !== 'accounts'}>
-        {areas.accounts.show()}
+      <SettingsMenu current={current} counts={counts} />
+      {current !== 'accounts' && <main key={current}>{screens[current]()}</main>}
+      {/* Always there: a form half filled in must survive a look at another screen. */}
+      <main key="accounts" hidden={current !== 'accounts'}>
+        {screens.accounts()}
       </main>
+      <span className="sr-only" role="status">
+        {titles.screens[current]}
+      </span>
     </div>
   )
 }

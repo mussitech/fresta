@@ -1,5 +1,4 @@
 import { isLocalHost } from './address.ts'
-import { EXTENSIONS_ENABLED } from './extensions.ts'
 import { isLanguage, type Language } from './i18n/languages.ts'
 
 export const SEARCH_ENGINES = {
@@ -278,58 +277,4 @@ export function mergeSettings(profile: ProfileSettings, app: AppSettings): Setti
 /** Reads settings from an untrusted value, falling back field by field. */
 export function parseSettings(value: unknown, fallback: Settings = DEFAULT_SETTINGS): Settings {
   return mergeSettings(parseProfileSettings(value, fallback), parseAppSettings(value, fallback))
-}
-
-/** The areas of the settings tab, in the order of its menu. */
-export const SETTINGS_SECTIONS = [
-  'accounts',
-  'agents',
-  'bookmarks',
-  'history',
-  'downloads',
-  'profiles',
-  'browsing',
-  'extensions',
-  'privacy',
-  'about',
-] as const
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
-
-/** Settings areas shown in the sidebar navigation for the given extensions flag state. */
-export const visibleSettingsSections = (
-  extensionsEnabled: boolean = EXTENSIONS_ENABLED,
-): readonly SettingsSection[] =>
-  extensionsEnabled
-    ? SETTINGS_SECTIONS
-    : SETTINGS_SECTIONS.filter((section) => section !== 'extensions')
-
-/** Settings areas currently shown in the sidebar navigation. */
-export const VISIBLE_SETTINGS_SECTIONS: readonly SettingsSection[] = visibleSettingsSections()
-
-/** Coerces feature-flagged settings sections back to `'accounts'` while disabled. */
-export const activeSettingsSection = (
-  section: SettingsSection,
-  extensionsEnabled: boolean = EXTENSIONS_ENABLED,
-): SettingsSection => (!extensionsEnabled && section === 'extensions' ? 'accounts' : section)
-
-const SETTINGS_ADDRESS = 'fresta://settings'
-
-export const settingsAddress = (section: SettingsSection): string =>
-  `${SETTINGS_ADDRESS}/${section}`
-
-/** The area an address leads to; null when it is not an address of the settings. */
-export function settingsSectionOf(
-  address: string,
-  extensionsEnabled: boolean = EXTENSIONS_ENABLED,
-): SettingsSection | null {
-  const text = address.trim().toLowerCase()
-  if (text === 'fresta://history') return 'history'
-  if (text === 'fresta://bookmarks') return 'bookmarks'
-  if (text === 'fresta://downloads') return 'downloads'
-  if (text === 'fresta://profiles') return 'profiles'
-  if (text === 'fresta://extensions') return activeSettingsSection('extensions', extensionsEnabled)
-  if (text !== SETTINGS_ADDRESS && !text.startsWith(`${SETTINGS_ADDRESS}/`)) return null
-  const matched =
-    SETTINGS_SECTIONS.find((section) => text === settingsAddress(section)) ?? 'accounts'
-  return activeSettingsSection(matched, extensionsEnabled)
 }

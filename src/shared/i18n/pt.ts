@@ -186,19 +186,29 @@ export const pt: Texts = {
       `${path} tem um formato que este navegador não conhece, por isso não foi alterado`,
   },
   settings: {
-    groups: { access: 'Acesso', library: 'Biblioteca', browser: 'Navegador' },
-    browsing: 'Navegação',
+    library: 'Biblioteca',
+    browser: 'Navegador',
     privacy: 'Privacidade',
     about: 'Sobre',
+    files: 'Arquivos',
+    permissions: 'Permissões dadas',
+    alerts: 'Alertas',
+    connect: 'Conectar programas',
+    appearance: 'Idioma e aparência',
+    start: 'Início e busca',
+    adBlocking: 'Bloqueio de anúncios',
+    sitePermissions: 'Permissões de sites',
+    clearData: 'Limpar dados',
     breadcrumb: 'Caminho',
   },
   agents: {
-    intro: 'Usam este navegador em segundo plano e o abrem quando está fechado.',
+    intro: 'Os agentes usam este navegador em segundo plano e o abrem quando está fechado.',
+    accountsIntro: 'O que os agentes deste perfil podem fazer com contas sem perguntar.',
+    filesIntro: 'O que os agentes deste perfil podem enviar e baixar sem perguntar.',
+    alertsIntro: 'Como o Fresta chama você quando um agente está esperando.',
     hereNow: 'Aqui agora',
     may: {
-      title: 'O que os agentes podem fazer',
-      hint: 'Para todos os agentes deste perfil.',
-      accounts: 'Contas',
+      accounts: 'Entrar e criar contas',
       account: {
         ask: {
           name: 'Sempre perguntar',
@@ -237,13 +247,12 @@ export const pt: Texts = {
       failed: 'Não foi possível mudar o que os agentes podem fazer. Tente de novo.',
     },
     record: {
-      title: 'Permissões que você deu',
       hint: 'Se remover, volta a perguntar.',
       emptyHint: 'Cada “Sempre neste site” aparece aqui.',
       none: 'Nenhuma permissão ainda',
       noneHint: 'Os agentes perguntam antes, e você decide.',
       noneSaved: 'Nenhuma permissão guardada',
-      noneSavedHint: 'Pela escolha acima, ninguém precisa pedir.',
+      noneSavedHint: 'Pelas suas escolhas gerais, ninguém precisa pedir.',
       unreadableHint: 'O que você liberou para um site ou outro não pode ser mostrado nem usado.',
       search: 'Buscar permissões',
       searchHint: 'Buscar site, agente ou projeto',
@@ -258,11 +267,11 @@ export const pt: Texts = {
       inFolder: (agent, folder) => `${agent} em ${folder}`,
       undated: 'sem data registrada',
       covered: 'Já liberado para todos',
-      coveredNote: 'A escolha acima já libera as marcadas.',
+      coveredNote: 'Suas escolhas gerais já liberam as marcadas.',
       remove: (permission, site) => `Remover “${permission}” em ${site}`,
       removed: 'Removida. Os agentes vão perguntar de novo.',
       removedFor: (agent) => `Removida. ${agent} vai perguntar de novo.`,
-      removedCovered: 'Removida. A escolha acima continua liberando.',
+      removedCovered: 'Removida. Sua escolha geral continua liberando.',
       failed: 'Não foi possível remover a permissão. Tente de novo.',
     },
     attention: 'Quando um agente precisar de você',
@@ -345,8 +354,8 @@ export const pt: Texts = {
     unknownSize: 'Tamanho desconhecido',
   },
   profiles: {
-    intro:
-      'Mantenha trabalho, pessoal e clientes separados. Cada perfil tem suas próprias abas, contas, favoritos, histórico e cookies.',
+    intro: 'Separe trabalho, pessoal e clientes, cada um com suas abas, contas e cookies.',
+    editIntro: 'Nome, cor e foto.',
     defaultBadge: 'Padrão',
     defaultAgentsBadge: 'Padrão · Agentes',
     isolatedBadge: 'Isolado',
@@ -415,6 +424,7 @@ export const pt: Texts = {
   },
   browsing: {
     intro: 'Com o que o navegador abre e para onde vão as pesquisas.',
+    appearanceIntro: 'O idioma do Fresta e o que fica abaixo da barra de endereço.',
     language: 'Idioma',
     languageHint: 'Do navegador. Cada site escolhe o seu',
     systemLanguage: 'O mesmo do sistema',
@@ -481,7 +491,6 @@ export const pt: Texts = {
     oldCopy: 'Uma cópia antiga destes dados continua no seu computador',
     oldCopyText: (files: string, folder: string): string =>
       `O Fresta manteve ou não conseguiu apagar estes arquivos de uma versão anterior: ${files}. Eles estão em ${folder}. Apague-os à mão se não precisar mais deles.`,
-    intro: 'O que os sites podem usar e o que guardam neste computador.',
     adBlock: 'Bloqueador de anúncios e rastreadores',
     adBlockHint: 'Bloqueia redes de anúncios e rastreadores conhecidos ao abrir páginas.',
     adBlockOn: 'Ativado',
@@ -493,6 +502,7 @@ export const pt: Texts = {
     data: 'Dados de navegação',
     dataHint:
       'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
+    clearIntro: 'Recomece do zero com o que os sites deixaram neste computador.',
     agentsLink: 'Permissões dos agentes ficam em Agentes.',
     openAgents: 'Abrir Agentes',
     clear: {
@@ -739,7 +749,6 @@ export const pt: Texts = {
     once: 'Só desta vez',
     systemBlocks: (name) =>
       `O sistema não está deixando o Fresta usar: ${name}. Libere em Ajustes do Sistema, Privacidade e Segurança.`,
-    title: 'O que cada site pode usar',
     hint: 'As respostas que você deu. Sem uma, o site precisa pedir.',
     none: 'Nenhum site pediu nada ainda.',
     answers: {
