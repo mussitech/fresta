@@ -63,10 +63,7 @@ function ProfilesPanel({
     }
     if (returnFocusToNewRef.current) {
       returnFocusToNewRef.current = false
-      const button = newButtonRef.current
-      // At the limit New is disabled: the first profile to switch to takes the focus.
-      if (button?.disabled === false) button.focus()
-      else listRef.current?.querySelector<HTMLButtonElement>('[data-profile-row]')?.focus()
+      newButtonRef.current?.focus()
     }
   }, [creating, submitting])
 
@@ -170,7 +167,6 @@ function ProfilesPanel({
     void run({ type: 'create-profile', name: trimmed, color })
       .then(() => {
         if (!mountedRef.current) return
-        returnFocusToNewRef.current = true
         setCreating(false)
         setName('')
       })
