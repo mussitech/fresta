@@ -170,6 +170,8 @@ export class Tabs {
   /** The tabs that the person is closing, unlike those that an agent or a page closes. */
   readonly #dismissed = new Set<number>()
   readonly #pendingWake = new Set<number>()
+  /** The agent's tab that opened each of its pop-ups. */
+  readonly #openers = new Map<number, number>()
   /** Blank tabs opened via `target="_blank"` mapped to their human opener until a real page commits. */
   readonly #spawnedFrom = new Map<number, number>()
   #covered = false
@@ -828,6 +830,10 @@ export class Tabs {
 
   isPrivateSession(own: Session): boolean {
     return this.#isPrivateSession(own)
+  }
+
+  openerOf(id: number): number | undefined {
+    return this.#openers.get(id)
   }
 
   accountOf(id: number): TabAccount | undefined {
@@ -1864,7 +1870,8 @@ export class Tabs {
           createWindow: (options) => {
             // Electron passes the page it already made, though its types leave that out.
             const view = new WebContentsView(options)
-            this.#add(view, { owner, account })
+            const child = this.#add(view, { owner, account })
+            if (tab !== undefined) this.#openers.set(child, tab)
             return view.webContents
           },
         }
@@ -2045,6 +2052,7 @@ export class Tabs {
     }
     this.#cleanupTab(id)
     this.#order = this.#order.filter((other) => other !== id)
+    this.#openers.delete(id)
     this.#spawnedFrom.delete(id)
     for (const [child, opener] of this.#spawnedFrom) {
       if (opener === id) this.#spawnedFrom.delete(child)

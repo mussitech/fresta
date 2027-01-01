@@ -492,6 +492,7 @@ export const es: Texts = {
     copyPassword: 'Copiar contraseña, por 30 segundos',
     copied: 'Copiada',
     notConfirmed: 'Nueva, aún sin confirmar',
+    discarded: 'Anterior, por si el sitio aún la usa',
     editNamed: (name) => `Editar ${name}`,
     removeSure: (name) => `¿Eliminar ${name}?`,
     remove: 'Eliminar cuenta',

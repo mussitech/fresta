@@ -524,6 +524,7 @@ export const en = {
     copyPassword: 'Copy password, for 30 seconds',
     copied: 'Copied',
     notConfirmed: 'New, not confirmed yet',
+    discarded: 'Earlier one, in case the site still has it',
     editNamed: (name: string) => `Edit ${name}`,
     removeSure: (name: string) => `Remove ${name}?`,
     remove: 'Remove account',

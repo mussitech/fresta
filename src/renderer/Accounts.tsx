@@ -98,6 +98,12 @@ function Password({ login, label }: { login: LoginInfo; label: string }) {
           <small>{words.notConfirmed}</small>
         </p>
       )}
+      {seen?.discarded && (
+        <p>
+          <span className="seen-password">{seen.discarded}</span>
+          <small>{words.discarded}</small>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </div>
   )

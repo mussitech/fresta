@@ -42,9 +42,19 @@ const own = {
 }
 const creating = { account: 'buyer', username: 'b@shop.test' }
 
-/** Tabs with no page in them. */
-function fakeTabs(): ToolTabs {
+/** What the site does: where its tab is, and how it answers. */
+interface Site {
+  url: string
+  longest: number | null
+  signIn: (password: string) => Promise<SignIn>
+  fill: () => Promise<boolean>
+  openFails: boolean
+}
+
+/** Tabs with no page in them. A pop-up is a tab that another one opened. */
+function fakeTabs(web: Site) {
   const owners = new Map<number, string>()
+  const openers = new Map<number, number>()
   const page: ToolPage = {
     debugger: {
       on: () => undefined,
@@ -59,24 +69,33 @@ function fakeTabs(): ToolTabs {
     once: () => undefined,
     session: { fetch: () => Promise.reject(new Error('no network')) },
   }
-  return {
+  const add = (owner: string): number => {
+    const id = owners.size + 1
+    owners.set(id, owner)
+    return id
+  }
+  const tabs: ToolTabs = {
     ownerOf: (id) => owners.get(id),
     ownedBy: (agentId) => [...owners].filter(([, owner]) => owner === agentId).map(([id]) => id),
     accountOf: () => undefined,
-    stateOf: () => ({ url: `${site}/`, title: 'Shop', account: null, error: null, loading: false }),
+    openerOf: (id) => openers.get(id),
+    stateOf: () => ({ url: web.url, title: 'Shop', account: null, error: null, loading: false }),
     contentsOf: () => page,
     isOnScreen: () => false,
     isLastSeen: () => false,
     isAdBlockHostAllowed: () => false,
-    openFor: (agentId) => {
-      const id = owners.size + 1
-      owners.set(id, agentId)
-      return Promise.resolve(id)
-    },
+    openFor: (agentId) =>
+      web.openFails ? Promise.reject(new Error('no window')) : Promise.resolve(add(agentId)),
     close: (id) => void owners.delete(id),
     release: (id) => void owners.delete(id),
     blockAgentCertificate: () => false,
   }
+  const popUp = (opener: number): number => {
+    const id = add(owners.get(opener) ?? '')
+    openers.set(id, opener)
+    return id
+  }
+  return { tabs, popUp }
 }
 
 function setup(t: TestContext, { damaged = false } = {}) {
@@ -88,7 +107,13 @@ function setup(t: TestContext, { damaged = false } = {}) {
   t.mock.method(console, 'error', () => undefined)
   const vault = new Vault(path, cipher)
   const level: { value: AgentAccounts } = { value: 'ask' }
-  const site_ = { signIn: { end: 'done' } as SignIn }
+  const web: Site = {
+    url: `${site}/`,
+    longest: null,
+    signIn: () => Promise.resolve({ end: 'done' }),
+    fill: () => Promise.resolve(true),
+    openFails: false,
+  }
   let asked: ((prompt: LoginPrompt) => void) | null = null
   const desk: LoginDesk = new LoginDesk(
     vault,
@@ -100,23 +125,28 @@ function setup(t: TestContext, { damaged = false } = {}) {
     () => level.value,
     { takesFiles: () => false, takeFiles: () => undefined },
   )
+  const here = (): string => new URL(web.url).origin
   t.mock.method(AgentPage.prototype, 'do', <T>(step: () => Promise<T>): Promise<T> => step())
   t.mock.method(AgentPage.prototype, 'navigate', () => Promise.resolve())
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
-    Promise.resolve({ secret: [site], other: [] }),
+    Promise.resolve({ secret: [here()], other: [] }),
   )
-  t.mock.method(AgentPage.prototype, 'signIn', () => Promise.resolve(site_.signIn))
+  t.mock.method(AgentPage.prototype, 'signIn', ({ password }: { password: string }) =>
+    web.signIn(password),
+  )
   t.mock.method(AgentPage.prototype, 'viewNewPassword', () =>
-    Promise.resolve({ origin: site, longest: null }),
+    Promise.resolve({ origin: here(), longest: web.longest }),
   )
-  t.mock.method(AgentPage.prototype, 'fillNewPassword', () => Promise.resolve(true))
-  const runner = new ToolRunner(fakeTabs(), { vault, desk }, () => undefined)
-  const agent = new Agent(
-    { id: 'agent-1', name: 'Claude', folder: '~/shop', color: '#5aa9ff', client: 'claude-code' },
-    () => undefined,
-  )
+  t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
+  const { tabs, popUp } = fakeTabs(web)
+  const runner = new ToolRunner(tabs, { vault, desk }, () => undefined)
+  const newAgent = (id: string, client: string): InstanceType<typeof Agent> =>
+    new Agent({ id, name: client, folder: '~/shop', color: '#5aa9ff', client }, () => undefined)
+  const agent = newAgent('agent-1', 'claude-code')
+  const other = newAgent('agent-2', 'codex')
   t.after(() => {
     agent.dispose()
+    other.dispose()
     runner.dispose()
     desk.dispose()
     rmSync(dir, { recursive: true, force: true })
@@ -127,6 +157,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     tool: string,
     input: object,
     answer: Exclude<LoginAnswer['type'], 'save' | 'fill'> = 'no',
+    by = agent,
   ): Promise<{ text: string; isError: boolean; asked: string[] }> => {
     const questions: string[] = []
     const seen = new Set<number>()
@@ -136,7 +167,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
       questions.push(prompt.kind)
       queueMicrotask(() => void desk.answer(prompt.id, { type: answer }))
     }
-    const { content, isError = false } = await runner.run(agent, tool, input)
+    const { content, isError = false } = await runner.run(by, tool, input)
     const text = content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
     return { text, isError, asked: questions }
   }
@@ -145,7 +176,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     const result = await call(tool, input)
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
-  return { vault, desk, level, call, done, site: site_ }
+  return { vault, desk, level, call, done, web, popUp, agent, other }
 }
 
 void test('what the person saved over an account an agent created is out of its reach', async (t) => {
@@ -178,10 +209,10 @@ void test('one "just this time" is one tab opened as the account, and the sign-i
 })
 
 void test('a sign-in that stops at a code to type is the one use', async (t) => {
-  const { vault, call, site: page } = setup(t)
+  const { vault, call, web } = setup(t)
   await vault.save(own)
   await call('open_tab', { url: site })
-  page.signIn = { end: 'needs-code' }
+  web.signIn = () => Promise.resolve({ end: 'needs-code' })
   assert.deepEqual((await call('login', { account: 'admin' }, 'now')).asked, ['use'])
   assert.deepEqual((await call('login', { account: 'admin' })).asked, ['use'])
 })
@@ -201,4 +232,152 @@ void test('the agent is told why no account can be used while the vault cannot b
   const result = await call('list_logins', { url: site })
   assert.equal(result.isError, true)
   assert.match(result.text, /cannot be read/)
+})
+
+const changing = { account: 'admin', change: true }
+
+/** The person's account, with a change of password that this agent made and did not confirm. */
+async function withChange(t: TestContext) {
+  const tools = setup(t)
+  const { id } = await tools.vault.save(own)
+  await tools.call('open_tab', { url: site })
+  const first = await tools.call('set_password', changing, 'now')
+  assert.deepEqual([first.isError, first.asked], [false, ['change']], first.text)
+  tools.level.value = 'sign-in'
+  const waiting = (): string => tools.vault.reveal(id).next ?? ''
+  return { ...tools, id, waiting }
+}
+
+const refused: SignIn = { end: 'refused', reason: 'wrong password' }
+
+void test('a sign-in that began before a change says nothing of the new password', async (t) => {
+  const { vault, level, call, done, web } = setup(t)
+  const { id } = await vault.save(own)
+  level.value = 'sign-in'
+  await done('open_tab', { url: site })
+  web.signIn = async () => {
+    await call('set_password', changing, 'now')
+    return { end: 'done' }
+  }
+  await done('login', { account: 'admin' })
+  assert.equal(vault.reveal(id).password, own.password)
+  assert.notEqual(vault.reveal(id).next, null)
+})
+
+void test('a sign-in does not settle a password that replaced the one it typed', async (t) => {
+  const { vault, done, web, id, waiting } = await withChange(t)
+  const first = waiting()
+  web.signIn = async () => {
+    await done('confirm_password', { account: 'admin', accepted: false })
+    await done('set_password', changing)
+    return { end: 'done' }
+  }
+  await done('login', { account: 'admin' })
+  assert.equal(vault.reveal(id).password, own.password)
+  assert.ok(waiting() !== '' && waiting() !== first)
+})
+
+void test('the old password working drops the new one only once its agent is gone', async (t) => {
+  const { vault, desk, done, web, agent, id, waiting } = await withChange(t)
+  const next = waiting()
+  web.signIn = (password) => Promise.resolve(password === own.password ? { end: 'done' } : refused)
+  await done('login', { account: 'admin' })
+  assert.equal(waiting(), next, 'the agent that made it may still know better')
+  agent.disconnect()
+  desk.forget(agent.id)
+  await done('login', { account: 'admin' })
+  assert.deepEqual([waiting(), vault.reveal(id).discarded], ['', next])
+})
+
+void test('a sign-in that stops at a code proves the password it typed', async (t) => {
+  const { vault, done, web, id, waiting } = await withChange(t)
+  const next = waiting()
+  web.signIn = () => Promise.resolve({ end: 'needs-code' })
+  await done('login', { account: 'admin' })
+  assert.deepEqual([vault.reveal(id).password, waiting()], [next, ''])
+})
+
+void test('the yes to a change lasts through a refusal, and the refused one is kept', async (t) => {
+  const { vault, done, id, waiting } = await withChange(t)
+  const next = waiting()
+  await done('confirm_password', { account: 'admin', accepted: false })
+  assert.equal(vault.reveal(id).discarded, next)
+  await done('set_password', { ...changing, length: 12 })
+  await done('confirm_password', { account: 'admin', accepted: true })
+  assert.equal(vault.reveal(id).discarded, own.password, 'a wrong "yes" keeps the old one')
+})
+
+void test('the limit of a field is not a rule of the agent: a retry fills the same one', async (t) => {
+  const { vault, call, done, web } = setup(t)
+  const { id } = await vault.save(own)
+  await done('open_tab', { url: site })
+  web.longest = 16
+  await call('set_password', changing, 'now')
+  const { next } = vault.reveal(id)
+  assert.equal(next?.length, 16)
+  await done('set_password', changing)
+  assert.equal(vault.reveal(id).next, next)
+})
+
+void test('a new password not confirmed is not written over until the site refused it', async (t) => {
+  const { vault, level, call, done, web } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  web.fill = () => Promise.reject(new Error('the page navigated'))
+  assert.equal((await call('set_password', creating)).isError, true)
+  const [made] = vault.list()
+  assert.ok(made, 'an error is no proof that the page did not get it')
+  const { password } = vault.reveal(made.id)
+  web.fill = () => Promise.resolve(true)
+  const other = await call('set_password', { ...creating, length: 12 })
+  assert.equal(other.isError, true, other.text)
+  assert.equal(vault.reveal(made.id).password, password)
+  await done('confirm_password', { account: 'buyer', accepted: false })
+  await done('set_password', { ...creating, length: 12 })
+  assert.equal(vault.reveal(made.id).discarded, password)
+})
+
+void test('a confirm by nickname is about the account on the site of the tab', async (t) => {
+  const { vault, desk, level, done, web, agent } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  await done('set_password', creating)
+  web.url = 'https://other.test/'
+  await done('set_password', creating)
+  await done('confirm_password', { account: 'buyer', accepted: true })
+  assert.deepEqual(
+    desk.unconfirmedBy(agent).map(({ origin }) => origin),
+    [site],
+  )
+  assert.equal(vault.list().length, 2)
+})
+
+void test('another agent is refused an unconfirmed account before anyone is asked', async (t) => {
+  const { level, call, done, other } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  await done('set_password', creating)
+  level.value = 'ask'
+  await call('open_tab', { url: site }, 'no', other)
+  const result = await call('set_password', { account: 'buyer', change: true }, 'now', other)
+  assert.deepEqual([result.isError, result.asked], [true, []], result.text)
+})
+
+void test('a pop-up of the tab opened as an account signs in with the same yes', async (t) => {
+  const { vault, call, done, popUp } = setup(t)
+  await vault.save(own)
+  await call('open_tab', { url: site, as: 'admin' }, 'now')
+  await done('open_tab', { url: site })
+  const popup = popUp(1)
+  assert.deepEqual((await call('login', { account: 'admin', tab: 2 })).asked, ['use'])
+  await done('login', { account: 'admin', tab: popup })
+})
+
+void test('a tab that did not open gives the "just this time" back', async (t) => {
+  const { vault, call, done, web } = setup(t)
+  await vault.save(own)
+  web.openFails = true
+  assert.equal((await call('open_tab', { url: site, as: 'admin' }, 'now')).isError, true)
+  web.openFails = false
+  await done('open_tab', { url: site, as: 'admin' })
 })

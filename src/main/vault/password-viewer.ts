@@ -45,9 +45,9 @@ export class PasswordViewer<Target = unknown> {
       if (!(await this.#isOwner(login.name, target))) return null
       if (this.#isDisposed()) return null
     }
-    const { password, next } = this.#vault.reveal(id)
+    const { password, next, discarded } = this.#vault.reveal(id)
     if (!isKnown) this.#confirmed = { id, until: Date.now() + SECRET_SHOWN_FOR }
-    return { password, next }
+    return { password, next, discarded }
   }
 
   async copy(id: string, target?: Target): Promise<boolean> {

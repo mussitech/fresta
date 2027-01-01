@@ -11,6 +11,8 @@ export interface SeenPassword {
   password: string
   /** A newer one, which the site may have or not. */
   next: string | null
+  /** An earlier one, put aside by an agent or a sign-in. */
+  discarded: string | null
 }
 
 /** What may be known about an account without asking its owner. */

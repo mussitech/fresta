@@ -51,6 +51,7 @@ export type ToolPage = AgentWebContents & {
 export type ToolTabs = Pick<
   TabHost,
   | 'ownerOf'
+  | 'openerOf'
   | 'ownedBy'
   | 'accountOf'
   | 'isOnScreen'
@@ -412,7 +413,24 @@ export class ToolRunner {
 
   /** Where a question about this tab goes. */
   #targetOf(tabId: number | undefined): LoginPromptTarget | undefined {
-    return tabId === undefined ? undefined : { tabId }
+    return tabId === undefined ? undefined : { tabId, openerTabId: this.#tabs.openerOf?.(tabId) }
+  }
+
+  /**
+   * The account a confirm_password is about: one the agent gave a password to, on the site of its
+   * tab when several have that nickname, else the one saved for the site.
+   */
+  async #toConfirm(agent: Agent, name: string): Promise<LoginInfo> {
+    const claimed = this.#newPasswords.find(agent, name)
+    if (claimed.length === 1 && claimed[0]) return claimed[0]
+    const sites = await this.#sitesFor(agent)
+    if (claimed.length === 0) return this.#findLogin(sites, name)
+    const homes = sites.map((site) => this.#vault.homeOf(site))
+    const [here, other] = claimed.filter(({ origin }) => homes.includes(origin))
+    if (here && !other) return here
+    throw new AgentError(
+      `Several accounts called "${name}" wait to be confirmed, on ${claimed.map(({ origin }) => origin).join(' and ')}. Go to the site of the one you mean and call this again.`,
+    )
   }
 
   /** Goes on only if the person lets this agent use the account. */
@@ -426,7 +444,7 @@ export class ToolRunner {
 
   /** One use of the permission: over once the site has what it needed. */
   async #signInAs(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
-    const end = this.#desk.startSignIn(agent, login, tabId)
+    const end = this.#desk.startSignIn(agent, login, tabId, this.#tabs.openerOf?.(tabId))
     if (!end) {
       throw new AgentError(
         `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
@@ -482,14 +500,18 @@ export class ToolRunner {
         ...(getCode ? { getCode } : {}),
       })
     }
+    /** Signed in, or asked for a code: either way the site took the password it was given. */
+    const learn = async (result: SignIn, typed: string, refused: string | null): Promise<void> => {
+      if (result.end !== 'done' && result.end !== 'needs-code') return
+      if (!result.withoutPassword) await this.#desk.learned(login.id, typed, refused)
+    }
     if (next !== null) {
       const result = await enter(next)
-      if (result.end === 'done') await this.#desk.learned(login.id, true)
+      await learn(result, next, null)
       if (result.end !== 'refused' || result.codeTried || result.onMfa) return result
     }
     const result = await enter(password)
-    // The old one worked: a new one that waited was not taken, and a new account's one was.
-    if (result.end === 'done') await this.#desk.learned(login.id, next === null)
+    await learn(result, password, next)
     return result
   }
 
@@ -687,14 +709,14 @@ export class ToolRunner {
           'That form is in a frame that does not say which site it is, so no password goes there.',
         )
       }
-      const length = input.length ?? (longest !== null && longest < 20 ? longest : undefined)
-      if (length !== undefined && length < SHORTEST_PASSWORD) {
+      const length = input.length ?? longest
+      if (length !== null && length < SHORTEST_PASSWORD) {
         throw new AgentError(
           'That field takes too few characters for a safe password. Tell the person.',
         )
       }
       const known = change ? this.#findLogin([origin], input.account) : null
-      const wanted = { ...input, origin, length }
+      const wanted = { ...input, origin, longest }
       const login = await this.#newPasswords.allow(agent, wanted, known, this.#targetOf(id))
       return this.#act(agent, id, async () => {
         const name = await this.#newPasswords.fill(agent, page, wanted, login)
@@ -708,13 +730,11 @@ export class ToolRunner {
       })
     },
     confirm_password: async (agent, { account, accepted }) => {
-      const login =
-        this.#newPasswords.find(agent, account) ??
-        this.#findLogin(await this.#sitesFor(agent), account)
+      const login = await this.#toConfirm(agent, account)
       const isNew = this.#desk.isUnproven(agent, login.id)
       if (!(await this.#desk.settlePassword(agent, login.id, accepted))) {
         return login.isChanging
-          ? `"${login.name}" has a changed password that only the agent that made it can confirm. Nothing changed: a login with it finds out which password the site has.`
+          ? `"${login.name}" has a changed password that this agent cannot confirm. Nothing changed. A login with it settles it if it shows which password the site has; if it does not, ask the person to type the right one into the account.`
           : `"${login.name}" has no new password waiting: nothing changed.`
       }
       const { log } = texts()
@@ -724,7 +744,7 @@ export class ToolRunner {
       )
       if (accepted) return `"${login.name}" is saved: call login to sign in with it.`
       return isNew
-        ? `Forgot "${login.name}", because the site did not create it.`
+        ? `Noted that the site did not create "${login.name}". It stays saved in case it did: call set_password to try again, or ask the person to remove it.`
         : `"${login.name}" keeps its old password.`
     },
     list_tabs: (agent) => {

@@ -53,6 +53,8 @@ interface Login extends LoginForm {
   byAgent?: boolean
   /** A password given to the site that it has not taken yet. */
   next?: string
+  /** The last one an agent or a sign-in put aside: the site may still have it. */
+  discarded?: string
 }
 
 interface Contents {
@@ -69,8 +71,12 @@ interface Secrets {
   password: string
   /** A newer password, which the site may have or not. */
   next: string | null
+  discarded: string | null
   code: CodeGenerator | null
 }
+
+/** What a sign-in that worked showed about the passwords of its account. */
+export type SignedIn = 'promoted' | 'dropped' | 'current' | 'nothing'
 
 /** The spelling already in use, so that "dev" and "Dev" are one. */
 function spelled(input: string, known: string[]): string {
@@ -84,6 +90,26 @@ const permissionId = (
   agent: string | null,
   account: string | null,
 ): string => JSON.stringify([origin, action, agent, account])
+
+const withoutNext = (login: Login): Login => {
+  const rest = { ...login }
+  delete rest.next
+  return rest
+}
+
+/** The one waiting takes the place of the one in use, which is kept. */
+const promoted = (login: Login, next: string): Login => ({
+  ...withoutNext(login),
+  password: next,
+  kind: 'password',
+  discarded: login.password,
+})
+
+/** The one waiting is put aside, and kept. */
+const dropped = (login: Login, next: string): Login => ({
+  ...withoutNext(login),
+  discarded: next,
+})
 
 /** Anything damaged is left out: it then asks again. */
 function siteGrantsOf(value: unknown): SiteGrant[] {
@@ -171,8 +197,10 @@ export class Vault {
       const moved = logins.map((login) =>
         login.origin === site.origin ? { ...login, origin } : login,
       )
-      // The site permissions go with it; of two for the same thing, the older stays.
+      // The site permissions go with it; of two for the same thing, the older stays. Onto an address
+      // with accounts of its own they do not: nobody said "always" for those.
       const permissions = this.#permissions
+        .filter((grant) => there.size === 0 || grant.origin !== site.origin)
         .map((grant) => (grant.origin === site.origin ? { ...grant, origin } : grant))
         .sort((one, other) => one.at - other.at)
         .filter(
@@ -242,9 +270,15 @@ export class Vault {
       if (isTaken) throw new Error(texts().vault.taken(name))
       const password = form.kind === 'email' ? '' : form.password || (known?.password ?? '')
       if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
-      // Whoever could use another account must ask again for this one.
-      const grants = known?.username === username ? known.grants : []
       const isSame = form.password === '' && form.kind === 'password'
+      // With another username, or a password typed by the person, it is no longer the agent's.
+      const isAgents = byAgent || (isSame && known?.byAgent === true && known.username === username)
+      // Whoever could use another account, or the one an agent made, must ask again for this one.
+      const isTakenOver = known?.byAgent === true && !isAgents
+      const grants = known?.username === username && !isTakenOver ? known.grants : []
+      // An agent's password over another keeps that one; one typed by the person starts afresh.
+      const replaced = byAgent && known && known.password !== password ? known.password : undefined
+      const discarded = replaced ?? (isSame || byAgent ? known?.discarded : undefined)
       const login: Login = {
         id,
         origin,
@@ -254,11 +288,9 @@ export class Vault {
         password,
         code: code || (known?.code ?? ''),
         grants,
-        // With another username it is the person's account, not the one the agent created.
-        ...((byAgent || (isSame && known?.byAgent && known.username === username)) && {
-          byAgent: true,
-        }),
+        ...(isAgents && { byAgent: true }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
+        ...(discarded !== undefined && { discarded }),
       }
       const changed = known
         ? logins.map((other) => (other === known ? login : other))
@@ -348,11 +380,13 @@ export class Vault {
     return { added, skipped, failed }
   }
 
-  /** The person gave the password: it is no longer one nobody has seen. */
+  /** The person gave the password: the account is theirs, and no agent keeps a grant on it. */
   setPassword(id: string, password: string): Promise<void> {
     return this.#edit(id, (login) => {
       const changed: Login = { ...login, password, kind: 'password' }
+      if (login.byAgent) changed.grants = []
       delete changed.next
+      delete changed.discarded
       delete changed.byAgent
       return changed
     })
@@ -366,10 +400,45 @@ export class Vault {
     return this.#edit(id, (login) => (login.next === undefined ? { ...login, next } : login))
   }
 
+  /** What its agent says of the one waiting. Either way, the other one is kept as discarded. */
   settleNext(id: string, accepted: boolean): Promise<void> {
-    return this.#edit(id, ({ next, ...login }) =>
-      accepted && next !== undefined ? { ...login, password: next, kind: 'password' } : login,
-    )
+    return this.#edit(id, (login) => {
+      if (login.next === undefined) return login
+      return accepted ? promoted(login, login.next) : dropped(login, login.next)
+    })
+  }
+
+  /** For a password that never reached the page: there is nothing to keep. */
+  withdrawNext(id: string): Promise<void> {
+    return this.#edit(id, withoutNext)
+  }
+
+  /**
+   * What a sign-in that worked with `typed` shows, judged against the account as it is when written:
+   * a sign-in may have begun before a change. The one waiting goes only when this sign-in saw it
+   * `refused` and nobody `isHeld` to confirm it.
+   */
+  async signedIn(
+    id: string,
+    { typed, refused }: { typed: string; refused: string | null },
+    isHeld: () => boolean,
+  ): Promise<SignedIn> {
+    let outcome: SignedIn = 'nothing'
+    await this.#edit(id, (login) => {
+      if (typed === login.next) {
+        outcome = 'promoted'
+        return promoted(login, typed)
+      }
+      if (typed !== login.password) return login
+      if (login.next === undefined) {
+        outcome = 'current'
+      } else if (login.next === refused && !isHeld()) {
+        outcome = 'dropped'
+        return dropped(login, refused)
+      }
+      return login
+    })
+    return outcome
   }
 
   remove(id: string): Promise<void> {
@@ -464,7 +533,7 @@ export class Vault {
     const own = this.#logins.filter((login) => login.origin === site.origin)
     return {
       passwords: own
-        .flatMap(({ password, next = '' }) => [password, next])
+        .flatMap(({ password, next = '', discarded = '' }) => [password, next, discarded])
         .filter((password) => password !== ''),
       origins: [site.origin, ...site.domains],
     }
@@ -479,6 +548,7 @@ export class Vault {
       username: login.username,
       password: login.password,
       next: login.next ?? null,
+      discarded: login.discarded ?? null,
       code: key && { period: key.period, at: (time: number) => codeAt(key, time) },
     }
   }
@@ -515,9 +585,10 @@ export class Vault {
   }
 
   #edit(id: string, edit: (login: Login) => Login): Promise<void> {
-    return this.#change((logins) => ({
-      logins: logins.map((login) => (login.id === id ? edit(login) : login)),
-    }))
+    return this.#change((logins) => {
+      const edited = logins.map((login) => (login.id === id ? edit(login) : login))
+      return { logins: edited.every((login, index) => login === logins[index]) ? logins : edited }
+    })
   }
 
   async #load(): Promise<void> {

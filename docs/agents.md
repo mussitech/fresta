@@ -71,10 +71,13 @@ Each tool describes itself to the agent. The definitions are in
 - An agent can create an account, or change a password, without seeing one: the browser makes it up, fills
   it in and saves it. It asks first: **Just this time** is one new account, which that agent may then sign
   in to; **Always on this site** lets every agent create accounts there and sign in to the ones agents
-  created. Changing the password of an account you saved yourself is asked every time. The old password
-  stays until the site takes the new one, and only the agent that changed it can confirm it. If that
-  agent is gone, a sign-in with the account tries the new password and then the old one, and keeps the
-  one that works; saving the account yourself also ends the agent's claim on it.
+  created. Changing the password of an account you saved yourself is asked every time, and a yes lasts
+  five minutes or until the site takes the new password. The old one stays until then, and only the agent
+  that changed it can confirm it. A sign-in that works settles it when it shows which one the site has; the
+  new one is dropped on a refusal only once that agent is gone. A password put aside by an agent or a
+  sign-in is kept, and shows with the saved one. A "no" to creating an account holds for five minutes on
+  that site, whatever nickname comes next. Typing a password into an account an agent created makes it
+  yours, and ends the permissions given for that account.
 - Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
   account (**Sign in**), or also creating accounts (**Sign in and create**). An agent that works with
   nobody around needs one of the last two, or an "always" you already gave. Whoever had **Always allow**

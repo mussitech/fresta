@@ -299,13 +299,13 @@ void test('a changed password keeps the old one until the site takes the new one
   assert.equal(again.reveal(id).next, null)
 })
 
-void test('an account the site refused is forgotten', async () => {
+void test('an account the site refused stays saved, in case the agent is wrong', async () => {
   const vault = new Vault(newPath(), cipher)
   const desk = deskOf(vault, () => 'create')
   const login = await desk.create(agent, form)
   assert.ok(login)
   await desk.settlePassword(agent, login.id, false)
-  assert.equal(vault.list().length, 0)
+  assert.equal(vault.reveal(login.id).password, form.password)
 })
 
 void test('passwords made up have every kind of character and the length asked for', () => {
@@ -341,7 +341,7 @@ void test('a password is seen by its owner only, and leaves the clipboard', asyn
   assert.equal(await viewer.copy(id), false)
   assert.equal(copied, '')
   isOwner = true
-  assert.deepEqual(await viewer.see(id), { password: form.password, next: null })
+  assert.deepEqual(await viewer.see(id), { password: form.password, next: null, discarded: null })
   assert.equal(await viewer.copy(id), true)
   assert.equal(asked, 3, 'seeing and then copying asks once')
   assert.equal(copied, form.password)

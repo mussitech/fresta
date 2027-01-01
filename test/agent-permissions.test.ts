@@ -29,8 +29,16 @@ const claude = {
   folder: '~/shop',
   name: 'Claude',
   title: 'Claude',
+  connected: true,
 }
-const codex = { id: 'agent-2', client: 'codex', folder: '~/other', name: 'Codex', title: 'Codex' }
+const codex = {
+  id: 'agent-2',
+  client: 'codex',
+  folder: '~/other',
+  name: 'Codex',
+  title: 'Codex',
+  connected: true,
+}
 const wanted = { origin: site, name: 'buyer', username: 'b@shop.test' }
 const newAccount = { ...form, ...wanted, password: 'made up secret', code: '' }
 const NOW = Date.UTC(2027, 0, 1)
@@ -205,7 +213,7 @@ void test('A8: "just this time" creates one account, and that agent signs in to 
   // The site refuses it: it was not created, so trying again does not ask.
   await desk.settlePassword(claude, login.id, false)
   assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
-  const again = await desk.create(claude, newAccount)
+  const again = await desk.create(claude, { ...newAccount, id: login.id })
   assert.ok(again)
   const second = { ...newAccount, name: 'second' }
   assert.equal(await desk.create(claude, second), null, 'one account only')
@@ -220,10 +228,7 @@ void test('A8: two accounts at once do not fit in one "just this time"', async (
   const { vault, desk } = setup(t)
   await desk.allowNew(claude, wanted, 0)
   await answer(desk, 'now')
-  const both = await Promise.all([
-    desk.create(claude, newAccount),
-    desk.create(claude, { ...newAccount, name: 'second' }),
-  ])
+  const both = await Promise.all([desk.create(claude, newAccount), desk.create(claude, newAccount)])
   assert.equal(both[1], null)
   assert.equal(vault.list().length, 1)
 })
@@ -516,4 +521,69 @@ void test('the account editor shows what covers that account', async (t) => {
   assert.deepEqual(permissionsToUse(vault.permissions(), own), [])
   assert.equal(permissionsToUse(vault.permissions(), other).length, 1)
   assert.equal(permissionsToUse(vault.permissions(), { ...own, byAgent: true }).length, 1)
+})
+
+void test('a password the person gives an account an agent made ends the grants on it', async (t) => {
+  const { vault, desk } = setup(t)
+  const own = await vault.save(form)
+  await vault.allow(own.id, claude)
+  const takeOver = [
+    (id: string) => vault.save({ ...newAccount, id, password: 'typed by the person' }),
+    (id: string) => vault.setPassword(id, 'typed by the person'),
+  ]
+  for (const [index, take] of takeOver.entries()) {
+    const name = `made-${index}`
+    await desk.allowNew(claude, { ...wanted, name }, 0)
+    await answer(desk, 'now')
+    const made = await desk.create(claude, { ...newAccount, name })
+    assert.ok(made)
+    assert.equal(vault.isAllowed(made.id, claude), true)
+    await take(made.id)
+    assert.equal(vault.isAllowed(made.id, claude), false, name)
+  }
+  await vault.setPassword(own.id, 'changed by the person')
+  assert.equal(vault.isAllowed(own.id, claude), true, 'always theirs: the grant stays')
+})
+
+void test('a "no" to creating holds for that agent and site, whatever name comes next', async (t) => {
+  const { desk } = setup(t)
+  const first = desk.allowNew(claude, wanted, 1000)
+  const second = desk.allowNew(claude, { ...wanted, name: 'second' }, 1000)
+  await answer(desk, 'no')
+  assert.deepEqual([await first, await second], ['no', 'no'])
+  assert.equal(await desk.allowNew(claude, { ...wanted, username: 'c@shop.test' }, 0), 'no')
+  assert.equal(await desk.allowNew(codex, wanted, 0), 'waiting')
+})
+
+void test('"always" does not reach the accounts of an address a site moves onto', async (t) => {
+  const { vault, desk } = setup(t)
+  await vault.save({ ...form, name: 'moving' })
+  const there = await vault.save({ ...form, origin: 'https://store.test' })
+  await vault.allowSite(site, 'sign-in')
+  await desk.saveSite(vault.siteFor(site), 'https://store.test')
+  assert.ok(await asks(desk, claude, there))
+})
+
+void test('a site that could not be moved keeps what waits to be confirmed', async (t) => {
+  const { vault, desk } = setup(t)
+  await vault.save({ ...form, origin: 'https://store.test' })
+  await desk.allowNew(claude, { ...wanted, name: 'admin' }, 0)
+  await answer(desk, 'now')
+  const made = await desk.create(claude, { ...newAccount, name: 'admin' })
+  assert.ok(made)
+  await assert.rejects(desk.saveSite(vault.siteFor(site), 'https://store.test'))
+  assert.equal(desk.isUnproven(claude, made.id), true)
+})
+
+void test('an agent that left gets no question, and one already open goes with it', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const leaving = { ...claude }
+  const open = desk.allow(leaving, login, 1000)
+  leaving.connected = false
+  desk.forget(leaving.id)
+  assert.equal(await open, 'no')
+  assert.equal(await desk.allow(leaving, login, 0), 'no', 'a call still running')
+  assert.equal(await desk.allowNew(leaving, wanted, 0), 'no')
+  assert.equal(desk.prompt, null)
 })
