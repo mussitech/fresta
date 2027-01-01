@@ -319,21 +319,22 @@ html.hud.compact-hud #root {
   font-size: 12px;
 }
 .hud-asked {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 8px;
   align-items: center;
-  gap: 8px;
   margin: 10px 0 0 18px;
   color: var(--muted);
   font-size: 12px;
-}
-.hud-asked-page {
-  flex: 1;
-  min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Two lines, as the account, which tells one tab from another, is often at the end. */
+/*
+ * The whole width and two lines, as the account, which tells one tab from another, is often at the
+ * end.
+ */
 .hud-asked-title {
   display: -webkit-box;
+  grid-column: 2 / -1;
   overflow: hidden;
   color: var(--text);
   -webkit-box-orient: vertical;
@@ -341,8 +342,11 @@ html.hud.compact-hud #root {
 }
 /* Never cut: the end of a host says whose site it is. */
 .hud-asked-site {
-  display: block;
+  grid-column: 2;
   font-size: 11px;
+}
+.hud-asked > button {
+  grid-column: 3;
 }
 .hud-step {
   animation: arrive 0.35s ease-out;

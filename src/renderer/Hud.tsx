@@ -406,12 +406,10 @@ function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }
           ) : (
             <Initials account={elsewhere.account} live={false} />
           )}
-          <div className="hud-asked-page">
-            <span className="hud-asked-title" title={elsewhere.title}>
-              {elsewhere.title}
-            </span>
-            {site !== null && <span className="hud-asked-site">{site}</span>}
-          </div>
+          <span className="hud-asked-title" title={elsewhere.title}>
+            {elsewhere.title}
+          </span>
+          {site !== null && <span className="hud-asked-site">{site}</span>}
           <button
             type="button"
             className="primary compact hud-action"
