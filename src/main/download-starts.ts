@@ -7,7 +7,8 @@
  * one request id has one author. A download takes one request, which speaks for no other.
  *
  * Of several requests that fit, the newest gives the author; but the person's may still be waiting for
- * its file, so it comes before a newer one of an agent's.
+ * its file, so it comes before a newer one of an agent's. Which file a request brings is not told: once
+ * the person's is taken, the agent's that fit are the person's too.
  *
  * A download of a live page is of the first of these that can tell:
  *
@@ -218,6 +219,11 @@ const isPersons = ({ author }: Request): boolean => author.by === 'person'
 const answering = (requests: readonly Request[]): Request | undefined =>
   requests.findLast(isPersons) ?? requests.at(-1)
 
+/** The file of the person may be the one still to come of `fitting`. */
+const shareWithPerson = (taken: Request, fitting: readonly Request[]): void => {
+  if (isPersons(taken)) for (const other of fitting) other.author = taken.author
+}
+
 const take = <Item>(items: Item[], item: Item): Item => {
   items.splice(items.indexOf(item), 1)
   return item
@@ -317,6 +323,7 @@ export class DownloadStarts {
       // taken for what the agent asked while that is still on its way.
       const own = named.findLast(isPersons) ?? named.findLast((one) => one.isDownload)
       if (own && (initiator === '' || !authors.awaits(tab.id, first))) {
+        shareWithPerson(own, seen)
         return byRequest(take(this.#requests, own))
       }
       // 3. Before the other requests: one of the same address must not speak for what the agent asked.
@@ -329,7 +336,10 @@ export class DownloadStarts {
       }
       // 4. Spent, also beside a decoy of it: kept, it would take the person's next file from there.
       const request = answering(seen)
-      if (request) return byRequest(take(this.#requests, request))
+      if (request) {
+        shareWithPerson(request, seen)
+        return byRequest(take(this.#requests, request))
+      }
       // 5.
       return byRequest({ author: authors.now(tab.id), page: tab })
     }
@@ -343,6 +353,8 @@ export class DownloadStarts {
     // The dropped one may be an agent's, whatever is left of the others.
     const mayBeLost = [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
     if (request?.author.by !== 'person' && mayBeLost) return { by: 'unknown' }
-    return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
+    if (!request) return { by: 'unknown' }
+    shareWithPerson(request, gone)
+    return byRequest(take(this.#requests, request))
   }
 }

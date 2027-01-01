@@ -1549,14 +1549,28 @@ type Browser = Awaited<ReturnType<typeof browser>>
 
 const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<string> | string][] = [
   [
-    "the newest request gives the author, and is spent: the person's link after an agent's prefetch",
-    'person, agent',
+    "the person's link after the agent's, whichever file comes first: both are the person's",
+    'person, person',
     async (b) => {
       await b.key()
-      b.asks('a', 'other')
+      b.asks('a')
       b.person()
       b.asks('a')
       return `${b.arrives(['a'])}, ${b.arrives(['a'])}`
+    },
+  ],
+  [
+    'the same, both tabs closed before the files come',
+    'person, person',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.asks('a')
+      b.person(child)
+      b.asks('a', 'mainFrame', child)
+      b.close(1)
+      b.close(child)
+      return `${b.arrives(['a'], null)}, ${b.arrives(['a'], null)}`
     },
   ],
   [
