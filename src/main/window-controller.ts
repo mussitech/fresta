@@ -727,6 +727,9 @@ export class WindowController {
     this.tabs.onOpened = (tab, opener) => {
       this.profile.tools?.opened(tab, opener)
     }
+    this.tabs.onPopupClosed = (popup) => {
+      this.profile.tools?.closed(popup)
+    }
     this.tabs.onTabInput = (tab) => {
       const tools = this.profile.tools
       if (!tools || tools.isActing(tab)) return
@@ -2379,6 +2382,13 @@ export class WindowController {
           }
         }
         agents.get(command.agentId)?.setPaused(false)
+        return
+      case 'show-asked-file':
+        desk.showFile(command.id, command.index, {
+          windowId: this.id,
+          resolveOwner: this.#resolveLoginTargetOwner,
+          fallbackWindowId: this.#fallbackWindowId(),
+        })
         return
       case 'answer-login': {
         if (this.isClosing()) return

@@ -292,6 +292,7 @@ function frameChainOf(frame: Frame): Frame[] {
 export class AgentPage {
   readonly #page: AgentWebContents
   readonly #driver: Driver
+  readonly #onAct: () => void
   readonly #isWatched: () => boolean
   readonly #frames: PageFrames
   #refs = new Map<number, RefEntry>()
@@ -314,7 +315,10 @@ export class AgentPage {
     driver: Driver,
     isWatched: () => boolean,
     policy: FramePolicyConfig = {},
+    /** Called right before the page is acted on. */
+    onAct: () => void = () => undefined,
   ) {
+    this.#onAct = onAct
     this.#page = page
     this.#letPersonAnswer()
     this.#driver = driver
@@ -347,6 +351,7 @@ export class AgentPage {
     return this.#enqueue(async () => {
       this.#mustDrive()
       await this.#showCursor()
+      this.#onAct()
       return step()
     })
   }
@@ -2186,6 +2191,7 @@ export class AgentPage {
   ): Promise<Result> {
     const isInput = method.startsWith('Input.')
     if (isInput) this.#acting++
+    if (isInput || method === 'DOM.setFileInputFiles') this.#onAct()
     let timer: NodeJS.Timeout | undefined
     const tooLate = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {

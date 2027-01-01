@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { constants, existsSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import {
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
 import { copyFile, rm } from 'node:fs/promises'
 import { join, parse } from 'node:path'
 import {
@@ -9,6 +17,7 @@ import {
   type DownloadsSummary,
   type DownloadState,
 } from '../shared/downloads.ts'
+import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
 import { DownloadStarts, type ByAgent, type Start } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
@@ -67,7 +76,10 @@ export interface DownloadSession {
 }
 
 /** Why an agent does not get a file. */
-export type NotDownloaded = 'not-allowed' | 'failed'
+export type NotDownloaded = 'not-allowed' | 'failed' | 'too-many'
+
+/** The answer to come: yes, no, or not even asked, with too many waiting already. */
+export type Verdict = Promise<boolean | 'too-many'>
 
 export interface DownloadAgent extends Asker {
   readonly id: string
@@ -75,7 +87,7 @@ export interface DownloadAgent extends Asker {
   /** False once it left. */
   readonly connected: boolean
   log: (kind: 'action', text: string) => void
-  addDownload: (path: string) => void
+  addDownload: (path: string, isFromTheInternet: boolean) => void
   refuseDownload: (name: string, why: NotDownloaded) => void
 }
 
@@ -124,7 +136,7 @@ export interface DownloadDeps {
    * True when it may be handed out now; else whether the person allows it, once they answer. `signal`
    * aborts when the download ends: its question goes with it.
    */
-  mayDownload: (download: AskedDownload, signal: AbortSignal) => true | Promise<boolean>
+  mayDownload: (download: AskedDownload, signal: AbortSignal) => true | Verdict
   /** Where a file stays, out of the agent's way, until the person allows it. */
   heldFolder: string
   isViewingDownloads?: () => boolean
@@ -227,6 +239,15 @@ function parseDownloads(
   return items
 }
 
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder)
+  } catch (error: unknown) {
+    if (codeOf(error) !== 'ENOENT') console.error('Held downloads were not read:', codeOf(error))
+    return []
+  }
+}
+
 type Finish = (
   state: 'completed' | 'cancelled' | 'interrupted',
   finalPath: string,
@@ -265,8 +286,9 @@ export class Downloads {
     this.#deps = deps
     this.#items = parseDownloads(readJson(path), (partition) => this.#isAllowedPartition(partition))
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
-    // Nothing of what was waiting when the browser closed, or stopped, is left.
-    this.#discard(deps.heldFolder)
+    // Nothing of what was waiting when the browser closed, or stopped, is left. One by one: removing
+    // may go on while a new one is held.
+    for (const name of namesIn(deps.heldFolder)) this.#discard(join(deps.heldFolder, name))
   }
 
   /** A page sent a request, which may turn into a download: `agent` drives its tab, if one does. */
@@ -599,8 +621,12 @@ export class Downloads {
   ): void {
     if (this.#disposed) return
     const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : undefined
+    // Read now: later it may be gone.
+    const livePageId = livePage?.id
     const url = sanitizeDownloadUrl(item.getURL())
-    const chain = (item.getURLChain?.() ?? []).map(sanitizeDownloadUrl)
+    const addresses = item.getURLChain?.() ?? []
+    const chain = addresses.map(sanitizeDownloadUrl)
+    const isFromWeb = [...addresses, item.getURL()].every(isFromTheInternet)
     const start = this.#starts.startOf([...chain, url], livePage, agentOf)
     const agent = start.by === 'agent' ? start.agent : undefined
     const initiator = item.getInitiatorOrigin()
@@ -674,9 +700,9 @@ export class Downloads {
 
     let notifiedHumanStart = false
     const notifyHumanStart = (): void => {
-      if (notifiedHumanStart || agent || !livePage) return
+      if (notifiedHumanStart || agent || livePageId === undefined) return
       notifiedHumanStart = true
-      this.#deps.onHumanDownloadStart?.(livePage.id)
+      this.#deps.onHumanDownloadStart?.(livePageId)
     }
 
     item.on('updated', (_event, state) => {
@@ -750,7 +776,7 @@ export class Downloads {
           } catch {
             // The file may have moved or vanished after existsSync; fall back to finalPath.
           }
-          agent.addDownload(resolved)
+          agent.addDownload(resolved, isFromWeb)
         } else {
           agent.log('action', texts().log.downloadFailed(item.getFilename()))
           agent.refuseDownload(item.getFilename(), why)
@@ -787,12 +813,7 @@ export class Downloads {
   }
 
   /** True, or the answer to come, on whether who started it may have the file. */
-  #mayHandOut(
-    start: Start,
-    origin: string,
-    name: string,
-    signal: AbortSignal,
-  ): true | Promise<boolean> {
+  #mayHandOut(start: Start, origin: string, name: string, signal: AbortSignal): true | Verdict {
     if (start.by === 'person') return true
     const byAgent = start.by === 'agent' ? start : undefined
     const page = byAgent?.page
@@ -809,7 +830,7 @@ export class Downloads {
     id: number,
     item: LiveDownload,
     folder: string,
-    verdict: Promise<boolean>,
+    verdict: Verdict,
     question: AbortController,
     finish: Finish,
   ): void {
@@ -853,8 +874,8 @@ export class Downloads {
     })
     verdict
       .then((yes) => {
-        if (!yes) {
-          drop('cancelled', 'not-allowed')
+        if (yes !== true) {
+          drop('cancelled', yes === 'too-many' ? yes : 'not-allowed')
           return
         }
         isAllowed = true

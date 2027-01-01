@@ -76,6 +76,30 @@ export function isLocalHost(host: string): boolean {
   return /^[^\s./:?#@[\]]+(\.[^\s./:?#@[\]]+)*\.localhost$/.test(normalized)
 }
 
+/**
+ * Whether `url` is a file of a site of the internet: not of this computer or its network, nor made
+ * up in a page (`data:`, or a `blob:` of such a page).
+ * shortcut: by the name only; a public name that leads to this computer passes. Check the address
+ * that answered if Electron tells it for downloads.
+ */
+export function isFromTheInternet(url: string): boolean {
+  const address = url.startsWith('blob:') ? url.slice('blob:'.length) : url
+  if (!isWebUrl(address)) return false
+  // Parsing writes every way of saying an IP address in the usual one.
+  const host = new URL(address).hostname.replace(/\.$/, '')
+  // Of IPv6, only the addresses given out to the internet.
+  if (host.startsWith('[')) return /^\[[23]/.test(host)
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
+      host,
+    )
+  }
+  // A name with no dot is one of the local network, as are these endings.
+  return (
+    host.includes('.') && !isLocalHost(host) && !/\.(local|internal|lan|home\.arpa)$/.test(host)
+  )
+}
+
 /** Whether `origin` is a valid http(s) web origin (never opaque `'null'`, `file:`, `data:`, etc.). */
 export function isWebOrigin(origin: string): boolean {
   return /^https?:\/\//i.test(origin) && URL.canParse(origin)

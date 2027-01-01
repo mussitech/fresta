@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
@@ -12,6 +13,19 @@ const QUIET_AFTER = 20_000
 const GREETING = 5_000
 /** Time to read the last message of an agent that left. */
 const FAREWELL = 8_000
+
+/**
+ * The one form a file is recorded and looked up in: links followed and, on Windows, short names
+ * (`RUNNER~1`) written in full, as `realpath` gives the paths that agents send.
+ */
+function canonical(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    // Gone meanwhile: nothing at that path is sent as a download.
+    return path
+  }
+}
 
 export class Agent {
   readonly id: string
@@ -162,12 +176,19 @@ export class Agent {
     return this.#refused.shift()
   }
 
-  addDownload(path: string): void {
+  /**
+   * Only what a site of the internet sent may go back without a question: a file served from this
+   * computer or its network, or made up in a page, may be a private one that the agent put there.
+   */
+  addDownload(path: string, isFromTheInternet: boolean): void {
     this.#downloads.push(path)
-    this.#downloaded.set(
-      path,
-      contentStamp(path).catch(() => undefined),
-    )
+    const file = canonical(path)
+    if (isFromTheInternet) {
+      this.#downloaded.set(
+        file,
+        contentStamp(file).catch(() => undefined),
+      )
+    } else this.#downloaded.delete(file)
     this.#changed()
   }
 
@@ -177,7 +198,7 @@ export class Agent {
 
   /** The content one of its own tabs downloaded to that path; nothing for any other file. */
   downloadStamp(path: string): Promise<string | undefined> {
-    return this.#downloaded.get(path) ?? Promise.resolve(undefined)
+    return this.#downloaded.get(canonical(path)) ?? Promise.resolve(undefined)
   }
 
   takeDownload(): string | undefined {

@@ -1,8 +1,8 @@
 /**
  * Files an agent wants to send. What leaves is the content that was approved: by the person, or by the
- * download it came in. A page reads a file only when its form is sent, long after that, so the content
- * is hashed when approved and copied right after, hashing what is copied: the page gets the copy only
- * when both are the same.
+ * download it came in. A page reads a file only when its form is sent, long after that, and the file
+ * may change meanwhile, so a private copy is made first, hashing what is copied: that copy is what is
+ * asked about, shown and given to the page.
  *
  * Only content is compared. Dates do not tell it: on macOS opening a file moves its ctime (the system
  * writes an attribute on it), and any program can put the mtime back. Not seen: what is written to a
@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto'
 import { constants, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { codeOf } from '../error-code.ts'
 import { AgentError } from './agent-error.ts'
 
@@ -91,30 +91,60 @@ export class ApprovedFiles {
     this.clear()
   }
 
+  /** A copy of each file as it is now, and its hash: what is asked about is then what is sent. */
+  stage(paths: readonly string[]): Promise<(SentFile & { readonly from: string })[]> {
+    return this.#into(paths, async (from, copy) => ({
+      from,
+      path: copy,
+      stamp: await contentStamp(from, copy),
+    }))
+  }
+
   /** Copies in the same order; throws, leaving no copy, if any file is not the content approved. */
-  async copy(files: readonly SentFile[]): Promise<string[]> {
+  copy(files: readonly SentFile[]): Promise<string[]> {
+    const stamps = new Map(files.map(({ path, stamp }) => [path, stamp]))
+    return this.#into(
+      files.map(({ path }) => path),
+      async (path, copy) => {
+        if ((await contentStamp(path, copy)) !== stamps.get(path)) throw changed(path)
+        return copy
+      },
+    )
+  }
+
+  async discard(copies: readonly string[]): Promise<void> {
+    await this.#remove(copies.map((copy) => dirname(copy)))
+  }
+
+  /** Each file gets a folder of its own, so that its name stays. None stays if one fails. */
+  async #into<Made>(
+    paths: readonly string[],
+    make: (path: string, copy: string) => Promise<Made>,
+  ): Promise<Made[]> {
     await mkdir(this.#folder, { recursive: true, mode: 0o700 })
     const folders: string[] = []
     try {
-      const copies: string[] = []
-      for (const { path, stamp } of files) {
+      const made: Made[] = []
+      for (const path of paths) {
         const folder = await mkdtemp(join(this.#folder, 'f-'))
         folders.push(folder)
-        const copy = join(folder, basename(path))
-        if ((await contentStamp(path, copy)) !== stamp) throw changed(path)
-        copies.push(copy)
+        made.push(await make(path, join(folder, basename(path))))
       }
-      return copies
+      return made
     } catch (error) {
-      await Promise.all(
-        folders.map((folder) =>
-          rm(folder, { recursive: true, force: true }).catch((left: unknown) => {
-            console.error('A copy of a file that was not sent was not removed:', codeOf(left))
-          }),
-        ),
-      )
+      await this.#remove(folders)
       throw error
     }
+  }
+
+  async #remove(folders: readonly string[]): Promise<void> {
+    await Promise.all(
+      folders.map((folder) =>
+        rm(folder, { recursive: true, force: true }).catch((left: unknown) => {
+          console.error('A copy of a file that was not sent was not removed:', codeOf(left))
+        }),
+      ),
+    )
   }
 
   clear(): void {

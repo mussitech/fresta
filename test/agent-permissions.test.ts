@@ -971,11 +971,9 @@ void test('C1 C3 C5 D5: one card per site lists the downloads, and answers them'
   assert.equal(desk.allowDownload(claude, download), true)
   files.agentDownloads = 'ask'
   const first = desk.allowDownload(claude, download)
-  const shownFirst = desk.prompt?.id ?? 0
   const second = desk.allowDownload(claude, { ...download, name: 'b.csv' })
   const other = desk.allowDownload(codex, download)
   assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['a.csv', 'b.csv'])
-  assert.equal(await desk.answer(shownFirst, { type: 'now' }), false, 'the list has grown')
   await answer(desk, 'now')
   assert.deepEqual([await first, await second], [true, true])
   const next = desk.allowDownload(claude, download)
@@ -1018,4 +1016,21 @@ void test('C2 C3: each file has the whole time to be answered, and leaves with i
   assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['b.csv'])
   await answer(desk, 'now')
   assert.equal(await second, true)
+})
+
+void test('S6: a card takes ten files, and a yes that crosses a new one is for those shown', async (t) => {
+  const { desk, files } = setup(t)
+  files.agentDownloads = 'ask'
+  const first = desk.allowDownload(claude, download)
+  const seen = desk.prompt?.id ?? 0
+  const late = desk.allowDownload(claude, { ...download, name: 'late.csv' })
+  assert.equal(await desk.answer(seen, { type: 'now' }), true)
+  assert.equal(await first, true)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['late.csv'])
+  const more = Array.from({ length: 8 }, () => desk.allowDownload(claude, download))
+  const over = desk.allowDownload(claude, download)
+  assert.notEqual(over, true)
+  assert.equal(await over, 'too-many')
+  await answer(desk, 'no')
+  assert.deepEqual([...new Set(await Promise.all([late, ...more]))], [false])
 })

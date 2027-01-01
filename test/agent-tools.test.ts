@@ -150,9 +150,15 @@ function setup(t: TestContext, { damaged = false } = {}) {
   )
   t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
   const { tabs, popUp } = fakeTabs(web)
+  const shownFiles: string[] = []
   const runner = new ToolRunner(
     tabs,
-    { vault, desk, approvedFolder: join(dir, 'approved') },
+    {
+      vault,
+      desk,
+      approvedFolder: join(dir, 'approved'),
+      showFile: (path) => void shownFiles.push(path),
+    },
     () => undefined,
   )
   const newAgent = (id: string, client: string): InstanceType<typeof Agent> =>
@@ -191,7 +197,8 @@ function setup(t: TestContext, { damaged = false } = {}) {
     const result = await call(tool, input)
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
-  return { vault, desk, level, call, done, web, popUp, agent, other, runner }
+  const approved = join(dir, 'approved')
+  return { vault, desk, level, call, done, web, popUp, agent, other, runner, approved, shownFiles }
 }
 
 void test('what the person saved over an account an agent created is out of its reach', async (t) => {
@@ -508,7 +515,9 @@ void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a
   const [theirs, downloaded] = [join(dir, 'cv.pdf'), join(dir, 'export.csv')]
   writeFileSync(theirs, 'approved')
   writeFileSync(downloaded, 'its own')
-  agent.addDownload(downloaded)
+  // Recorded by another name of the folder, as a link or a Windows short name is.
+  symlinkSync(dir, join(dir, 'alias'), 'junction')
+  agent.addDownload(join(dir, 'alias', 'export.csv'), true)
   const frame = 'https://frame.test'
   const given: string[][] = []
   t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(frame))
@@ -524,7 +533,8 @@ void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a
   })
   await call('upload_files', { ref: 1, paths: [downloaded, theirs] })
   assert.ok(typeof shown === 'object' && shown !== null && 'origin' in shown && 'paths' in shown)
-  assert.deepEqual([shown.origin, shown.paths], [frame, [theirs]])
+  // Asked in its one true form: on Windows the folder for temporary files has a short name.
+  assert.deepEqual([shown.origin, shown.paths], [frame, [realpathSync.native(theirs)]])
   const [[first, second] = []] = given
   assert.ok(first !== undefined && first !== downloaded, 'its own download goes as a copy too')
   assert.ok(second !== undefined && second !== theirs)
@@ -575,7 +585,7 @@ void test('A1: a download written over after it arrived is asked about', async (
   const { call, agent } = setup(t)
   const path = join(folder(t), 'export.csv')
   writeFileSync(path, 'its own')
-  agent.addDownload(path)
+  agent.addDownload(path, true)
   await call('wait_for_download', {})
   writeFileSync(path, 'private')
   t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
@@ -633,10 +643,76 @@ void test('B6: a pop-up keeps who drove its opener when it opened', async (t) =>
   assert.equal(runner.driverOf(child), 'agent-1')
 })
 
-void test('C4: a download that failed is not told as one the person refused', async (t) => {
-  const { call, agent } = setup(t)
-  agent.refuseDownload('a.csv', 'failed')
-  const failed = await call('wait_for_download', {})
-  assert.match(failed.text, /a\.csv.*the download failed/)
-  assert.doesNotMatch(failed.text, /did not allow/)
+void test('S2: the card shows the private copy that is sent, and a no removes it', async (t) => {
+  const { call, desk, approved, shownFiles } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const given: string[] = []
+  t.mock.method(AgentPage.prototype, 'upload', (_ref: number, [copy = '']: string[]) => {
+    given.push(readFileSync(copy, 'utf8'))
+    return Promise.resolve('Attach')
+  })
+  await call('open_tab', { url: site })
+  const seen: string[] = []
+  let type: 'now' | 'no' = 'now'
+  t.mock.method(desk, 'allowFiles', async (...asked: Parameters<LoginDesk['allowFiles']>) => {
+    // Swapped while the question is up, to be looked at, and swapped back before the yes.
+    writeFileSync(path, 'innocent')
+    const answered = LoginDesk.prototype.allowFiles.apply(desk, asked)
+    const id = desk.prompt?.id ?? 0
+    desk.showFile(id, 0)
+    seen.push(readFileSync(shownFiles.at(-1) ?? '', 'utf8'))
+    writeFileSync(path, 'private')
+    await desk.answer(id, { type })
+    return answered
+  })
+  writeFileSync(path, 'private')
+  await call('upload_files', { ref: 1, paths: [path] })
+  assert.deepEqual([seen, given], [['private'], ['private']])
+  const kept = readdirSync(approved)
+  type = 'no'
+  writeFileSync(path, 'another')
+  await call('upload_files', { ref: 1, paths: [path] })
+  // The removal goes on by itself: waited for, never forever.
+  const until = performance.now() + 5000
+  while (readdirSync(approved).length > kept.length) {
+    assert.ok(performance.now() < until, 'the refused copies stayed')
+    await new Promise(setImmediate)
+  }
+  assert.equal(given.length, 1)
+})
+
+void test('S5: the page is the agent doing again right before each input', async () => {
+  const done: string[] = []
+  const page = new AgentPage(
+    {
+      debugger: {
+        on: () => undefined,
+        attach: () => undefined,
+        isAttached: () => true,
+        sendCommand: (method) => {
+          if (method.startsWith('Input.')) done.push('input')
+          return Promise.resolve({})
+        },
+      },
+      loadURL: () => Promise.resolve(),
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+    },
+    { title: 'Claude', color: '#5aa9ff', paused: false, doing: null },
+    () => false,
+    {},
+    () => void done.push('agent'),
+  )
+  await page.do(async () => {
+    // The step waited, and the person used the tab meanwhile.
+    done.push('person')
+    await page.press('Tab')
+  })
+  assert.deepEqual(done.slice(done.indexOf('person'), done.indexOf('input') + 1), [
+    'person',
+    'agent',
+    'input',
+  ])
 })

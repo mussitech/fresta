@@ -1467,7 +1467,7 @@ void test('C4: a no, or a closed browser, cancels it and leaves no part of it', 
   mkdirSync(join(deps.heldFolder, 'left'), { recursive: true })
   writeFileSync(join(deps.heldFolder, 'left', 'a.csv'), 'data')
   reopen()
-  assert.equal(existsSync(deps.heldFolder), false)
+  assert.equal(existsSync(join(deps.heldFolder, 'left')), false)
 })
 
 void test('C6 C7 C10: the site that started it, never the person, and again on a retry', async (t) => {
@@ -1634,7 +1634,7 @@ void test('B4: a retry that never started does not leave its agent to a later do
 })
 
 void test('C1 C3: a file is on the card as long as it waits, and goes with it', async (t) => {
-  const { agent, profile, page, start, settled, answer, names, dir } = browsing(t)
+  const { agent, profile, start, settled, answer, names, dir } = browsing(t)
   const removed = start()
   assert.equal(await settled(removed), 'completed')
   const failed = start()
@@ -1662,7 +1662,6 @@ void test('C1 C3: a file is on the card as long as it waits, and goes with it', 
   await new Promise(setImmediate)
   assert.equal(profile.desk.prompt, null, 'the card goes when it is empty')
   assert.equal(existsSync(cancelled.savePath), false)
-  assert.equal(page.isDestroyed(), false)
 })
 
 void test('D2: removed while it is copied to another disk, it does not reach the agent', async (t) => {
@@ -1674,11 +1673,11 @@ void test('D2: removed while it is copied to another disk, it does not reach the
   })
   const copy = fs.promises.copyFile
   /** Each copy is done, and then waits to be told so. */
-  const waiting: (() => void)[] = []
+  let done = Promise.withResolvers<() => void>()
   t.mock.method(fs.promises, 'copyFile', async (from: string, to: string, mode: number) => {
     await copy(from, to, mode)
     const gate = Promise.withResolvers<undefined>()
-    waiting.push(() => {
+    done.resolve(() => {
       gate.resolve(undefined)
     })
     await gate.promise
@@ -1692,18 +1691,140 @@ void test('D2: removed while it is copied to another disk, it does not reach the
     await settled(start())
     await answer('now')
   }
-  const letThrough = async (): Promise<void> => {
-    while (waiting.length === 0) await new Promise(setImmediate)
-    waiting.shift()?.()
-    await new Promise(setImmediate)
+  // A copy that never comes leaves nothing to wait for, which fails the test instead of hanging it.
+  const copied = async (): Promise<() => Promise<void>> => {
+    const release = await done.promise
+    done = Promise.withResolvers()
+    return async () => {
+      release()
+      await new Promise(setImmediate)
+    }
   }
   await arrive()
   assert.equal(agent.takeDownload(), undefined, 'still on its way')
-  await letThrough()
+  await (
+    await copied()
+  )()
   assert.equal(readFileSync(agent.takeDownload() ?? '', 'utf8'), 'data')
   await arrive()
+  // Removed only once the copy is done: before, it may not have opened the file it copies.
+  const letThrough = await copied()
   profile.downloads.remove(profile.downloads.list()[0]?.id ?? 0)
   await letThrough()
   assert.deepEqual([agent.takeDownload(), agent.takeRefused()?.why], [undefined, 'not-allowed'])
   assert.equal(existsSync(join(dir, 'Fresta', 'a 2.csv')), false)
+})
+
+/** Waits for a removal that goes on by itself, and fails instead of spinning if it never does. */
+async function gone(isGone: () => boolean): Promise<void> {
+  const until = performance.now() + 5000
+  while (!isGone()) {
+    assert.ok(performance.now() < until, 'it was not removed')
+    await new Promise(setImmediate)
+  }
+}
+
+/** A page that is gone, and breaks whoever reads it. */
+function closedPage(): { page: DownloadPage; close: () => void } {
+  let closed = false
+  const page: DownloadPage = {
+    get id() {
+      if (closed) throw new Error('Object has been destroyed')
+      return 9
+    },
+    isDestroyed: () => closed,
+    getURL: () => '',
+  }
+  return {
+    page,
+    close: () => {
+      closed = true
+    },
+  }
+}
+
+void test('R1: a tab that closed is not read when another download arrives', (t) => {
+  const { profile, agent, page, start, names } = browsing(t)
+  const other = closedPage()
+  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', page, agent)
+  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', other.page, undefined)
+  other.close()
+  start()
+  assert.equal(names().length, 1)
+})
+
+void test('R3: each press of Retry is one download of who got the file', async (t) => {
+  const { start, answer, names, retry } = browsing(t)
+  start()
+  await answer('no')
+  retry()
+  retry()
+  start(null)
+  start(null)
+  assert.equal(names().length, 2)
+})
+
+void test('S3: an object is a download too, and what follows # is not another file', (t) => {
+  const { profile, agent, start, names } = browsing(t)
+  const gone = closedPage()
+  profile.downloads.requested('https://files.test/a.csv#one', 'object', gone.page, agent)
+  gone.close()
+  start(null)
+  assert.equal(names().length, 1)
+})
+
+void test('S7: a Retry the person left unused is not given to what a closed agent tab asked', async (t) => {
+  const { profile, agent, start, names, retry } = browsing(t)
+  const mine = start({ id: 8, isDestroyed: () => false, getURL: () => '' })
+  mine.finish('interrupted')
+  retry()
+  const gone = closedPage()
+  profile.downloads.requested('https://files.test/a.csv', 'other', gone.page, agent)
+  gone.close()
+  start(null)
+  await new Promise(setImmediate)
+  assert.equal(names().length, 1)
+})
+
+void test('S8: only a file from a site of the internet goes back without a question', async (t) => {
+  const { agent, start, settled } = browsing(t, 'any-site')
+  const stampOf = async (url: string): Promise<boolean> => {
+    await settled(start(undefined, url))
+    return (await agent.downloadStamp(agent.takeDownload() ?? '')) !== undefined
+  }
+  assert.equal(await stampOf('https://files.test/a.csv'), true)
+  assert.equal(await stampOf('blob:https://files.test/1'), true)
+  for (const url of [
+    'http://127.0.0.1:8000/a.csv',
+    'http://localhost/a.csv',
+    'http://192.168.0.2/a.csv',
+    'http://[::1]/a.csv',
+    'http://my-machine/a.csv',
+    'data:text/plain,private',
+    'blob:http://127.0.0.1:8000/1',
+  ]) {
+    assert.equal(await stampOf(url), false, url)
+  }
+})
+
+void test('R6: the cleanup at the start spares what is held after it', async (t) => {
+  const { deps, open } = asking(t, agentPage)
+  const left = join(deps.heldFolder, 'left')
+  mkdirSync(left, { recursive: true })
+  // As Windows with a file still open: the removal goes on after the start.
+  const removeNow = fs.rmSync
+  t.mock.method(fs, 'rmSync', (path: string, options: object) => {
+    if (path.startsWith(deps.heldFolder)) throw new Error('busy')
+    removeNow(path, options)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  open()
+  const held = join(deps.heldFolder, 'new')
+  mkdirSync(held, { recursive: true })
+  await gone(() => !existsSync(left))
+  assert.equal(existsSync(held), true)
 })

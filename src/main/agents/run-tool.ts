@@ -8,6 +8,7 @@ import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
 import type { ClockWarning, TabState } from '../../shared/types.ts'
+import { MOST_ON_A_CARD } from '../vault/card-limit.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
@@ -15,7 +16,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
-import { ApprovedFiles, contentStamp, fileToSend } from './approved-files.ts'
+import { ApprovedFiles, fileToSend, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -157,6 +158,7 @@ export class ToolRunner {
   readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
   readonly #approved: ApprovedFiles
+  readonly #showFile: (path: string) => void
   readonly #newPasswords: NewPasswords
   #disposed = false
 
@@ -166,6 +168,7 @@ export class ToolRunner {
       vault,
       desk,
       approvedFolder,
+      showFile = () => undefined,
       onClockSkew = () => undefined,
       isAdBlockEnabled = () => true,
     }: {
@@ -173,6 +176,8 @@ export class ToolRunner {
       desk: LoginDesk
       /** Where the copies of the files the person let agents send are kept. */
       approvedFolder: string
+      /** Shows the person one of those copies, without opening it. */
+      showFile?: (path: string) => void
       onClockSkew?: (warning: ClockWarning | null) => void
       isAdBlockEnabled?: () => boolean
     },
@@ -182,6 +187,7 @@ export class ToolRunner {
     this.#vault = vault
     this.#desk = desk
     this.#approved = new ApprovedFiles(approvedFolder)
+    this.#showFile = showFile
     this.#onClockSkew = onClockSkew
     this.#isAdBlockEnabled = isAdBlockEnabled
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
@@ -252,6 +258,11 @@ export class ToolRunner {
   /** A tab opened by another: what it does comes from who drove that one when it opened. */
   opened(tab: number, opener: number): void {
     if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
+  }
+
+  /** A pop-up window is gone: it is no tab, so nothing else says so. */
+  closed(popup: number): void {
+    this.#drivers.delete(popup)
   }
 
   #drive(tab: number, agent: string | null): void {
@@ -566,36 +577,59 @@ export class ToolRunner {
 
   /**
    * The paths to hand to the page. With the question off for the site, the files themselves. Else
-   * copies of approved content: what the agent downloaded, while it is as it arrived, and for any
+   * copies made before anything: what the agent downloaded, while it is as it arrived, and for any
    * other file what the person is asked about.
    */
   async #toSend(agent: Agent, origin: string, paths: string[], tabId?: number) {
     if (this.#desk.maySend(origin)) return paths
-    const files = await Promise.all(
-      paths.map(async (path) => ({ path, stamp: await contentStamp(path) })),
-    )
-    const own = await Promise.all(
-      files.map(async ({ path, stamp }) => stamp === (await agent.downloadStamp(path))),
-    )
-    const asked = files.filter((_, index) => !own[index])
-    if (asked.length === 0) return this.#approved.copy(files)
+    const staged = await this.#approved.stage(paths)
+    const copies = staged.map(({ path }) => path)
+    let isSent = false
+    try {
+      const own = await Promise.all(
+        staged.map(async ({ from, stamp }) => stamp === (await agent.downloadStamp(from))),
+      )
+      const asked = staged.filter((_, index) => !own[index])
+      if (asked.length > 0) await this.#ask(agent, origin, asked, tabId)
+      isSent = true
+      return copies
+    } finally {
+      if (!isSent) await this.#approved.discard(copies)
+    }
+  }
+
+  /** Returns on a yes of the person to these copies, and throws on anything else. */
+  async #ask(
+    agent: Agent,
+    origin: string,
+    files: (SentFile & { from: string })[],
+    tabId: number | undefined,
+  ): Promise<void> {
     if (HIDDEN) {
       throw new AgentError(
-        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded, and that did not change since, can be sent.',
+        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded from a public site, and that did not change since, can be sent.',
       )
     }
+    // The card has copies of its own: it may stay up after this call ends.
+    const shown = await this.#approved.copy(files)
     const outcome = await this.#desk.allowFiles(
       agent,
-      { origin, paths: asked.map(({ path }) => path), stamps: asked.map(({ stamp }) => stamp) },
+      { origin, paths: files.map(({ from }) => from), stamps: files.map(({ stamp }) => stamp) },
       HUMAN_WAIT,
       this.#targetOf(tabId),
+      {
+        show: (index) => {
+          const copy = shown[index]
+          if (copy !== undefined) this.#showFile(copy)
+        },
+        discard: () => void this.#approved.discard(shown),
+      },
     )
     if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
     if (outcome !== 'yes') throw new AgentError(CLOSED)
-    return this.#approved.copy(files)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -615,10 +649,16 @@ export class ToolRunner {
     const contents = this.#tabs.contentsOf(id)
     if (!contents) throw new AgentError(`Tab ${id} is closed.`)
     const isHostAllowed = (host: string): boolean => this.#tabs.isAdBlockHostAllowed(id, host)
-    const page = new AgentPage(contents, agent, () => this.#tabs.isOnScreen(id), {
-      adBlockEnabled: this.#isAdBlockEnabled,
-      isHostAllowed,
-    })
+    const page = new AgentPage(
+      contents,
+      agent,
+      () => this.#tabs.isOnScreen(id),
+      { adBlockEnabled: this.#isAdBlockEnabled, isHostAllowed },
+      // Said again each time: a step may wait, and the person use the tab meanwhile.
+      () => {
+        this.#drive(id, agent.id)
+      },
+    )
     this.#pages.set(id, page)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
@@ -1021,10 +1061,12 @@ export class ToolRunner {
       }
       const refused = agent.takeRefused()
       if (refused !== undefined) {
-        const why =
-          refused.why === 'failed'
-            ? 'the download failed. You may try again.'
-            : 'the person did not allow it, cancelled it or did not answer. Do not try again unless they ask.'
+        const why = {
+          failed: 'the download failed. You may try again.',
+          'not-allowed':
+            'the person did not allow it, cancelled it or did not answer. Do not try again unless they ask.',
+          'too-many': `${MOST_ON_A_CARD} files of that site were already asked about at once. Wait for the answer, then download the rest again.`,
+        }[refused.why]
         throw new AgentError(`"${refused.name}" was not downloaded: ${why}`)
       }
       const path = agent.takeDownload() ?? ''

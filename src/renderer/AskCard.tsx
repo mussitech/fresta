@@ -107,6 +107,20 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
               <li key={`${index}:${filePath}`}>
                 {dir && <span className="ask-file-dir">{dir}</span>}
                 <span className="ask-file-name">{name}</span>
+                {prompt.kind === 'files' && (
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      window.browser
+                        .run({ type: 'show-asked-file', id: prompt.id, index })
+                        .catch((failure: unknown) => {
+                          setError(messageOf(failure))
+                        })
+                    }}
+                  >
+                    {texts.downloads.showInFolder}
+                  </button>
+                )}
               </li>
             )
           })}

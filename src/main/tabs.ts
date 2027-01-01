@@ -212,6 +212,8 @@ export class Tabs {
   onSessionEnd: (session: Session) => void = () => undefined
   /** Called when the page of a tab opens another tab, before that one loads anything. */
   onOpened: (id: number, openerId: number) => void = () => undefined
+  /** A pop-up window that `onOpened` told of is gone. */
+  onPopupClosed: (id: number) => void = () => undefined
   /** Called when a human tab (or another pop-up) opens a real pop-up window. */
   onPopup: (popup: Electron.BrowserWindow) => void = () => undefined
   /** Called when a tab's WebContents is added to the window; may return a per-tab cleanup hook. */
@@ -1903,6 +1905,7 @@ export class Tabs {
       return { action: 'deny' }
     })
 
+    // Before the window asks for anything: what it downloads comes from who drove its opener.
     const onDidCreateWindow = (popup: Electron.BrowserWindow): void => {
       if (this.#disposed || this.#window.isDestroyed()) return
       const popupPage = popup.webContents
@@ -1913,7 +1916,16 @@ export class Tabs {
         this.#retainPrivateSession(popupPage.session)
         this.#privateHolds.set(popupId, popupPage.session)
       }
+      if (tab !== undefined) this.onOpened(popupId, tab)
+      // The person's click or key in it is theirs, as in a tab.
+      popupPage.on('before-mouse-event', (_event, { type }) => {
+        if (type === 'mouseDown') this.onTabInput(popupId)
+      })
+      popupPage.on('before-input-event', () => {
+        this.onTabInput(popupId)
+      })
       popupPage.once('destroyed', () => {
+        this.onPopupClosed(popupId)
         this.#popups.delete(popupId)
         const held = this.#privateHolds.get(popupId)
         if (held !== undefined) {
@@ -1921,7 +1933,7 @@ export class Tabs {
           this.#releasePrivateSession(held)
         }
       })
-      this.#guard(popupPage, account)
+      this.#guard(popupPage, account, popupId)
       // A popup has no address bar: its title shows the real site, never the page's own words.
       const showSite = (): void => {
         if (popup.isDestroyed() || popupPage.isDestroyed()) return

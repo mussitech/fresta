@@ -22,6 +22,7 @@ import {
   type DownloadDeps,
   type AskedDownload,
   type DownloadSession,
+  type Verdict,
 } from './downloads.ts'
 import { History } from './history.ts'
 import type { LegacyCopies } from './legacy-copies.ts'
@@ -330,7 +331,7 @@ export class ProfileContext<
   #mayDownload(
     { agent, origin, name, tabId, isRetry }: AskedDownload,
     signal: AbortSignal,
-  ): true | Promise<boolean> {
+  ): true | Verdict {
     if (this.desk.mayDownload(origin)) return true
     // No agent to name on a card, or nobody to answer one: it is refused.
     if (!agent || !this.#host.canAsk()) return Promise.resolve(false)
