@@ -3,10 +3,10 @@ import {
   isSafeProfileAvatarDataUrl,
   MAX_PROFILE_AVATAR_DIMENSION,
   type ProfileColor,
-} from '../shared/profiles.ts'
-import { CLOSE, MINUS, PLUS, UPLOAD } from './icons.tsx'
-import { profileColorStyle } from './ProfileAvatar.tsx'
-import { useText } from './text.ts'
+} from '../../../shared/profiles.ts'
+import { CLOSE, MINUS, PLUS, UPLOAD } from '../../icons.tsx'
+import { profileColorStyle } from '../../ProfileAvatar.tsx'
+import { useText } from '../../text.ts'
 
 interface Props {
   sourceUrl: string

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { plainAddress, type Visit, type VisitedBy } from '../shared/visits.ts'
-import { CLOSE, CLOCK } from './icons.tsx'
-import { Monogram } from './Monogram.tsx'
-import { SearchField } from './SearchField.tsx'
-import { Segments } from './Segments.tsx'
-import type { Texts } from '../shared/i18n/en.ts'
-import { TIME } from './time.ts'
-import { useText } from './text.ts'
+import { plainAddress, type Visit, type VisitedBy } from '../../../shared/visits.ts'
+import { CLOSE, CLOCK } from '../../icons.tsx'
+import { Monogram } from '../../Monogram.tsx'
+import { SearchField } from '../../SearchField.tsx'
+import { Segments } from '../../Segments.tsx'
+import type { Texts } from '../../../shared/i18n/en.ts'
+import { TIME } from '../../time.ts'
+import { useText } from '../../text.ts'
 
 const WHO: readonly VisitedBy[] = ['all', 'person', 'agents']
 

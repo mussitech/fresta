@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { WARN } from './icons.tsx'
+import { WARN } from '../../icons.tsx'
 
 interface Props<Value extends string> {
   label: string

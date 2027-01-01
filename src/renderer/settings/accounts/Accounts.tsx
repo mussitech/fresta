@@ -8,12 +8,12 @@ import {
   type SiteInfo,
   permissionsToUse,
   type AgentPermission,
-} from '../shared/logins.ts'
-import type { AgentAccounts } from '../shared/settings.ts'
-import type { ImportPasswordsResult } from '../shared/types.ts'
+} from '../../../shared/logins.ts'
+import type { AgentAccounts } from '../../../shared/settings.ts'
+import type { ImportPasswordsResult } from '../../../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
-import { Breadcrumb } from './Breadcrumb.tsx'
-import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { Breadcrumb } from '../Breadcrumb.tsx'
+import { ConfirmDialog } from '../../ConfirmDialog.tsx'
 import {
   CHECK,
   CLOSE,
@@ -30,15 +30,15 @@ import {
   TRASH,
   UPLOAD,
   WARN,
-} from './icons.tsx'
-import { Monogram } from './Monogram.tsx'
-import { namesOf } from './names-of.ts'
-import { SearchField } from './SearchField.tsx'
-import { Segments } from './Segments.tsx'
+} from '../../icons.tsx'
+import { Monogram } from '../../Monogram.tsx'
+import { namesOf } from '../../names-of.ts'
+import { SearchField } from '../../SearchField.tsx'
+import { Segments } from '../../Segments.tsx'
 import { SetAsidePasswords } from './SetAsidePasswords.tsx'
 import { SiteForm } from './SiteForm.tsx'
-import { useText } from './text.ts'
-import { usePassword } from './usePassword.ts'
+import { useText } from '../../text.ts'
+import { usePassword } from '../../usePassword.ts'
 
 const UNGROUPED = '\0ungrouped'
 

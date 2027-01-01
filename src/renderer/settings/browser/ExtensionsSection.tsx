@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { isSafePngDataUrl, type ExtensionInfo } from '../shared/extensions.ts'
-import { CHECK, CLOSE, FOLDER, GLOBE, INFO, PUZZLE, TRASH } from './icons.tsx'
-import { useText } from './text.ts'
+import { isSafePngDataUrl, type ExtensionInfo } from '../../../shared/extensions.ts'
+import { CHECK, CLOSE, FOLDER, GLOBE, INFO, PUZZLE, TRASH } from '../../icons.tsx'
+import { useText } from '../../text.ts'
 
 interface StatusNotice {
   tone: 'success' | 'error'

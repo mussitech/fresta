@@ -1,6 +1,6 @@
-import type { SiteRule } from '../shared/permissions.ts'
-import { TRASH } from './icons.tsx'
-import { useText } from './text.ts'
+import type { SiteRule } from '../../../shared/permissions.ts'
+import { TRASH } from '../../icons.tsx'
+import { useText } from '../../text.ts'
 
 /** What the person answered to sites, to take back. */
 export function SitePermissions({ rules }: { rules: SiteRule[] }) {

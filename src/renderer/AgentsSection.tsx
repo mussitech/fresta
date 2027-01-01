@@ -9,10 +9,10 @@ import {
 } from '../shared/settings.ts'
 import type { AgentPermission } from '../shared/logins.ts'
 import { AgentRow } from './AgentRow.tsx'
-import { Choices } from './Choices.tsx'
+import { Choices } from './settings/agents/Choices.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { BELL, DOWNLOAD, KEY, UPLOAD, VOLUME, VOLUME_OFF } from './icons.tsx'
-import { PermissionRecord } from './PermissionRecord.tsx'
+import { PermissionRecord } from './settings/agents/PermissionsScreen.tsx'
 import { Segments } from './Segments.tsx'
 import { useText } from './text.ts'
 

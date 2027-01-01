@@ -1,22 +1,22 @@
 import type { ReactNode } from 'react'
-import type { AgentState } from '../shared/agents.ts'
-import type { BookmarkItem } from '../shared/bookmarks.ts'
-import type { DownloadsSummary } from '../shared/downloads.ts'
-import { EXTENSIONS_ENABLED } from '../shared/extensions.ts'
-import type { AgentPermission, LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
-import type { ProfileSummary } from '../shared/profiles.ts'
+import type { AgentState } from '../../shared/agents.ts'
+import type { BookmarkItem } from '../../shared/bookmarks.ts'
+import type { DownloadsSummary } from '../../shared/downloads.ts'
+import { EXTENSIONS_ENABLED } from '../../shared/extensions.ts'
+import type { AgentPermission, LoginForm, LoginInfo, SiteInfo } from '../../shared/logins.ts'
+import type { ProfileSummary } from '../../shared/profiles.ts'
 import {
   activeSettingsSection,
   VISIBLE_SETTINGS_SECTIONS,
   type Settings,
   type SettingsSection,
-} from '../shared/settings.ts'
-import { BookmarksSection } from './BookmarksSection.tsx'
-import { DownloadsSection } from './DownloadsSection.tsx'
-import { ExtensionsSection } from './ExtensionsSection.tsx'
-import { HistorySection } from './HistorySection.tsx'
-import { Accounts } from './Accounts.tsx'
-import { AgentsSection } from './AgentsSection.tsx'
+} from '../../shared/settings.ts'
+import { BookmarksSection } from './library/BookmarksSection.tsx'
+import { DownloadsSection } from './library/DownloadsSection.tsx'
+import { ExtensionsSection } from './browser/ExtensionsSection.tsx'
+import { HistorySection } from './library/HistorySection.tsx'
+import { Accounts } from './accounts/Accounts.tsx'
+import { AgentsSection } from '../AgentsSection.tsx'
 import {
   BOOKMARK,
   CLOCK,
@@ -28,13 +28,13 @@ import {
   PUZZLE,
   SHIELD,
   USERS,
-} from './icons.tsx'
-import { About, Browsing, Privacy } from './Preferences.tsx'
-import { ProfilesSection } from './ProfilesSection.tsx'
-import type { SiteRule } from '../shared/permissions.ts'
-import { useText } from './text.ts'
-import type { UpdateState } from '../shared/types.ts'
-import { useExtensions } from './useExtensions.ts'
+} from '../icons.tsx'
+import { About, Browsing, Privacy } from '../Preferences.tsx'
+import { ProfilesSection } from './profiles/ProfilesSection.tsx'
+import type { SiteRule } from '../../shared/permissions.ts'
+import { useText } from '../text.ts'
+import type { UpdateState } from '../../shared/types.ts'
+import { useExtensions } from '../useExtensions.ts'
 
 interface Props {
   /** Behind another tab: it stays as it was left, with what was typed. */

@@ -5,17 +5,17 @@ import {
   profileColorDisplayLabel,
   type ProfileColor,
   type ProfileSummary,
-} from '../shared/profiles.ts'
-import { PENCIL, PHOTO, PLUS, TRASH, UPLOAD, WARN } from './icons.tsx'
+} from '../../../shared/profiles.ts'
+import { PENCIL, PHOTO, PLUS, TRASH, UPLOAD, WARN } from '../../icons.tsx'
 import {
   nextProfileColor,
   ProfileAvatar,
   profileColorStyle,
   profileErrorMessage,
-} from './ProfileAvatar.tsx'
+} from '../../ProfileAvatar.tsx'
 import { ProfileAvatarCropper } from './ProfileAvatarCropper.tsx'
-import { ProfileColorPicker } from './ProfileColorPicker.tsx'
-import { useText } from './text.ts'
+import { ProfileColorPicker } from '../../ProfileColorPicker.tsx'
+import { useText } from '../../text.ts'
 
 interface Props {
   currentProfile: ProfileSummary

@@ -8,15 +8,15 @@ import {
   type LoginInfo,
   type ShownAccount,
   type SiteInfo,
-} from '../shared/logins.ts'
-import type { AgentAccounts } from '../shared/settings.ts'
-import { ORBIT } from './icons.tsx'
-import { messageOf } from './message-of.ts'
-import { Monogram } from './Monogram.tsx'
-import { agentOf } from './PermissionRecord.tsx'
-import { SecretInput } from './SecretInput.tsx'
+} from '../../../shared/logins.ts'
+import type { AgentAccounts } from '../../../shared/settings.ts'
+import { ORBIT } from '../../icons.tsx'
+import { messageOf } from '../../message-of.ts'
+import { Monogram } from '../../Monogram.tsx'
+import { agentOf } from '../agents/PermissionsScreen.tsx'
+import { SecretInput } from '../../SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
-import { useText } from './text.ts'
+import { useText } from '../../text.ts'
 
 interface Props {
   start: LoginForm

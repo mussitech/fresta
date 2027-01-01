@@ -6,7 +6,7 @@ import { parseSettings, SEARCH_ENGINES, type Settings } from '../shared/settings
 import type { SiteRule } from '../shared/permissions.ts'
 import { SHIELD, TRASH } from './icons.tsx'
 import { Segments } from './Segments.tsx'
-import { SitePermissions } from './SitePermissions.tsx'
+import { SitePermissions } from './settings/privacy/SitePermissionsScreen.tsx'
 import { MadeBy } from './MadeBy.tsx'
 import { version } from '../../package.json'
 import { UpdateButton } from './UpdateCard.tsx'

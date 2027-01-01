@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Texts } from '../shared/i18n/en.ts'
-import type { AgentAction, AgentPermission } from '../shared/logins.ts'
-import type { Settings } from '../shared/settings.ts'
-import { CHECK, DOWNLOAD, INFO, KEY, SEARCH, SHIELD, TRASH, UPLOAD, USERS, WARN } from './icons.tsx'
-import { Monogram } from './Monogram.tsx'
-import { SearchField } from './SearchField.tsx'
-import { useText } from './text.ts'
+import type { Texts } from '../../../shared/i18n/en.ts'
+import type { AgentAction, AgentPermission } from '../../../shared/logins.ts'
+import type { Settings } from '../../../shared/settings.ts'
+import {
+  CHECK,
+  DOWNLOAD,
+  INFO,
+  KEY,
+  SEARCH,
+  SHIELD,
+  TRASH,
+  UPLOAD,
+  USERS,
+  WARN,
+} from '../../icons.tsx'
+import { Monogram } from '../../Monogram.tsx'
+import { SearchField } from '../../SearchField.tsx'
+import { useText } from '../../text.ts'
 
 /** With fewer than this the whole list is in sight. */
 const SEARCHED_FROM = 8

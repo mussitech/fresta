@@ -1,5 +1,5 @@
-import { BACK } from './icons.tsx'
-import { useText } from './text.ts'
+import { BACK } from '../icons.tsx'
+import { useText } from '../text.ts'
 
 interface Props {
   /** The screen it goes back to. */

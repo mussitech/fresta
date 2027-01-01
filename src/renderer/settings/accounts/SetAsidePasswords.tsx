@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LoginInfo } from '../shared/logins.ts'
-import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { EYE, EYE_OFF } from './icons.tsx'
-import { useText } from './text.ts'
-import { usePassword } from './usePassword.ts'
+import type { LoginInfo } from '../../../shared/logins.ts'
+import { ConfirmDialog } from '../../ConfirmDialog.tsx'
+import { EYE, EYE_OFF } from '../../icons.tsx'
+import { useText } from '../../text.ts'
+import { usePassword } from '../../usePassword.ts'
 
 /** One of them, seen only when asked for, after the same check as the password in use. */
 function SetAsideRow({ id, index }: { id: string; index: number }) {

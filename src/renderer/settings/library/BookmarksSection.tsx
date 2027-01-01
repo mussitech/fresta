@@ -5,11 +5,11 @@ import {
   type BookmarkFolder,
   type BookmarkItem,
   type BookmarkLink,
-} from '../shared/bookmarks.ts'
-import { plainAddress } from '../shared/visits.ts'
-import { BookmarkIcon } from './BookmarkIcon.tsx'
-import { BOOKMARK, CLOSE, FOLDER, FOLDER_PLUS, PENCIL, UP } from './icons.tsx'
-import { useText } from './text.ts'
+} from '../../../shared/bookmarks.ts'
+import { plainAddress } from '../../../shared/visits.ts'
+import { BookmarkIcon } from '../../BookmarkIcon.tsx'
+import { BOOKMARK, CLOSE, FOLDER, FOLDER_PLUS, PENCIL, UP } from '../../icons.tsx'
+import { useText } from '../../text.ts'
 
 function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) {
   const { bookmarks: words, common } = useText()

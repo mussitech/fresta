@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { isDownloadInFlight, type DownloadsSummary } from '../shared/downloads.ts'
-import { DownloadItemRow } from './DownloadItemRow.tsx'
-import { DOWNLOAD } from './icons.tsx'
-import { SearchField } from './SearchField.tsx'
-import { useText } from './text.ts'
-import { useDownloads, useUnseenDownloads } from './useDownloads.ts'
+import { isDownloadInFlight, type DownloadsSummary } from '../../../shared/downloads.ts'
+import { DownloadItemRow } from '../../DownloadItemRow.tsx'
+import { DOWNLOAD } from '../../icons.tsx'
+import { SearchField } from '../../SearchField.tsx'
+import { useText } from '../../text.ts'
+import { useDownloads, useUnseenDownloads } from '../../useDownloads.ts'
 
 interface Props {
   version: number
