@@ -4,6 +4,9 @@ const tab = z.number().int().optional().describe('Tab id. Defaults to the tab yo
 const ref = z.number().int().positive().describe('The number shown in [brackets] by read_page.')
 const seconds = z.number().min(1).max(45).default(30).describe('How long to wait, in seconds.')
 
+/** The status the browser ends with when it refuses to run without its sandbox. */
+export const SANDBOX_REFUSED = 78
+
 export interface ToolSpec {
   readonly title: string
   readonly description: string

@@ -549,7 +549,9 @@ export const pt: Texts = {
   },
   sandbox: {
     title: 'O Fresta não roda sem o sandbox',
-    text: 'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nNo Linux, o AppImage o desliga quando o sistema não deixa criar um: instale o .deb de github.com/mussitech/fresta/releases. Fora isso, tire a opção que o desliga, como --no-sandbox.',
+    text: 'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nTire a opção que o desliga, como --no-sandbox, de onde o Fresta é aberto.',
+    linux:
+      'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nUm atalho de menu criado por uma versão antiga do Fresta faz isso (--no-sandbox). Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases',
   },
   personCheck: {
     reason: (account) => `mostrar a senha de ${account}`,

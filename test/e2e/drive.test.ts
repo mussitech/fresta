@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { socketPathFor } from '../../src/main/agents/address.ts'
+import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 
 const mac = `dist/mac${process.arch === 'arm64' ? '-arm64' : ''}/Fresta.app/Contents/MacOS/Fresta`
 const packaged =
@@ -90,17 +91,57 @@ test(
   },
 )
 
-test('it refuses to run without its sandbox, and leaves the profile unopened', async () => {
-  const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
-  const { status, stderr } = spawnSync(
-    program,
-    ['--no-sandbox', '--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
-    { encoding: 'utf8', timeout: 30_000 },
-  )
-  assert.equal(status, 1, stderr)
-  assert.match(stderr, /does not run without its sandbox/)
-  assert.ok(!existsSync(join(profile, 'profiles')))
-})
+for (const [how, args, env] of [
+  ['--no-sandbox', ['--no-sandbox'], {}],
+  ['ELECTRON_DISABLE_SANDBOX', [], { ELECTRON_DISABLE_SANDBOX: '1' }],
+  ['--in-process-gpu', ['--in-process-gpu'], {}],
+] as const) {
+  void test(`with ${how} it does not run, and leaves the profile unopened`, async () => {
+    const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+    const { status, stderr } = spawnSync(
+      program,
+      [...args, '--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
+      { encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...env } },
+    )
+    assert.equal(status, SANDBOX_REFUSED, stderr)
+    assert.match(stderr, /does not run without its sandbox/)
+    const left = await readdir(profile)
+    assert.deepEqual(
+      left.filter((name) => name === 'profiles' || name.startsWith('Singleton')),
+      [],
+    )
+  })
+}
+
+void test(
+  'an agent is told at once that the sandbox is off',
+  {
+    timeout: 15_000,
+    skip: process.platform === 'darwin' && '`open` does not tell how the browser ended',
+  },
+  async (context) => {
+    const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+    const agent = new Client({ name: 'e2e', version: '1' })
+    context.after(() => agent.close())
+    await agent.connect(
+      new StdioClientTransport({
+        command: program,
+        args: [
+          join(resources, 'app.asar/out/main/connector.js'),
+          socketPathFor(profile),
+          '--no-sandbox',
+          '--hidden',
+          '--quiet',
+          `--user-data-dir=${profile}`,
+        ],
+        env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
+      }),
+    )
+    const { content, isError } = await agent.callTool({ name: 'list_tabs', arguments: {} })
+    assert.ok(isError)
+    assert.match(JSON.stringify(content), /does not run without its sandbox/)
+  },
+)
 
 // Hosted machines have no Windows Hello, so the answer must be that it cannot ask.
 test(

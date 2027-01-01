@@ -92,6 +92,11 @@ With the script, the installer runs by itself: only step 2 is yours.
 Fresta does not run without its sandbox. The AppImage cannot make one where the system restricts it, as
 Ubuntu 23.10 and later do: it then says so and closes. Install the `.deb`.
 
+A menu entry made by version 1.1.0 or older of the AppImage has `--no-sandbox` in it, and Fresta does not
+start with it, even where the system allows the sandbox. Remove that entry, open the file itself and add it
+to the menu again. If it still does not open, use the `.deb` on Ubuntu or Debian: it keeps its data in the
+same folder, `~/.config/Fresta`.
+
 Saving accounts needs an unlocked keyring, such as GNOME Keyring or KWallet. Without one, as on many
 servers, Fresta browses normally but refuses to save accounts.
 
@@ -174,7 +179,7 @@ Nothing restarts until you click, and your accounts, sessions and history stay.
 | System         | What happens                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------ |
 | Windows        | It downloads by itself. **Restart now** installs it; so does closing Fresta                |
-| Linux AppImage | The same, and the file is replaced where it is                                             |
+| Linux AppImage | The same, and the file is replaced where it is. From 1.1.0, see [Linux](#linux)            |
 | Linux deb      | It downloads by itself. **Restart now** asks for your system password                      |
 | macOS          | **Download** opens the release. Apple only lets an app with its paid signature do the rest |
 
