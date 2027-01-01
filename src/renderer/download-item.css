@@ -81,6 +81,13 @@
   gap: 8px;
   min-width: 0;
 }
+/* The dot of a new file never stays on a line without its name. */
+.download-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .download-unseen-dot {
   flex: none;
   width: 6px;
