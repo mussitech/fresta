@@ -20,6 +20,7 @@ import {
 } from '../shared/downloads.ts'
 import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
+import { markDownload } from './agents/quarantine.ts'
 import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
@@ -293,8 +294,19 @@ export class Downloads {
   }
 
   /** A page sent a request, which may turn into a download: `author` drives its tab then. */
-  requested(url: string, resourceType: string, page: DownloadPage, author: Author): void {
-    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author)
+  requested(
+    url: string,
+    resourceType: string,
+    page: DownloadPage,
+    author: Author,
+    requestId?: number,
+  ): void {
+    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author, requestId)
+  }
+
+  /** A request is over: one that did not become a download by now does not answer for another. */
+  requestEnded(requestId: number, pageId: number | undefined): void {
+    if (!this.#disposed) this.#starts.ended(requestId, pageId)
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
@@ -731,8 +743,12 @@ export class Downloads {
 
     let isFinished = false
     const finish: Finish = (state, finalPath, why = 'failed') => {
-      if (this.#disposed || isFinished) return
+      if (isFinished) return
       isFinished = true
+      // Before anything can open it or an agent learns where it is, also as the profile closes.
+      if (state === 'completed' && finalPath !== '' && existsSync(finalPath))
+        markDownload(finalPath)
+      if (this.#disposed) return
       if (reservedPath !== null) this.#reserved.delete(reservedPath)
       this.#live.delete(id)
       if (this.#items.includes(entry)) {
