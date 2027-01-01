@@ -19,7 +19,8 @@ import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
 import { markDownload } from '../src/main/agents/quarantine.ts'
-import { authorOf, type Author } from '../src/main/download-starts.ts'
+import { AppContext } from '../src/main/app-context.ts'
+import { authorOf, type Author, type PageAuthors } from '../src/main/download-starts.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
   Downloads,
@@ -50,6 +51,11 @@ import { settingsSectionOf } from '../src/shared/settings-screens.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const person: Author = { by: 'person' }
+/** A page no agent sent anywhere. */
+const driven = (now: PageAuthors['now']): PageAuthors => ({
+  ofMove: () => undefined,
+  now,
+})
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 
 class FakeDownload implements LiveDownload {
@@ -60,6 +66,7 @@ class FakeDownload implements LiveDownload {
   totalBytes: number
   mimeType: string
   initiatorOrigin: string
+  userGesture: boolean
   paused: boolean
   resumable: boolean
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted' = 'progressing'
@@ -75,6 +82,7 @@ class FakeDownload implements LiveDownload {
     totalBytes?: number
     mimeType?: string
     initiatorOrigin?: string
+    userGesture?: boolean
     paused?: boolean
     resumable?: boolean
   }) {
@@ -85,6 +93,7 @@ class FakeDownload implements LiveDownload {
     this.totalBytes = init.totalBytes ?? 0
     this.mimeType = init.mimeType ?? 'application/octet-stream'
     this.initiatorOrigin = init.initiatorOrigin ?? ''
+    this.userGesture = init.userGesture ?? false
     this.paused = init.paused ?? false
     this.resumable = init.resumable ?? true
   }
@@ -101,6 +110,10 @@ class FakeDownload implements LiveDownload {
     listener: (event: unknown, state: 'completed' | 'cancelled' | 'interrupted') => void,
   ): void {
     this.#done.push(listener)
+  }
+
+  hasUserGesture(): boolean {
+    return this.userGesture
   }
 
   getFilename(): string {
@@ -334,8 +347,14 @@ void test('persists 0o600, marks stale active interrupted, and recovers damaged 
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession()
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => person)
-  downloads.watch(session, () => person)
+  downloads.watch(
+    session,
+    driven(() => person),
+  )
+  downloads.watch(
+    session,
+    driven(() => person),
+  )
   assert.equal(session.listenerCount, 1)
 
   const active = new FakeDownload({
@@ -410,7 +429,10 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   })
   const session = new FakeSession()
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => person)
+  downloads.watch(
+    session,
+    driven(() => person),
+  )
 
   for (let i = 1; i <= 205; i++) {
     const file = new FakeDownload({
@@ -588,7 +610,10 @@ void test('agent downloads preserve auto-save, dedup, logging, and addDownload',
   }
   const session = new FakeSession()
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
-  downloads.watch(session, (pageId) => authorOf(pageId === 7 ? agent.id : undefined, () => agent))
+  downloads.watch(
+    session,
+    driven((pageId) => authorOf(pageId === 7 ? agent.id : undefined, () => agent)),
+  )
 
   const one = new FakeDownload({ filename: 'export.csv', url: 'https://app.test/1.csv' })
   const two = new FakeDownload({ filename: 'export.csv', url: 'https://app.test/2.csv' })
@@ -623,9 +648,21 @@ void test('session-aware retry isolates private tabs and routes account partitio
   const accountSession = new FakeSession(true)
   const privateSession = new FakeSession(false)
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(defaultSession, () => person, 'persist:default')
-  downloads.watch(accountSession, () => person, 'persist:account-work')
-  downloads.watch(privateSession, () => person, 'apart-private-123')
+  downloads.watch(
+    defaultSession,
+    driven(() => person),
+    'persist:default',
+  )
+  downloads.watch(
+    accountSession,
+    driven(() => person),
+    'persist:account-work',
+  )
+  downloads.watch(
+    privateSession,
+    driven(() => person),
+    'apart-private-123',
+  )
 
   const privateItem = new FakeDownload({
     filename: 'secret.pdf',
@@ -705,7 +742,11 @@ void test('resumable interrupted downloads stay in-flight on clearFinished and r
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession(true)
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
-  downloads.watch(session, () => person, 'persist:default')
+  downloads.watch(
+    session,
+    driven(() => person),
+    'persist:default',
+  )
 
   const finished = new FakeDownload({ filename: 'done.txt', url: 'https://files.test/done.txt' })
   session.emit(finished, null)
@@ -763,7 +804,11 @@ void test('flush persists receivedBytes updates even after save timer already wr
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession(true)
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => person, 'persist:default')
+  downloads.watch(
+    session,
+    driven(() => person),
+    'persist:default',
+  )
 
   const item = new FakeDownload({
     filename: 'archive.tar',
@@ -818,7 +863,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
   downloads.watch(
     session,
-    (pageId) => authorOf(pageId === 99 ? agent.id : undefined, () => agent),
+    driven((pageId) => authorOf(pageId === 99 ? agent.id : undefined, () => agent)),
     'persist:default',
   )
 
@@ -908,7 +953,11 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
       blockedStarted.push(pageId)
     },
   })
-  blockedDownloads.watch(blockedSession, () => person, 'persist:default')
+  blockedDownloads.watch(
+    blockedSession,
+    driven(() => person),
+    'persist:default',
+  )
   const fallbackItem = new FakeDownload({
     filename: 'fallback.dmg',
     url: 'https://releases.test/fallback.dmg',
@@ -943,7 +992,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   })
   blockedAgentDownloads.watch(
     blockedAgentSession,
-    (pageId) => authorOf(pageId === 99 ? blockedAgent.id : undefined, () => blockedAgent),
+    driven((pageId) => authorOf(pageId === 99 ? blockedAgent.id : undefined, () => blockedAgent)),
     'persist:default',
   )
   const failedAgentItem = new FakeDownload({
@@ -981,7 +1030,11 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
     },
     deps,
   )
-  syncDownloads.watch(syncSession, () => person, 'persist:default')
+  syncDownloads.watch(
+    syncSession,
+    driven(() => person),
+    'persist:default',
+  )
   const syncFirst = new FakeDownload({
     filename: 'slot.bin',
     url: 'https://releases.test/slot.bin',
@@ -1122,7 +1175,11 @@ void test('tracks unseen downloads, monotonic latestCompletedAt, and respects is
     },
     deps,
   )
-  downloads.watch(session, () => person, 'persist:default')
+  downloads.watch(
+    session,
+    driven(() => person),
+    'persist:default',
+  )
 
   assert.equal(downloads.summary().unseen, 0)
   assert.equal(downloads.summary().latestCompletedAt, null)
@@ -1408,7 +1465,10 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
   }
   const downloads = open()
   const session = new FakeSession()
-  downloads.watch(session, (id) => authorOf(id === 7 ? agent.id : undefined, () => agent))
+  downloads.watch(
+    session,
+    driven((id) => authorOf(id === 7 ? agent.id : undefined, () => agent)),
+  )
   const start = (from: DownloadPage | null | undefined = page): FakeDownload => {
     const item = new FakeDownload({ filename: 'a.csv', url: 'https://files.test/a.csv' })
     session.emit(item, from)
@@ -1434,6 +1494,13 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
     refused,
     reasons,
   }
+}
+
+const silent = {
+  title: 'Claude',
+  log: () => undefined,
+  addDownload: () => undefined,
+  refuseDownload: () => undefined,
 }
 
 const agentPage: DownloadPage = { id: 7, isDestroyed: () => false, getURL: () => 'https://a.test/' }
@@ -1559,8 +1626,9 @@ function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
     isDestroyed: () => closed,
     getURL: () => 'https://a.test/',
   }
-  profile.downloads.watch(session, (id) =>
-    authorOf(id === page.id ? agent.id : undefined, () => agent),
+  profile.downloads.watch(
+    session,
+    driven((id) => authorOf(id === page.id ? agent.id : undefined, () => agent)),
   )
   /** As Electron: with no page and no site that started it, it is a Retry. */
   const start = (
@@ -1791,10 +1859,9 @@ void test('S3: an object is a download too, and what follows # is not another fi
   const { profile, agent, start, names } = browsing(t)
   // Nobody drives this page by now: only its request tells the agent.
   const other: DownloadPage = { id: 9, isDestroyed: () => false, getURL: () => '' }
-  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, {
-    by: 'agent',
-    agent,
-  })
+  const author = { by: 'agent', agent } as const
+  const site = 'https://a.test'
+  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, author, 1, site)
   start(other)
   assert.equal(names().length, 1)
 })
@@ -1935,7 +2002,10 @@ void test("an agent's download that was not asked about is marked before the age
     ...makeDeps(join(folder, 'direct'), { userDownloadsFolder: folder }).deps,
   })
   const other = new FakeSession()
-  direct.watch(other, () => ({ by: 'agent', agent }))
+  direct.watch(
+    other,
+    driven(() => ({ by: 'agent', agent })),
+  )
   const item = new FakeDownload({ filename: 'b.csv', url: 'https://files.test/b.csv' })
   other.emit(item, agentPage)
   writeFileSync(item.savePath, 'data')
@@ -2013,6 +2083,93 @@ void test('a profile that closes while a download is marked loses nothing', asyn
   await marked()
 })
 
+void test('a file whose mark does not fit in the time to close is not handed over', async (t) => {
+  const { downloads, open, start, answer, agentFolder, got, refused } = asking(t, agentPage)
+  t.mock.method(console, 'error', () => undefined)
+  const mine = start(personPage)
+  const held = start()
+  held.finish('completed')
+  void answer(true)
+  await Promise.resolve()
+  mine.finish('completed')
+  // Each look at the clock is ten seconds later: the time to close is over before a mark.
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => (now += 10_000))
+  downloads.dispose()
+  await marked()
+  // Linux has no mark to wait for, so none is late.
+  const isMarking = process.platform !== 'linux'
+  assert.deepEqual(
+    open()
+      .list()
+      .map(({ state, savePath }) => [state, savePath === '']),
+    isMarking
+      ? [
+          ['interrupted', true],
+          ['interrupted', true],
+        ]
+      : [
+          ['completed', false],
+          ['completed', false],
+        ],
+  )
+  // The person's file stays where it was saved; the held one goes, and the agent learns of none.
+  assert.equal(readFileSync(mine.savePath, 'utf8'), 'data')
+  assert.equal(existsSync(held.savePath), false)
+  assert.deepEqual(got, isMarking ? [] : [join(agentFolder, 'a.csv')])
+  assert.deepEqual(refused, isMarking ? ['a.csv'] : [])
+})
+
+void test('a redirect to the same address keeps who sent it, though the person pressed', (t) => {
+  const { downloads, start, asked } = asking(t, agentPage)
+  const url = 'https://files.test/a.csv'
+  const agent = authorOf('agent-1', () => ({ ...claude, id: 'agent-1', ...silent }))
+  downloads.requested(url, 'mainFrame', personPage, agent, 5)
+  downloads.requested(url, 'mainFrame', personPage, person, 5)
+  start(personPage)
+  assert.equal(asked.length, 1)
+})
+
+void test('closing one profile leaves the files of an open one as they were', async (t) => {
+  const closing = asking(t, agentPage)
+  const staying = asking(t, agentPage)
+  const other = staying.start(personPage)
+  const mine = closing.start(personPage)
+  other.finish('completed')
+  mine.finish('completed')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => (now += 10_000))
+  closing.downloads.dispose()
+  assert.equal(staying.downloads.list()[0]?.state, 'progressing', 'still waiting for its own mark')
+  await marked()
+  assert.equal(staying.downloads.list()[0]?.state, 'completed')
+  assert.match(markOf(other.savePath), MARKED)
+})
+
+void test('a profile closed with nothing to mark takes no time from the next one', async (t) => {
+  const empty = asking(t, agentPage)
+  const next = asking(t, agentPage)
+  next.start(personPage).finish('completed')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  empty.downloads.dispose()
+  now += 4000
+  next.downloads.dispose()
+  assert.equal(next.downloads.list()[0]?.state, 'completed')
+  await marked()
+})
+
+void test('the quit also marks what no profile waits for', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-quit-'))
+  const path = join(folder, 'a.csv')
+  writeFileSync(path, 'data')
+  const waiting = markDownload(path)
+  new AppContext({ userDataDir: folder, getLocale: () => 'en-US' }).dispose()
+  assert.match(markOf(path), MARKED)
+  await waiting
+  rmSync(folder, { recursive: true, force: true })
+})
+
 void test('a file for the agent is marked before it gets its name', async (t) => {
   const { start, answer, agentFolder, got } = asking(t, agentPage)
   const rename = fs.renameSync
@@ -2068,7 +2225,10 @@ void test('what starts after its profile closed is let through only if it is the
   const { downloads, session, folder, open } = asking(t, agentPage)
   const from = (url: string): FakeDownload =>
     new FakeDownload({ filename: 'a.csv', url, initiatorOrigin: 'https://a.test' })
-  downloads.requested('https://files.test/mine.csv', 'mainFrame', personPage, { by: 'person' })
+  for (const name of ['mine', 'twin']) {
+    const url = `https://files.test/${name}.csv`
+    downloads.requested(url, 'mainFrame', personPage, { by: 'person' })
+  }
   downloads.dispose()
   const emit = (item: FakeDownload, page: DownloadPage): void => {
     session.emit(item, page)
@@ -2076,6 +2236,10 @@ void test('what starts after its profile closed is let through only if it is the
   const mine = from('https://files.test/mine.csv')
   emit(mine, personPage)
   assert.deepEqual([mine.getState(), dirname(mine.savePath)], ['progressing', join(folder, 'mine')])
+  // Neither is on the disk yet, and both are called the same.
+  const twin = from('https://files.test/twin.csv')
+  emit(twin, personPage)
+  assert.deepEqual([basename(mine.savePath), basename(twin.savePath)], ['a.csv', 'a 2.csv'])
   writeFileSync(mine.savePath, 'data')
   mine.finish('completed')
   assert.match(markOf(mine.savePath), MARKED)
@@ -2083,7 +2247,10 @@ void test('what starts after its profile closed is let through only if it is the
   emit(other, agentPage)
   assert.deepEqual([other.getState(), other.savePath], ['cancelled', ''])
   // The profile opened again watches the same session: the closed one leaves its downloads alone.
-  open().watch(session, () => ({ by: 'person' }))
+  open().watch(
+    session,
+    driven(() => ({ by: 'person' })),
+  )
   const next = from('https://files.test/next.csv')
   emit(next, personPage)
   assert.equal(next.getState(), 'progressing')

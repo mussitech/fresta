@@ -13,6 +13,7 @@ import type { UpdateState } from '../shared/types.ts'
 import { socketPathFor } from './agents/address.ts'
 import type { Agent, Agents } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
+import { markAllWaitingNow } from './agents/quarantine.ts'
 import { listenForAgents } from './agents/server.ts'
 import { bindLanguageSource } from './language.ts'
 import type { ProfileContext } from './profile-context.ts'
@@ -347,6 +348,8 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     try {
       this.#stopAgentSocket()
       this.updates?.dispose()
+      // Before the profiles close, so that they share the one time and leave no mark without one.
+      markAllWaitingNow()
       const owned = [...this.#profiles.values()]
       this.#profiles.clear()
       for (const profile of owned) {

@@ -1,6 +1,7 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import fs, {
   existsSync,
   statSync,
@@ -25,7 +26,7 @@ import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
-import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
+import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
@@ -69,6 +70,8 @@ interface Site {
   longest: number | null
   signIn: (password: string) => Promise<SignIn>
   fill: () => Promise<boolean | null>
+  /** What Electron says of the tab. */
+  events: EventEmitter
   openFails: boolean
 }
 
@@ -76,7 +79,8 @@ interface Site {
 function fakeTabs(web: Site) {
   const owners = new Map<number, string>()
   const openers = new Map<number, number>()
-  const page: ToolPage = {
+  // It can be listened to for anything, as the page of Electron can.
+  const page: ToolPage & Pick<EventEmitter, 'on'> = {
     debugger: {
       on: () => undefined,
       attach: () => undefined,
@@ -87,7 +91,20 @@ function fakeTabs(web: Site) {
     isDestroyed: () => false,
     isLoading: () => false,
     isLoadingMainFrame: () => false,
-    once: () => undefined,
+    once: web.events.once.bind(web.events),
+    reload: () => undefined,
+    navigationHistory: {
+      canGoBack: () => true,
+      canGoForward: () => false,
+      getActiveIndex: () => 1,
+      getAllEntries: () => [
+        { url: `${site}/file`, title: '' },
+        { url: `${site}/`, title: '' },
+      ],
+      goBack: () => undefined,
+      goForward: () => undefined,
+    },
+    on: web.events.on.bind(web.events),
     session: { fetch: () => Promise.reject(new Error('no network')) },
   }
   const add = (owner: string): number => {
@@ -133,6 +150,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     longest: null,
     signIn: () => Promise.resolve({ end: 'done' }),
     fill: () => Promise.resolve(true),
+    events: new EventEmitter(),
     openFails: false,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
@@ -152,7 +170,10 @@ function setup(t: TestContext, { damaged = false } = {}) {
     'do',
     <T>(step: () => Promise<T>): Promise<T> => step(),
   )
-  t.mock.method(AgentPage.prototype, 'navigate', () => Promise.resolve())
+  t.mock.method(AgentPage.prototype, 'navigate', (_url: string, starting?: () => void) => {
+    starting?.()
+    return Promise.resolve()
+  })
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
     Promise.resolve({ secret: [here()], other: [] }),
   )
@@ -986,7 +1007,7 @@ void test('a copy the disk cannot mark is not sent, and the error names no priva
   const fail = (): never => {
     throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
   }
-  // Only what reaches the page is not the test's matter.
+  // What reaches the page is not what this tests.
   t.mock.method(AgentPage.prototype, 'upload', () => Promise.resolve('Resume'))
   const { writeFile: write } = fs.promises
   t.mock.method(childProcess, 'execFile', fail)
@@ -1259,8 +1280,15 @@ async function browser(t: TestContext) {
   let isForgotten = false
   let now = 0
   t.mock.method(Date, 'now', () => now)
-  const authorNow = (id: number) =>
-    authorOf(runner.driverOf(id), () => (isForgotten ? undefined : agent))
+  const find = () => (isForgotten ? undefined : agent)
+  const authorNow = (id: number) => authorOf(runner.driverOf(id), find)
+  const authors: PageAuthors = {
+    ofMove: (id, url, asking) => {
+      const by = runner.moveOf(id, url, asking)
+      return by === undefined ? undefined : authorOf(by, find)
+    },
+    now: authorNow,
+  }
   return {
     agent,
     starts,
@@ -1286,7 +1314,8 @@ async function browser(t: TestContext) {
       return child
     },
     asks: (name: string, type = 'mainFrame', tab = 1, id?: number) => {
-      starts.requested(addressOf(name), type, page(tab), authorNow(tab), id)
+      const author = authorOf(runner.senderOf(tab, addressOf(name), type), find)
+      starts.requested(addressOf(name), type, page(tab), author, id, APP)
     },
     /** The request is over, and long enough ago that no download comes of it any more. */
     endedLongAgo: (id: number, tab = 1) => {
@@ -1303,13 +1332,14 @@ async function browser(t: TestContext) {
     endsAfterClose: (id: number) => {
       starts.ended(id, undefined)
     },
-    later: () => {
-      now += 60_000
+    later: (ms = 60_000) => {
+      now += ms
     },
     /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
     arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
       const from = tab === null ? undefined : page(tab)
-      const start = starts.startOf(names.map(addressOf), initiator, from, authorNow)
+      const asking = { initiator, hasUserGesture: false }
+      const start = starts.startOf(names.map(addressOf), asking, from, authors)
       return start.by === 'agent' && start.isRetry ? 'agent, by Retry' : start.by
     },
     retry: (name: string, isOfAgent = false) => {
@@ -1319,9 +1349,410 @@ async function browser(t: TestContext) {
   }
 }
 
+/** A tab an agent sends to `/file`, and the downloads Electron 45 tells of in it. */
+async function movedTab(t: TestContext) {
+  const { done, runner, web, agent, stepped } = setup(t)
+  // The real steps and keys: they are what says who drives a tab.
+  t.mock.timers.reset()
+  stepped.mock.restore()
+  t.mock.method(AgentPage.prototype, 'move', (step: () => void) => {
+    step()
+    return Promise.resolve()
+  })
+  await done('open_tab', {})
+  const starts = new DownloadStarts()
+  let isClosed = false
+  const page: DownloadPage = { id: 1, isDestroyed: () => isClosed, getURL: () => site }
+  const find = () => agent
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
+  const file = `${site}/file`
+  /** With no initiator, as what answers an address, unless a page is said to have started it. */
+  const download = (url = file, initiator = '', hasUserGesture = false): string =>
+    starts.startOf([url], { initiator, hasUserGesture }, isClosed ? undefined : page, {
+      ofMove: (id, address, asking) => {
+        const by = runner.moveOf(id, address, asking)
+        return by === undefined ? undefined : authorOf(by, find)
+      },
+      now: (id) => authorOf(runner.driverOf(id), find),
+    }).by
+  /** A new document begins to load: by the browser itself, or by a page. */
+  const loads = (url: string, by: 'browser' | 'page' = 'browser', isMainFrame = true): void => {
+    const initiator = by === 'browser' ? null : {}
+    const details = { url, isSameDocument: false, isMainFrame, initiator }
+    web.events.emit('did-start-navigation', details)
+  }
+  return {
+    file,
+    loads,
+    /** The move's own request, over long enough ago that no download comes of it any more. */
+    answered: (): void => {
+      const author = authorOf(runner.senderOf(1, file, 'mainFrame'), find)
+      starts.requested(file, 'mainFrame', page, author, 1)
+      starts.ended(1, 1)
+      now += 60_000
+    },
+    acts: async (): Promise<void> => {
+      await done('press_key', { key: 'Tab' })
+    },
+    go: async (to = file): Promise<void> => {
+      await done('navigate', { to })
+      loads(to.startsWith('http') ? to : file)
+      // The person pressed in the page since: only its move can still make a download the agent's.
+      runner.touched(1)
+    },
+    /** The request of the main frame, as the browser records it. */
+    sends: (url = file, initiator = ''): void => {
+      const author = authorOf(runner.senderOf(1, url, 'mainFrame'), find)
+      starts.requested(url, 'mainFrame', page, author, undefined, initiator)
+    },
+    /** What the page rewrites in its own address, which loads nothing. */
+    rewrites: (): void => {
+      const details = { url: file, isSameDocument: true, isMainFrame: true, initiator: null }
+      web.events.emit('did-start-navigation', details)
+    },
+    /** The request of a download the page asks for by itself. */
+    request: (url = file, initiator = ''): void => {
+      const author = authorOf(runner.senderOf(1, url, 'other'), find)
+      starts.requested(url, 'other', page, author, undefined, initiator)
+    },
+    /** All that Electron says of a page that rewrites its address, moves inside it and commits. */
+    pageEvents: () => {
+      const initiator = null
+      for (const isSameDocument of [true, false]) {
+        const details = { url: `${site}/`, isSameDocument, isMainFrame: true, initiator }
+        web.events.emit('did-start-navigation', details)
+      }
+      web.events.emit('did-navigate-in-page', {}, `${site}/`, true)
+      web.events.emit('did-navigate')
+    },
+    destroyed: () => {
+      isClosed = true
+      web.events.emit('destroyed')
+    },
+    /** Whether a move of the agent is still remembered for the tab. */
+    moved: (): 'agent' | 'person' =>
+      runner.moveOf(1, file, { initiator: '', hasUserGesture: false }) === undefined
+        ? 'person'
+        : 'agent',
+    toolbar: () => {
+      runner.moved(1)
+    },
+    press: () => {
+      runner.touched(1)
+    },
+    download,
+  }
+}
+
+type Moved = Awaited<ReturnType<typeof movedTab>>
+const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise<string>][] = [
+  [
+    'what names no page and has no gesture is its, of any address, the person pressing since',
+    'agent',
+    async (m) => {
+      await m.go()
+      return m.download(`${site}/another`)
+    },
+  ],
+  [
+    'nothing the page does ends it, nor a download takes it',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.pageEvents()
+      m.request()
+      m.download(m.file, site)
+      m.download()
+      return m.download()
+    },
+  ],
+  [
+    "a page's own download names it, whatever the agent asked",
+    'person',
+    async (m) => {
+      await m.go()
+      m.answered()
+      m.request(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'a download asked for as one is of who sent its request, though it names no page',
+    'person',
+    async (m) => {
+      await m.go()
+      m.request()
+      return m.download()
+    },
+  ],
+  [
+    'a request that a page sent does not speak for a download that names none',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.request(m.file, site)
+      return m.download()
+    },
+  ],
+  [
+    "the person's that names it comes first, while the address the agent asked for is on its way",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'a gesture is behind it, though it names no page',
+    'person',
+    async (m) => {
+      await m.go()
+      m.answered()
+      m.request()
+      return m.download(m.file, '', true)
+    },
+  ],
+  [
+    'after its reload the answer may name a site',
+    'agent',
+    async (m) => {
+      await m.go('reload')
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'after its reload, the page the person opened by link has downloads of its own',
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.loads(`${site}/bank`, 'page')
+      return m.download(`${site}/statement`, site)
+    },
+  ],
+  [
+    'what a frame goes back to by the browser is its too',
+    'agent',
+    async (m) => {
+      await m.go('reload')
+      m.loads(`${site}/framed`, 'browser', false)
+      return m.download(`${site}/framed`, site)
+    },
+  ],
+  [
+    'the request of what it asked is its after the tab closes, the person pressing since',
+    'agent',
+    async (m) => {
+      await m.go('reload')
+      m.sends()
+      m.destroyed()
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    "a page's own navigation is not what it asked",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.answered()
+      m.loads(m.file, 'page')
+      m.sends()
+      m.destroyed()
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'the request of what it asked is used up with it',
+    'person',
+    async (m) => {
+      await m.go()
+      m.sends()
+      m.download()
+      m.toolbar()
+      m.loads(`${site}/b`)
+      return m.download(m.file, site, true)
+    },
+  ],
+  [
+    'a control of the person that loads nothing, whatever the page rewrites',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      m.rewrites()
+      return m.download()
+    },
+  ],
+  [
+    'a frame that a control of the person moves leaves what the agent asked',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      m.loads(`${site}/framed`, 'browser', false)
+      return m.download()
+    },
+  ],
+  [
+    'nor does that frame use the control up: the main one that loads next is theirs',
+    'person',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      m.loads(`${site}/framed`, 'browser', false)
+      m.loads(`${site}/b`)
+      return m.download()
+    },
+  ],
+  [
+    'an agent acting does not take a control of the person whose load has yet to begin',
+    'person',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      await m.acts()
+      m.loads(`${site}/b`)
+      return Promise.resolve(m.moved())
+    },
+  ],
+  [
+    'a control of the person that loaded nothing does not take the next move of the agent',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      await m.go()
+      return m.download()
+    },
+  ],
+  [
+    'a control that loaded no new document undoes nothing the agent did after it',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      m.rewrites()
+      await m.acts()
+      m.rewrites()
+      m.loads(`${site}/framed`, 'browser', false)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    "the person's request that waits comes before what the agent's move may answer",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.sends()
+      m.download(m.file, site)
+      m.loads(m.file, 'page')
+      m.sends(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    "the person's request is not used up by a file that comes while the agent's address is awaited",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
+      m.download(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'nor by what a frame goes back to, which may be what the move brings',
+    'person',
+    async (m) => {
+      await m.go('back')
+      m.loads(`${site}/framed`, 'browser', false)
+      m.request(`${site}/framed`, site)
+      m.download(`${site}/framed`, site)
+      return m.download(`${site}/framed`, site)
+    },
+  ],
+  [
+    "the agent's request, which names no page, does not speak for a file a page started",
+    'person',
+    async (m) => {
+      await m.go()
+      m.sends()
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'its tab closed',
+    'person',
+    async (m) => {
+      await m.go()
+      m.destroyed()
+      return Promise.resolve(m.moved())
+    },
+  ],
+]
+
+void test("what an agent's move of a tab brings is the agent's, and nothing else is", async (t) => {
+  for (const [rule, by, story] of MOVES) {
+    await t.test(rule, async (row) => {
+      assert.equal(await story(await movedTab(row)), by)
+    })
+  }
+})
+
 type Browser = Awaited<ReturnType<typeof browser>>
 
 const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<string> | string][] = [
+  [
+    "the person's link after the agent's, whichever file comes first: both are the person's",
+    'person, person',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.person()
+      b.asks('a')
+      return `${b.arrives(['a'])}, ${b.arrives(['a'])}`
+    },
+  ],
+  [
+    'the same, both tabs closed before the files come',
+    'person, person',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.asks('a')
+      b.person(child)
+      b.asks('a', 'mainFrame', child)
+      b.close(1)
+      b.close(child)
+      return `${b.arrives(['a'], null)}, ${b.arrives(['a'], null)}`
+    },
+  ],
+  [
+    "a request counted as the person's waits for every request it may stand for",
+    'person, person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.person()
+      b.asks('a', 'mainFrame', 1, 2)
+      const first = b.arrives(['a'])
+      b.endedLongAgo(1)
+      await b.key()
+      return `${first}, ${b.arrives(['a'])}`
+    },
+  ],
+  [
+    "an agent's newer request does not take a file that the person's still waits for",
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a', 'subFrame')
+      await b.key()
+      b.asks('a', 'other')
+      return b.arrives(['a'])
+    },
+  ],
   [
     "the person's press",
     'person',
@@ -1474,20 +1905,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the person's link from a closed tab, after an agent tab only went to that address",
-    'person',
-    async (b) => {
-      await b.key()
-      const child = b.popUpOf(1)
-      b.asks('a')
-      b.person(child)
-      b.asks('a', 'other', child)
-      b.close(1)
-      b.close(child)
-      return b.arrives(['a'], null)
-    },
-  ],
-  [
     "a navigation of the person's, its tab closed as the download began",
     'person',
     (b) => {
@@ -1548,13 +1965,26 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the agent's request, dropped among many, then the person's press",
+    'the limit of requests is of each tab: another one filling its own takes nothing',
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a')
+      const child = b.popUpOf(1)
+      for (let index = 0; index < 501; index++) b.asks(`other-${index}`, 'mainFrame', child)
+      await b.key()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's request, dropped among many, never ends as the agent's",
     'unknown',
     async (b) => {
-      await b.key()
-      b.asks('a')
       b.person()
+      b.asks('a')
       for (let index = 0; index < 500; index++) b.asks(`other-${index}`)
+      await b.key()
+      b.asks('a', 'other')
       return b.arrives(['a'])
     },
   ],
@@ -1577,6 +2007,18 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.ends(1)
       b.close()
       return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "a request of the person's that ended at a redirect, its file seconds later",
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.ends(1)
+      b.later(4000)
+      await b.key()
+      return b.arrives(['a'])
     },
   ],
   [
@@ -1628,38 +2070,25 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    'what no request tells of, long after the requests too many to remember ended',
+    'what no request tells of, long after the dropped requests ended',
     'person',
     async (b) => {
       await b.key()
-      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
-      // The first one forgotten ends as its tab would tell, the others as a closed one does.
-      // The last one dropped had no room left: it ends as its tab tells, the others as closed ones do.
-      b.ends(501)
-      for (let id = 1; id <= 1001; id++) if (id !== 501) b.endsAfterClose(id)
+      for (let id = 1; id <= 501; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      b.endsAfterClose(1)
       b.later()
       b.person()
       return b.arrives(['a'])
     },
   ],
   [
-    'what no request tells of, in a tab with a forgotten request still on its way',
+    'what no request tells of, in a tab with a dropped request still on its way',
     'unknown',
     async (b) => {
       await b.key()
-      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
-      for (let id = 1; id <= 1001; id++) if (id !== 501) b.ends(id)
+      for (let id = 1; id <= 501; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      for (let id = 2; id <= 501; id++) b.ends(id)
       b.later()
-      b.person()
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    'what no request tells of, in a tab whose requests were too many to remember',
-    'unknown',
-    async (b) => {
-      await b.key()
-      for (let index = 0; index < 1001; index++) b.asks(`other-${index}`)
       b.person()
       return b.arrives(['a'])
     },

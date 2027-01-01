@@ -4,6 +4,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
+import { AgentMoves, type Asking } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
@@ -44,8 +45,20 @@ type Handlers = {
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
+  on(
+    event: 'did-start-navigation',
+    listener: (details: {
+      url: string
+      isMainFrame: boolean
+      isSameDocument: boolean
+      initiator?: object | null | undefined
+    }) => void,
+  ): unknown
   readonly mainFrame?: WebFrameMain
-  readonly navigationHistory?: WebContents['navigationHistory']
+  readonly navigationHistory?: Pick<
+    WebContents['navigationHistory'],
+    'canGoBack' | 'canGoForward' | 'getAllEntries' | 'getActiveIndex' | 'goBack' | 'goForward'
+  >
   reload?(): void
   readonly session: Pick<WebContents['session'], 'fetch'>
 }
@@ -152,6 +165,13 @@ export class ToolRunner {
   readonly #taken = new Set<number>()
   /** Who last drove each tab: an agent, or null once the person used it after that. */
   readonly #drivers = new Map<number, string | null>()
+  readonly #moves = new AgentMoves()
+  /**
+   * The tabs the person used a control of the browser on, until something loads for it: whether an
+   * agent acted in the tab since.
+   */
+  readonly #leavingByPerson = new Map<number, boolean>()
+  readonly #watched = new Set<number>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
@@ -273,12 +293,50 @@ export class ToolRunner {
   }
 
   #drive(tab: number, agent: string | null): void {
-    if (!this.#drivers.has(tab)) {
-      this.#tabs.contentsOf(tab)?.once('destroyed', () => {
-        this.#drivers.delete(tab)
-      })
-    }
+    this.#watch(tab)
+    if (agent !== null && this.#leavingByPerson.has(tab)) this.#leavingByPerson.set(tab, true)
     this.#drivers.set(tab, agent)
+  }
+
+  /** Hears what begins to load in a tab, and forgets it with the tab. */
+  #watch(tab: number): void {
+    const contents = this.#tabs.contentsOf(tab)
+    if (!contents || this.#watched.has(tab)) return
+    this.#watched.add(tab)
+    contents.on('did-start-navigation', ({ url, isMainFrame, isSameDocument, initiator }) => {
+      // None: the browser itself. A page's `replaceState` or `#` says so too, and loads nothing.
+      const isBrowsers = !initiator
+      if (this.#disposed) return
+      const isPersons = isBrowsers && this.#leavingByPerson.has(tab)
+      // Once an agent acted, only the main frame's load is still taken for what the control asked:
+      // anything less is more likely the page's, and must not undo the act.
+      const isUnacted = this.#leavingByPerson.get(tab) === false
+      if (isSameDocument) {
+        if (isPersons && isUnacted) this.touched(tab)
+        return
+      }
+      if (isPersons && (isMainFrame || isUnacted)) {
+        this.touched(tab)
+        // A frame that loads leaves the main one as it was, with what an agent asked of it and what
+        // the control has yet to load there.
+        if (isMainFrame) {
+          this.#leavingByPerson.delete(tab)
+          this.#moves.forget(tab)
+        }
+      } else this.#moves.began(tab, url, isBrowsers, isMainFrame)
+    })
+    contents.once('destroyed', () => {
+      this.#watched.delete(tab)
+      this.#drivers.delete(tab)
+      this.#moves.forget(tab)
+      this.#leavingByPerson.delete(tab)
+    })
+  }
+
+  /** Who sends a request of a tab: for the main frame, maybe what the agent's move asked for. */
+  senderOf(tab: number, url: string, resourceType: string): string | undefined {
+    const moved = resourceType === 'mainFrame' ? this.#moves.sentBy(tab, url) : undefined
+    return moved ?? this.driverOf(tab)
   }
 
   /**
@@ -290,6 +348,27 @@ export class ToolRunner {
     if (last !== undefined) return last ?? undefined
     const opener = this.#tabs.openerOf(tab)
     return opener === undefined ? this.#tabs.ownerOf(tab) : this.driverOf(opener)
+  }
+
+  /** The agent whose move of the tab this download may answer. */
+  moveOf(tab: number, url: string, asking: Asking): string | undefined {
+    return this.#moves.ownerOf(tab, url, asking)
+  }
+
+  /**
+   * The person used a control of the browser that moves the tab. It counts once something loads for
+   * it: one with nowhere to go, or that the page refuses or cancels, changes nothing.
+   */
+  moved(tab: number): void {
+    if (this.#disposed) return
+    this.#watch(tab)
+    this.#leavingByPerson.set(tab, false)
+  }
+
+  /** An agent sends the tab somewhere: what a control of the person waited to load is replaced. */
+  #move(tab: number, agent: string, isHistory: boolean): void {
+    this.#leavingByPerson.delete(tab)
+    this.#moves.byAgent(tab, agent, isHistory)
   }
 
   /** The tab stops being the agent's, for good. */
@@ -312,6 +391,9 @@ export class ToolRunner {
     this.#kept.clear()
     this.#taken.clear()
     this.#drivers.clear()
+    this.#moves.clear()
+    this.#leavingByPerson.clear()
+    this.#watched.clear()
     this.#given.clear()
     this.#asked.clear()
     this.#approved.clear()
@@ -704,6 +786,7 @@ export class ToolRunner {
       },
     )
     this.#pages.set(id, page)
+    this.#watch(id)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
       this.#kept.delete(id)
@@ -795,7 +878,9 @@ export class ToolRunner {
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
         const { host } = new URL(target)
         if (!this.#isBlocked(page, id, target)) {
-          await page.navigate(target)
+          await page.navigate(target, () => {
+            this.#move(id, agent.id, false)
+          })
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
       })
@@ -944,6 +1029,7 @@ export class ToolRunner {
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#isBlocked(page, id, target.url)) {
             await page.move(() => {
+              this.#move(id, agent.id, true)
               if (to === 'back') history?.goBack()
               else history?.goForward()
             })
@@ -954,14 +1040,19 @@ export class ToolRunner {
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#isBlocked(page, id, currentUrl)) {
-            await page.move(() => this.#tabs.contentsOf(id)?.reload?.())
+            await page.move(() => {
+              this.#move(id, agent.id, true)
+              this.#tabs.contentsOf(id)?.reload?.()
+            })
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
         const { host } = new URL(url)
         if (!this.#isBlocked(page, id, url)) {
-          await page.navigate(url)
+          await page.navigate(url, () => {
+            this.#move(id, agent.id, false)
+          })
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
       }),

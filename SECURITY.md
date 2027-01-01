@@ -79,36 +79,80 @@ reproduce it. Only the latest release gets fixes.
   (after a crash, when it opens again). Where the disk cannot mark the copy the card shows,
   that file is not sent.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**, **Files**),
-  the
-  file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
-  agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
-  while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
-  saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
-  started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
-  agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
-  acting), or your
-  click, key or toolbar. It stays so if the tab closes or changes hands before the file comes, and then
-  the card shows in the window in front. What you download is not asked about. In a tab an agent is
-  driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
-  and one of yours both still wait for the same address, a link or script goes before a page that was
-  loading; between two of a kind Fresta takes the agent and asks. A download
-  that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
-  you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
-  Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
-  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always on this site**
-  covers it. A download that starts after its profile closed goes on only if it is yours; any other is
-  cancelled. This is a question before the agent gets the file, not a sandbox: a program running as your
-  user can read your files without Fresta.
+  the file waits in the profile's data folder. Only your yes moves it to `Downloads/Fresta` and tells the
+  agent where it is. You have five minutes for each file. A no, no answer, closing its tab or Fresta while it
+  waits, or removing or cancelling it deletes it. A card takes ten files of a site; more are refused while it is
+  up, but not your **Retry**.
+
+  Whose a download is:
+
+  - It belongs to whoever used the tab when the file was asked for: an agent once it acts there (reading
+    and waiting are not acting), or you once you click, type or use a button of Fresta that loads a page.
+  - What an agent's address, Back, Forward or Reload brings is the agent's, though you click meanwhile,
+    unless your own request for that address has not finished arriving, or ended within five seconds (see
+    below).
+  - If you and an agent asked for the same address in one tab, Fresta cannot always tell the two files
+    apart, and then both can count as yours. Tabs you have closed are looked at together, as if one.
+  - **Retry** of an agent's file stays the agent's while it is connected, asked about only with **Always
+    ask**.
+
+  An agent's file can be saved as yours, and then the agent is not told where it is, if:
+
+  - you click or type in the tab after the agent acts and before the file is asked for, or press a button
+    of Fresta before the agent's page begins to load;
+  - you press a button of Fresta that loads nothing, such as Back with nowhere to go, and later the page
+    moves by itself, even if the agent has clicked or typed there since;
+  - you asked for the same address there too (in that tab or, once closed, in any closed tab), and one of
+    those requests, yours or the agent's, has not finished arriving, or ended within five seconds. Each
+    later file asked for there while one of them is open can count as yours too, and the agent can keep
+    its own open;
+  - what you asked at an address has not finished arriving, or ended within five seconds, and a file
+    comes there that the agent's address, Back, Forward or Reload may have brought, as when a script the
+    site keeps in the background answers it. The agent's file is then saved as yours, and so can each
+    later one that comes while yours has not finished;
+  - a tab closes just as a download starts.
+
+  A page made to trick can bring these about.
+
+  Your file can be taken for the agent's if:
+
+  - the agent acts after your click and before the file is asked for;
+  - you ask for a file that Fresta sees no request for, such as one a script the site keeps in the
+    background makes, at an address the agent asked for there: by a click or script in the page, or by
+    an address, Back, Forward or Reload (also where a page of that site first opened it);
+  - the agent uses Back, Forward or Reload and at once moves the tab again, and the file is at an address
+    you also asked for there;
+  - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
+    you have not used Back, Forward, Reload or the address bar since;
+  - a tab closes as a download starts and you press **Retry** for the same address.
+
+  Some files are made by the page itself, or by a script the site keeps in the background, and Fresta
+  sees no request. For these, read "before the file arrives" for "before the file is asked for".
+
+  Once asked for, a file keeps its owner if the tab closes or changes hands. One exception: a download link
+  that redirects to another site which takes more than five seconds to answer. Its file belongs to whoever
+  used the tab last, so yours can go to the agent, and the agent's can be saved as yours without the
+  question. If Fresta cannot tell whose it is, which a page that floods it with requests can cause even for
+  yours, or the agent left, it is cancelled where it would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
+  **Always on this site** to cover. After its profile closes, only your downloads go on. This asks before
+  the agent gets the file; it is not a sandbox: a program running as your user can read your files without
+  Fresta.
+
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
 - **Downloads are marked as files from the internet** on macOS and Windows, yours and an agent's, before
   Fresta lets them be opened or tells an agent where they are, so that the system warns before one runs.
   A file held for your yes is marked before it gets its name in `Downloads/Fresta`; one saved straight to
   its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
-  file without it. Not marked: what is left of a download that did not finish. Linux has no such mark.
+  file without it. Closing a profile waits a few seconds for its marks still to be written, and quitting a
+  few more for all that still wait; a file whose mark did not fit is listed as interrupted, with nothing to open it,
+  and no agent is told where it is: one held for your yes is deleted, any other stays unmarked where it
+  was saved. A download that ends after its profile closed, and does not fit in that time, is marked
+  afterwards: it stays unmarked if Fresta quits first.
+  Not marked either: what is left of a download that did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, **Permissions
-  given**,
-  where you can remove it. Without a working vault, **Always on this site** cannot be kept and you are asked again.
+  given**, where you can remove it. Without a working vault, **Always on this site** cannot be kept and you
+  are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
   and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.

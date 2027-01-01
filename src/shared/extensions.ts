@@ -1,6 +1,8 @@
 import { parsePartitionOwner } from './profiles.ts'
 
 /** Temporarily gates Chrome extension loading, toolbar actions, and Settings UI. */
+// shortcut: an extension that reloads or sends a tab does not end an agent's move of it; say
+// `moved` there before turning them on.
 export const EXTENSIONS_ENABLED: boolean = false
 export const EXTENSIONS_DISABLED_ERROR = 'Extensions are temporarily disabled'
 
