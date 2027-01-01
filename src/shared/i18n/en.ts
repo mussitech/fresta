@@ -273,7 +273,7 @@ export const en = {
     },
     record: {
       title: 'Permissions you gave',
-      hint: 'Once removed, it asks again.',
+      hint: 'Remove one to take it back.',
       emptyHint: 'Every “Always on this site” shows up here.',
       none: 'No permissions yet',
       noneHint: 'Agents ask first, and you decide.',
@@ -297,6 +297,8 @@ export const en = {
       remove: (permission: string, site: string): string => `Remove “${permission}” on ${site}`,
       removed: 'Removed. Agents will ask again.',
       removedFor: (agent: string): string => `Removed. ${agent} will ask again.`,
+      removedStill: 'Removed. Another permission still allows it.',
+      removedPartly: 'Removed. Part of it is still allowed.',
       removedCovered: 'Removed. The choice above still allows it.',
       failed: 'Could not remove the permission. Try again.',
     },
@@ -636,6 +638,7 @@ export const en = {
       }
     },
     setAside: {
+      changed: 'The list changed. Check it again before you clear.',
       title: 'Passwords set aside',
       hint: 'An agent or a sign-in put them aside. The site may be using one of them.',
       row: (number: number): string => `Password set aside ${number}`,
@@ -834,6 +837,7 @@ export const en = {
     noEmail: 'Fill in the email.',
     noPassword: 'Fill in the password.',
     notACodeKey: 'That is not a 2FA key.',
+    setAsideChanged: 'That list changed. Nothing was cleared.',
     changedElsewhere: 'Changed elsewhere while you were editing. Nothing was saved.',
     gone: 'That account is no longer there.',
     taken: (name: string) => `There is already an account called "${name}" on this site.`,

@@ -1,8 +1,8 @@
-import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
-import { isLocalHost } from '../shared/address.ts'
+import { type CSSProperties, Fragment, type ReactNode, useRef, useState } from 'react'
+import { hostOf, hostParts, isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
 import { AskedAccount } from './AskedAccount.tsx'
-import { colorOf, titleOf } from './agent-status.ts'
+import { colorOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -18,6 +18,34 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   const slash = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
   if (slash < 0 || slash === filePath.length - 1) return { dir: '', name: filePath }
   return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
+}
+
+/** The text with each of these kept apart, so that none reorders what is around it. */
+function isolated(text: string, names: string[]): ReactNode {
+  const escaped = names
+    .filter((name) => name !== '')
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  if (escaped.length === 0) return text
+  return text
+    .split(new RegExp(`(${escaped.join('|')})`))
+    .map((part, index) => (index % 2 === 1 ? <bdi key={index}>{part}</bdi> : part))
+}
+
+/** The site, on a line of its own that no name can push away; it breaks only before its end. */
+function Site({ host }: { host: string }) {
+  const { labels, end } = hostParts(host)
+  return (
+    <p className="ask-site">
+      <bdi>
+        {labels.map((label, index) => (
+          <Fragment key={index}>
+            {label}.<wbr />
+          </Fragment>
+        ))}
+        <span>{end}</span>
+      </bdi>
+    </p>
+  )
 }
 
 /** What the card says. `scope` is what "Always on this site" covers, when the card offers it. */
@@ -59,7 +87,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const [error, setError] = useState('')
   const { origin } = prompt
   const parsed = URL.canParse(origin) ? new URL(origin) : null
-  const host = parsed?.host ?? origin
+  const host = hostOf(origin)
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
   const { title, why, scope } = wordsOf(prompt, agent, host, texts)
@@ -92,18 +120,26 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       <header>
         <span className="ask-key">{listed ? FILE : KEY}</span>
         <div>
-          <h1 id="ask">{title}</h1>
-          <p className="label">{'folder' in prompt ? ask.worksIn(prompt.folder) : ask.waiting}</p>
+          <h1 id="ask">{isolated(title, [agent, host])}</h1>
+          <p className="label">
+            {'folder' in prompt
+              ? isolated(ask.worksIn(prompt.folder), [prompt.folder])
+              : ask.waiting}
+          </p>
         </div>
       </header>
+      {host !== '' && <Site host={host} />}
       {'name' in prompt && (
         <div className="ask-account">
           <Monogram host={host} />
           <div>
-            <strong className="label">{prompt.name}</strong>
-            {/* The title names the site, except where it asks about the account alone. */}
-            {prompt.kind !== 'use' && (
-              <span className="label">{prompt.kind === 'new' ? prompt.username : host}</span>
+            <strong className="label">
+              <bdi>{prompt.name}</bdi>
+            </strong>
+            {prompt.kind === 'new' && (
+              <span className="label">
+                <bdi>{prompt.username}</bdi>
+              </span>
             )}
           </div>
           {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
@@ -136,7 +172,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           })}
         </ul>
       )}
-      <p id="why">{why}</p>
+      <p id="why">{isolated(why, [agent])}</p>
       {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>
@@ -183,7 +219,8 @@ export function AskCard({ state }: { state: BrowserState }) {
   const agent = state.agents.find((one) => one.id === prompt.agentId)
   return (
     <AskShell style={agent && colorOf(agent)}>
-      <Card key={prompt.id} prompt={prompt} agent={agent ? titleOf(agent) : prompt.agent} />
+      {/* The name as it was when the card was made: it does not change under the person's eyes. */}
+      <Card key={prompt.id} prompt={prompt} agent={prompt.agent} />
     </AskShell>
   )
 }

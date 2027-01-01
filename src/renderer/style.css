@@ -785,6 +785,9 @@ form[data-draft] .address-trailing {
 .secondary:disabled {
   cursor: default;
 }
+.account-form .primary:disabled {
+  opacity: 0.45;
+}
 .screen {
   display: flex;
   flex-direction: column;
@@ -2362,6 +2365,18 @@ html.hud.compact-hud #root {
 }
 .ask-card header p {
   color: var(--agent);
+}
+.ask-card p.ask-site {
+  margin-block: -4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* The end of a host moves to the next line whole; only one longer than a line breaks. */
+.ask-site span {
+  display: inline-block;
+  max-width: 100%;
 }
 .ask-card p.ask-scope {
   color: var(--text);

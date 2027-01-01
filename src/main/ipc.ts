@@ -154,7 +154,7 @@ export interface IpcHost<
   seePassword: (sender: Sender, id: string) => Promise<SeenPassword | null>
   copyPassword: (sender: Sender, id: string) => Promise<boolean>
   importPasswords: (sender: Sender) => Promise<ImportPasswordsResult | null>
-  run: (sender: Sender, command: BrowserCommand) => Promise<void>
+  run: (sender: Sender, command: BrowserCommand) => Promise<unknown>
   handlePagePermission: (sender: Sender, origin: string, name: unknown) => PermissionState | null
   handlePageLogin: (
     sender: Sender,

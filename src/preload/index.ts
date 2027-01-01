@@ -29,7 +29,7 @@ ipcRenderer.on('tab-ghost', (_event: unknown, ghost: TabGhostState | null): void
 
 const api: BrowserApi = {
   getState: () => ipcRenderer.invoke('get-state') as Promise<BrowserState>,
-  run: (command) => ipcRenderer.invoke('run', command) as Promise<void>,
+  run: (command) => ipcRenderer.invoke('run', command) as Promise<unknown>,
   preview: (tabId) => ipcRenderer.invoke('preview', tabId) as Promise<string>,
   icon: (tabId) => ipcRenderer.invoke('icon', tabId) as Promise<string>,
   history: (text, by) => ipcRenderer.invoke('history', text, by) as Promise<Visit[]>,

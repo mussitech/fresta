@@ -4,6 +4,7 @@ import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
+import { cleanName } from '../../shared/profiles.ts'
 import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
@@ -145,7 +146,7 @@ export class Agent {
   }
 
   setSession(name: string | null): void {
-    this.#session = name === null ? null : name.slice(0, 60)
+    this.#session = name === null ? null : cleanName(name, 60)
     this.#changed()
   }
 

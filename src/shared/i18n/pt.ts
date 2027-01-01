@@ -238,7 +238,7 @@ export const pt: Texts = {
     },
     record: {
       title: 'Permissões que você deu',
-      hint: 'Se remover, volta a perguntar.',
+      hint: 'Remova uma para retirá-la.',
       emptyHint: 'Cada “Sempre neste site” aparece aqui.',
       none: 'Nenhuma permissão ainda',
       noneHint: 'Os agentes perguntam antes, e você decide.',
@@ -262,6 +262,8 @@ export const pt: Texts = {
       remove: (permission, site) => `Remover “${permission}” em ${site}`,
       removed: 'Removida. Os agentes vão perguntar de novo.',
       removedFor: (agent) => `Removida. ${agent} vai perguntar de novo.`,
+      removedStill: 'Removida. Outra permissão ainda libera isso.',
+      removedPartly: 'Removida. Parte disso continua liberada.',
       removedCovered: 'Removida. A escolha acima continua liberando.',
       failed: 'Não foi possível remover a permissão. Tente de novo.',
     },
@@ -607,6 +609,7 @@ export const pt: Texts = {
       }
     },
     setAside: {
+      changed: 'A lista mudou. Confira de novo antes de apagar.',
       title: 'Senhas separadas',
       hint: 'Um agente ou um login deixou de lado. O site pode estar usando uma delas.',
       row: (number) => `Senha separada ${number}`,
@@ -804,6 +807,7 @@ export const pt: Texts = {
     noEmail: 'Preencha o e-mail.',
     noPassword: 'Preencha a senha.',
     notACodeKey: 'Isso não é uma chave 2FA.',
+    setAsideChanged: 'Essa lista mudou. Nada foi apagado.',
     changedElsewhere: 'A conta mudou em outro lugar enquanto você editava. Nada foi salvo.',
     gone: 'Essa conta não existe mais.',
     taken: (name) => `Já existe uma conta chamada "${name}" neste site.`,

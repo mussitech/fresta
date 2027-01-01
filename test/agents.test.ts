@@ -114,3 +114,14 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
   assert.ok(cursorCall.endsWith(`.placeCursor(...${expectedArgs})`))
   assert.ok(!cursorCall.includes('Claude 2'))
 })
+
+void test('a session name cannot hide or reorder what is read after it', () => {
+  const agent = new Agent(
+    { id: 'agent-1', name: 'Claude', folder: '~/x', color: '#5aa9ff', client: 'claude-code' },
+    () => undefined,
+  )
+  agent.setSession('to github.com\u202e\u2066\n\u2028next\u0007 ')
+  assert.equal(agent.session, 'to github.com next')
+  agent.setSession('\u200e\u202e')
+  assert.equal(agent.session, null)
+})

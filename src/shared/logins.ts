@@ -1,4 +1,5 @@
 import { brandNameOf, isLocalHost } from './address.ts'
+import type { AgentAccounts, Settings } from './settings.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -32,6 +33,8 @@ export interface LoginInfo {
   isRefused: boolean
   /** How many passwords are set aside for it; missing when there is none. */
   setAside?: number
+  /** How often those changed since the browser started; missing when they did not. */
+  setAsideRevision?: number
   /** How often its secrets changed since the browser started; missing when neither did. */
   revisions?: Revisions
 }
@@ -54,13 +57,41 @@ export interface AgentPermission {
   id: string
   origin: string
   action: AgentAction
-  /** Null for every agent; otherwise the one program and folder, as "Claude in ~/my-project". */
-  agent: string | null
+  /** Null for every agent; otherwise the one program and folder. */
+  agent: { name: string; folder: string } | null
   /** The account it is limited to; null for the whole site. */
   account: { id: string; name: string } | null
   /** When it was given; null for one from before dates were kept. */
   at: number | null
 }
+
+/** What Settings, Agents, has chosen for all agents. */
+export interface Choices {
+  agentAccounts: AgentAccounts
+  agentUploads: Settings['agentUploads']
+  agentDownloads: Settings['agentDownloads']
+}
+
+/** Whether the choice in Settings, Agents, for all agents allows this by itself. */
+export function isAllowedByChoice(
+  action: AgentAction,
+  { agentAccounts, agentUploads, agentDownloads }: Choices,
+): boolean {
+  if (action === 'sign-in') return agentAccounts !== 'ask'
+  if (action === 'create') return agentAccounts === 'create'
+  return (action === 'upload' ? agentUploads : agentDownloads) === 'any-site'
+}
+
+const STILL_ALLOWED = ['no', 'choice', 'permission', 'part'] as const
+
+/**
+ * What still allows what a removed permission did: nothing, the choice for all agents, other
+ * permissions, or one of those only part of it.
+ */
+export type StillAllowed = (typeof STILL_ALLOWED)[number]
+
+export const isStillAllowed = (value: unknown): value is StillAllowed =>
+  STILL_ALLOWED.some((one) => one === value)
 
 /** The permissions to show with an account: its own, and those of its whole site. */
 export function permissionsToUse(
@@ -125,6 +156,36 @@ const FIELDS = [
   'domains',
 ] as const satisfies readonly (keyof ShownAccount)[]
 
+/** What the person typed or chose in a field, and the account as it was shown when they did. */
+export interface Edit {
+  value: string
+  was: ShownAccount
+}
+export type Edits = ReadonlyMap<AccountField, Edit>
+
+/**
+ * What an editor sends of how the account signs in, and what the person had seen. A field left alone
+ * follows the saved account, but not what they acted on: a typed password keeps its field, and it and
+ * a choice of email are compared with the passwords of that moment.
+ */
+export function editedSignIn(
+  edits: Edits,
+  now: ShownAccount,
+): { kind: LoginKind; password: string; shown: ShownAccount } {
+  const shown: ShownAccount = { ...now }
+  for (const [field, { was }] of edits) Object.assign(shown, { [field]: was[field] })
+  const chosen = edits.get('kind')
+  const typed = edits.get('password')
+  const picked = chosen?.value
+  const kind: LoginKind =
+    picked === 'password' || picked === 'email' ? picked : typed ? 'password' : now.kind
+  if (typed && !chosen) shown.kind = typed.was.kind
+  if (chosen && kind === 'email') {
+    shown.password = Math.min(shown.password, chosen.was.password)
+  }
+  return { kind, password: kind === 'password' ? (typed?.value ?? '') : '', shown }
+}
+
 /** What the person changed in the editor. An empty secret keeps the saved one. */
 function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, boolean> {
   const { site } = form
@@ -133,8 +194,10 @@ function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, b
   return {
     name: form.name.trim() !== shown.name,
     username: form.username.trim() !== shown.username,
-    kind: form.kind !== shown.kind,
-    password: form.kind === 'password' && form.password !== '',
+    // A typed password is also a word on how the account signs in.
+    kind: form.kind !== shown.kind || (form.kind === 'password' && form.password !== ''),
+    // Signing in by email takes the saved password away.
+    password: form.kind === 'password' ? form.password !== '' : shown.kind === 'password',
     code: form.code.trim() !== '',
     group: isOther('group'),
     env: isOther('env'),

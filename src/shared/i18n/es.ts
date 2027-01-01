@@ -240,7 +240,7 @@ export const es: Texts = {
     },
     record: {
       title: 'Permisos que diste',
-      hint: 'Si lo quitas, vuelve a preguntar.',
+      hint: 'Quita uno para retirarlo.',
       emptyHint: 'Cada “Siempre en este sitio” aparece aquí.',
       none: 'Aún no hay permisos',
       noneHint: 'Los agentes preguntan antes y tú decides.',
@@ -264,6 +264,8 @@ export const es: Texts = {
       remove: (permission, site) => `Quitar “${permission}” en ${site}`,
       removed: 'Quitado. Los agentes volverán a preguntar.',
       removedFor: (agent) => `Quitado. ${agent} volverá a preguntar.`,
+      removedStill: 'Quitado. Otro permiso todavía lo permite.',
+      removedPartly: 'Quitado. Una parte sigue permitida.',
       removedCovered: 'Quitado. La opción de arriba aún lo permite.',
       failed: 'No se pudo quitar el permiso. Inténtalo de nuevo.',
     },
@@ -610,6 +612,7 @@ export const es: Texts = {
       }
     },
     setAside: {
+      changed: 'La lista cambió. Revísala antes de borrar.',
       title: 'Contraseñas apartadas',
       hint: 'Un agente o un inicio de sesión las apartó. El sitio puede estar usando una de ellas.',
       row: (number) => `Contraseña apartada ${number}`,
@@ -810,6 +813,7 @@ export const es: Texts = {
     noEmail: 'Completa el correo.',
     noPassword: 'Completa la contraseña.',
     notACodeKey: 'Esa no es una clave 2FA.',
+    setAsideChanged: 'Esa lista cambió. No se borró nada.',
     changedElsewhere: 'La cuenta cambió en otro lugar mientras la editabas. No se guardó nada.',
     gone: 'Esa cuenta ya no existe.',
     taken: (name) => `Ya hay una cuenta llamada "${name}" en este sitio.`,
