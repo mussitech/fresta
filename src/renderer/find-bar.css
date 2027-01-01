@@ -1,0 +1,36 @@
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  margin: 12px 16px 20px 16px;
+  padding: 0 8px 0 13px;
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+  animation: overlay-in var(--motion-fast) var(--ease-out);
+}
+.find-bar > .glyph {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.find-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  outline: none;
+}
+.find-bar input[aria-invalid='true'] {
+  color: #ff8d80;
+}
+.found {
+  padding-right: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

@@ -1,0 +1,290 @@
+.new-tab {
+  /* Agents travel on an ellipse around the search. */
+  --middle: 42cqh;
+  --wide: 40cqw;
+  --tall: max(34cqh, 190px);
+  /* How far the mark is above the middle of the ellipse. */
+  --lift: 84px;
+  position: fixed;
+  inset: var(--toolbar-height) 0 0;
+  overflow: hidden;
+  container-type: size;
+  transition: right 0.25s ease;
+}
+.with-panel .new-tab {
+  right: 320px;
+}
+.orbit {
+  --turn: 0deg;
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(48cqw 46cqh at 50% var(--middle), #74b0621f, transparent);
+}
+.path {
+  position: absolute;
+  top: var(--middle);
+  left: 50%;
+  width: calc(2 * var(--wide));
+  height: calc(2 * var(--tall));
+  border: 1px solid #a9d59a3d;
+  border-radius: 50%;
+  translate: -50% -50%;
+  /* Closer below, farther above. */
+  mask: linear-gradient(#0005, #000);
+}
+.path.outer {
+  border-color: #ffffff12;
+  scale: 1.36;
+}
+.path.inner {
+  border-color: #ffffff0f;
+  scale: 0.7;
+}
+.horizon {
+  position: absolute;
+  top: 85cqh;
+  left: 50%;
+  width: 230cqw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 0, #18221a, #0b0c0e 22%);
+  box-shadow:
+    inset 0 1px 1px #c9f0bb80,
+    inset 0 14px 40px -12px #93d37f40,
+    0 -8px 70px #74b06230;
+  translate: -50%;
+}
+.mark {
+  position: absolute;
+  top: calc(var(--middle) - var(--lift) - 48px);
+  left: calc(50% - 48px);
+  width: 96px;
+  height: 96px;
+  overflow: visible;
+  filter: drop-shadow(0 0 22px #74b06250);
+}
+.ring {
+  stroke: #83c170;
+  stroke-width: 1.7;
+  stroke-dasharray: 80;
+  animation: draw 0.9s var(--ease-orbit);
+}
+/* Drawn pointing up and to the left, 45 degrees before the top. */
+.pointer {
+  stroke: #eceeed;
+  stroke-width: 1.7;
+  transform-origin: 16px 16px;
+  transform: rotate(calc(var(--turn) + 45deg));
+  transition: transform 0.18s ease-out;
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 80;
+  }
+}
+@property --spin {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 0deg;
+}
+@property --turn {
+  syntax: '<angle>';
+  inherits: true;
+  initial-value: 0deg;
+}
+.moving {
+  animation: orbit 90s linear infinite;
+  transition: --turn 0.7s var(--ease-orbit);
+}
+.moving .pointer {
+  --at: calc(var(--spin) + var(--turn));
+  transform: rotate(
+    calc(45deg + atan2(sin(var(--at)) * var(--wide), cos(var(--at)) * var(--tall) - var(--lift)))
+  );
+  transition: none;
+}
+@keyframes orbit {
+  to {
+    --spin: 360deg;
+  }
+}
+.satellite {
+  --at: calc(var(--spin) + var(--angle));
+  position: absolute;
+  top: calc(var(--middle) - 6px);
+  /* As wide as the room between the orbit's side and the window's edge. */
+  --room: min(220px, 20cqw);
+  left: calc(50% - var(--room) / 2);
+  display: grid;
+  grid-template-columns: 100%;
+  justify-items: center;
+  width: var(--room);
+  line-height: 1.35;
+  transform: translate(calc(sin(var(--at)) * var(--wide)), calc(cos(var(--at)) * var(--tall) * -1));
+}
+.satellite::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  margin-bottom: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff9, transparent 60%) var(--agent);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--agent) 16%, transparent),
+    0 0 26px 3px var(--agent);
+}
+.satellite .label {
+  max-width: 100%;
+}
+.satellite span.label {
+  color: var(--muted);
+  font-size: 11px;
+}
+.new-tab footer {
+  position: absolute;
+  inset: auto 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.new-tab footer p {
+  margin: 4px 0 0;
+}
+.also::before {
+  content: '·';
+  margin: 0 8px;
+}
+.new-tab form {
+  position: absolute;
+  top: calc(var(--middle) - 6px);
+  left: 50%;
+  width: min(560px, 62cqw);
+  translate: -50%;
+}
+.new-tab form .glyph {
+  position: absolute;
+  top: 20px;
+  left: 22px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.new-tab input {
+  width: 100%;
+  height: 58px;
+  padding: 0 26px 0 54px;
+  border: 1px solid transparent;
+  border-radius: 29px;
+  outline: none;
+  background:
+    linear-gradient(#17181cf0, #131417f0) padding-box,
+    linear-gradient(#ffffff38, #ffffff0f) border-box;
+  box-shadow: 0 18px 50px #0009;
+  font-size: 17px;
+  transition: box-shadow 0.2s;
+}
+.new-tab input:focus {
+  box-shadow:
+    0 18px 50px #0009,
+    0 0 0 4px #74b06226;
+}
+.below {
+  position: absolute;
+  top: calc(var(--middle) + 72px);
+  left: 50%;
+  display: grid;
+  gap: 18px;
+  width: min(560px, 62cqw);
+  translate: -50%;
+}
+.shortcuts,
+.marks {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.marks button {
+  display: grid;
+  flex: 0 1 86px;
+  justify-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px 6px 8px;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  transition: all 0.15s;
+}
+.marks button:hover {
+  background: #ffffff0f;
+  color: var(--text);
+}
+.marks .label {
+  max-width: 100%;
+}
+/* A low window has no room for both, and the toolbar leads to the agents too. */
+@container (height < 580px) {
+  .marks + .shortcuts {
+    display: none;
+  }
+}
+/* Here the orbit's top is out of sight, and names would be cut. */
+@container (height < 490px) {
+  .satellite {
+    display: none;
+  }
+}
+.picture-of-site {
+  background: #ffffff12;
+}
+.picture-of-site img {
+  width: 60%;
+  height: 60%;
+  border-radius: 4px;
+  object-fit: contain;
+}
+.shortcut {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 1 180px;
+  min-width: 0;
+  height: 50px;
+  padding: 0 12px 0 10px;
+  border-radius: 14px;
+  background: #ffffff0a;
+  box-shadow: inset 0 0 0 1px #ffffff0f;
+  text-align: left;
+  transition: background 0.15s;
+  animation: arrive 0.35s ease-out;
+}
+.shortcut:hover {
+  background: #ffffff17;
+}
+.shortcut > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.shortcut .label {
+  font-size: 12px;
+}
+.shortcut span.label {
+  color: var(--muted);
+}
+.shortcut .face {
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+.setup {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+  animation: arrive 0.35s ease-out;
+}
+.setup p {
+  margin: 0;
+  white-space: pre-line;
+}

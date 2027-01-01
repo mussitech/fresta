@@ -1,0 +1,13 @@
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .tab-group.waiting.alert-pulse {
+    box-shadow:
+      inset 0 -2px var(--warning),
+      inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 74%, transparent);
+  }
+}

@@ -1,0 +1,92 @@
+.update-card {
+  display: grid;
+  gap: 14px;
+  /* Room for the unclipped shadow. */
+  margin: 12px 16px 20px 16px;
+  padding: 16px;
+  background: radial-gradient(circle at 34px 30px, #93d37f1f, transparent 150px)
+    var(--surface-overlay);
+}
+.update-card + .update-card {
+  margin-top: 0;
+}
+.clock-card {
+  background: radial-gradient(
+      circle at 34px 30px,
+      color-mix(in srgb, var(--warning) 12%, transparent),
+      transparent 150px
+    )
+    var(--surface-overlay);
+}
+.clock-card .update-mark {
+  color: var(--warning);
+}
+.clock-card .update-mark .glyph {
+  width: 20px;
+  height: 20px;
+}
+.update-card header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.update-card :is(h1, p) {
+  margin: 0;
+}
+.update-card h1 {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.update-card p {
+  margin-top: 2px;
+  text-wrap: balance;
+  color: var(--muted);
+}
+.update-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--surface-overlay-inset);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--accent);
+}
+.update-mark .orbit-mark {
+  width: 24px;
+  height: 24px;
+  /* One turn as it arrives. */
+  animation: circle 1.4s var(--ease-orbit) both;
+}
+/* As in the icon of the app. */
+.update-mark .orbit-pointer {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2.6;
+}
+.update-card footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.update-card footer :is(.primary, .secondary) {
+  height: 34px;
+  border-radius: 10px;
+}
+.update-card .secondary {
+  background: #ffffff14;
+}
+.update-card .primary {
+  font-weight: 600;
+}
+.update-news {
+  margin-right: auto;
+  padding: 6px 2px;
+  color: var(--muted);
+}
+.update-news:hover {
+  color: var(--text);
+}

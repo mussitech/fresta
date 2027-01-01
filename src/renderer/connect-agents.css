@@ -1,0 +1,105 @@
+.connect p {
+  margin: 0;
+  color: var(--muted);
+}
+.connect {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.connect > header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px;
+}
+.connect > header .primary {
+  flex: none;
+}
+.connect h2 {
+  margin: 0 0 2px;
+}
+.apps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 0 12px;
+  border-radius: var(--radius-overlay);
+  background: var(--surface);
+  box-shadow:
+    inset 0 1px 0 #ffffff0a,
+    inset 0 0 0 1px var(--border-subtle);
+  transition:
+    box-shadow var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out);
+}
+.app:hover {
+  box-shadow:
+    inset 0 1px 0 #ffffff0f,
+    inset 0 0 0 1px var(--border-overlay);
+}
+.app > .label {
+  flex: 1;
+}
+.app .secondary {
+  flex: none;
+  background: #ffffff14;
+}
+.app .secondary:hover {
+  background: #ffffff24;
+}
+.app-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ffffff0f;
+  color: var(--muted);
+  transition:
+    background 0.3s,
+    color 0.3s;
+}
+.app.ready .app-icon,
+[aria-current] > .app-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.app-ready,
+.presence {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-ready .glyph {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.presence::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent);
+}
+@container (width < 360px) {
+  .settings .connect > header {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}

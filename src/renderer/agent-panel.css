@@ -1,0 +1,219 @@
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.panel {
+  position: fixed;
+  inset: var(--toolbar-height) 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  padding: 6px 8px 8px 8px;
+  overflow: hidden;
+  background: var(--chrome-tabstrip);
+  animation: drawer-in var(--motion-drawer) var(--ease-out);
+}
+.panel-surface {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 10px 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid #ffffff1a;
+  border-radius: 12px;
+  background: var(--chrome-deck);
+  box-shadow: inset 0 1px 0 #ffffff0d;
+}
+.agent {
+  flex: none;
+  padding: 14px;
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay-raised);
+  box-shadow: inset 0 1px 0 #ffffff0a;
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+.agent.paused {
+  border-color: color-mix(in srgb, var(--warning) 44%, #ffffff14);
+}
+.agent.paused .presence {
+  color: var(--warning);
+}
+.agent.paused .presence::before {
+  background: var(--warning);
+}
+.panel .card {
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay-raised);
+  box-shadow: inset 0 1px 0 #ffffff0a;
+}
+.panel .app {
+  background: var(--surface-overlay-raised);
+  box-shadow: inset 0 0 0 1px #ffffff14;
+}
+.panel-header,
+.agent header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel-header {
+  min-height: 36px;
+  padding: 0 2px 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.panel-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.panel ul {
+  margin: 0;
+  padding: 0;
+}
+.agent > .presence {
+  margin: 12px 0 0;
+}
+.hint {
+  margin: 12px;
+  color: var(--muted);
+}
+.who {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.who > * {
+  overflow: hidden;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.who small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.preview {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 0;
+  color: var(--muted);
+  text-align: left;
+}
+.preview .label {
+  display: block;
+  margin-top: 6px;
+}
+.enlarge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: #0d0d0fd9;
+  color: var(--text);
+}
+.preview:hover .enlarge {
+  background: var(--agent);
+  color: #111;
+}
+.picture {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px #ffffff14;
+  transition: box-shadow 0.2s;
+}
+.preview:hover .picture {
+  box-shadow: 0 0 0 2px var(--agent);
+}
+.picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.needs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--agent) 8%, var(--surface-overlay-inset));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent) 64%, transparent);
+}
+.needs p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+.needs .secondary {
+  background: #ffffff14;
+}
+.feed {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 10px;
+  max-height: 260px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.feed li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+  animation: arrive 0.25s ease-out;
+}
+.feed :is(time, .action) {
+  color: var(--muted);
+  font-size: 12px;
+}
+.feed time {
+  font-variant-numeric: tabular-nums;
+}
+.feed li > span {
+  grid-column: 2;
+  justify-self: start;
+}
+.feed .message > span {
+  padding: 8px 12px;
+  border-radius: 4px 12px 12px;
+  background: color-mix(in srgb, var(--agent) 16%, transparent);
+}
+.agent-frame {
+  position: fixed;
+  inset: var(--toolbar-height) 0 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 5px var(--agent);
+  opacity: 0.3;
+}
+.agent-frame.live {
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.with-panel .agent-frame {
+  right: 320px;
+}
+@keyframes breathe {
+  50% {
+    opacity: 1;
+  }
+}

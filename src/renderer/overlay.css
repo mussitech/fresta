@@ -1,0 +1,39 @@
+/* Unified overlay shell (unclipped transparent shadow gutter) & opaque card surface */
+@keyframes overlay-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+@keyframes drop-in {
+  from {
+    opacity: 0;
+  }
+}
+.overlay-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: 100vh;
+  overflow: hidden;
+  padding: var(--overlay-pad);
+}
+.overlay-surface {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-overlay);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+  animation: overlay-in var(--motion-base) var(--ease-out);
+}
+.over-page,
+.over-page body {
+  background: transparent;
+}
+/* The view takes the height of its card, margins included. */
+.over-page #root {
+  display: flow-root;
+}

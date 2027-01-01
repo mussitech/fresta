@@ -1,0 +1,137 @@
+.accounts-header .header-actions {
+  grid-area: 1 / 2 / 3;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.accounts-header .header-actions button {
+  grid-area: auto;
+  white-space: nowrap;
+}
+.import-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.import-button:hover:enabled {
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--border-overlay);
+}
+.card .import-button:hover:enabled {
+  background: #ffffff1e;
+}
+.import-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.card .import-button:disabled:hover {
+  background: #ffffff12;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.settings .import-button .glyph {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  color: currentColor;
+  stroke-width: 1.8;
+}
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+.import-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 14px 16px;
+  box-shadow: inset 0 0 0 1px #ffffff14;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.import-notice[data-tone='success'] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.import-notice[data-tone='error'] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 32%, transparent);
+}
+.import-notice-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #ffffff0f;
+  color: var(--muted);
+}
+.import-notice-mark .glyph {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.9;
+}
+.import-notice[data-tone='success'] .import-notice-mark {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--accent);
+}
+.import-notice[data-tone='error'] .import-notice-mark {
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 32%, transparent);
+  color: var(--danger-text);
+}
+.import-notice-body {
+  display: grid;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  padding-top: 5px;
+}
+.import-notice .import-notice-summary {
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.import-notice[data-tone='error'] .import-notice-summary {
+  color: var(--danger-text);
+}
+.import-notice .import-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 11%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 32%, transparent);
+  color: var(--warning);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.import-notice .import-warning .glyph {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  stroke-width: 1.9;
+  color: var(--warning);
+}
+.import-notice-close {
+  margin-top: 3px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.import-notice-close:hover {
+  color: var(--text);
+}

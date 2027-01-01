@@ -1,0 +1,14 @@
+.toolbar {
+  height: var(--toolbar-height);
+  background: var(--chrome-tabstrip);
+  -webkit-app-region: drag;
+}
+.toolbar button,
+.toolbar form,
+.toolbar .tab,
+.toolbar .nav-dock,
+.toolbar .dock,
+.toolbar .signed-as,
+.toolbar .bookmarks-bar {
+  -webkit-app-region: no-drag;
+}
