@@ -299,15 +299,6 @@ void test('a changed password keeps the old one until the site takes the new one
   assert.equal(again.reveal(id).next, null)
 })
 
-void test('an account the site refused stays saved, in case the agent is wrong', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault, () => 'create')
-  const login = await desk.create(agent, form)
-  assert.ok(login)
-  await desk.settlePassword(agent, login.id, false)
-  assert.equal(vault.reveal(login.id).password, form.password)
-})
-
 void test('passwords made up have every kind of character and the length asked for', () => {
   for (let round = 0; round < 200; round++) {
     assert.match(

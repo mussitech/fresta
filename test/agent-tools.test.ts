@@ -410,7 +410,7 @@ void test('a confirm by nickname is about the account on the site of the tab', a
   await done('set_password', creating)
   await done('confirm_password', { account: 'buyer', accepted: true })
   assert.deepEqual(
-    desk.unconfirmedBy(agent).map(({ origin }) => origin),
+    desk.claimedBy(agent).map(({ origin }) => origin),
     [site],
   )
   assert.equal(vault.list().length, 2)

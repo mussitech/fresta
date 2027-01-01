@@ -492,6 +492,7 @@ function makeWin(
       tabs.releasedIds.push(tabId)
     },
     blockAgentCertificate: () => false,
+    openerOf: () => undefined,
   }
   const ctrl: FakeHostedWindow = {
     id,

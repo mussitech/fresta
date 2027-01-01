@@ -413,7 +413,7 @@ export class ToolRunner {
 
   /** Where a question about this tab goes. */
   #targetOf(tabId: number | undefined): LoginPromptTarget | undefined {
-    return tabId === undefined ? undefined : { tabId, openerTabId: this.#tabs.openerOf?.(tabId) }
+    return tabId === undefined ? undefined : { tabId, openerTabId: this.#tabs.openerOf(tabId) }
   }
 
   /**
@@ -444,7 +444,7 @@ export class ToolRunner {
 
   /** One use of the permission: over once the site has what it needed. */
   async #signInAs(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
-    const end = this.#desk.startSignIn(agent, login, tabId, this.#tabs.openerOf?.(tabId))
+    const end = this.#desk.startSignIn(agent, login, tabId, this.#tabs.openerOf(tabId))
     if (!end) {
       throw new AgentError(
         `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
@@ -743,7 +743,8 @@ export class ToolRunner {
     },
     confirm_password: async (agent, { account, accepted }) => {
       const login = await this.#toConfirm(agent, account)
-      const isNew = this.#desk.isUnproven(agent, login.id)
+      const claim = this.#desk.claimOf(agent, login.id)
+      const isNew = claim?.isOwn === true && claim.isNew
       if (!(await this.#desk.settlePassword(agent, login.id, accepted))) {
         return login.isChanging
           ? `"${login.name}" has a changed password that this agent cannot confirm. Nothing changed. A login with it settles it if it shows which password the site has; if it does not, ask the person to type the right one into the account.`

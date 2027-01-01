@@ -38,7 +38,7 @@ export class PasswordViewer<Target = unknown> {
   /** Null when the person gave up, or is not the owner. */
   async see(id: string, target?: Target): Promise<SeenPassword | null> {
     if (this.#isDisposed()) return null
-    const login = this.#vault.list().find((one) => one.id === id)
+    const login = this.#vault.find(id)
     if (!login) throw new Error(texts().vault.gone)
     const isKnown = this.#confirmed.id === id && Date.now() < this.#confirmed.until
     if (!isKnown) {

@@ -666,7 +666,7 @@ export class WindowController {
               const account =
                 accountId === null
                   ? undefined
-                  : (this.profile.vault.list().find((item) => item.id === accountId) ?? {
+                  : (this.profile.vault.find(accountId) ?? {
                       id: accountId,
                       name: texts().common.account,
                     })
@@ -2452,7 +2452,7 @@ export class WindowController {
         this.#host.publishProfile(this.profile.id)
         return
       case 'open-login': {
-        const login = vault.list().find(({ id }) => id === command.id)
+        const login = vault.find(command.id)
         if (!login) return
         this.#leaveSettings()
         this.tabs.open(login.origin, login)

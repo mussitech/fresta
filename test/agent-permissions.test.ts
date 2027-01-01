@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
-import { permissionsToUse, type AgentPermission, type LoginInfo } from '../src/shared/logins.ts'
+import {
+  permissionsToUse,
+  type AgentPermission,
+  type LoginForm,
+  type LoginInfo,
+} from '../src/shared/logins.ts'
 import { parseProfileSettings, type AgentAccounts } from '../src/shared/settings.ts'
 
 /** Stands in for the system's keystore. */
@@ -102,6 +107,13 @@ const withoutId = ({
   at,
 }: AgentPermission): Omit<AgentPermission, 'id'> => ({ origin, action, agent, account, at })
 
+/** The account `create` saved, or null when it may not. */
+const created = async (
+  desk: LoginDesk,
+  agent: typeof claude,
+  form: LoginForm,
+): Promise<LoginInfo | null> => (await desk.create(agent, form))?.login ?? null
+
 const byName = (vault: Vault, name: string): LoginInfo => {
   const login = vault.list().find((one) => one.name === name)
   assert.ok(login, name)
@@ -196,7 +208,7 @@ void test('A6 A7 D3 D4: each level covers what it says, and releases only that',
   assert.equal(desk.prompt?.kind, 'change', 'A10: at every level')
   await answer(desk, 'no')
   assert.equal(await change, 'no')
-  assert.ok(await desk.create(claude, newAccount))
+  assert.ok(await created(desk, claude, newAccount))
   level.value = 'ask'
   desk.settle()
   assert.equal(desk.startSignIn(claude, login), null, 'lowering asks at the next use')
@@ -205,18 +217,18 @@ void test('A6 A7 D3 D4: each level covers what it says, and releases only that',
 
 void test('A8: "just this time" creates one account, and that agent signs in to it', async (t) => {
   const { vault, desk } = setup(t)
-  assert.equal(await desk.create(claude, newAccount), null, 'not before a yes')
+  assert.equal(await created(desk, claude, newAccount), null, 'not before a yes')
   await desk.allowNew(claude, wanted, 0)
   await answer(desk, 'now')
-  const login = await desk.create(claude, newAccount)
+  const login = await created(desk, claude, newAccount)
   assert.ok(login)
   // The site refuses it: it was not created, so trying again does not ask.
   await desk.settlePassword(claude, login.id, false)
   assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
-  const again = await desk.create(claude, { ...newAccount, id: login.id })
+  const again = await created(desk, claude, { ...newAccount, id: login.id })
   assert.ok(again)
   const second = { ...newAccount, name: 'second' }
-  assert.equal(await desk.create(claude, second), null, 'one account only')
+  assert.equal(await created(desk, claude, second), null, 'one account only')
   await desk.settlePassword(claude, again.id, true)
   assert.equal(await desk.allowNew(claude, { ...wanted, name: 'second' }, 0), 'waiting')
   await answer(desk, 'no')
@@ -232,7 +244,9 @@ void test('A8: two accounts at once do not fit in one "just this time"', async (
   ] as const) {
     await desk.allowNew(agent, { ...wanted, name: names[0] }, 0)
     await answer(desk, 'now')
-    const both = await Promise.all(names.map((name) => desk.create(agent, { ...newAccount, name })))
+    const both = await Promise.all(
+      names.map((name) => created(desk, agent, { ...newAccount, name })),
+    )
     assert.equal(both[1], null, names.join())
   }
   assert.equal(vault.list().length, 2)
@@ -243,8 +257,8 @@ void test('A9: the create grant covers every agent, and only the accounts agents
   const own = await vault.save(form)
   await desk.allowNew(claude, wanted, 0)
   await answer(desk, 'always')
-  assert.ok(await desk.create(claude, newAccount))
-  assert.ok(await desk.create(codex, { ...newAccount, name: 'second' }))
+  assert.ok(await created(desk, claude, newAccount))
+  assert.ok(await created(desk, codex, { ...newAccount, name: 'second' }))
   const theirs = byName(vault, 'buyer')
   assert.equal(await desk.allow(codex, theirs, 0), 'yes')
   assert.equal(await desk.allowChange(codex, theirs, 0), 'yes', 'A11: follows signing in')
@@ -264,8 +278,8 @@ void test('A10 A11: a password change asks for the person, and follows signing i
   assert.equal(await desk.allowChange(claude, own, 0), 'waiting')
   await answer(desk, 'now')
   assert.equal(await desk.allowChange(claude, own, 0), 'yes')
-  assert.equal(await desk.change(claude, own.id, 'another secret'), true)
-  assert.equal(await desk.change(claude, own.id, 'a third'), false, 'the first is kept')
+  assert.ok(await desk.change(claude, own.id, 'another secret'))
+  assert.equal(await desk.change(claude, own.id, 'a third'), null, 'the first is kept')
   assert.equal(await desk.settlePassword(codex, own.id, false), false, 'not its to say')
   assert.equal(await desk.settlePassword(claude, own.id, true), true)
   assert.equal(await desk.allowChange(claude, own, 0), 'waiting', 'one change')
@@ -443,7 +457,7 @@ void test('E3: an old create grant keeps covering that program and folder only',
   await vault.ready
   assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
   assert.equal(await desk.allowNew(codex, wanted, 0), 'waiting')
-  const made = await desk.create(claude, newAccount)
+  const made = await created(desk, claude, newAccount)
   assert.ok(made)
   assert.ok(await asks(desk, codex, made), 'not widened to the site')
   const create = vault.permissions().find(({ action }) => action === 'create')
@@ -510,7 +524,7 @@ void test('A14: the list of permissions holds no username, password or 2FA key',
   const own = await vault.save(form)
   await vault.allow(own.id, claude)
   await vault.allowSite(site, 'create')
-  await desk.create(claude, newAccount)
+  await created(desk, claude, newAccount)
   const listed = JSON.stringify(vault.permissions())
   for (const secret of ['correct horse', 'made up secret', 'gezd', 'ana@', 'b@shop']) {
     assert.ok(!listed.includes(secret), secret)
@@ -542,7 +556,7 @@ void test('a password the person gives an account an agent made ends the grants 
     const name = `made-${index}`
     await desk.allowNew(claude, { ...wanted, name }, 0)
     await answer(desk, 'now')
-    const made = await desk.create(claude, { ...newAccount, name })
+    const made = await created(desk, claude, { ...newAccount, name })
     assert.ok(made)
     assert.equal(vault.isAllowed(made.id, claude), true)
     await take(made.id)
@@ -576,10 +590,10 @@ void test('a site that could not be moved keeps what waits to be confirmed', asy
   await vault.save({ ...form, origin: 'https://store.test' })
   await desk.allowNew(claude, { ...wanted, name: 'admin' }, 0)
   await answer(desk, 'now')
-  const made = await desk.create(claude, { ...newAccount, name: 'admin' })
+  const made = await created(desk, claude, { ...newAccount, name: 'admin' })
   assert.ok(made)
   await assert.rejects(desk.saveSite(vault.siteFor(site), 'https://store.test'))
-  assert.equal(desk.isUnproven(claude, made.id), true)
+  assert.deepEqual(desk.claimOf(claude, made.id), { isOwn: true, isNew: true })
 })
 
 void test('an agent that left gets no question, and one already open goes with it', async (t) => {
@@ -609,10 +623,10 @@ void test('an old create grant does not follow its account onto a site with acco
 void test('an agent that writes while the person does gets nowhere', async (t) => {
   const { vault, desk, level } = setup(t)
   level.value = 'create'
-  const made = await desk.create(claude, newAccount)
+  const made = await created(desk, claude, newAccount)
   assert.ok(made)
   const person = desk.save({ ...newAccount, id: made.id, password: 'of the person' }, false)
-  const agent = await desk.create(claude, { ...newAccount, id: made.id })
+  const agent = await created(desk, claude, { ...newAccount, id: made.id })
   await person
   assert.equal(agent, null)
   assert.equal(vault.reveal(made.id).password, 'of the person')

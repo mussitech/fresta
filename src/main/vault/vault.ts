@@ -135,6 +135,39 @@ const dropped = (login: Login, next: string): Login => ({
   discarded: setAside(login.discarded, next),
 })
 
+/** Without any secret. */
+const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
+  id,
+  origin,
+  name,
+  username,
+  kind,
+  hasCode: login.code !== '',
+  byAgent: login.byAgent === true,
+  isChanging: login.next !== undefined,
+  isRefused: login.isRefused === true,
+})
+
+/** One entry for each thing allowed, however many grants say it. */
+function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission[] {
+  const listed = new Map<string, AgentPermission>()
+  const add = (entry: Omit<AgentPermission, 'id'>): void => {
+    const { origin, action, agent, account } = entry
+    const id = permissionId(origin, action, agent, account?.id ?? null)
+    listed.set(id, { id, ...entry })
+  }
+  for (const { origin, action, at } of sites) {
+    add({ origin, action, agent: null, account: null, at })
+  }
+  for (const { id, origin, name, grants } of logins) {
+    for (const { label: agent, canAdd, at = null } of grants) {
+      add({ origin, action: 'sign-in', agent, account: { id, name }, at })
+      if (canAdd) add({ origin, action: 'create', agent, account: null, at })
+    }
+  }
+  return [...listed.values()]
+}
+
 /** Anything damaged is left out: it then asks again. */
 function siteGrantsOf(value: unknown): SiteGrant[] {
   if (!Array.isArray(value)) return []
@@ -151,6 +184,9 @@ export class Vault {
   readonly #path: string
   readonly #cipher: Cipher
   #logins: Login[] = []
+  /** By id, and built on each write with what may be listed: the screen asks often. */
+  #accounts = new Map<string, { login: Login; info: LoginInfo }>()
+  #listed: AgentPermission[] = []
   #sites: SiteInfo[] = []
   #permissions: SiteGrant[] = []
   /** Each change starts from the result of the one before. */
@@ -255,20 +291,15 @@ export class Vault {
 
   /** Without any secret. Empty until `ready`, and when the file cannot be read. */
   list(origin?: string): LoginInfo[] {
-    const home = origin === undefined ? undefined : this.homeOf(origin)
-    return this.#logins
-      .filter((login) => home === undefined || login.origin === home)
-      .map(({ id, origin: site, name, username, kind, code, byAgent, next, isRefused }) => ({
-        id,
-        origin: site,
-        name,
-        username,
-        kind,
-        hasCode: code !== '',
-        byAgent: byAgent === true,
-        isChanging: next !== undefined,
-        isRefused: isRefused === true,
-      }))
+    const all = [...this.#accounts.values()].map(({ info }) => info)
+    if (origin === undefined) return all
+    const home = this.homeOf(origin)
+    return all.filter((info) => info.origin === home)
+  }
+
+  /** The account as it is now, without any secret. */
+  find(id: string): LoginInfo | undefined {
+    return this.#accounts.get(id)?.info
   }
 
   /** Adds an account, or changes the one whose id is in the form. */
@@ -329,7 +360,7 @@ export class Vault {
       if (!form.site) return { logins: changed }
       return { logins: changed, sites: this.#sitesWith({ ...form.site, origin }, changed) }
     })
-    const saved = this.list().find((login) => login.id === id)
+    const saved = this.find(id)
     if (!saved) throw new Error(texts().vault.notSaved)
     return saved
   }
@@ -454,8 +485,7 @@ export class Vault {
 
   /** No room left to set one more aside. */
   isFull(id: string): boolean {
-    const login = this.#logins.find((candidate) => candidate.id === id)
-    return (login?.discarded?.length ?? 0) >= MOST_SET_ASIDE
+    return (this.#accounts.get(id)?.login.discarded?.length ?? 0) >= MOST_SET_ASIDE
   }
 
   /** What its agent says of the one waiting. Either way, the other one is kept as discarded. */
@@ -534,22 +564,7 @@ export class Vault {
 
   /** Every "always" the person gave. Empty until `ready`, and when the file cannot be read. */
   permissions(): AgentPermission[] {
-    const listed = new Map<string, AgentPermission>()
-    const add = (entry: Omit<AgentPermission, 'id'>): void => {
-      const { origin, action, agent, account } = entry
-      const id = permissionId(origin, action, agent, account?.id ?? null)
-      listed.set(id, { id, ...entry })
-    }
-    for (const { origin, action, at } of this.#permissions) {
-      add({ origin, action, agent: null, account: null, at })
-    }
-    for (const { id, origin, name, grants } of this.#logins) {
-      for (const { label: agent, canAdd, at = null } of grants) {
-        add({ origin, action: 'sign-in', agent, account: { id, name }, at })
-        if (canAdd) add({ origin, action: 'create', agent, account: null, at })
-      }
-    }
-    return [...listed.values()]
+    return this.#listed
   }
 
   removePermission(id: string): Promise<void> {
@@ -571,10 +586,8 @@ export class Vault {
   }
 
   isAllowed(id: string, { client, folder }: Asker): boolean {
-    const login = this.#logins.find((candidate) => candidate.id === id)
-    return (
-      login?.grants.some((grant) => grant.client === client && grant.folder === folder) ?? false
-    )
+    const grants = this.#accounts.get(id)?.login.grants ?? []
+    return grants.some((grant) => grant.client === client && grant.folder === folder)
   }
 
   /** Whether the person lets it create accounts there. It ends with the accounts that say so. */
@@ -601,7 +614,7 @@ export class Vault {
 
   /** The account with its secrets: only for filling a page in. */
   reveal(id: string): Secrets {
-    const login = this.#logins.find((candidate) => candidate.id === id)
+    const login = this.#accounts.get(id)?.login
     if (!login) throw new Error(texts().vault.gone)
     const key = parseCodeKey(login.code)
     return {
@@ -663,7 +676,7 @@ export class Vault {
     const text = await this.#cipher.decrypt(readFileSync(this.#path))
     const { logins, sites = [], permissions } = JSON.parse(text) as Contents
     // Grants from before folders counted could be for any project with that name: asks again.
-    this.#logins = logins.map((login) => {
+    const read = logins.map((login) => {
       // One build before 1.1.1 kept a single password set aside.
       const discarded: unknown = login.discarded
       return {
@@ -672,8 +685,15 @@ export class Vault {
         ...(typeof discarded === 'string' && { discarded: [discarded] }),
       }
     })
+    this.#keep(read, sites, siteGrantsOf(permissions))
+  }
+
+  #keep(logins: Login[], sites: SiteInfo[], permissions: SiteGrant[]): void {
+    this.#logins = logins
     this.#sites = sites
-    this.#permissions = siteGrantsOf(permissions)
+    this.#permissions = permissions
+    this.#accounts = new Map(logins.map((login) => [login.id, { login, info: infoOf(login) }]))
+    this.#listed = listedPermissions(logins, permissions)
   }
 
   #change(change: (logins: Login[]) => Omit<Contents, 'version'>): Promise<void> {
@@ -696,9 +716,7 @@ export class Vault {
       const data = await this.#cipher.encrypt(JSON.stringify(contents))
       writeFileSync(`${this.#path}.tmp`, data, { mode: 0o600 })
       renameSync(`${this.#path}.tmp`, this.#path)
-      this.#logins = logins
-      this.#sites = sites
-      this.#permissions = permissions
+      this.#keep(logins, sites, permissions)
     })
     this.#queue = changed.catch(() => undefined)
     return changed

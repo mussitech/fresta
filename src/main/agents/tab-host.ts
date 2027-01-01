@@ -22,7 +22,7 @@ export interface WindowTabsLike<Page extends TabPageLike = WebContents, Win = Br
   stateOf(id: number): TabState | undefined
   accountOf(id: number): TabAccount | undefined
   /** The agent's tab that opened this one as a pop-up. */
-  openerOf?(id: number): number | undefined
+  openerOf(id: number): number | undefined
   windowOf(id: number): Win | undefined
   isPrivate(id: number): boolean
   isOnScreen(id: number): boolean
@@ -69,7 +69,7 @@ export interface TabHost<Page = WebContents, Win = BrowserWindow> {
   urlOf(id: number): string | undefined
   titleOf(id: number): string | undefined
   accountOf(id: number): TabAccount | undefined
-  openerOf?(id: number): number | undefined
+  openerOf(id: number): number | undefined
   windowOf(id: number): Win | undefined
   isPrivate(id: number): boolean
   isOnScreen(id: number): boolean
@@ -150,7 +150,7 @@ export class ProfileTabHost<
   }
 
   openerOf(id: number): number | undefined {
-    return this.#ownerOf(id)?.tabs.openerOf?.(id)
+    return this.#ownerOf(id)?.tabs.openerOf(id)
   }
 
   windowOf(id: number): Win | undefined {

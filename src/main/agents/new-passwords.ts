@@ -33,7 +33,7 @@ export class NewPasswords {
   }
 
   isWaiting(agent: Agent): boolean {
-    return this.#desk.unconfirmedBy(agent).length > 0
+    return this.#unconfirmed(agent).length > 0
   }
 
   /** The accounts with that name whose password the agent may confirm. */
@@ -51,19 +51,21 @@ export class NewPasswords {
     target?: LoginPromptTarget,
   ): Promise<LoginInfo | null> {
     if (login) {
-      if (!this.#desk.isClaimedBy(agent, login.id)) {
-        if (this.#desk.isHeldByAnother(agent, login.id)) {
-          throw new AgentError(
-            `Another agent gave "${login.name}" a password that it has not confirmed, so this one cannot change it. Ask the person, or call login with it to find out whether it works.`,
-          )
-        }
-        if (login.isChanging) {
-          throw new AgentError(
-            `"${login.name}" has a changed password that this agent cannot confirm. Call login with it: that finds out which password the site has. Or ask the person to type the right password into the account.`,
-          )
-        }
+      const claim = this.#desk.claimOf(agent, login.id)
+      if (claim && !claim.isOwn) {
+        throw new AgentError(
+          `Another agent gave "${login.name}" a password that it has not confirmed, so this one cannot change it. Ask the person, or call login with it to find out whether it works.`,
+        )
       }
-      if (login.isChanging && (length !== undefined || symbols !== undefined)) {
+      if (!claim && login.isChanging) {
+        throw new AgentError(
+          `"${login.name}" has a changed password that this agent cannot confirm. Call login with it: that finds out which password the site has. Or ask the person to type the right password into the account.`,
+        )
+      }
+      if (
+        !this.#desk.mayReplace(login.id, true) &&
+        (length !== undefined || symbols !== undefined)
+      ) {
         throw new AgentError(
           `"${login.name}" already has a new password waiting. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
         )
@@ -81,14 +83,15 @@ export class NewPasswords {
       const known = this.#vault
         .list(origin)
         .find((one) => one.name.toLowerCase() === name.toLowerCase())
-      if (known && !this.#desk.isUnproven(agent, known.id)) {
+      const claim = known && this.#desk.claimOf(agent, known.id)
+      if (known && !(claim?.isOwn && claim.isNew)) {
         throw new AgentError(
           `"${known.name}" is already saved for ${origin}. Use login, choose another nickname, or give change to replace its password.`,
         )
       }
       const hasRules = length !== undefined || symbols !== undefined
       const isOther = known !== undefined && username !== '' && username !== known.username
-      if (known && (hasRules || isOther) && !this.#desk.isRefusedBySite(known.id)) {
+      if (known && (hasRules || isOther) && !this.#desk.mayReplace(known.id, false)) {
         throw new AgentError(
           `"${known.name}" already has a password waiting, for the username it was created with. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
         )
@@ -114,49 +117,30 @@ export class NewPasswords {
   async fill(
     agent: Agent,
     page: AgentPage,
-    { origin, account, change, username = '', longest, ...rules }: Wanted,
+    wanted: Wanted,
     known: LoginInfo | null,
   ): Promise<string> {
+    const { origin, account, change, username = '' } = wanted
     const before = known && this.#vault.reveal(known.id)
-    // The one already tried may be in the site after all: another only when its rules ask for it.
-    const tried = change ? before?.next : before?.password
-    const hasRules = rules.length !== undefined || rules.symbols !== undefined
-    const fits = longest === null || (tried?.length ?? 0) <= longest
-    if (known && tried && !hasRules) {
-      if (this.#desk.isRefusedBySite(known.id)) {
-        throw new AgentError(
-          `The site refused "${known.name}" with that password. Read what it asks for and call set_password with its length and symbols.`,
-        )
-      }
-      if (!fits) {
-        throw new AgentError(
-          `The password waiting for "${known.name}" does not fit this field. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
-        )
-      }
-    }
-    // Only what the agent asked for is a rule; the field's limit just keeps a new one within it.
-    const length = rules.length ?? (longest !== null && longest < 20 ? longest : undefined)
-    const fresh = tried && !hasRules ? tried : generatePassword({ ...rules, length })
+    // The one already tried may be in the site after all.
+    const tried = (change ? before?.next : before?.password) ?? null
+    const fresh = this.#passwordFor(wanted, known, tried)
     const { domains, origin: home } = this.#vault.siteFor(origin)
     const origins = [home, ...domains]
     this.#given.add(fresh, origins)
-    let login: LoginInfo | null = null
-    const attempt = {}
-    if (change && known) {
-      if (await this.#desk.change(agent, known.id, fresh, attempt)) login = known
-    } else {
-      const form = {
-        ...(known && { id: known.id }),
-        origin,
-        name: account,
-        username,
-        kind: 'password' as const,
-        password: fresh,
-        code: '',
-      }
-      login = await this.#desk.create(agent, form, attempt)
-    }
-    if (!login) {
+    const claim =
+      change && known
+        ? await this.#desk.change(agent, known.id, fresh)
+        : await this.#desk.create(agent, {
+            ...(known && { id: known.id }),
+            origin,
+            name: account,
+            username,
+            kind: 'password',
+            password: fresh,
+            code: '',
+          })
+    if (!claim) {
       throw new AgentError(
         'The permission does not cover this account any more, or the person changed it. Call set_password again.',
       )
@@ -167,7 +151,7 @@ export class NewPasswords {
     // Null is the only proof that the page got nothing: an error is none.
     const isTaken = await page.fillNewPassword(password).catch(() => false)
     if (isTaken === null) {
-      if (!tried) await this.#desk.withdraw(login.id, attempt)
+      if (!tried) await this.#desk.withdraw(claim)
       throw new AgentError(
         'The page changed and nothing was filled in. Read it and call set_password again.',
       )
@@ -177,7 +161,31 @@ export class NewPasswords {
         'The page did not say it took the whole password, so it stays saved and waits. Read the page: if the fields are filled, send the form and call confirm_password; if not, call set_password again.',
       )
     }
-    return login.name
+    return claim.login.name
+  }
+
+  /** The one already tried, unless the agent gives rules for another. */
+  #passwordFor(
+    { change, longest, length, symbols }: Wanted,
+    known: LoginInfo | null,
+    tried: string | null,
+  ): string {
+    if (known && tried && length === undefined && symbols === undefined) {
+      if (!change && this.#desk.mayReplace(known.id, false)) {
+        throw new AgentError(
+          `The site refused "${known.name}" with that password. Read what it asks for and call set_password with its length and symbols.`,
+        )
+      }
+      if (longest !== null && tried.length > longest) {
+        throw new AgentError(
+          `The password waiting for "${known.name}" does not fit this field. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
+        )
+      }
+      return tried
+    }
+    // Only what the agent asked for is a rule; the field's limit just keeps a new one within it.
+    const withinField = longest !== null && longest < 20 ? longest : undefined
+    return generatePassword({ symbols, length: length ?? withinField })
   }
 
   /** Before the person is asked for a password that could not be set aside. */
@@ -188,13 +196,18 @@ export class NewPasswords {
     )
   }
 
+  /** The accounts whose password the agent still has to confirm. */
+  #unconfirmed(agent: Agent): LoginInfo[] {
+    return this.#desk
+      .claimedBy(agent)
+      .filter(({ isChanging, isRefused }) => isChanging || !isRefused)
+  }
+
   /** So that no account is left between two passwords. */
   remindOf(agent: Agent): string[] {
-    return this.#desk
-      .unconfirmedBy(agent)
-      .map(
-        ({ name }) =>
-          `The new password of "${name}" is not confirmed yet: once the page shows whether the site took it, call confirm_password`,
-      )
+    return this.#unconfirmed(agent).map(
+      ({ name }) =>
+        `The new password of "${name}" is not confirmed yet: once the page shows whether the site took it, call confirm_password`,
+    )
   }
 }

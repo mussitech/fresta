@@ -98,7 +98,9 @@ export async function signInSites(
 export async function signIn(hands: Hands, credentials: Credentials): Promise<SignIn> {
   const flow = new Flow(hands, credentials)
   try {
-    return await flow.run()
+    const result = await flow.run()
+    const isIn = result.end === 'done' || result.end === 'needs-code'
+    return isIn && !flow.typedPassword ? { ...result, withoutPassword: true } : result
   } finally {
     // Some sites keep the form, hidden or disabled: "show password" would then reveal it.
     await flow.clear().catch(() => undefined)
@@ -138,7 +140,7 @@ class Flow {
       }
       let next: LoginStep
       if (view.code && !view.password) {
-        if (!getCode) return { end: 'needs-code', ...this.#unproven() }
+        if (!getCode) return { end: 'needs-code' }
         next = 'code'
       } else if (view.password && password !== '') next = 'password'
       else if (view.username && given.size === 0 && username === '') {
@@ -156,7 +158,7 @@ class Flow {
               onMfa: true,
             }
           }
-          if (!getCode) return { end: 'needs-code', ...this.#unproven() }
+          if (!getCode) return { end: 'needs-code' }
           return {
             end: 'refused',
             reason: view.alert || 'Still on verification page.',
@@ -166,10 +168,10 @@ class Flow {
         }
         return view.username
           ? { end: 'refused', reason: view.alert, codeTried: given.has('code'), onMfa: false }
-          : { end: 'done', ...this.#unproven() }
+          : { end: 'done' }
       } else if (given.has('username')) {
         if (isMfaView(view)) {
-          if (!getCode) return { end: 'needs-code', ...this.#unproven() }
+          if (!getCode) return { end: 'needs-code' }
           return {
             end: 'refused',
             reason: view.alert || 'Still on verification page.',
@@ -219,13 +221,12 @@ class Flow {
     }
     // Without a page there is nothing left that asks.
     if (form) return { end: 'no-form' }
-    if (given.has('password') || given.has('code')) return { end: 'done', ...this.#unproven() }
+    if (given.has('password') || given.has('code')) return { end: 'done' }
     return { end: password === '' && given.has('username') ? 'email-sent' : 'no-form' }
   }
 
-  /** Says so when it went on without ever typing the password. */
-  #unproven(): { withoutPassword?: true } {
-    return this.#given.has('password') ? {} : { withoutPassword: true }
+  get typedPassword(): boolean {
+    return this.#given.has('password')
   }
 
   async clear(): Promise<void> {
