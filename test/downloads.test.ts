@@ -1859,10 +1859,9 @@ void test('S3: an object is a download too, and what follows # is not another fi
   const { profile, agent, start, names } = browsing(t)
   // Nobody drives this page by now: only its request tells the agent.
   const other: DownloadPage = { id: 9, isDestroyed: () => false, getURL: () => '' }
-  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, {
-    by: 'agent',
-    agent,
-  })
+  const author = { by: 'agent', agent } as const
+  const site = 'https://a.test'
+  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, author, 1, site)
   start(other)
   assert.equal(names().length, 1)
 })

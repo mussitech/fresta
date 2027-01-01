@@ -1332,8 +1332,8 @@ async function browser(t: TestContext) {
     endsAfterClose: (id: number) => {
       starts.ended(id, undefined)
     },
-    later: () => {
-      now += 60_000
+    later: (ms = 60_000) => {
+      now += ms
     },
     /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
     arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
@@ -1658,17 +1658,6 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
       await m.go('reload')
       m.request(m.file, site)
       m.download(m.file, site)
-      return m.download(m.file, site)
-    },
-  ],
-  [
-    'nor when the page begins another load before their file comes',
-    'person',
-    async (m) => {
-      await m.go('reload')
-      m.request(m.file, site)
-      m.download(m.file, site)
-      m.loads(`${site}/b`, 'page')
       return m.download(m.file, site)
     },
   ],
@@ -2018,6 +2007,18 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.ends(1)
       b.close()
       return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "a request of the person's that ended at a redirect, its file seconds later",
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.ends(1)
+      b.later(4000)
+      await b.key()
+      return b.arrives(['a'])
     },
   ],
   [

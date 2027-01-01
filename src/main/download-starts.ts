@@ -21,8 +21,8 @@
  *    use it up: the person's own may be still to come. So an agent's file can be the person's, also
  *    each later one asked for while their request is open.
  * 3. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
- * 4. Any other request of its page and address. But a file that a press started, and that names its
- *    starter, takes no agent's request that does not name it: that one did not start it.
+ * 4. Any other request of its page and address. But a file that names its starter takes no agent's
+ *    request that does not name it: that one did not start it.
  * 5. Whoever drives the page as it arrives: no request is seen for `blob:`, `data:`, or what a service
  *    worker answers.
  *
@@ -46,8 +46,8 @@ const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame',
 // shortcut: the last ones of each tab only; past that, what is not the person's is unknown. Key by
 // request if Electron ever tells which one a download comes from.
 const MOST_KEPT = 500
-/** A download begins before its request ends, or a few milliseconds after. */
-const ENDED_LASTS = 1000
+/** A request can end seconds before its file begins: one that a redirect sent to another site. */
+const ENDED_LASTS = 5000
 /**
  * What Electron calls the request of a download: of a link or a script that downloads, or the Download
  * of a viewer. It goes on after the page is gone.
@@ -347,8 +347,9 @@ export class DownloadStarts {
         return byRequest({ author: moved, page: tab })
       }
       // 4. Spent, also beside a decoy of it: kept, it would take the person's next file from there.
-      const isPressed = hasUserGesture && initiator !== ''
-      const fits = seen.filter((one) => !isPressed || isPersons(one) || one.initiator === initiator)
+      const fits = seen.filter(
+        (one) => initiator === '' || isPersons(one) || one.initiator === initiator,
+      )
       const request = answering(fits)
       if (request) {
         shareWithPerson(request, seen)

@@ -88,7 +88,7 @@ reproduce it. Only the latest release gets fixes.
   - It belongs to whoever used the tab when the file was asked for: an agent once it acts there (reading
     and waiting are not acting), or you once you click, type or use a button of Fresta that loads a page.
   - What an agent's address, Back, Forward or Reload brings is the agent's, though you click meanwhile,
-    unless your own request for that address has not finished arriving, or ended within a second (see
+    unless your own request for that address has not finished arriving, or ended within five seconds (see
     below).
   - If you and an agent asked for the same address in one tab, Fresta cannot always tell the two files
     apart, and then both can count as yours. Tabs you have closed are looked at together, as if one.
@@ -102,12 +102,13 @@ reproduce it. Only the latest release gets fixes.
   - you press a button of Fresta that loads nothing, such as Back with nowhere to go, and later the page
     moves by itself, even if the agent has clicked or typed there since;
   - you asked for the same address there too (in that tab or, once closed, in any closed tab), and one of
-    those requests, yours or the agent's, has not finished arriving, or ended within a second. Each later
-    file asked for there while one of them is open can count as yours too;
-  - what you asked at an address has not finished arriving, or ended within a second, and a file comes
-    there that the agent's address, Back, Forward or Reload may have brought, as when a script the site
-    keeps in the background answers it. The agent's file is then saved as yours, and so can each later
-    one that comes while yours has not finished;
+    those requests, yours or the agent's, has not finished arriving, or ended within five seconds. Each
+    later file asked for there while one of them is open can count as yours too, and the agent can keep
+    its own open;
+  - what you asked at an address has not finished arriving, or ended within five seconds, and a file
+    comes there that the agent's address, Back, Forward or Reload may have brought, as when a script the
+    site keeps in the background answers it. The agent's file is then saved as yours, and so can each
+    later one that comes while yours has not finished;
   - a tab closes just as a download starts.
 
   A page made to trick can bring these about.
@@ -116,9 +117,9 @@ reproduce it. Only the latest release gets fixes.
 
   - the agent acts after your click and before the file is asked for;
   - you ask for a file that Fresta sees no request for, such as one a script the site keeps in the
-    background makes, at an address that the agent's click or script in that page asked for, or, where
-    your press is not what started the file, at one the agent sent the tab to or went Back, Forward or
-    Reload to;
+    background makes, at an address the agent asked for there: by a click or script in the page, or by
+    an address, Back, Forward or Reload (also where a page of that site first opened it);
+  - the agent sends the tab, twice in a row, to an address you also asked for there;
   - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
     you have not used Back, Forward, Reload or the address bar since;
   - a tab closes as a download starts and you press **Retry** for the same address.
