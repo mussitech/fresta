@@ -140,16 +140,17 @@ reproduce it. Only the latest release gets fixes.
   ends when that session closes or when you take it back: from the site info card in the address bar, from
   Settings, **Privacy**, **Site permissions**, or with **Clear data**. Neither of the last two reaches private
   tabs or the separate sessions of agents' tabs: there, use the card, or close the tabs.
-  Taking it back closes the connections and asks again for your tabs on that site. A tab on its way to a
-  page is left to get there. A page may refuse to be left, and a page that was already on its way can
-  still open: Fresta cannot take it off the screen, so it says that the certificate is not trusted. It
-  says so for that site until a page is brought by a request made after the connections were closed.
-  Close the tab, or reload it, to be rid of such a page. A `javascript:` address or `document.write` in
-  an old page does not clear this. Pop-ups stay as they are, and have no security mark. The site inside
-  a frame of another page is not asked again, and that page shows only its own security. Chromium keeps
-  in its cache nothing that came by an invalid certificate, and gives such a site no service worker. What
-  a page that is still open already holds, and the cookies and other data the site stored, stay: reload
-  or close the page, and use **Clear data**. Agent tabs are strictly blocked from loading any origin with
+  Taking it back closes the connections and asks again for your tabs on that site, at their address: what
+  a form had answered is not sent again, though one at an address with a `#` may stay. A tab on its way to
+  a page is left to get there. **A page may refuse to be reloaded, so closing the tab is the sure way.** A
+  page that stays, or was already on its way, is said to have a certificate that is not trusted, until a
+  web address of the site is brought by a request made after the connections were closed. A system clock
+  set back keeps that mark. Pop-ups stay as they are, and have no security mark, and a page still open
+  from before can write into one of the same site that it opened or that opened it: close them all. The
+  site inside a frame of another page is not asked again, and that page shows only its own security.
+  Chromium keeps in its cache nothing that came by an invalid certificate, and gives such a site no
+  service worker. What an open page already holds, and the cookies and other data the site stored, stay:
+  reload or close the page, and use **Clear data**. Agent tabs are strictly blocked from loading any origin with
   an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.

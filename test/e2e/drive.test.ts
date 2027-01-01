@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -36,7 +37,12 @@ const PAGE = `<!doctype html><title>Greeter</title>
 <label>Name <input id="n"></label><button>Greet</button></form><p></p>`
 
 /** The packaged app on a profile of its own, driven by an agent, showing `serve`'s pages. */
-async function drive(context: TestContext, serve: RequestListener, settings?: object) {
+async function drive(
+  context: TestContext,
+  serve: RequestListener,
+  settings?: object,
+  args: string[] = [],
+) {
   const site = createServer(serve).listen(0, '127.0.0.1')
   await once(site, 'listening')
   const { port } = site.address() as AddressInfo
@@ -73,6 +79,7 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
       // For the tests that press as a person would.
       '--remote-debugging-port=0',
       '--lang=en',
+      ...args,
     ],
     { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: got } },
   )
@@ -393,20 +400,31 @@ void test(
   },
 )
 
-/** An HTTPS site of `serve`, with a certificate made for it that no one vouches for. */
-async function untrusted(context: TestContext, profile: string, serve: RequestListener) {
-  const certificate = join(profile, 'site.pem')
-  const key = join(profile, 'site.key')
+/** A certificate and its key, made in `folder` for `name`. */
+async function certificateIn(folder: string, name: string) {
+  const certificate = join(folder, `${name}.pem`)
+  const key = join(folder, `${name}.key`)
   const made = spawnSync('openssl', [
     ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1'],
     ...['-keyout', key, '-out', certificate],
   ])
   assert.ifError(made.error)
   assert.equal(made.status, 0, String(made.stderr))
-  const site = createSecureServer(
-    { cert: await readFile(certificate), key: await readFile(key) },
-    serve,
-  )
+  return { cert: await readFile(certificate), key: await readFile(key) }
+}
+
+/** An HTTPS site of `serve`, with a certificate made for it that no one vouches for. */
+async function untrusted(context: TestContext, profile: string, serve: RequestListener) {
+  const server = await secureSite(context, await certificateIn(profile, 'site'), serve)
+  return server.url
+}
+
+async function secureSite(
+  context: TestContext,
+  pair: { cert: Buffer; key: Buffer },
+  serve: RequestListener,
+) {
+  const site = createSecureServer(pair, serve)
   // A connection left open is what a page would go on using without being warned.
   site.keepAliveTimeout = 60_000
   site.listen(0, '127.0.0.1')
@@ -415,7 +433,7 @@ async function untrusted(context: TestContext, profile: string, serve: RequestLi
     site.closeAllConnections()
     site.close()
   })
-  return `https://127.0.0.1:${(site.address() as AddressInfo).port}/`
+  return { site, url: `https://127.0.0.1:${(site.address() as AddressInfo).port}/` }
 }
 
 const SHOWN = z.array(
@@ -549,6 +567,77 @@ void test(
     // Answered by the page, so after what the browser asked it.
     await touch(profile, url, '1')
     assert.equal((await tabAt(profile, url))?.security, 'bad-cert')
+  },
+)
+
+// The good page is busy when it is first asked when it began; the written one never came by a request.
+void test(
+  'after a removal, a good page is shown as secure and one written from a pop-up is not',
+  { timeout: 90_000 },
+  async (context) => {
+    const made = await mkdtemp(join(tmpdir(), 'fresta-good-'))
+    const good = await certificateIn(made, 'good')
+    // The one certificate that the browser is told to trust.
+    const trusted = createHash('sha256')
+      .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
+      .digest('base64')
+    const { profile } = await drive(
+      context,
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').end(PAGE)
+      },
+      undefined,
+      [`--ignore-certificate-errors-spki-list=${trusted}`],
+    )
+    const busy = `addEventListener('DOMContentLoaded', () => setTimeout(() => {
+      const end = Date.now() + 1000
+      while (Date.now() < end);
+    }))`
+    let isGood = false
+    const { site, url } = await secureSite(
+      context,
+      await certificateIn(profile, 'site'),
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+        response.end(
+          isGood ? `<title>Good</title><script>${busy}</script>` : '<title>Let in</title>',
+        )
+      },
+    )
+    const { accept, takeBack } = certificates(context, profile)
+    const shown = (title: string, security: string) => async (): Promise<boolean> => {
+      const tab = await tabAt(profile, url)
+      return tab?.title === title && !tab.loading && tab.security === security
+    }
+    await accept(url)
+    await until(context.signal, 'the page let in', shown('Let in', 'bad-cert'))
+    const popup = `${url}popup`
+    await touch(profile, url, `window.open('${popup}', 'popup', 'width=300,height=300')`)
+    await until(context.signal, 'the pop-up', async () =>
+      (await pages(profile)).some((page) => page.url === popup),
+    )
+    isGood = true
+    site.setSecureContext(good)
+    site.setTicketKeys(randomBytes(48))
+    await takeBack()
+    await until(context.signal, 'the good page, shown as secure', shown('Good', 'secure'))
+    await touch(
+      profile,
+      popup,
+      `opener.location = URL.createObjectURL(new Blob([''], { type: 'text/html' }))
+      const write = () => {
+        const page = opener.document
+        if (opener.location.protocol !== 'blob:' || page.readyState !== 'complete') {
+          return setTimeout(write, 50)
+        }
+        page.open()
+        page.write('<title>Written</title>')
+        page.close()
+        opener.history.replaceState(null, '', '${url}')
+      }
+      write()`,
+    )
+    await until(context.signal, 'the written page, not secure', shown('Written', 'bad-cert'))
   },
 )
 

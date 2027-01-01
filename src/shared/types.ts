@@ -84,6 +84,8 @@ export interface TabState {
   error: string | null
   /** Security level of the page: neutral, secure, insecure (HTTP) or bad-cert. */
   security: PageSecurity
+  /** Marked for an exception already taken back, which the page may have come by. */
+  isTakenBack?: boolean
   /** Invalid certificate blocking this tab, if any. */
   certificateError: CertificateProblem | null
   /** The agent the tab belongs to; null for the person's own tabs. */

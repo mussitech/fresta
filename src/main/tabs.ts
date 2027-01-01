@@ -108,6 +108,8 @@ export interface TransferredTab {
   readonly error: string | undefined
   readonly stagedCert: PendingCertificate | undefined
   readonly certError: PendingCertificate | undefined
+  /** Its page is on its way to another, which a move must not forget. */
+  isPending: boolean
   readonly navGen: number
   readonly audible: boolean
   readonly wasLastSeen: boolean
@@ -116,6 +118,9 @@ export interface TransferredTab {
   /** Releases the source's retained private-session refcount hold once (idempotent). */
   releasePrivateHold(): void
 }
+
+/** Longer than an idle page takes to answer. */
+const LATE_ANSWER = 50
 
 function sameUrl(a: string, b: string): boolean {
   if (a === b) return true
@@ -538,8 +543,10 @@ export class Tabs {
       this.#certErrors.delete(id)
       this.#stagedCerts.delete(id)
       this.#head(id, url)
-      if (sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
-      else this.#load(page, url)
+      // A reload of a form's result is stopped by Chromium, so the address is asked for, as new.
+      // With a `#` that would only move within the page, and there a form's result stays.
+      if (url.includes('#') && sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
+      else this.#load(page, url, { extraHeaders: 'pragma: no-cache\n' })
       if (id === awaitedTabId) this.#awaited = id
     }
     this.#refresh()
@@ -1003,11 +1010,13 @@ export class Tabs {
     if (this.#certErrors.has(id)) return 'bad-cert'
     if (this.#errors.has(id)) return 'neutral'
     if (!page.isDestroyed()) {
-      // The page on screen too: it may not be the one of the address being loaded.
-      const isDoubted = [url, this.#addresses.get(id) ?? ''].some((address) =>
-        this.certificates.isDoubted(page.session, page, certOriginOf(address)),
-      )
-      if (isDoubted) return 'bad-cert'
+      const isDoubted = (origin: string): boolean =>
+        this.certificates.isDoubted(page.session, page, origin)
+      const going = certOriginOf(url)
+      if (isDoubted(going)) return 'bad-cert'
+      // The page on screen may not be the one of the address being loaded: then neither is named.
+      const shown = certOriginOf(this.#addresses.get(id) ?? '')
+      if (isDoubted(shown)) return going === shown ? 'bad-cert' : 'neutral'
     }
     return securityOf(url)
   }
@@ -1025,6 +1034,7 @@ export class Tabs {
       (this.isPrivate(id)
         ? !page.isDestroyed() && this.privateAdBlock.has(page.session, siteHost)
         : this.isAdBlockAllowlisted(siteHost))
+    const security = this.#securityOf(id, page, url)
     return {
       id,
       title:
@@ -1037,7 +1047,12 @@ export class Tabs {
       canGoBack: certError !== null || page.navigationHistory.canGoBack(),
       canGoForward: page.navigationHistory.canGoForward(),
       error: this.#errors.get(id) ?? null,
-      security: this.#securityOf(id, page, url),
+      security,
+      isTakenBack:
+        security === 'bad-cert' &&
+        certError === null &&
+        !page.isDestroyed() &&
+        !this.certificates.hasOrigin(page.session, certOriginOf(url)),
       certificateError:
         certError === null
           ? null
@@ -1261,7 +1276,9 @@ export class Tabs {
     const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
       this.#pending.delete(id)
-      this.certificates.committed(page)
+      this.certificates.committed(page, isWebUrl(url) && url !== 'about:blank')
+      // Asked at once, so that a later page of the site is not marked until its document is read.
+      askWhenItBegan()
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
         this.#spawnedFrom.delete(id)
@@ -1304,16 +1321,21 @@ export class Tabs {
       page.mainFrame.send('page-began', this.certificates.commitOf(page), performance.now())
     }
     const onBegan = (
-      _event: Electron.IpcMainEvent,
+      event: Electron.IpcMainEvent,
       commit: unknown,
       asked: unknown,
       wall: unknown,
       age: unknown,
     ): void => {
+      if (event.senderFrame !== page.mainFrame) return
       if (typeof commit !== 'number' || typeof asked !== 'number') return
       if (typeof wall !== 'number' || typeof age !== 'number') return
       // Counted from when it was asked, so never later than it really was.
       this.certificates.began(page, commit, { wall, mono: asked - age })
+      // A busy page answers late, and so seems older than it is: asked again now that it answers.
+      const isLate = performance.now() - asked > LATE_ANSWER
+      const origin = certOriginOf(page.getURL())
+      if (isLate && this.certificates.isDoubted(page.session, page, origin)) askWhenItBegan()
       changed()
     }
 
@@ -1390,6 +1412,7 @@ export class Tabs {
     const error = this.#errors.get(id)
     const stagedCert = this.#stagedCerts.get(id)
     const certError = this.#certErrors.get(id)
+    const isPending = this.#pending.has(id)
     const navGen = this.#navGen.get(id) ?? 0
     const audible = this.#audible.has(id) || page.isCurrentlyAudible()
     const wasLastSeen = owner !== undefined && this.#lastSeen.get(owner) === id
@@ -1464,6 +1487,7 @@ export class Tabs {
       error,
       stagedCert,
       certError,
+      isPending,
       navGen,
       audible,
       wasLastSeen,
@@ -1515,6 +1539,7 @@ export class Tabs {
       if (tab.error !== undefined) this.#errors.set(tab.id, tab.error)
       if (tab.stagedCert !== undefined) this.#stagedCerts.set(tab.id, tab.stagedCert)
       if (tab.certError !== undefined) this.#certErrors.set(tab.id, tab.certError)
+      if (tab.isPending) this.#pending.add(tab.id)
       if (tab.navGen > 0) this.#navGen.set(tab.id, tab.navGen)
       if (tab.wasLastSeen && tab.owner !== undefined) this.#lastSeen.set(tab.owner, tab.id)
 
@@ -1556,6 +1581,7 @@ export class Tabs {
       this.#pinned.delete(tab.id)
       this.#audible.delete(tab.id)
       this.#addresses.delete(tab.id)
+      this.#pending.delete(tab.id)
       this.#asleep.delete(tab.id)
       this.#errors.delete(tab.id)
       this.#stagedCerts.delete(tab.id)
@@ -1855,7 +1881,7 @@ export class Tabs {
     return this.#activeId === null ? undefined : this.contentsOf(this.#activeId)
   }
 
-  #load(page: WebContents, url: string): void {
+  #load(page: WebContents, url: string, options?: Electron.LoadURLOptions): void {
     if (this.blockAgentCertificate(page.id, url)) return
     const wait = url === 'about:blank' ? undefined : this.beforeFirstLoad(page.session)
     if (wait) {
@@ -1869,13 +1895,13 @@ export class Tabs {
           return
         }
         if (this.blockAgentCertificate(page.id, url)) return
-        page.loadURL(url).catch(() => {
+        page.loadURL(url, options).catch(() => {
           // did-fail-load already recorded why.
         })
       })
       return
     }
-    page.loadURL(url).catch(() => {
+    page.loadURL(url, options).catch(() => {
       // did-fail-load already recorded why.
     })
   }
@@ -1883,9 +1909,7 @@ export class Tabs {
   #guard(page: WebContents, account: TabAccount | undefined, tab?: number): () => void {
     const partition = this.#partitionFor(account)
     page.setWindowOpenHandler(({ url, disposition }) => {
-      if (!isWebUrl(url)) {
-        return { action: 'deny' }
-      }
+      if (!isWebUrl(url)) return { action: 'deny' }
       // Asked every time: an agent can give its tab to the person.
       const owner = tab === undefined ? undefined : this.#owners.get(tab)
       if (owner !== undefined) {

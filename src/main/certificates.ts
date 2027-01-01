@@ -24,13 +24,16 @@ export interface AllowedCertificate {
   error: string | null
 }
 
-/** A time by both clocks: the system's, which may be set back, and one that stops while asleep. */
+/**
+ * A time by both clocks. A page's own monotonic clock can stop while the computer sleeps, and alone
+ * would then call an old page new: the system's clock is kept for that.
+ */
 export interface Moment {
   wall: number
   mono: number
 }
 
-/** Whether a page that began at `page` began after `removal`. Only when both clocks say so. */
+/** Only when both clocks say so: a system clock set back keeps the mark, which is the safe side. */
 export const beganAfter = (page: Moment, removal: Moment): boolean =>
   page.wall > removal.wall && page.mono > removal.mono
 
@@ -46,9 +49,12 @@ export class CertificateAllowlist<S extends object = object> {
   /** Taken back, with connections or pages that may still be open: the latest try for each origin. */
   readonly #leaving = new Map<S, Map<string, symbol>>()
   /** When the connections of an exception taken back were last closed. */
-  readonly #closed = new Map<S, Map<string, Moment>>()
-  /** For the page of each tab: how many it has opened, and when the one open now began. */
-  readonly #pages = new WeakMap<object, { commit: number; began: Moment | null }>()
+  readonly #closed = new WeakMap<object, Map<string, Moment>>()
+  /** For the page of each tab: what is known of the one open now, the `commit`th it opened. */
+  readonly #pages = new WeakMap<
+    object,
+    { commit: number; isFetched: boolean; began: Moment | null }
+  >()
   readonly #onChange: () => void
 
   constructor(onChange: () => void = () => undefined) {
@@ -151,18 +157,30 @@ export class CertificateAllowlist<S extends object = object> {
     return true
   }
 
-  /** `page` opened another page, of which nothing is known yet. */
-  committed(page: object): void {
-    this.#pages.set(page, { commit: this.commitOf(page) + 1, began: null })
+  /**
+   * `page` opened another page, of which nothing is known yet. Only one `isFetched` from a web
+   * address is listened to: a `blob:` or blank one can be written into by another page.
+   */
+  committed(page: object, isFetched: boolean): void {
+    this.#pages.set(page, { commit: this.commitOf(page) + 1, isFetched, began: null })
   }
 
   commitOf(page: object): number {
     return this.#pages.get(page)?.commit ?? 0
   }
 
-  /** What the page open in `page` says of itself; too late if another one opened since. */
+  /**
+   * What the page open in `page` says of itself; too late if another one opened since. Each answer
+   * is at most the real start, less by as long as it took: the latest of them is kept.
+   */
   began(page: object, commit: number, began: Moment): void {
-    if (commit === this.commitOf(page)) this.#pages.set(page, { commit, began })
+    const open = this.#pages.get(page)
+    if (!open?.isFetched || commit !== open.commit) return
+    const known = open.began ?? began
+    open.began = {
+      wall: Math.max(known.wall, began.wall),
+      mono: Math.max(known.mono, began.mono),
+    }
   }
 
   /**
@@ -212,9 +230,7 @@ export class CertificateAllowlist<S extends object = object> {
 
   /** Removes every certificate exception associated with `session`. */
   forgetSession(ended: object): void {
-    for (const session of this.#closed.keys()) {
-      if (session === ended) this.#closed.delete(session)
-    }
+    this.#closed.delete(ended)
     for (const session of [...this.#allowed.keys(), ...this.#listed]) {
       if (session !== ended) continue
       this.#allowed.delete(session)

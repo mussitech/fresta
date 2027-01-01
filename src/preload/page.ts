@@ -266,6 +266,9 @@ ipcRenderer.on('page-began', (_event, commit: number, asked: number) => {
   const [navigation] = performance.getEntriesByType('navigation')
   // A page written by a `javascript:` address was brought by no request: it has nothing to say.
   if (!(navigation instanceof PerformanceNavigationTiming) || navigation.responseStart <= 0) return
+  // Nor may an answer kept from before: from a cache, a prefetch or a prerender.
+  if ('deliveryType' in navigation && navigation.deliveryType !== '') return
+  if ('activationStart' in navigation && navigation.activationStart !== 0) return
   ipcRenderer.send('page-began', commit, asked, performance.timeOrigin, performance.now())
 })
 offerLogins()

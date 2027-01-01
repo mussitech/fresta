@@ -515,7 +515,7 @@ export const es: Texts = {
       adsOff: 'Permitidos aquí. El bloqueador está desactivado para todos los sitios.',
       certificate: 'Aviso de certificado ignorado',
       certificateHint:
-        'Hasta que Fresta se cierre. Alguien podría estar leyendo esta conexión. Al quitarla, se recargan tus pestañas de este sitio.',
+        'Hasta que Fresta se cierre. Alguien podría estar leyendo esta conexión. Al quitarlo, se recargan tus pestañas de este sitio.',
       removeCertificate: (site) => `Volver a avisar sobre el certificado de ${site}`,
       agents: 'Los agentes tienen permisos aquí',
       agentsHint: 'Se ven y se quitan en Agentes.',
