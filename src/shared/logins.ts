@@ -1,5 +1,6 @@
-import { brandNameOf, isLocalHost } from './address.ts'
+import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
+import { UNMARKED } from './unseen.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -27,6 +28,11 @@ export interface LoginInfo {
   hasCode: boolean
   /** An agent created it, with a password that nobody has seen. */
   byAgent: boolean
+  /**
+   * An agent asked for it, and it still has the name or the username that agent gave. Only for the
+   * labels: no permission, sign-in, password change or clean-up rule reads it.
+   */
+  namedByAgent?: boolean
   /** A new password waits until the site takes it; the old one is still in use. */
   isChanging: boolean
   /** The agent that created it said the site did not. */
@@ -158,6 +164,8 @@ export type SiteDetails = Omit<SiteInfo, 'origin'>
 export interface LoginForm {
   /** The account being edited: an empty password or key then keeps the saved one. */
   id?: string
+  /** The account this request of an agent already saved, while not all it asked for is done. */
+  savedId?: string
   origin: string
   name: string
   username: string
@@ -314,6 +322,8 @@ export interface FillOffer {
   kind: FieldKind
   logins: LoginInfo[]
   chosen: number
+  /** What `agentMarkIn` says of each of `logins`, by id. */
+  marks: Partial<Record<string, AgentMark>>
 }
 /** What goes into the page once the person chose; empty for what it does not get. */
 export interface Fill {
@@ -327,20 +337,38 @@ interface AskedLogin {
   id: number
   origin: string
 }
+/** The saved account a question is about, as the person tells it from others. */
+interface AskedAbout {
+  name: string
+  username: string
+  /** As `agentMarkIn` says, when the question is read. */
+  agentMark?: AgentMark | null
+}
 /** What an agent asks for, and waits for. */
 export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
-    | { kind: 'use'; folder: string; name: string; env: string }
+    | ({ kind: 'use'; folder: string; env: string } & AskedAbout)
     | { kind: 'files'; paths: string[] }
     | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
-    | { kind: 'change'; folder: string; name: string; env: string }
-    | { kind: 'add'; name: string; username: string }
+    | ({ kind: 'change'; folder: string; env: string } & AskedAbout)
+    /**
+     * When the question is read: `saved` is how many accounts the site has, and `isNameTaken`
+     * whether one of them reads as `name`.
+     */
+    | { kind: 'add'; name: string; username: string; saved?: number; isNameTaken?: boolean }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
-    | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string }
+    | { kind: 'save'; username: string; hasPassword: boolean; saved?: number }
+    | {
+        kind: 'update'
+        username: string
+        name: string
+        agentMark?: AgentMark | null
+        /** The account is no longer as the card took it: a new one is saved. */
+        isCopy?: boolean
+      }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
@@ -354,7 +382,61 @@ export type LoginAnswer =
   /** The account just used; without a nickname it gets one from its username. */
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
-  | { type: 'fill'; username: string; password: string; allowAgents: boolean }
+  /** `name` is another nickname, once the one the agent gave was refused. */
+  | { type: 'fill'; username: string; password: string; allowAgents: boolean; name?: string }
+
+const UNREAD = new RegExp(String.raw`[\p{Default_Ignorable_Code_Point}${UNMARKED}]`, 'gu')
+
+/** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
+export const readingOf = (text: string): string =>
+  text.normalize('NFKC').replace(UNREAD, '').replace(/\s+/gu, ' ').trim().toLowerCase()
+
+/** The one of these accounts that a new one with this name would pass for. */
+export const twinOf = <Account extends { name: string }>(
+  accounts: readonly Account[],
+  name: string,
+): Account | undefined => accounts.find((other) => readingOf(other.name) === readingOf(name))
+
+/** Said to the agent that chose such a name. */
+export const readsAsAnother = (name: string, other: string): string =>
+  `"${name}" reads the same as "${other}", already saved for this site. Choose another nickname: one that differs in more than spaces, letter case or letter forms.`
+
+/** The other accounts of the host: http and https of one read alike to the person. */
+export function othersOnHost<Account extends Pick<LoginInfo, 'id' | 'origin'>>(
+  login: Pick<LoginInfo, 'id' | 'origin'>,
+  accounts: readonly Account[],
+): Account[] {
+  const host = hostOf(login.origin)
+  return accounts.filter((other) => other.id !== login.id && hostOf(other.origin) === host)
+}
+
+/** What an agent had to do with an account: it created it, or it asked for it and chose its words. */
+export type AgentMark = 'made' | 'asked'
+
+/**
+ * Whether the screens say that an agent created this account, or asked for it: wherever the host has
+ * another that it could be taken for, whatever their names. An account alone there has no such label.
+ * Made once for a list: each host is worked out once, and none while no account asks.
+ */
+export function agentMarkIn(
+  accounts: readonly Pick<LoginInfo, 'id' | 'origin'>[],
+): (login: Pick<LoginInfo, 'origin' | 'byAgent' | 'namedByAgent'>) => AgentMark | null {
+  let onHost: Map<string, number> | undefined
+  const countByHost = (): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const { origin } of accounts) {
+      const host = hostOf(origin)
+      counts.set(host, (counts.get(host) ?? 0) + 1)
+    }
+    return counts
+  }
+  return ({ origin, byAgent, namedByAgent }) => {
+    const mark = byAgent ? 'made' : namedByAgent === true ? 'asked' : null
+    if (mark === null) return null
+    onHost ??= countByHost()
+    return (onHost.get(hostOf(origin)) ?? 0) > 1 ? mark : null
+  }
+}
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>

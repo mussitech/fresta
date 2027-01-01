@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react'
-import type { AgentPermission, LoginForm, LoginInfo, SiteInfo } from '../../../shared/logins.ts'
+import {
+  agentMarkIn,
+  type AgentPermission,
+  type LoginForm,
+  type LoginInfo,
+  type SiteInfo,
+} from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
 import { KEY, SEARCH, UPLOAD } from '../../icons.tsx'
 import { useText } from '../../text.ts'
@@ -71,6 +77,8 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
     )
   }
   const { groups, activeGroup, visibleSections } = filters
+  // One for all the sites: each would work out every host again.
+  const markOf = agentMarkIn(logins)
   return (
     <>
       <header className="accounts-header">
@@ -117,6 +125,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
               key={site.origin}
               site={site}
               accounts={accounts}
+              markOf={markOf}
               onEdit={(chosenForm) => {
                 opener.current = chosenForm.id ?? `add ${site.origin}`
                 setChosen(chosenForm)

@@ -101,6 +101,10 @@ export function hostOf(origin: string): string {
   return URL.canParse(origin) ? new URL(origin).host : origin
 }
 
+/** The host, or the whole address when it is not https: that is another site of the same host. */
+export const siteNameOf = (origin: string): string =>
+  origin.startsWith('https://') ? hostOf(origin) : origin
+
 const LONGEST_SITE = 40
 
 /**

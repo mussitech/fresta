@@ -562,6 +562,7 @@ export const es: Texts = {
     notFoundHint: 'Prueba con un sitio, usuario, apodo o grupo.',
     emailCode: 'Código por correo',
     noUsername: 'Sin usuario',
+    agentMarks: { made: 'Creada por un agente', asked: 'Pedida por un agente' },
     openHint: 'Abrir el sitio en una pestaña con la sesión propia de esta cuenta',
     passwordOf: (name) => `Contraseña de ${name}`,
     showPassword: 'Mostrar contraseña',
@@ -653,6 +654,7 @@ export const es: Texts = {
       `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nUn acceso del menú creado por una versión anterior de Fresta añade --no-sandbox. Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita lo que se indica arriba de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.\n\nSi aun así no se abre, en Ubuntu o Debian usa el .deb: github.com/mussitech/fresta/releases`,
   },
   personCheck: {
+    account: (name, username, site) => `“${name}”${username && ` (“${username}”)`} en ${site}`,
     reason: (account) => `mostrar la contraseña de ${account}`,
     question: (account) => `¿Mostrar la contraseña de ${account}?`,
     unprotected:
@@ -721,6 +723,7 @@ export const es: Texts = {
     why: 'Se queda en este ordenador. Los agentes solo ven el apodo.',
     byEmail: 'Este sitio entra por correo, sin contraseña.',
     noUsername: 'La página no indicó quién entró. Rellénalo para encontrar la cuenta después.',
+    asCopy: 'Esa cuenta ha cambiado o ya no está: esto guarda una nueva.',
     updateButton: 'Actualizar',
     saveButton: 'Guardar',
   },
@@ -791,6 +794,8 @@ export const es: Texts = {
     add: (agent) => `«${agent}» necesita una cuenta`,
     addWhy:
       'Se guarda en este navegador. Este agente puede entrar con ella esta vez, y nunca ve la contraseña.',
+    addSaved: (count) =>
+      `Este sitio ya tiene ${count === 1 ? 'una cuenta guardada' : `${count} cuentas guardadas`}.`,
     new: (agent, site) => `«${agent}» quiere crear una cuenta en ${site}`,
     newAlways:
       '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí y entren en las creadas por agentes.',
@@ -815,15 +820,12 @@ export const es: Texts = {
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
-    notifyUse: (account, site) =>
-      `¿Puede usar la cuenta "${account}"${site === undefined ? '' : ` en ${site}`}?`,
+    notifyUse: (account, site) => `En ${site}: ¿puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
-    notifyAdd: (account, site) =>
-      `¿Puedes añadir la cuenta "${account}"${site === undefined ? '' : ` de ${site}`}?`,
+    notifyAdd: (account, site) => `Para ${site}: ¿puedes añadir la cuenta "${account}"?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
-    notifyChange: (account, site) =>
-      `¿Puede cambiar la contraseña de "${account}"${site === undefined ? '' : ` en ${site}`}?`,
+    notifyChange: (account, site) => `En ${site}: ¿puede cambiar la contraseña de "${account}"?`,
   },
   vault: {
     notASite: 'Esa no es la dirección de un sitio.',
@@ -836,6 +838,8 @@ export const es: Texts = {
     changedElsewhere: 'La cuenta cambió en otro lugar mientras la editabas. No se guardó nada.',
     gone: 'Esa cuenta ya no existe.',
     taken: (name) => `Ya hay una cuenta llamada "${name}" en este sitio.`,
+    readsAs: (name, other) =>
+      `“${name}” se lee igual que “${other}”, ya guardada en este sitio. Usa otro apodo.`,
     notSaved: 'La cuenta no se guardó.',
     siteWithoutAccounts: 'Ese sitio no tiene cuentas.',
     ownAccounts: (host) => `${host} tiene cuentas propias.`,

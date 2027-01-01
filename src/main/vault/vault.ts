@@ -6,7 +6,10 @@ import {
   isFileAction,
   siteOf,
   conflictsOf,
+  readingOf,
   mergedForm,
+  readsAsAnother,
+  twinOf,
   type Revisions,
   type ShownAccount,
   type AgentAction,
@@ -18,6 +21,7 @@ import {
 } from '../../shared/logins.ts'
 import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
 import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 
 /** Turns text into something only this computer's user can read back. */
@@ -35,6 +39,20 @@ export interface Asker {
   readonly folder: string
   readonly name: string
 }
+
+/** What an agent asked an account to be called, and whose it is. */
+export type Asked = Pick<LoginForm, 'name' | 'username'>
+
+/**
+ * What an agent chose of an account. Versions that did not keep it leave only `byAgent`: then the
+ * agent that created it chose both.
+ */
+const agentsWordsOf = ({
+  namedByAgent,
+  byAgent,
+  name,
+  username,
+}: Login): Partial<Asked> | undefined => namedByAgent ?? (byAgent ? { name, username } : undefined)
 
 interface Grant {
   client: string
@@ -63,6 +81,11 @@ interface Login extends LoginForm {
    */
   adders?: Grant[]
   byAgent?: boolean
+  /**
+   * What an agent that asked for the account chose, of what the account still has. Only for the
+   * labels: no rule reads it.
+   */
+  namedByAgent?: Partial<Asked>
   /**
    * Digest of the password the person typed or imported. Theirs only while it is that of the one in
    * use: an older version keeps this field when it changes the password.
@@ -106,7 +129,19 @@ export interface Seen {
   readonly name: string
   readonly username: string
   readonly password: string
+  /** For the labels of a copy, should the account be gone. */
+  readonly agentsWords?: Partial<Asked> | undefined
 }
+
+/**
+ * Whether this is still the account a card showed, or already holds the password to be written:
+ * only then is it written over.
+ */
+const isStill = (login: Login | undefined, origin: string, seen: Seen, password: string): boolean =>
+  login?.origin === origin &&
+  login.name === seen.name &&
+  login.username === seen.username &&
+  (login.password === seen.password || login.password === password)
 
 /** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
 export function freeName(base: string, taken: ReadonlySet<string>, separator: string): string {
@@ -268,6 +303,7 @@ const infoOf = (
   kind,
   hasCode: login.code !== '',
   byAgent: login.byAgent === true,
+  ...(Object.values(login.namedByAgent ?? {}).length > 0 && { namedByAgent: true }),
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
   ...(login.discarded && { setAside: login.discarded.length }),
@@ -391,7 +427,7 @@ export class Vault {
       const twin = logins.find(
         (login) => login.origin === site.origin && there.has(login.name.toLowerCase()),
       )
-      if (twin) throw new Error(texts().vault.taken(twin.name))
+      if (twin) throw new Error(texts().vault.taken(quotedName(twin.name, host)))
       const others = this.#sites.filter((other) => other.origin !== site.origin)
       const owner = others.find(({ domains }) => domains.includes(origin))
       if (owner) throw new Error(texts().vault.belongsTo(host, new URL(owner.origin).host))
@@ -446,6 +482,11 @@ export class Vault {
     return this.#accounts.get(id)?.info
   }
 
+  /** Whether `save` would write `password` over the account seen, and not as a new one. */
+  isAsSeen(seen: Seen, origin: string, password: string): boolean {
+    return isStill(this.#accounts.get(seen.id)?.login, this.homeOf(origin), seen, password)
+  }
+
   /** The account as an editor shows it. */
   #shownNow({ id, origin, name, username, kind }: Login): ShownAccount {
     const { password = 0, code = 0 } = this.#accounts.get(id)?.info.revisions ?? {}
@@ -468,8 +509,9 @@ export class Vault {
   /**
    * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
    * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
+   * `asked` is there when the person saves what an agent asked for.
    */
-  async save(form: LoginForm, byAgent = false, over?: Seen): Promise<LoginInfo> {
+  async save(form: LoginForm, byAgent = false, over?: Seen, asked?: Asked): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
     const code = form.code.trim()
@@ -485,12 +527,7 @@ export class Vault {
       const wanted = known && !over ? this.#edited(form, known) : form
       const username = wanted.username.trim()
       let nickname = wanted.name.trim().slice(0, 60)
-      const isAsSeen =
-        known?.origin === origin &&
-        known.name === over?.name &&
-        known.username === over.username &&
-        (known.password === over.password || known.password === form.password)
-      if (over && !isAsSeen) {
+      if (over && !isStill(known, origin, over, form.password)) {
         id = randomUUID()
         known = undefined
         const there = logins.filter((login) => login.origin === origin)
@@ -506,7 +543,36 @@ export class Vault {
           login.origin === origin &&
           login.name.toLowerCase() === nickname.toLowerCase(),
       )
-      if (isTaken) throw new Error(texts().vault.taken(nickname))
+      if (isTaken) {
+        throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
+      }
+      // What the agent asked for or created, or, later, what is left of it. A new one whose name
+      // was already taken keeps the agent's word, with a number.
+      const before = known ? agentsWordsOf(known) : over?.agentsWords
+      const given = asked ?? (byAgent ? form : before)
+      const isAgentsWord = (chosen: string | undefined, now: string): boolean =>
+        chosen !== undefined && readingOf(chosen) === readingOf(now)
+      // Only a nickname is kept cut short; a username is compared whole.
+      const chosenName = given?.name?.trim().slice(0, 60)
+      const hasAgentsName = isAgentsWord(chosenName, known ? nickname : name)
+      // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
+      // writes take turns, two names that read alike cannot both get in.
+      if (!known && (byAgent || (asked !== undefined && hasAgentsName))) {
+        const there = logins.filter((login) => login.origin === origin)
+        const twin = twinOf(there, nickname)
+        if (twin) {
+          const host = new URL(origin).host
+          throw new Error(
+            byAgent
+              ? readsAsAnother(nickname, twin.name)
+              : texts().vault.readsAs(quotedName(nickname, host), quotedName(twin.name, host)),
+          )
+        }
+      }
+      const namedByAgent: Partial<Asked> = {
+        ...(hasAgentsName && { name: nickname }),
+        ...(username !== '' && isAgentsWord(given?.username, username) && { username }),
+      }
       const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
       if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
       const isSame = wanted.password === '' && wanted.kind === 'password'
@@ -536,6 +602,8 @@ export class Vault {
         ...(adders.length > 0 && { adders }),
         ...(unused !== '' && { discarded: [unused] }),
         ...(isAgents && { byAgent: true }),
+        // Kept when nothing is left, so that the person's words are never taken for the agent's.
+        ...(given && { namedByAgent }),
         ...(typedByPerson !== undefined && { typedByPerson }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
         ...(isSame && known?.nextRefused && { nextRefused: true }),
@@ -886,6 +954,12 @@ export class Vault {
     return { passwords: own.flatMap(passwordsIn), origins: [site.origin, ...site.domains] }
   }
 
+  /** Only for the labels, as `namedByAgent` is. */
+  agentsWords(id: string): Partial<Asked> | undefined {
+    const login = this.#accounts.get(id)?.login
+    return login && agentsWordsOf(login)
+  }
+
   /** The account with its secrets: only for filling a page in. */
   reveal(id: string): Secrets {
     const login = this.#accounts.get(id)?.login
@@ -957,6 +1031,8 @@ export class Vault {
       // 1.1.0 left `byAgent` on accounts the person took over, and gave their creator a grant unasked:
       // neither is believed from its files, so agents ask again.
       if (permissions === undefined && kept.byAgent) {
+        // Its words are still those an agent chose, which is all that a label says.
+        kept.namedByAgent = agentsWordsOf(kept)
         delete kept.byAgent
         kept.grants = []
       }

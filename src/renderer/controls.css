@@ -99,3 +99,12 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* What hides in the field above, spelled out. */
+.spelled-out {
+  display: block;
+  max-height: 4.5em;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}

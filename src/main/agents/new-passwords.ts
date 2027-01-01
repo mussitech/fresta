@@ -1,4 +1,4 @@
-import type { LoginInfo } from '../../shared/logins.ts'
+import { readsAsAnother, twinOf, type LoginInfo } from '../../shared/logins.ts'
 import { generatePassword } from '../vault/generate-password.ts'
 import type { LoginDesk } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
@@ -89,6 +89,9 @@ export class NewPasswords {
           `"${known.name}" is already saved for ${origin}. Use login, choose another nickname, or give change to replace its password.`,
         )
       }
+      // Refused before the person is asked for what could not be saved.
+      const twin = known ? undefined : twinOf(this.#vault.list(origin), name)
+      if (twin) throw new AgentError(readsAsAnother(name, twin.name))
       const hasRules = length !== undefined || symbols !== undefined
       const isOther = known !== undefined && username !== '' && username !== known.username
       if (known && (hasRules || isOther) && !known.isRefused) {

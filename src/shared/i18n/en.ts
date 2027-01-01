@@ -591,6 +591,7 @@ export const en = {
     notFoundHint: 'Try a site name, username, nickname, or group.',
     emailCode: 'Email code',
     noUsername: 'No username',
+    agentMarks: { made: 'Created by an agent', asked: 'Asked for by an agent' },
     openHint: 'Open the site in a tab with this account’s own sign-in',
     passwordOf: (name: string) => `Password of ${name}`,
     showPassword: 'Show password',
@@ -683,6 +684,8 @@ export const en = {
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
+    account: (name: string, username: string, site: string) =>
+      `“${name}”${username && ` (“${username}”)`} on ${site}`,
     /** macOS completes it: "Fresta" is trying to … */
     reason: (account: string) => `show the password of ${account}`,
     question: (account: string) => `Show the password of ${account}?`,
@@ -750,6 +753,7 @@ export const en = {
     why: 'It stays on this computer. Agents see only the nickname.',
     byEmail: 'This site signs you in by email, without a password.',
     noUsername: 'The page did not say who signed in. Fill it in to find the account later.',
+    asCopy: 'That account has changed or is gone: this saves a new one.',
     updateButton: 'Update',
     saveButton: 'Save',
   },
@@ -816,6 +820,8 @@ export const en = {
     add: (agent: string) => `“${agent}” needs an account`,
     addWhy:
       'It is saved in this browser. This agent can sign in with it this time, and never sees the password.',
+    addSaved: (count: number) =>
+      `This site already has ${count === 1 ? 'an account' : `${count} accounts`} saved.`,
     new: (agent: string, site: string) => `“${agent}” wants to create an account on ${site}`,
     newAlways:
       '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',
@@ -840,15 +846,15 @@ export const en = {
       new: 'This time',
       change: 'Change it',
     },
-    notifyUse: (account: string, site?: string) =>
-      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+    notifyUse: (account: string, site: string) =>
+      `On ${site}: can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string, site?: string) =>
-      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
+    notifyAdd: (account: string, site: string) =>
+      `For ${site}: can you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string, site?: string) =>
-      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+    notifyChange: (account: string, site: string) =>
+      `On ${site}: can it change the password of "${account}"?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',
@@ -861,6 +867,8 @@ export const en = {
     changedElsewhere: 'Changed elsewhere while you were editing. Nothing was saved.',
     gone: 'That account is no longer there.',
     taken: (name: string) => `There is already an account called "${name}" on this site.`,
+    readsAs: (name: string, other: string) =>
+      `“${name}” reads the same as “${other}”, already saved for this site. Use another nickname.`,
     notSaved: 'The account was not saved.',
     siteWithoutAccounts: 'That site has no accounts.',
     ownAccounts: (host: string) => `${host} has accounts of its own.`,

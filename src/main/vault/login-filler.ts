@@ -7,7 +7,14 @@ import {
   type WebFrameMain,
 } from 'electron'
 import { isWebOrigin } from '../../shared/address.ts'
-import type { FieldKind, Fill, FillOffer } from '../../shared/logins.ts'
+import {
+  agentMarkIn,
+  type AgentMark,
+  type FieldKind,
+  type Fill,
+  type FillOffer,
+  type LoginInfo,
+} from '../../shared/logins.ts'
 import type { ClockWarning } from '../../shared/types.ts'
 import { DropList, heightOf } from '../drop-list.ts'
 import { HIDDEN } from '../hidden.ts'
@@ -19,6 +26,8 @@ const MIN_WIDTH = 300
 const MAX_WIDTH = 420
 const MAX_ROWS = 5
 const FOOTER = 41
+/** The line that a row with a word about an agent has on top of the others. */
+const MARK_LINE = 14
 /** Nobody can read the list faster: neither a double click nor keys a page asked for choose. */
 const READY_AFTER = 300
 const FRAME_BOX_TIMEOUT = 150
@@ -31,7 +40,7 @@ interface Point {
   y: number
 }
 
-interface Offered extends FillOffer {
+interface Offered extends Omit<FillOffer, 'marks'> {
   page: WebContents
   frame: WebFrameMain
   origin: string
@@ -272,7 +281,18 @@ export class LoginFiller {
   get offer(): FillOffer | null {
     if (!this.#offered) return null
     const { kind, logins, chosen } = this.#offered
-    return { kind, logins, chosen }
+    return { kind, logins, chosen, marks: this.#marks(logins) }
+  }
+
+  /** What the list says an agent had to do with each of the offered accounts. */
+  #marks(logins: LoginInfo[]): Partial<Record<string, AgentMark>> {
+    const markOf = agentMarkIn(this.#vault.list())
+    return Object.fromEntries(
+      logins.flatMap((login) => {
+        const mark = markOf(login)
+        return mark ? [[login.id, mark]] : []
+      }),
+    )
   }
 
   /** Leaves with the page it belongs to. */
@@ -551,7 +571,9 @@ export class LoginFiller {
         width: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, rect.width)),
         height: rect.height,
       },
-      heightOf(Math.min(MAX_ROWS, logins.length)) + FOOTER,
+      heightOf(Math.min(MAX_ROWS, logins.length)) +
+        Object.keys(this.#marks(logins.slice(0, MAX_ROWS))).length * MARK_LINE +
+        FOOTER,
       currentPlace,
     )
     if (!shown && this.#offered === offer) this.close()

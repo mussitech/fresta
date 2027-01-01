@@ -12,6 +12,7 @@ import type { AgentState } from '../shared/agents.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import { canReorderTogether, groupTabs, tabZoneOf } from '../shared/tab-order.ts'
 import { TAB_ROW_HEIGHT, type SettingsTab, type TabState } from '../shared/types.ts'
+import { quotedName } from '../shared/unseen.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { CLOSE, MASK, PLUS, SLIDERS, VOLUME, VOLUME_OFF } from './icons.tsx'
 import {
@@ -194,10 +195,13 @@ function Tab({
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
   onTabContextMenu: (event: ReactMouseEvent<HTMLDivElement>, tab: TabState) => void
 }) {
-  const { toolbar: words } = useText()
+  const { common, toolbar: words } = useText()
   const { run } = window.browser
   const showAudio = tab.audible || tab.muted
-  const tooltip = tab.account === null ? tab.title : words.tabAs(tab.title, tab.account)
+  const tooltip =
+    tab.account === null
+      ? tab.title
+      : words.tabAs(tab.title, quotedName(tab.account, common.account))
   const audioLabel = tab.muted ? words.unmuteTab(tab.title) : words.muteTab(tab.title)
   const { dragging, sliding, tornOff, offset, targetIndex } = presentation
   const className = [

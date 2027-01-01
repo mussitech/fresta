@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { brandInitialOf, brandNameOf } from '../shared/address.ts'
+import { replaceUnseen } from '../shared/unseen.ts'
 
 /** Always the same color for the same name. */
 const colorFor = (name: string): CSSProperties =>
@@ -22,7 +23,9 @@ export function Monogram({ host }: { host: string }) {
 
 /** The initials of an account: small enough for a tab, where its name does not fit. */
 export function Initials({ account, live = false }: { account: string; live?: boolean }) {
-  const words = account.match(/[\p{L}\p{N}]+/gu) ?? [account]
+  // A blank letter or a direction mark is no initial.
+  const seen = replaceUnseen(account, () => '')
+  const words = seen.match(/[\p{L}\p{N}]+/gu) ?? [seen]
   return (
     <span
       className={live ? 'monogram initials live' : 'monogram initials'}

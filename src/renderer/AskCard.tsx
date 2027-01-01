@@ -1,6 +1,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useRef, useState } from 'react'
 import { hostOf, hostParts, isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
+import { AccountName } from './AccountName.tsx'
 import { AskedAccount } from './AskedAccount.tsx'
 import { colorOf } from './agent-status.ts'
 import { FileName } from './FileName.tsx'
@@ -12,7 +13,7 @@ import { SaveCard } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
 import { nameAgent } from '../shared/agents.ts'
-import { insideQuotes, visible } from '../shared/unseen.ts'
+import { insideQuotes } from '../shared/unseen.ts'
 import { isolated } from './isolated.tsx'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
@@ -77,7 +78,7 @@ function wordsOf(
 
 function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const texts = useText()
-  const { ask } = texts
+  const { accounts, ask } = texts
   const isReady = useReady()
   const [error, setError] = useState('')
   const { origin } = prompt
@@ -133,12 +134,19 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           <Monogram host={host} />
           <div>
             <strong className="label">
-              <bdi>{visible(prompt.name)}</bdi>
+              <AccountName name={prompt.name} />
             </strong>
-            {prompt.kind === 'new' && (
+            {prompt.kind !== 'add' && (
               <span className="label">
-                <bdi>{visible(prompt.username)}</bdi>
+                {prompt.username === '' ? (
+                  accounts.noUsername
+                ) : (
+                  <AccountName name={prompt.username} />
+                )}
               </span>
+            )}
+            {'agentMark' in prompt && prompt.agentMark && (
+              <span className="label">{accounts.agentMarks[prompt.agentMark]}</span>
             )}
           </div>
           {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
@@ -178,6 +186,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </ul>
       )}
       <p id="why">{why}</p>
+      {prompt.kind === 'add' && !!prompt.saved && (
+        <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
+      )}
       {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>

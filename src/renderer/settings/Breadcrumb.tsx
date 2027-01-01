@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react'
 import { BACK } from '../icons.tsx'
 import { useText } from '../text.ts'
 
 interface Props {
   /** The screen it goes back to. */
   parent: string
-  path: string[]
+  path: ReactNode[]
   onBack: () => void
 }
 
@@ -19,7 +20,7 @@ export function Breadcrumb({ parent, path, onBack }: Props) {
       </button>
       {path.map((name, index) => (
         <span
-          key={name}
+          key={index}
           className="label"
           aria-current={index === path.length - 1 ? 'page' : undefined}
         >

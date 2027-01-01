@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  othersOnHost,
   siteOf,
   signInAccessOf,
   type AccessScreen,
@@ -15,18 +16,25 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
+import { quotedName } from '../../../shared/unseen.ts'
+import { AccountName } from '../../AccountName.tsx'
 import { FileName } from '../../FileName.tsx'
 import { ORBIT } from '../../icons.tsx'
+import { isolated } from '../../isolated.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
+import { SpelledOut } from '../../SpelledOut.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from '../../text.ts'
+import { useMounted } from '../../useMounted.ts'
 import { useSettingsTitles } from '../titles.ts'
 
 interface Props {
   start: LoginForm
   sites: SiteInfo[]
+  /** Every saved account, for what an asked one is told of its site. */
+  logins: LoginInfo[]
   /** What lets agents use it without asking. */
   permissions: AgentPermission[]
   /** What Settings, Agents lets every agent do with accounts. */
@@ -148,7 +156,8 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
   const valueOf = (field: AccountField): string | null => {
     if (field === 'password' || field === 'code') return null
     if (field === 'kind') return now.kind === 'password' ? common.password : words.byEmail
-    return String(now[field])
+    // Only read here: the fields below keep what was typed, as it was typed.
+    return quotedName(String(now[field]), '')
   }
   return (
     <div className="wide changed-elsewhere" role="alert">
@@ -159,7 +168,13 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
           return (
             <li key={field}>
               {names[field]}
-              {value !== null && <span>{value === '' ? changed.empty : changed.now(value)}</span>}
+              {value !== null && (
+                <span>
+                  {value === ''
+                    ? changed.empty
+                    : isolated(changed.now(value), [value], (name) => <AccountName name={name} />)}
+                </span>
+              )}
             </li>
           )
         })}
@@ -179,8 +194,8 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
 
 /** Adds an account, or edits the one whose id is in `start`. */
 export function AccountForm(props: Props) {
-  const { start, sites, permissions, saved, level, isAsked, onClose } = props
-  const { accountForm: words, common } = useText()
+  const { start, sites, logins, permissions, saved, level, isAsked, onClose } = props
+  const { accountForm: words, ask, common } = useText()
   const [address, setAddress] = useState(start.origin)
   const [edits, setEdits] = useState<Edits>({ fields: new Map(), site: undefined })
   const origin = siteOf(address) ?? ''
@@ -190,9 +205,16 @@ export function AccountForm(props: Props) {
   // What the person is saving comes back as the saved account: that is not a change elsewhere.
   const [isSaving, setSaving] = useState(false)
   const save = useRef<HTMLButtonElement>(null)
+  const isMounted = useMounted()
   /** A choice was made in the box of what changed elsewhere, which goes away with it. */
   const isResolved = useRef(false)
   const isEdit = start.id !== undefined
+  // Asked for by an agent: as its card did, the form says what the site typed here already has.
+  // The one this same request saved is not another.
+  const isCounted = isAsked && !isEdit
+  const others = isCounted
+    ? othersOnHost({ id: start.savedId ?? '', origin: known?.origin ?? origin }, logins).length
+    : 0
   const kept = isEdit ? words.keepSaved : ''
   // A field left alone shows the account as it is now.
   const now: ShownAccount = {
@@ -263,12 +285,16 @@ export function AccountForm(props: Props) {
         if (conflicts.length > 0 || isSaving) return
         setError('')
         setSaving(true)
-        window.browser
-          .run({ type: 'save-login', form, allowAgent: isAsked && allowAgent })
-          .then(onClose, (failure: unknown) => {
+        window.browser.run({ type: 'save-login', form, allowAgent: isAsked && allowAgent }).then(
+          () => {
+            // Left meanwhile: what is on the screen now may be another account, half typed.
+            if (isMounted.current) onClose()
+          },
+          (failure: unknown) => {
             setSaving(false)
             setError(messageOf(failure))
-          })
+          },
+        )
       }}
     >
       <label>
@@ -284,6 +310,8 @@ export function AccountForm(props: Props) {
           disabled={isEdit}
           autoFocus={start.origin === ''}
         />
+        {/* Its line stays while the address is typed, so that nothing below moves. */}
+        {isCounted && <small>{others > 0 ? ask.addSaved(others) : '\u00a0'}</small>}
       </label>
       <label>
         {common.nickname}
@@ -293,6 +321,7 @@ export function AccountForm(props: Props) {
           autoFocus={start.origin !== '' && start.name === ''}
         />
         <small>{words.nicknameHint}</small>
+        <SpelledOut label={common.nickname} value={form.name} />
       </label>
       <fieldset className="wide">
         <legend>{words.howItSignsIn}</legend>
@@ -320,6 +349,7 @@ export function AccountForm(props: Props) {
           {...field('username')}
           autoFocus={!isEdit && start.name !== '' && start.username === ''}
         />
+        <SpelledOut label={words.username} value={form.username} />
       </label>
       {form.kind === 'password' && (
         <label>

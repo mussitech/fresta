@@ -1,20 +1,37 @@
 import { useState } from 'react'
-import type { LoginInfo } from '../../../shared/logins.ts'
+import { agentMarkIn, othersOnHost, type LoginInfo } from '../../../shared/logins.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
+import { visible } from '../../../shared/unseen.ts'
+import { AccountName } from '../../AccountName.tsx'
 import { ConfirmDialog } from '../../ConfirmDialog.tsx'
 import { TRASH } from '../../icons.tsx'
+import { isolated } from '../../isolated.tsx'
 import { useText } from '../../text.ts'
-import { hostOf } from './login-form.ts'
+
+interface Props {
+  login: LoginInfo
+  logins: LoginInfo[]
+  onRemoved: () => void
+}
 
 /** Kept out of the list, where it would be one slip away from the other buttons. */
-export function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemoved: () => void }) {
-  const { accounts: words, common } = useText()
+export function RemoveAccount({ login, logins, onRemoved }: Props) {
+  const { accountForm, accounts: words, common } = useText()
   const [isAsking, setAsking] = useState(false)
+  // With another account on the site, a look-alike name is not enough to tell which one goes.
+  const isShared = othersOnHost(login, logins).length > 0
+  const mark = agentMarkIn(logins)(login)
+  const said = [
+    visible(login.name),
+    isShared ? visible(login.username) || words.noUsername : '',
+    mark ? words.agentMarks[mark] : '',
+  ]
   return (
     <>
       <button
         type="button"
         className="remove-account"
-        aria-label={common.removeNamed(login.name)}
+        aria-label={common.removeNamed(said.filter(Boolean).join(' · '))}
         onClick={() => {
           setAsking(true)
         }}
@@ -24,7 +41,9 @@ export function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemove
       </button>
       {isAsking && (
         <ConfirmDialog
-          title={words.removeSure(login.name)}
+          title={isolated(words.removeSure(login.name), [login.name], (name) => (
+            <AccountName name={name} />
+          ))}
           action={words.remove}
           onConfirm={() => {
             void window.browser.run({ type: 'remove-login', id: login.id }).then(onRemoved)
@@ -33,7 +52,19 @@ export function RemoveAccount({ login, onRemoved }: { login: LoginInfo; onRemove
             setAsking(false)
           }}
         >
-          {words.removeText(hostOf(login.origin))}
+          {isShared && (
+            <span className="confirm-account">
+              {login.username === '' ? (
+                words.noUsername
+              ) : (
+                <>
+                  {accountForm.username}: <AccountName name={login.username} />
+                </>
+              )}
+            </span>
+          )}
+          {mark && <span className="confirm-account">{words.agentMarks[mark]}</span>}
+          {words.removeText(siteNameOf(login.origin))}
         </ConfirmDialog>
       )}
     </>
