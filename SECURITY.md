@@ -123,12 +123,14 @@ reproduce it. Only the latest release gets fixes.
   ends when that session closes or when you take it back: from the site info card in the address bar, from
   Settings, **Privacy**, **Site permissions**, or with **Clear data**. Neither of the last two reaches private
   tabs or the separate sessions of agents' tabs: there, use the card, or close the tabs.
-  Taking it back closes the connections and loads again, without letting the page refuse, every tab that
-  shows the site, also in a frame, every tab with a `data:` frame that does not say where it came from, and every tab that is still loading, crashed or cannot be read, with a
-  new request, so a form is not sent again. Pop-ups in that state close. Until then the tab stays marked as a
-  bad certificate. A page of another site that already got something from it, such as a script, an image or
-  data, keeps it until reloaded. Agent tabs are strictly blocked from loading any origin with an active
-  invalid-certificate exception.
+  Taking it back closes the connections. Every tab that shows the site, also in a frame, loads again with
+  a new request, so a form is not sent again, and without letting the page refuse; a pop-up that shows it
+  closes. A tab or pop-up that cannot be told free of it (a `data:` frame that does not say where it came
+  from, a page that cannot be read), or that is crashed or still loading, only loads again; a pop-up with
+  nothing opened yet is left. A tab whose screen may hold something of the site stays marked as a bad
+  certificate until a page from a server, or the warning, takes its place. A page of another site that
+  already got something from it, such as a script, an image or data, keeps it until reloaded. Agent tabs
+  are strictly blocked from loading any origin with an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the

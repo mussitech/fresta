@@ -124,22 +124,36 @@ function sameUrl(a: string, b: string): boolean {
 }
 
 /**
- * Whether it can be told that nothing of `origins` is in the page, or on its way to it. A page that
- * crashed, cannot be read or is still loading may have it: what was asked for before the
- * connections closed is still answered. So may a frame that says nothing of where it came from.
+ * What the screen of `page` holds of `origins`, in any of its frames. A crashed page has nothing on
+ * it; one that cannot be read, or with a frame that says nothing of where it came from, may have it.
  */
-function isFreeOf(page: WebContents, origins: ReadonlySet<string>): boolean {
-  if (page.isCrashed() || page.isLoading()) return false
+function onScreenOf(
+  page: WebContents,
+  origins: ReadonlySet<string>,
+): 'shows' | 'clear' | 'unknown' {
+  if (page.isCrashed()) return 'clear'
   try {
-    return page.mainFrame.framesInSubtree.every(
-      ({ url, origin }) =>
-        !origins.has(certOriginOf(url)) &&
-        !origins.has(certOriginOf(origin)) &&
-        !(origin === 'null' && /^(data|blob):/.test(url)),
+    const frames = page.mainFrame.framesInSubtree
+    const isThere = frames.some(
+      ({ url, origin }) => origins.has(certOriginOf(url)) || origins.has(certOriginOf(origin)),
     )
+    if (isThere) return 'shows'
+    const isOpaque = frames.some(
+      ({ url, origin }) => origin === 'null' && /^(data|blob):/.test(url),
+    )
+    return isOpaque ? 'unknown' : 'clear'
   } catch {
-    return false
+    return 'unknown'
   }
+}
+
+/** Takes the blank page, and the address as it was before it, out of the history of `page`. */
+function dropBlankHop({ navigationHistory }: WebContents, url: string): void {
+  const index = navigationHistory.getActiveIndex()
+  const entries = navigationHistory.getAllEntries()
+  if (entries[index - 1]?.url !== 'about:blank' || entries[index - 2]?.url !== url) return
+  navigationHistory.removeEntryAtIndex(index - 1)
+  navigationHistory.removeEntryAtIndex(index - 2)
 }
 
 function sameOrigin(a: string, b: string): boolean {
@@ -162,7 +176,10 @@ export class Tabs {
   readonly #errors = new Map<number, string>()
   readonly #stagedCerts = new Map<number, PendingCertificate>()
   readonly #certErrors = new Map<number, PendingCertificate>()
-  /** Still showing what came over an exception taken back, until another page is there or fails. */
+  /**
+   * Not known to be free of what came over an exception taken back. Only another document takes the
+   * place of what is there: one from a server, the warning about a certificate, or a crash.
+   */
   readonly #distrusted = new Set<number>()
   readonly #navGen = new Map<number, number>()
   readonly #owners = new Map<number, string>()
@@ -538,9 +555,10 @@ export class Tabs {
   }
 
   /**
-   * Leaves what shows one of `origins` in `own`, or may show it, once its exception was taken back
-   * and its connections are closed: pop-ups close, and tabs load again whether the page likes it or
-   * not. A page that fails does not spare the others: it is said at the end.
+   * Leaves what shows one of `origins` in `own`, once its exception was taken back and its
+   * connections are closed: a tab loads again whether the page likes it or not, and a pop-up closes.
+   * What cannot be told free of them, or is still loading, loads again and loses nothing else. A page
+   * that fails does not spare the others: it is said at the end.
    */
   leaveOrigins(own: Session, origins: ReadonlySet<string>, awaitedTabId?: number): void {
     if (this.#disposed) return
@@ -548,9 +566,25 @@ export class Tabs {
     for (const { window, page } of [...this.#popups.values()]) {
       try {
         if (page.isDestroyed() || page.session !== own) continue
-        if (isFreeOf(page, origins)) continue
-        // Destroyed, not closed: a page may refuse to be closed.
-        window.destroy()
+        const url = page.getURL()
+        const screen = onScreenOf(page, origins)
+        if (screen === 'shows' || origins.has(certOriginOf(url))) {
+          // Destroyed, not closed: a page may refuse to be closed.
+          window.destroy()
+          continue
+        }
+        // Nothing opened yet: there is no address to ask for again.
+        if (url === '' || (screen === 'clear' && !page.isLoading() && !page.isCrashed())) continue
+        if (screen === 'unknown') {
+          page.once('will-prevent-unload', (event) => {
+            event.preventDefault()
+          })
+        }
+        this.#askAgain(page, isWebUrl(url) ? url : 'about:blank', (to) => {
+          page.loadURL(to).catch(() => {
+            // The pop-up shows why by itself.
+          })
+        })
       } catch (error) {
         failures.push(error)
       }
@@ -563,17 +597,21 @@ export class Tabs {
         // Brought back and never opened.
         if (asleep?.isRestored && !page.isLoading()) continue
         const url = asleep?.url ?? page.getURL()
-        if (!origins.has(certOriginOf(url)) && isFreeOf(page, origins)) continue
-        this.#distrusted.add(id)
+        const isOfSite = origins.has(certOriginOf(url))
+        const isTrusted = !isOfSite && onScreenOf(page, origins) === 'clear'
+        if (isTrusted && !page.isLoading() && !page.isCrashed()) continue
+        if (!isTrusted) this.#distrusted.add(id)
         this.#errors.delete(id)
         this.#certErrors.delete(id)
         this.#stagedCerts.delete(id)
-        // An agent's tab is not sent to a site that is kept from it.
-        const isKept = this.#owners.has(id) && origins.has(certOriginOf(url))
-        // Without its fragment it is a new request: not a move inside the page, nor a form sent again.
-        const next = isKept || url === '' ? 'about:blank' : url.replace(/#.*$/s, '')
+        // An agent's tab is not sent to a site that is kept from it. Nor is what no server gave, such
+        // as a `blob:`, asked for again.
+        const isKept = this.#owners.has(id) && isOfSite
+        const next = isKept || !isWebUrl(url) ? 'about:blank' : url
         this.#head(id, next)
-        this.#load(page, next)
+        this.#askAgain(page, next, (to) => {
+          this.#load(page, to)
+        })
         if (id === awaitedTabId) this.#awaited = id
       } catch (error) {
         failures.push(error)
@@ -583,6 +621,26 @@ export class Tabs {
     if (failures.length > 0) {
       throw new AggregateError(failures, 'Pages of a removed exception may still be open')
     }
+  }
+
+  /**
+   * Has the server asked for `url` again. Loaded over itself, an address with a fragment only moves
+   * inside the page: so the page goes blank first, and what that adds to its history is taken out.
+   */
+  #askAgain(page: WebContents, url: string, load: (to: string) => void): void {
+    if (!url.includes('#')) {
+      load(url)
+      return
+    }
+    page.once('did-navigate', (_event, blank) => {
+      // Something else opened meanwhile: it stays.
+      if (blank !== 'about:blank') return
+      page.once('did-navigate', () => {
+        dropBlankHop(page, url)
+      })
+      load(url)
+    })
+    load('about:blank')
   }
 
   /** Leaves a certificate error screen, returning to the previous safe page or a blank tab. */
@@ -1245,7 +1303,8 @@ export class Tabs {
           : null
       const isCertFailure = matchedStaged !== null || isCertificateErrorCode(code)
       if (code === ERR_ABORTED && !isCertFailure) return
-      this.#distrusted.delete(id)
+      // Any other failure may be of a page that stays on the screen.
+      if (isCertFailure) this.#distrusted.delete(id)
       this.#stagedCerts.delete(id)
       const reason = matchedStaged?.error || description || texts().page.errorCode(code)
       this.#errors.set(id, reason)
@@ -1294,7 +1353,9 @@ export class Tabs {
     }
     const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
-      this.#distrusted.delete(id)
+      // Not a `blob:`, which the page left on the screen can make, nor the blank page on the way.
+      const isAskedBlank = url === 'about:blank' && this.#asleep.get(id)?.url === url
+      if (/^https?:/i.test(url) || isAskedBlank) this.#distrusted.delete(id)
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
         this.#spawnedFrom.delete(id)
