@@ -64,6 +64,7 @@ import {
 } from '../src/shared/profiles.ts'
 import { settingsSectionOf, VISIBLE_SETTINGS_SECTIONS } from '../src/shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
+import { trySymlinkFile } from './symlink.ts'
 
 const cipher: Cipher = {
   problem: () => Promise.resolve(null),
@@ -104,25 +105,6 @@ function makePage(own: FakeSession): FakePage {
     send: () => undefined,
     once: () => undefined,
     off: () => undefined,
-  }
-}
-
-/** Creates a file symlink, returning false ONLY on Windows when SeCreateSymbolicLinkPrivilege is absent. */
-function trySymlinkFile(target: string, linkPath: string): boolean {
-  try {
-    symlinkSync(target, linkPath)
-    return true
-  } catch (error: unknown) {
-    if (
-      process.platform === 'win32' &&
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      error.code === 'EPERM'
-    ) {
-      return false
-    }
-    throw error
   }
 }
 
@@ -294,7 +276,7 @@ void test('atomic v1.0.3 migration preserves exact legacy files, ignores non-pro
     if (process.platform !== 'win32') {
       assert.equal(statSync(migratedPath).mode & 0o777, 0o600, name)
     }
-    // Legacy root files remain untouched for safe v1.0.3 rollback.
+    // The migration itself leaves the legacy root files: `LegacyCopies` removes them later.
     assert.deepEqual(readFileSync(join(root, name)), expected, `legacy ${name}`)
   }
   assert.equal(existsSync(join(defaultDir, 'app.json')), false)

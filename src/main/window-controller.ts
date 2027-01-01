@@ -1,10 +1,12 @@
 import { constants, open, type FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import {
   app,
   BrowserWindow,
   dialog,
   session,
+  shell,
   type BrowserWindowConstructorOptions,
   type Event as ElectronEvent,
   type Input,
@@ -76,6 +78,7 @@ import {
   updatePlace,
 } from './cards.ts'
 import { isViewingDownloads as checkViewingDownloads } from './downloads.ts'
+import { erasuresOf, removeLogin } from './legacy-copies.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { ExtensionManager, isEscapeInputEvent } from './extensions.ts'
 import { Finder } from './finder.ts'
@@ -1407,6 +1410,46 @@ export class WindowController {
     }
   }
 
+  /** What the person erased also goes from the old files. They are told of what is still there. */
+  #erased(command: BrowserCommand['type'], url?: string): void {
+    const { oldCopies } = this.profile
+    if (!oldCopies) return
+    const left = erasuresOf(command, url).flatMap((erasure) => oldCopies.erase(erasure))
+    const [first] = left
+    if (first === undefined) return
+    if (HIDDEN || QUIET || this.window.isDestroyed()) {
+      oldCopies.untell(left)
+      console.warn(`Old copies still in the user data folder: ${left.join(', ')}`)
+      return
+    }
+    const words = texts()
+    const folder = this.#appContext.userDataDir
+    dialog
+      .showMessageBox(this.window, {
+        type: 'warning',
+        message: words.privacy.oldCopy,
+        detail: words.privacy.oldCopyText(left.join(', '), folder),
+        buttons: [words.common.close, words.downloads.showInFolder],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        // Only shows where it is: the file is never opened or removed here.
+        if (response !== 1) return
+        try {
+          shell.showItemInFolder(join(folder, first))
+        } catch (error: unknown) {
+          // The person was told: only the folder did not open.
+          console.error('The old copy could not be shown in its folder:', error)
+        }
+      })
+      .catch((error: unknown) => {
+        oldCopies.untell(left)
+        console.error('The old copy could not be reported:', error)
+      })
+  }
+
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<void> {
     if (this.isDestroyed()) return
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
@@ -1717,10 +1760,12 @@ export class WindowController {
           for (const win of this.#host.windowsForProfile(this.profile.id)) {
             win.tabs.forgetPast(url)
           }
+          this.#erased(command.type, url)
         }
         return
       }
       case 'clear-history':
+        this.#erased(command.type)
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.forgetPast()
         }
@@ -1730,11 +1775,13 @@ export class WindowController {
         this.#closeMenu()
         const tab = this.tabs.activeId === null ? undefined : this.tabs.stateOf(this.tabs.activeId)
         if (!tab || this.#settingsTab?.active) return
+        const wasMarked = bookmarks.has(tab.url)
         bookmarks.toggle({
           url: tab.url,
           title: tab.title,
           icon: this.tabs.icons.keptOf(tab.id),
         })
+        if (wasMarked) this.#erased(command.type)
         return
       }
       case 'open-bookmark-editor': {
@@ -1797,6 +1844,7 @@ export class WindowController {
         return
       case 'remove-bookmark':
         bookmarks.remove(command.url)
+        this.#erased(command.type)
         return
       case 'set-bookmarks-bar': {
         if (typeof command.show !== 'boolean') return
@@ -1818,6 +1866,7 @@ export class WindowController {
       case 'delete-bookmark-item': {
         const wasEditorTarget = this.#bookmarkEditorOpen?.id === command.id
         const deleted = bookmarks.deleteItem(command.id, command.folderId)
+        if (deleted) this.#erased(command.type)
         if (
           command.folderId === undefined &&
           this.#bookmarkFolderOpen?.id === command.id &&
@@ -1998,9 +2047,11 @@ export class WindowController {
         return
       case 'remove-download':
         downloads.remove(command.id)
+        this.#erased(command.type)
         return
       case 'clear-downloads':
         downloads.clearFinished()
+        this.#erased(command.type)
         return
       case 'mark-downloads-seen':
         if (this.isViewingDownloads()) downloads.markAllSeen()
@@ -2048,6 +2099,7 @@ export class WindowController {
       case 'remove-extension':
         if (!this.#extensions) return
         await this.#extensions.remove(command.id)
+        this.#erased(command.type)
         return
       case 'open-extension-options': {
         if (!this.#extensions) return
@@ -2171,7 +2223,9 @@ export class WindowController {
           if (this.profile.privateAdBlock.toggle(page.session, host) === null) return
           this.publish()
         } else {
+          const wasPaused = this.profile.adBlockAllowlist.has(host)
           if (!this.profile.toggleAdBlockHost(host)) return
+          if (wasPaused) this.#erased(command.type)
           this.#host.publishProfile(this.profile.id)
         }
         const agent = this.#agentOf(activeId)
@@ -2184,10 +2238,13 @@ export class WindowController {
       }
       case 'remove-ad-block-allow': {
         if (!this.profile.removeAdBlockHost(command.host)) return
+        this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
       }
       case 'clear-data': {
+        // First, so that what fails below does not leave them behind.
+        this.#erased(command.type)
         const accountIds = vault.list().map((item) => item.id)
         const partitions = await savedPartitionsForProfile(
           this.#appContext.userDataDir,
@@ -2244,6 +2301,7 @@ export class WindowController {
       }
       case 'forget-permission':
         permissions.forget(command.rule)
+        this.#erased(command.type)
         return
       case 'toggle-panel':
         this.showPanel(!this.#panelOpen)
@@ -2358,7 +2416,9 @@ export class WindowController {
         this.#host.publishProfile(this.profile.id)
         return
       case 'remove-login': {
-        await vault.remove(command.id)
+        await removeLogin(vault, command.id, (type) => {
+          this.#erased(type)
+        })
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.closeAccount(command.id)
         }
@@ -2387,6 +2447,7 @@ export class WindowController {
       }
       case 'revoke-login':
         await desk.revoke(command.id, command.agent)
+        this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
       case 'open-login': {

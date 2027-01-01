@@ -446,6 +446,9 @@ export const en = {
     permissionAllow: 'Allow',
   },
   privacy: {
+    oldCopy: 'An older copy of this data is still on your computer',
+    oldCopyText: (files: string, folder: string): string =>
+      `Fresta kept or could not remove these files from a previous version: ${files}. They are in ${folder}. Delete them by hand if you no longer need them.`,
     intro: 'What sites may use, and what they keep on this computer.',
     adBlock: 'Ad and tracker blocker',
     adBlockHint: 'Blocks common ad networks and trackers as pages load.',

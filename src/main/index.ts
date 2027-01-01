@@ -46,6 +46,7 @@ import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
+import { LegacyCopies } from './legacy-copies.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
@@ -271,6 +272,10 @@ function startApp(): void {
   // Boot ProfileManager first: flushes pendingDelete[] and completes atomic v1.0.3 migration
   // into `<userDataDir>/profiles/default/` before any ProfileContext or Electron Session opens.
   const profileManager = new ProfileManager(userDataDir, { sanitizeAvatar: sanitizeProfileAvatar })
+  // Before the default profile's stores open, so that it sees their files as they will load them.
+  const legacyCopies = new LegacyCopies(userDataDir, profileManager.dataDirOf(DEFAULT_PROFILE_ID), {
+    migratedNow: profileManager.migratedNow,
+  })
   const preloadPath = join(__dirname, '../preload/index.js')
   const rendererPagePath = join(__dirname, '../renderer/index.html')
   const devUrl = process.env['ELECTRON_RENDERER_URL']
@@ -304,6 +309,7 @@ function startApp(): void {
       dataDir: profileManager.dataDirOf(profileId),
       cipher: systemCipher,
       clipboard,
+      ...(profileId === DEFAULT_PROFILE_ID && { oldCopies: legacyCopies }),
       isOwner: (account, targetWindow) => {
         if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
         return isOwner(targetWindow, account)
@@ -1289,6 +1295,12 @@ function startApp(): void {
     pendingFocusOnly = false
     handleExternalOpen(null)
   }
+
+  // Everything above started: the default profile is in use once its accounts are read.
+  legacyCopies.sweep()
+  void profile.vault.ready.then(() => {
+    legacyCopies.sweepAccounts(profile.vault.isReadable)
+  })
 
   app.once('quit', () => {
     quitting = true

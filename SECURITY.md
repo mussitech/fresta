@@ -70,6 +70,22 @@ reproduce it. Only the latest release gets fixes.
 - **A signed-in agent can act as you on that site.** Give it test accounts when you can.
 - **Sites without HTTPS.** Accounts can be saved for them, for local servers and routers, but the network
   can read what is typed there. Any program on your computer can answer on a `localhost` address.
+- **Copies from before profiles** (v1.0.3) can stay at the top of Fresta's data folder, saved accounts
+  and open tabs included. From the start after the one that made the default profile, Fresta removes an
+  old file on its own when it has the same bytes as the profile's file, or is what was recorded as copied
+  into it (v1.1.0 recorded nothing: on installs that ran it, a file that changed since stays). It keeps
+  one whose profile file it found missing or damaged, the accounts while they cannot be read, and
+  `settings.json` while there is no `app.json`.
+- **Erasing and those copies**, in the default profile. Clearing history or data deletes the old history,
+  and clearing data the old permissions, whatever they hold. An old `tabs.json` that Fresta cannot show to
+  be a copy stays through that, and through removing one visit, with the address and title of its tabs,
+  without the pages they can go back or forward to (for one visit, without that page, whatever follows `#`
+  in its address); a damaged one goes when you clear, and one that cannot be opened stays. Removing items,
+  or clearing downloads, deletes an old file only if it is such a copy. Fresta names the files that may
+  still hold what you erased (after removing items or clearing downloads, once per file until it restarts)
+  and never changes a link: delete them by hand.
+- **Going back to v1.0.3** after that cleanup opens without accounts, history and tabs: they stay in
+  `profiles/default/`.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.

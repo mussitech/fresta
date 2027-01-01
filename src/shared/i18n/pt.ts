@@ -414,6 +414,9 @@ export const pt: Texts = {
     permissionAllow: 'Permitir',
   },
   privacy: {
+    oldCopy: 'Uma cópia antiga destes dados continua no seu computador',
+    oldCopyText: (files: string, folder: string): string =>
+      `O Fresta manteve ou não conseguiu apagar estes arquivos de uma versão anterior: ${files}. Eles estão em ${folder}. Apague-os à mão se não precisar mais deles.`,
     intro: 'O que os sites podem usar e o que guardam neste computador.',
     adBlock: 'Bloqueador de anúncios e rastreadores',
     adBlockHint: 'Bloqueia redes de anúncios e rastreadores conhecidos ao abrir páginas.',

@@ -414,6 +414,9 @@ export const es: Texts = {
     permissionAllow: 'Permitir',
   },
   privacy: {
+    oldCopy: 'Una copia antigua de estos datos sigue en tu equipo',
+    oldCopyText: (files: string, folder: string): string =>
+      `Fresta conservó o no pudo eliminar estos archivos de una versión anterior: ${files}. Están en ${folder}. Bórralos a mano si ya no los necesitas.`,
     intro: 'Lo que los sitios pueden usar y lo que guardan en este equipo.',
     adBlock: 'Bloqueador de anuncios y rastreadores',
     adBlockHint: 'Bloquea redes de anuncios y rastreadores conocidos al cargar páginas.',
