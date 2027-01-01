@@ -74,6 +74,14 @@ test('a site stays closed to agents until the connections of its exception are g
   await assert.rejects(allowlist.takeBack(own, new Set([SITE]), () => Promise.reject(new Error())))
   assert.equal(allowlist.hasOrigin(own, SITE), true)
   assert.deepEqual(allowlist.listed(), [SITE])
+  // Clear data takes it back too, by this.
+  assert.deepEqual([...allowlist.originsOf(own)], [SITE])
+  // Clear data takes it back too, by this.
+  assert.deepEqual([...allowlist.originsOf(own)], [SITE])
+  // Clear data takes it back too, by this.
+  assert.deepEqual([...allowlist.originsOf(own)], [SITE])
+  // Clear data takes it back too, by this.
+  assert.deepEqual([...allowlist.originsOf(own)], [SITE])
   await allowlist.takeBack(own, new Set([SITE]), () => Promise.resolve())
   assert.equal(allowlist.hasOrigin(own, SITE), false)
   assert.deepEqual(allowlist.listed(), [])

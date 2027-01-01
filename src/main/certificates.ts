@@ -80,11 +80,7 @@ export class CertificateAllowlist<S extends object = object> {
 
   /** The origins with an exception, or one not yet taken back, in a session that is not private. */
   listed(): string[] {
-    const held = [...this.#listed].flatMap((session) => [
-      ...this.originsOf(session),
-      ...(this.#leaving.get(session)?.keys() ?? []),
-    ])
-    return [...new Set(held)]
+    return [...new Set([...this.#listed].flatMap((session) => [...this.originsOf(session)]))]
   }
 
   /** The listed sessions with an exception for `origin`: what Settings may take back. */
@@ -109,12 +105,10 @@ export class CertificateAllowlist<S extends object = object> {
     return fingerprints !== undefined && fingerprints.size > 0
   }
 
-  /** Snapshot of every origin with a bypassed invalid-certificate exception in `session`. */
+  /** Every origin of `session` with an exception, or with one not yet taken back. */
   originsOf(session: S): Set<string> {
-    const origins = this.#allowed.get(session)
-    if (!origins) return new Set()
-    const result = new Set<string>()
-    for (const [origin, fingerprints] of origins) {
+    const result = new Set<string>(this.#leaving.get(session)?.keys())
+    for (const [origin, fingerprints] of this.#allowed.get(session) ?? []) {
       if (fingerprints.size > 0) result.add(origin)
     }
     return result
