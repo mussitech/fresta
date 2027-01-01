@@ -1,6 +1,7 @@
 /** Which window and tab each question about accounts belongs to, with nothing of the desk's state. */
 import type { AgentPrompt } from '../../shared/logins.ts'
-import { hostOf, siteLabel } from '../../shared/permissions.ts'
+import { hostOf } from '../../shared/address.ts'
+import { siteLabel } from '../../shared/permissions.ts'
 import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 

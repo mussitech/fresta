@@ -1,5 +1,6 @@
 import { closeSync, fsyncSync, openSync, readFileSync, rmSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
+import { isRecord } from '../shared/is-record.ts'
 import type { BrowserCommand } from '../shared/types.ts'
 import { codeOf } from './error-code.ts'
 import { readJson } from './json-file.ts'
@@ -15,8 +16,6 @@ import {
 /** In the profile: the names whose old copy is never removed without the person asking. */
 export const KEPT_COPIES_NAME = '.legacy-kept'
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const isList = (value: unknown): boolean => Array.isArray(value)
 
 /** What each store takes from its file: any other content it replaces with an empty one. */

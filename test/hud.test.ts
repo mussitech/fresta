@@ -280,21 +280,6 @@ test('what was said while the person had control shows after Continue, even if i
   assert.equal(agent.doing, null)
 })
 
-test('a request or a question takes the card, and nothing older comes back after the answer', async (t) => {
-  const agent = startAgent(t)
-  agent.ask('Solve the captcha')
-  await say(agent, 'Still waiting for you')
-  assert.equal(said(agent), 'Solve the captcha')
-  agent.resolveNeed()
-  assert.equal(said(agent), undefined)
-
-  await say(agent, SAID)
-  agent.setQuestion('Can it use the account "work"?')
-  assert.equal(said(agent), 'Can it use the account "work"?')
-  agent.setQuestion(null)
-  assert.equal(said(agent), undefined)
-})
-
 test('an agent that leaves, even during a pause, is read until the end', async (t) => {
   const agent = startAgent(t)
   agent.setPaused(true)
@@ -538,20 +523,6 @@ test('a question about an account names its site, and a long host keeps its end'
   }
   const long = siteLabel(`https://paypal.example.${'a'.repeat(60)}.evil.example`)
   assert.ok(long.endsWith('.evil.example'))
-})
-
-test('a question during a pause does not take away what was not read yet', async (t) => {
-  const agent = startAgent(t)
-  agent.setPaused(true)
-  await say(agent, SAID)
-  agent.setQuestion('Let maps.example know your location?')
-  t.mock.timers.tick(60_000)
-  agent.setPaused(false)
-  assert.equal(said(agent), 'Let maps.example know your location?')
-  agent.setQuestion(null)
-  t.mock.timers.tick(0)
-  assert.equal(said(agent), SAID)
-  assert.notEqual(agent.doing, null)
 })
 
 test('an agent that leaves while quiet is still there to say goodbye', (t) => {

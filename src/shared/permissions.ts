@@ -1,3 +1,4 @@
+import { hostOf } from './address.ts'
 import { en, type Texts } from './i18n/en.ts'
 
 /** What a site has to ask the person for. */
@@ -96,11 +97,6 @@ export function questionOf(
   if (!first) return ''
   const what = permissions.length > 1 ? words.call : words.uses[first]
   return origin === undefined ? words.question(what) : words.questionFrom(siteLabel(origin), what)
-}
-
-/** The host of an address; what is not one stays as it is. */
-export function hostOf(origin: string): string {
-  return URL.canParse(origin) ? new URL(origin).host : origin
 }
 
 /** The host, or the whole address when it is not https: that is another site of the same host. */

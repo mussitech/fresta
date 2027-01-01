@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
-import { colorOf, statusOf, titleOf } from './agent-status.ts'
+import { colorOf, goToAsked, statusOf, titleOf } from './agent-status.ts'
 import { AgentIdentity, AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
 import { SLIDERS } from './icons.tsx'
@@ -96,34 +96,38 @@ function AgentCard({ agent, tabs, activeId }: CardProps) {
     >
       <header>
         <AgentIdentity agent={agent} />
-        {tabs.length > 0 && (
-          <button
-            className="secondary compact"
-            title={words.releaseHint}
-            onClick={() => void run({ type: 'release-tabs', agentId: agent.id })}
-          >
-            {words.release}
-          </button>
-        )}
-        {agent.connected && agent.needs === null && tabs.length > 0 && (
-          <button
-            className="secondary compact"
-            onClick={() => void run({ type: 'pause-agent', id: agent.id, paused: !agent.paused })}
-          >
-            {agent.paused ? common.continue : common.pause}
-          </button>
-        )}
+        <div className="agent-actions">
+          {tabs.length > 0 && (
+            <button
+              className="secondary compact"
+              title={words.releaseHint}
+              onClick={() => void run({ type: 'release-tabs', agentId: agent.id })}
+            >
+              {words.release}
+            </button>
+          )}
+          {agent.connected && agent.needs === null && tabs.length > 0 && (
+            <button
+              className="secondary compact"
+              onClick={() => void run({ type: 'pause-agent', id: agent.id, paused: !agent.paused })}
+            >
+              {agent.paused ? common.continue : common.pause}
+            </button>
+          )}
+        </div>
       </header>
       <p className="presence">{statusOf(agent, tabs.length, texts)}</p>
       {agent.needs !== null && (
         <div className="needs" role="alert">
           <p>{agent.needs}</p>
-          {latest && (
+          {agent.asked && (
             <button
               className="secondary compact"
-              onClick={() => void run({ type: 'select-tab', id: latest.id })}
+              onClick={() => {
+                goToAsked(agent.id)
+              }}
             >
-              {words.goToTab}
+              {common.goToTab}
             </button>
           )}
           <button

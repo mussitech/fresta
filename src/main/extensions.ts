@@ -34,6 +34,7 @@ import {
   isPartitionOwnedByProfile,
   partitionOfProfile,
 } from '../shared/profiles.ts'
+import { isRecord } from '../shared/is-record.ts'
 import { installStoreExtension, removeStoredExtension, verifyManifestKey } from './crx-installer.ts'
 import {
   areRequestedOriginsDeclared,
@@ -249,10 +250,6 @@ function computeExtensionId(manifestKey: string | null, realDir: string): string
   const encoded =
     process.platform === 'win32' ? Buffer.from(realDir, 'utf16le') : Buffer.from(realDir, 'utf8')
   return hashToExtensionId(encoded)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function pickBestIconPath(iconField: unknown): string | null {

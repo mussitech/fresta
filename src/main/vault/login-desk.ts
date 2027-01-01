@@ -379,11 +379,6 @@ export class LoginDesk {
     return result
   }
 
-  /** The form the person agreed to fill in for an agent. */
-  get draft(): LoginForm | null {
-    return this.#drafts.values().next().value?.form ?? null
-  }
-
   /** The active account draft only for the window that owns it. */
   draftFor(windowId: number): LoginForm | null {
     const draft = this.#drafts.get(windowId)
