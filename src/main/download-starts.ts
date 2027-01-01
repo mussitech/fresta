@@ -77,8 +77,17 @@ interface Request {
   endedAt?: number
 }
 
-const isOld = ({ endedAt }: Request): boolean =>
+const isOld = ({ endedAt }: Pick<Request, 'endedAt'>): boolean =>
   endedAt !== undefined && Date.now() - endedAt > ENDED_LASTS
+
+/** A page with requests there was no room left to remember. */
+interface Overflow {
+  tab: Tab
+  /** Those not over yet. */
+  pending: Set<number | undefined>
+  /** When the last one ended. */
+  endedAt: number
+}
 
 interface Retry {
   url: string
@@ -113,8 +122,8 @@ export class DownloadStarts {
   #retries: Retry[] = []
   /** Requests of agents dropped to keep the list short, which may still turn into a download. */
   #lost: Request[] = []
-  /** The pages of those there was no room left to remember: what is not seen from them is unknown. */
-  readonly #overflowed = new Map<number, Tab>()
+  /** What is not seen from these pages is unknown, until the requests forgotten are long over. */
+  readonly #overflowed = new Map<number, Overflow>()
 
   requested(
     address: string,
@@ -133,13 +142,23 @@ export class DownloadStarts {
   ended(id: number, pageId: number | undefined): void {
     const endedAt = Date.now()
     for (const request of [...this.#requests, ...this.#lost]) {
-      if (request.id === id && request.page.id === pageId) request.endedAt ??= endedAt
+      // A request that ends after its tab closed does not say which page it was.
+      if (request.id === id && (pageId === undefined || request.page.id === pageId)) {
+        request.endedAt ??= endedAt
+      }
+    }
+    for (const overflow of this.#overflowed.values()) {
+      if (pageId !== undefined && overflow.tab.id !== pageId) continue
+      if (overflow.pending.delete(id)) overflow.endedAt = endedAt
     }
   }
 
   #forgetOld(): void {
     this.#requests = this.#requests.filter((one) => !isOld(one))
     this.#lost = this.#lost.filter((one) => !isOld(one))
+    for (const [pageId, overflow] of this.#overflowed) {
+      if (overflow.pending.size === 0 && isOld(overflow)) this.#overflowed.delete(pageId)
+    }
   }
 
   #drop(): void {
@@ -148,7 +167,14 @@ export class DownloadStarts {
     const dropped = this.#requests.shift()
     if (!dropped || dropped.author.by === 'person') return
     if (this.#lost.length < MOST_KEPT) this.#lost.push(dropped)
-    else this.#overflowed.set(dropped.page.id, dropped.page)
+    else this.#overflow(dropped)
+  }
+
+  #overflow({ id, page, endedAt }: Request): void {
+    const overflow = this.#overflowed.get(page.id) ?? { tab: page, pending: new Set(), endedAt: 0 }
+    if (endedAt === undefined) overflow.pending.add(id)
+    else overflow.endedAt = Math.max(overflow.endedAt, endedAt)
+    this.#overflowed.set(page.id, overflow)
   }
 
   retried(url: string, from: ByAgent | undefined, origin: string): void {
@@ -189,15 +215,8 @@ export class DownloadStarts {
     // The dropped one may be an agent's, whatever is left of the others.
     const mayBeLost =
       this.#lost.some((one) => one.url === first) ||
-      [...this.#overflowed.values()].some((tab) => tab.isDestroyed())
+      [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
     if (request?.author.by !== 'agent' && mayBeLost) return { by: 'unknown' }
     return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
-  }
-
-  clear(): void {
-    this.#requests = []
-    this.#retries = []
-    this.#lost = []
-    this.#overflowed.clear()
   }
 }
