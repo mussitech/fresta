@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
+import { app, session, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron'
 import { AdBlocker, SessionAllowlist } from './ad-block.ts'
 import {
   CertificateAllowlist,
@@ -48,6 +49,23 @@ import {
 import { texts } from './language.ts'
 
 export type { TabAccount }
+
+/** PROBE ONLY. */
+function probe(line: string): void {
+  const text = `PROBE ${new Date().toISOString()} app ${line}`
+  console.error(text)
+  appendFileSync(join(app.getPath('userData'), 'probe.log'), `${text}\n`)
+}
+class ProbedErrors extends Map<number, string> {
+  override set(id: number, error: string): this {
+    probe(`error-set tab=${id} ${error}`)
+    return super.set(id, error)
+  }
+  override delete(id: number): boolean {
+    if (this.has(id)) probe(`error-delete tab=${id}`)
+    return super.delete(id)
+  }
+}
 
 /** Chromium's code for a load that was replaced by another one, such as a redirect. */
 const ERR_ABORTED = -3
@@ -173,7 +191,7 @@ export class Tabs {
     number,
     { window: Electron.BrowserWindow; page: WebContents; account: TabAccount | undefined }
   >()
-  readonly #errors = new Map<number, string>()
+  readonly #errors = new ProbedErrors()
   readonly #stagedCerts = new Map<number, PendingCertificate>()
   readonly #certErrors = new Map<number, PendingCertificate>()
   /**
@@ -1328,8 +1346,11 @@ export class Tabs {
     }
     const onRenderProcessGone = (
       _event: Electron.Event,
-      { reason }: Electron.RenderProcessGoneDetails,
+      { reason, exitCode }: Electron.RenderProcessGoneDetails,
     ): void => {
+      probe(
+        `render-process-gone tab=${id} reason=${reason} exitCode=${exitCode} same=${this.contentsOf(id) === page}`,
+      )
       if (reason === 'clean-exit' || this.contentsOf(id) !== page) return
       this.#distrusted.delete(id)
       this.#audible.delete(id)
@@ -1353,6 +1374,7 @@ export class Tabs {
     }
     const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
+      probe(`did-navigate tab=${id} pid=${page.getOSProcessId()} ${url}`)
       // Not a `blob:` that the page left on the screen can make, nor the blank page on the way.
       const isAsked = this.#asleep.get(id)?.url === url
       if (isAsked || /^https?:/i.test(url)) this.#distrusted.delete(id)

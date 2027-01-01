@@ -1,0 +1,39 @@
+# Throwaway: why a crashed renderer is not said on the ubuntu runner. Lives on this branch alone.
+name: Probe
+on:
+  push:
+    branches: [probe/ubuntu-crash]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run package:dir
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The machine
+        run: |
+          uname -rm; nproc; free -m; ulimit -c; ulimit -Hc
+          sysctl kernel.core_pattern kernel.core_pipe_limit kernel.yama.ptrace_scope
+          systemctl status apport --no-pager | head -5 || true
+          cat /etc/default/apport || true
+      - name: As the runner is
+        continue-on-error: true
+        run: |
+          for i in 1 2; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' --test-name-pattern='PROBE small' test/e2e/drive.test.ts || true; done
+      - name: What the handler left
+        if: always()
+        run: |
+          sudo ls -la /var/crash /var/lib/systemd/coredump || true
+          sudo tail -40 /var/log/apport.log || true
+      - name: With no handler
+        continue-on-error: true
+        run: |
+          sudo sysctl -w kernel.core_pattern=core
+          for i in 1 2; do echo "=== ROUND nohandler $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' --test-name-pattern='PROBE small' test/e2e/drive.test.ts || true; done

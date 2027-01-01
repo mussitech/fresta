@@ -698,6 +698,9 @@ void test(
       profile,
       async (_, send) => {
         // A page that crashes does not answer.
+        const pid = await pidOf(profile, crashed)
+        context.after(watch(pid))
+        say(`full: sending Page.crash to pid ${pid}`)
         void send('Page.crash', {}).catch(() => undefined)
         await until(context.signal, 'the crash to be said', async () =>
           Boolean((await tabAt(profile, crashed))?.error),
@@ -926,3 +929,100 @@ void test(
     await marked(mine)
   },
 )
+
+// PROBE ONLY.
+function say(line: string): void {
+  process.stderr.write(`PROBE ${new Date().toISOString()} test ${line}\n`)
+}
+async function pidOf(profile: string, url: string): Promise<number> {
+  const log = await readFile(join(profile, 'probe.log'), 'utf8')
+  const line = log.split('\n').findLast((text) => text.endsWith(` ${url}`))
+  return Number(/pid=(\d+)/.exec(line ?? '')?.[1])
+}
+/** Says each change of the renderer in /proc, and who handles its core dump. */
+function watch(pid: number): () => void {
+  const began = performance.now()
+  let last = ''
+  let handlers = ''
+  let isStackSaid = false
+  const look = (): void => {
+    const status = spawnSync('cat', [`/proc/${pid}/status`], { encoding: 'utf8' }).stdout
+    const now =
+      status === ''
+        ? 'gone from /proc'
+        : status
+            .split('\n')
+            .filter((line) => /^(State|CoreDumping|Threads|VmSize|VmRSS|Seccomp|NoNewPrivs):/.test(line))
+            .map((line) => line.replace(/\s+/g, ' '))
+            .join(' | ')
+    const key = now.replace(/Vm\w+: \d+ kB/g, '')
+    if (key !== last) say(`/proc/${pid} +${Math.round(performance.now() - began)}ms ${now}`)
+    last = key
+    const running = spawnSync('sh', ['-c', "ps -eo pid,ppid,stat,etimes,pcpu,rss,args | grep -E 'apport|coredump' | grep -v grep"], { encoding: 'utf8' }).stdout.trim()
+    const names = running.replace(/^\s*(\d+).*$/gm, '$1')
+    if (names !== handlers) say(`core handlers +${Math.round(performance.now() - began)}ms:\n${running || '(none)'}`)
+    handlers = names
+    if (!isStackSaid && performance.now() - began > 5_000) {
+      isStackSaid = true
+      const stack = spawnSync('sudo', ['-n', 'sh', '-c', `cat /proc/${pid}/wchan; echo; cat /proc/${pid}/stack`], { encoding: 'utf8' })
+      say(`stack of ${pid} after 5 s:\n${stack.stdout}${stack.stderr}\n${running}`)
+    }
+  }
+  look()
+  const timer = setInterval(look, 200)
+  return () => {
+    clearInterval(timer)
+  }
+}
+for (const how of ['Page.crash', 'SIGKILL', 'SIGSEGV'] as const) {
+  void test(`PROBE small ${how}`, { timeout: 150_000 }, async (context) => {
+    const { profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    const crashed = `${await plainSite(profile)}crashed`
+    await run(profile, { type: 'new-tab', url: crashed })
+    await until(
+      context.signal,
+      'the title Greeter at crashed',
+      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
+    )
+    const pid = await pidOf(profile, crashed)
+    const stop = watch(pid)
+    const began = performance.now()
+    const ended = async (): Promise<void> => {
+      while (performance.now() - began < 100_000) {
+        const error = (await tabAt(profile, crashed))?.error
+        if (error) {
+          say(`RESULT small ${how}: error after ${Math.round(performance.now() - began)}ms: ${error}`)
+          return
+        }
+        await sleep(100)
+      }
+      say(`RESULT small ${how}: no error in 100 s`)
+      assert.fail('no error')
+    }
+    try {
+      if (how === 'Page.crash') {
+        await onPage(
+          profile,
+          async (_, send) => {
+            say(`sending Page.crash to pid ${pid}`)
+            void send('Page.crash', {}).then(
+              () => { say('Page.crash answered') },
+              (error: unknown) => { say(`Page.crash not answered: ${String(error)}`) },
+            )
+            await ended()
+            return true
+          },
+          (url) => url === crashed,
+        )
+      } else {
+        say(`${how} to pid ${pid}`)
+        process.kill(pid, how)
+        await ended()
+      }
+    } finally {
+      stop()
+    }
+  })
+}
