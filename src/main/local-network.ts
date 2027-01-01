@@ -24,7 +24,9 @@ export interface LocalNetworkRequest {
 }
 
 export type LocalNetworkVerdict =
-  { action: 'pass' } | { action: 'refuse'; site: string } | { action: 'ask'; site: string }
+  | { action: 'pass' }
+  | { action: 'refuse'; site: string; isDenied: boolean }
+  | { action: 'ask'; site: string }
 
 /** Whether `url` is an address of this computer or its network. */
 export function isToLocalNetwork(url: string): boolean {
@@ -49,12 +51,28 @@ export function isFromOutsideIn(pageAddress: string, url: string): boolean {
   return isToLocalNetwork(url) && isOutside(pageAddress)
 }
 
-/** The nearest frame, from this one up, that says where it came from. */
-function addressAbove(frame: FrameLike | null | undefined): string | undefined {
-  for (let one = frame; one; one = one.parent) {
-    if (/^(https?|file):/.test(one.url)) return one.url
+const addressOfItsOwn = /^(https?|file):/
+
+/**
+ * The address of who asks when the request names no site: a sandboxed or `data:` frame. Only an
+ * `srcdoc` frame is what its parent wrote, so only from it is the parent asked; nothing when it is
+ * not sure, as another site's name would then be used.
+ */
+function addressOfAsker(
+  frame: FrameLike | null | undefined,
+  isNavigation: boolean,
+): string | undefined {
+  // A new frame has no document yet: it is the one above that sends it somewhere.
+  let one = isNavigation && /^(about:blank)?$/.test(frame?.url ?? '') ? frame?.parent : frame
+  while (one?.url.startsWith('about:srcdoc')) one = one.parent
+  if (!one || !addressOfItsOwn.test(one.url)) return undefined
+  // A frame that loads a page names the document it leaves, and anyone above may have sent it:
+  // sure only when all the way up is of here.
+  for (let up: FrameLike | null = isNavigation ? one : null; up; up = up.parent) {
+    if (up.url.startsWith('about:srcdoc')) continue
+    if (!addressOfItsOwn.test(up.url) || isOutside(up.url)) return undefined
   }
-  return undefined
+  return one.url
 }
 
 /**
@@ -70,9 +88,12 @@ export function localNetworkVerdict(
   // A page that the tab goes to, and whatever stays outside.
   if (resourceType === 'mainFrame' || !isToLocalNetwork(url)) return pass
   if (initiatorOrigin === undefined && !hasPage) return pass
+  // A frame that goes back to the site of the tab, as after a sign-in or a payment elsewhere.
+  const isNavigation = resourceType === 'subFrame'
+  if (isNavigation && URL.parse(url)?.origin === tabOrigin) return pass
   const from =
     initiatorOrigin === undefined || initiatorOrigin === 'null'
-      ? addressAbove(request.frame)
+      ? addressOfAsker(request.frame, isNavigation)
       : initiatorOrigin
   if (from !== undefined && !isOutside(from)) return pass
   const site = from === undefined ? 'null' : (URL.parse(from)?.origin ?? 'null')
@@ -80,7 +101,7 @@ export function localNetworkVerdict(
   if (answer === true) return pass
   // Only the site of the tab itself puts the question, and never in a tab of an agent.
   const mayAsk = answer === undefined && site === tabOrigin && !request.isAgentTab
-  return { action: mayAsk ? 'ask' : 'refuse', site }
+  return mayAsk ? { action: 'ask', site } : { action: 'refuse', site, isDenied: answer === false }
 }
 
 /**
@@ -121,27 +142,63 @@ export class OwnRequests {
 
 const NOTES_KEPT = 5
 
+export interface RefusedReach {
+  site: string
+  url: string
+  /** Whether the person said no to the site. */
+  isDenied: boolean
+  /** Whether the tab has a session of its own, where no saved answer counts. */
+  isOwnSession: boolean
+}
+
+/** Why it was refused and what can be done, which is not the same for every site and tab. */
+function adviceOn({ site, isDenied, isOwnSession }: RefusedReach): string {
+  if (site === 'null') {
+    return 'A page with no site of its own, such as a sandboxed or data: frame, cannot be allowed.'
+  }
+  if (isOwnSession) {
+    return (
+      `This tab has a session of its own, where no yes of the person for ${site} counts. ` +
+      'Open the page in an ordinary tab, without "session".'
+    )
+  }
+  if (isDenied) {
+    return (
+      `The person said no to ${site}. Only they can take it back, in Settings, Privacy, ` +
+      'Site permissions.'
+    )
+  }
+  const choice = site.startsWith('https://')
+    ? '"Always here"'
+    : '"This time", which lasts until Fresta closes'
+  return (
+    `The person has not allowed ${site}. If the page needs it, ask them to open that site in a ` +
+    `tab of their own and choose ${choice}.`
+  )
+}
+
 /** What agents were refused, to tell them with the answer to their next call. */
 export class RefusedReaches {
-  readonly #byAgent = new Map<string, Set<string>>()
+  /** For each agent, what to do and for which reaches. */
+  readonly #byAgent = new Map<string, Map<string, Set<string>>>()
 
-  add(agent: string, site: string, url: string): void {
-    const reaches = this.#byAgent.get(agent) ?? new Set<string>()
-    if (reaches.size < NOTES_KEPT) {
-      reaches.add(`${site === 'null' ? 'a page with no site' : site} -> ${new URL(url).host}`)
-    }
-    this.#byAgent.set(agent, reaches)
+  add(agent: string, reach: RefusedReach): void {
+    const notes = this.#byAgent.get(agent) ?? new Map<string, Set<string>>()
+    this.#byAgent.set(agent, notes)
+    const advice = adviceOn(reach)
+    const reaches = notes.get(advice) ?? new Set<string>()
+    const kept = [...notes.values()].reduce((sum, one) => sum + one.size, 0)
+    if (kept >= NOTES_KEPT) return
+    const site = reach.site === 'null' ? 'a page with no site' : reach.site
+    notes.set(advice, reaches.add(`${site} -> ${new URL(reach.url).host}`))
   }
 
   /** What to tell the agent, once; nothing when nothing was refused. */
   take(agent: string): string | undefined {
-    const reaches = this.#byAgent.get(agent)
-    if (!reaches) return undefined
+    const notes = this.#byAgent.get(agent)
+    if (!notes) return undefined
     this.#byAgent.delete(agent)
-    return (
-      `Fresta refused to let a site reach this computer or the local network: ${[...reaches].join(', ')}. ` +
-      'The person has not allowed that site. If the page needs it, ask them to open the site in a tab ' +
-      'of their own and choose "Always here".'
-    )
+    const said = [...notes].map(([advice, reaches]) => `${[...reaches].join(', ')}. ${advice}`)
+    return `Fresta refused to let a site reach this computer or the local network: ${said.join(' ')}`
   }
 }

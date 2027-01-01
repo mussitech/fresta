@@ -8,6 +8,7 @@ import {
   isToLocalNetwork,
   localNetworkVerdict,
   OwnRequests,
+  RefusedReaches,
   type LocalNetworkRequest,
 } from '../src/main/local-network.ts'
 import { Permissions, type PermissionPageLike } from '../src/main/permissions.ts'
@@ -20,10 +21,13 @@ void test('what is of this computer or its network, and what is not', () => {
     ...['[::ffff:192.168.1.1]', '[::ffff:127.0.0.1]', '[::ffff:172.20.0.1]'],
     ...['localhost', 'LOCALHOST.', 'a.localhost', 'printer.local', 'x.internal'],
     ...['x.home.arpa', 'router.lan', 'nas'],
+    // An IPv4 address of here written as IPv6, compatible and through NAT64.
+    ...['[::192.168.1.1]', '[::127.0.0.1]', '[64:ff9b::10.0.0.1]', '[64:ff9b::]'],
   ]
   const outside = [
     ...['1.1.1.1', '100.128.0.1', '172.32.0.1', '192.169.0.1', '11.0.0.1'],
     ...['[2001:db8::1]', '[::ffff:8.8.8.8]', '[fb00::1]'],
+    ...['[::8.8.8.8]', '[64:ff9b::8.8.8.8]'],
     ...['example.com', 'localhost.example.com', 'public.test', 'local.example'],
   ]
   for (const host of local) assert.equal(isToLocalNetwork(`http://${host}:8/`), true, host)
@@ -41,7 +45,18 @@ void test('the order of the decisions', () => {
     tabOrigin: 'https://a.example',
     isAgentTab: false,
   }
-  const above = (url: string) => ({ url: 'about:srcdoc', parent: { url, parent: null } })
+  // The frames from the one that asks up to the tab.
+  const frames = (url: string, ...above: string[]): LocalNetworkRequest['frame'] => {
+    const [next, ...rest] = above
+    return { url, parent: next === undefined ? null : frames(next, ...rest) }
+  }
+  const noSite = (...chain: [string, ...string[]]): Partial<LocalNetworkRequest> => ({
+    initiatorOrigin: 'null',
+    frame: frames(...chain),
+  })
+  const local = 'http://localhost:3000/'
+  const loading = { resourceType: 'subFrame' }
+  const inData = 'data:text/html,x'
   const rows: [string, Partial<LocalNetworkRequest>, boolean | undefined, string][] = [
     ['a public site asks', {}, undefined, 'ask'],
     ['a page the tab goes to', { resourceType: 'mainFrame' }, undefined, 'pass'],
@@ -56,12 +71,30 @@ void test('the order of the decisions', () => {
     ['a tab of an agent', { isAgentTab: true }, undefined, 'refuse'],
     ['a frame of another site', { initiatorOrigin: 'https://ads.example' }, undefined, 'refuse'],
     ['a worker that tabs share', { hasPage: false, tabOrigin: undefined }, undefined, 'refuse'],
-    ['a sandboxed frame', { initiatorOrigin: 'null', frame: above(base.url) }, false, 'pass'],
+    ['a sandboxed srcdoc of a local page', noSite('about:srcdoc', local), false, 'pass'],
+    ['a sandboxed srcdoc of a public page', noSite('about:srcdoc', base.url), undefined, 'ask'],
+    ['srcdoc in srcdoc', noSite('about:srcdoc', 'about:srcdoc', local), false, 'pass'],
+    ['a sandboxed frame of a local address', noSite(local, base.url), false, 'pass'],
+    ['a data: frame of a public page', noSite(inData, base.url), true, 'refuse'],
+    ['a data: frame of a local page', noSite(inData, local), true, 'refuse'],
+    ['a srcdoc in a data: frame', noSite('about:srcdoc', inData, local), true, 'refuse'],
+    ['a blank frame of no site', noSite('about:blank', inData, local), true, 'refuse'],
+    ['a sandboxed blob: frame', noSite('blob:https://a.example/1', local), true, 'refuse'],
+    ['a new frame of a local sandbox', { ...loading, ...noSite('', local) }, false, 'pass'],
+    ['a new frame of a data: one', { ...loading, ...noSite('', inData, local) }, true, 'refuse'],
+    // A frame that loads names the page it leaves, which is not who sends it.
+    ['a data: frame sends its own', { ...loading, ...noSite(base.url, inData) }, true, 'refuse'],
     [
-      'a sandboxed frame of a public page',
-      { initiatorOrigin: 'null', frame: above('https://a.example/x') },
+      'a frame goes back to the local tab',
+      { ...loading, url: `${local}back`, tabOrigin: 'http://localhost:3000' },
       undefined,
-      'ask',
+      'pass',
+    ],
+    [
+      'a frame asks the local tab for a file',
+      { url: `${local}file`, tabOrigin: 'http://localhost:3000' },
+      undefined,
+      'refuse',
     ],
     ['no site at all', { initiatorOrigin: 'null', frame: null }, true, 'refuse'],
   ]
@@ -75,6 +108,8 @@ void test('what a page loads ahead, and the browser on its own, stay out', () =>
   assert.equal(isLoadedAhead('http://127.0.0.1/', ahead, 'https://a.example/'), true)
   assert.equal(isLoadedAhead('http://127.0.0.1/', {}, 'https://a.example/'), false)
   assert.equal(isLoadedAhead('http://127.0.0.1/', ahead, 'http://localhost/'), false)
+  // An opaque origin, as of a sandboxed page, is outside.
+  assert.equal(isLoadedAhead('http://127.0.0.1/', ahead, 'null'), true)
   const own = new OwnRequests()
   assert.equal(own.step(1, 'https://a.example/icon'), true)
   assert.equal(own.step(1, 'http://192.168.0.1/icon'), false, 'sent on into the network')
@@ -106,8 +141,24 @@ void test('many requests are one question, and each is answered once when the pa
     permissions.askLocalNetwork(page, 'https://a.example', (allowed) => answers.push(allowed))
   }
   assert.equal(permissions.pendingEntries().length, 1)
+  assert.equal(permissions.pendingEntries()[0]?.canKeep, true)
+  permissions.askLocalNetwork(page, 'http://a.example', () => undefined)
+  assert.equal(permissions.pendingEntries()[1]?.canKeep, false, 'no yes is kept without HTTPS')
   assert.equal(listeners.size, 3)
   listeners.get('render-process-gone')?.()
   permissions.dispose()
   assert.deepEqual(answers, Array<boolean>(500).fill(false))
+})
+
+void test('an agent is told what can be done about each refusal', () => {
+  const note = (site: string, isDenied: boolean, isOwnSession: boolean): string => {
+    const refused = new RefusedReaches()
+    refused.add('agent', { site, url: 'http://127.0.0.1/', isDenied, isOwnSession })
+    return refused.take('agent') ?? ''
+  }
+  assert.match(note('https://a.example', false, false), /choose "Always here"/)
+  assert.match(note('http://a.example', false, false), /choose "This time"/)
+  assert.match(note('https://a.example', true, false), /Only they can take it back/)
+  assert.match(note('https://a.example', false, true), /a session of its own/)
+  assert.match(note('null', false, false), /cannot be allowed/)
 })

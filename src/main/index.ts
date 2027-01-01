@@ -814,7 +814,11 @@ function startApp(): void {
     )
     if (verdict.action === 'pass') return true
     if (verdict.action === 'ask' && page) return { page, site: verdict.site }
-    if (agent !== undefined) refused.add(agent, verdict.site, details.url)
+    if (verdict.action === 'refuse' && agent !== undefined) {
+      const { site, isDenied } = verdict
+      const isOwnSession = !own.isPersistent()
+      refused.add(agent, { site, url: details.url, isDenied, isOwnSession })
+    }
     return false
   }
 
@@ -916,9 +920,14 @@ function startApp(): void {
       let cancel: boolean
       try {
         const page = details.webContents
+        // The origin, not the address: a `blob:` page of a site outside is outside.
         cancel =
           page !== undefined &&
-          isLoadedAhead(details.url, details.requestHeaders, page.mainFrame.url)
+          isLoadedAhead(
+            details.url,
+            details.requestHeaders,
+            details.initiatorOrigin ?? page.mainFrame.origin,
+          )
       } catch {
         cancel = isToLocalNetwork(details.url)
       }

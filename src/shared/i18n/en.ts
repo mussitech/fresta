@@ -813,7 +813,7 @@ export const en = {
     },
     why: 'You can change this later in Settings, Privacy.',
     reaches: (site: string) => `${site} wants to reach devices on your network`,
-    reachesWhy: 'This includes this computer, your router and other devices near you.',
+    reachesWhy: 'This includes this computer, your router and other devices on it.',
     share: {
       what: 'What to show',
       kinds: { tab: 'Tab', window: 'Window', screen: 'Whole screen' },

@@ -122,14 +122,16 @@ export function isLocalNetworkHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.+$/, '')
   if (host.startsWith('[')) {
     const address = host.slice(1, -1)
-    // An IPv4 address written as IPv6: the first group has the two bytes that tell.
-    const [, mapped] = /^::ffff:([\da-f]{1,4}):[\da-f]{1,4}$/.exec(address) ?? []
-    if (mapped !== undefined) {
-      const group = Number.parseInt(mapped, 16)
+    // An IPv4 address written as IPv6, mapped, compatible (`::/96`, with `::` and `::1`) or through
+    // NAT64 (`64:ff9b::/96`): the first of its two groups has the bytes that tell.
+    const embedded = /^(?:::(?:ffff:(?=\w+:))?|64:ff9b::)(?:([\da-f]{1,4}):)?(?:[\da-f]{1,4})?$/
+    const parts = embedded.exec(address)
+    if (parts) {
+      const group = Number.parseInt(parts[1] ?? '0', 16)
       return PRIVATE_IPV4.test(`${String(group >> 8)}.${String(group & 255)}.`)
     }
-    // `::`, `::1`, `fc00::/7`, `fe80::/10` and `fec0::/10`.
-    return /^(::1?$|(f[cd][\da-f]{2}|fe[89a-f][\da-f]):)/.test(address)
+    // `fc00::/7`, `fe80::/10` and `fec0::/10`.
+    return /^(f[cd][\da-f]{2}|fe[89a-f][\da-f]):/.test(address)
   }
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return PRIVATE_IPV4.test(host)
   // A name with no dot is one of the local network, as are these endings.

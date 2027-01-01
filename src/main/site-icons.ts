@@ -69,8 +69,9 @@ export class SiteIcons {
       if (this.#disposed) return
       const url = urls.find((one) => /^(https?|data):/i.test(one))
       // The browser fetches it by itself: a page may not send it into this computer or its network.
-      if (url === undefined || isFromOutsideIn(page.getURL(), url)) return
+      // By the origin, not the address: a `blob:` page of a site outside is outside.
       const { origin } = page.mainFrame
+      if (url === undefined || isFromOutsideIn(origin, url)) return
       readImage(page, url)
         .then((image) => {
           if (

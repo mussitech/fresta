@@ -139,6 +139,13 @@ async function start(context: TestContext, profile: string) {
     state,
     open: (url: string) => run({ type: 'new-tab', url }),
     run,
+    buttons: () =>
+      onScreen(
+        profile,
+        '#ask',
+        `[...document.querySelectorAll('.ask-card footer button')]
+          .map((button) => button.textContent).join()`,
+      ),
     /** Presses `label` on the card, which takes no press at first. */
     answer: (label: string) =>
       until(context.signal, `${label} on the card`, async () => {
@@ -153,36 +160,46 @@ async function start(context: TestContext, profile: string) {
   }
 }
 
+/** What is on this computer, and all that arrived there. */
+async function thisComputer(context: TestContext) {
+  const arrived: string[] = []
+  const local = createServer((request, response) => {
+    arrived.push(request.url ?? '')
+    response.setHeader('access-control-allow-origin', '*').end('ok')
+  })
+  local.on('upgrade', (request, socket) => {
+    arrived.push(request.url ?? '')
+    socket.destroy()
+  })
+  local.listen(0, '127.0.0.1')
+  await once(local, 'listening')
+  context.after(() => {
+    local.closeAllConnections()
+    local.close()
+  })
+  return { arrived, there: `127.0.0.1:${String((local.address() as AddressInfo).port)}` }
+}
+
 void test(
   'a site from outside reaches this computer only after the person says yes',
   { timeout: 180_000 },
   async (context) => {
-    // What is on this computer, and all that arrived there.
-    const arrived: string[] = []
-    const local = createServer((request, response) => {
-      arrived.push(request.url ?? '')
-      response.setHeader('access-control-allow-origin', '*').end('ok')
-    })
-    local.on('upgrade', (request, socket) => {
-      arrived.push(request.url ?? '')
-      socket.destroy()
-    })
-    local.listen(0, '127.0.0.1')
-    await once(local, 'listening')
-    context.after(() => {
-      local.closeAllConnections()
-      local.close()
-    })
-    const there = `127.0.0.1:${(local.address() as AddressInfo).port}`
-
+    const { arrived, there } = await thisComputer(context)
     // The site from outside tries every way at once, from a script of the head on.
     let reports: string[] = []
+    // A page says when all it tried has ended, so that none of it arrives later in the test.
+    let loads = 0
+    let done = 0
     const port = await serve(context, (request, response) => {
       if (request.url === '/redirect') {
         response.writeHead(302, { location: `http://${there}/redirected` }).end()
         return
       }
-      if (request.url?.startsWith('/done/')) reports.push(request.url.slice('/done/'.length))
+      if (request.url === '/') loads++
+      if (request.url?.startsWith('/done/')) {
+        done++
+        reports.push(request.url.slice('/done/'.length))
+      }
       response.setHeader('content-type', 'text/html').end(`<!doctype html><head><script>
         const at = (path) => fetch('http://${there}' + path).then(() => true, () => false)
         const many = Array.from({ length: 500 }, (_, one) => at('/many/' + one))
@@ -205,6 +222,7 @@ void test(
       await sleep(1000, undefined, { signal: context.signal })
       assert.deepEqual(arrived, [])
     }
+    const finished = () => until(context.signal, 'every page to end', () => done === loads)
     const asked = (app: Awaited<ReturnType<typeof start>>) =>
       until(context.signal, 'the question', async () => (await app.state()).prompt !== null)
 
@@ -240,16 +258,22 @@ void test(
     await app.open(outside)
     await asked(app)
     await nothing()
-    await app.answer('Always here')
+    // Anyone on the way to a site without HTTPS can write its pages: no yes to it is kept.
+    assert.equal(await app.buttons(), 'No,This time')
+    await app.answer('This time')
     await until(context.signal, 'all that the page tries', all)
+    await finished()
     assert.ok(!arrived.includes('/ahead'), 'loaded ahead')
 
     await app.stop()
     app = await start(context, profile)
     arrived.length = 0
     await app.open(outside)
-    await until(context.signal, 'all again, without a question', all)
-    assert.equal((await app.state()).prompt, null)
+    await asked(app)
+    await nothing()
+    await app.answer('This time')
+    await until(context.signal, 'all again', all)
+    await finished()
 
     // A page of this computer is not asked about what is on it.
     arrived.length = 0
@@ -261,7 +285,10 @@ void test(
     await app.open(`http://localhost:${String(here)}`)
     await until(context.signal, 'the local page', () => arrived.includes('/from-local'))
     await app.open(`http://${there}/typed`)
-    await until(context.signal, 'the address typed', () => arrived.includes('/typed'))
+    // Its icon too, which the browser asks for once the page is there.
+    await until(context.signal, 'the address typed', () => {
+      return arrived.includes('/typed') && arrived.includes('/favicon.ico')
+    })
     assert.equal((await app.state()).prompt, null)
 
     // An agent is refused, and told why, unless the person said yes to the site.
@@ -282,11 +309,119 @@ void test(
     await until(context.signal, 'the agent’s page told no', () => reports.includes('false'))
     said += await call('list_tabs', {})
     assert.match(said, /Fresta refused to let a site reach this computer/)
+    assert.match(said, /choose \\"This time\\"/)
     assert.equal((await app.state()).prompt, null)
     await nothing()
     await call('open_tab', { url: outside })
     await until(context.signal, 'what the person allowed', all)
+    await finished()
     await agent.close()
+    await app.stop()
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 })
+  },
+)
+
+void test(
+  'a frame or page with no site of its own asks in nobody’s name',
+  { timeout: 180_000 },
+  async (context) => {
+    const { arrived, there } = await thisComputer(context)
+    const reports: string[] = []
+    let blobs = 0
+    const port = await serve(context, (request, response) => {
+      const url = request.url ?? ''
+      const site = (name: string) =>
+        `http://${name}:${String((request.socket.address() as AddressInfo).port)}`
+      const say = (body: string): void => {
+        response.setHeader('content-type', 'text/html').end(`<!doctype html>${body}`)
+      }
+      const script = (code: string) => `<script>${code}</script>`
+      // Text for a script, with nothing in it that ends the script early.
+      const quoted = (text: string) => JSON.stringify(text).replaceAll('<', '\\u003c')
+      if (url.startsWith('/done/')) reports.push(url.slice('/done/'.length))
+      // An ad that leaves its own address for a `data:` one, which then reaches in.
+      if (url === '/ad') {
+        const inner = script(
+          `fetch('http://${there}/from-data').then(() => true, () => false)
+            .then((went) => parent.postMessage(went, '*'))`,
+        )
+        say(script(`location = 'data:text/html,' + encodeURIComponent(${quoted(inner)})`))
+        return
+      }
+      if (url === '/framed' || url === '/framed-asking') {
+        const own = url === '/framed' ? '' : `fetch('http://${there}/from-parent')`
+        say(
+          script(`onmessage = (event) => fetch('/done/data-' + event.data); ${own}`) +
+            `<iframe src="${site('ad.test')}/ad"></iframe>`,
+        )
+        return
+      }
+      // A `blob:` page of a site outside, whose icon is on this computer.
+      if (url === '/blob') {
+        const inner = `<link rel="icon" href="http://${there}/icon">`
+        say(
+          script(
+            `location = URL.createObjectURL(new Blob([${quoted(inner)}], { type: 'text/html' }))`,
+          ),
+        )
+        blobs++
+        return
+      }
+      // A local page with a frame from outside that sends itself back to it, as after a sign-in.
+      if (url === '/sign-in') {
+        say(`<iframe src="${site('public.test')}/return"></iframe>`)
+        return
+      }
+      if (url === '/return') {
+        say(script(`location = '${site('localhost')}/done/returned'`))
+        return
+      }
+      say('')
+    })
+    const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+    const app = await start(context, profile)
+    const open = async (host: string, path: string): Promise<void> => {
+      await app.open(`http://${host}:${String(port)}${path}`)
+    }
+    const told = (what: string, times: number) =>
+      until(context.signal, what, () => reports.filter((one) => one === what).length === times)
+
+    await open('localhost', '/framed')
+    await told('data-false', 1)
+    await open('public.test', '/framed')
+    await told('data-false', 2)
+    assert.equal((await app.state()).prompt, null)
+    assert.deepEqual(arrived, [])
+
+    // Nor with the yes of the page it is in.
+    await open('public.test', '/framed-asking')
+    await told('data-false', 3)
+    await app.answer('This time')
+    await until(context.signal, 'what the parent asked', () => arrived.includes('/from-parent'))
+    await open('public.test', '/framed-asking')
+    await told('data-false', 4)
+    await until(context.signal, 'the parent again', () => {
+      return arrived.filter((one) => one === '/from-parent').length === 2
+    })
+    assert.ok(!arrived.includes('/from-data'), 'a data: frame reached this computer')
+
+    await open('public.test', '/blob')
+    await until(context.signal, 'the blob: page', async () => {
+      const said = await onScreen(
+        profile,
+        'index.html',
+        'window.browser.getState().then((state) => JSON.stringify(state.tabs))',
+      )
+      return blobs === 1 && said?.includes('blob:http://public.test')
+    })
+    // What would go does so at once: a moment is enough to see it.
+    await sleep(1000, undefined, { signal: context.signal })
+    assert.ok(!arrived.includes('/icon'), 'the icon of a blob: page reached this computer')
+
+    await open('localhost', '/sign-in')
+    await told('returned', 1)
+    assert.equal((await app.state()).prompt, null)
+
     await app.stop()
     await rm(profile, { recursive: true, force: true, maxRetries: 5 })
   },

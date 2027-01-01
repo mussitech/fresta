@@ -93,6 +93,15 @@ interface Pending<P> extends Asked {
   also: Settle[]
 }
 
+/**
+ * Whether an answer can be kept: nothing of a private tab or of a screen, nor a yes to reach the
+ * local network for a site that anyone on the way to it can write.
+ */
+const canKeep = ({ origin, permissions, scope }: Asked): boolean =>
+  scope === '' &&
+  !isShare(permissions) &&
+  (!permissions.includes('local-network') || origin.startsWith('https://'))
+
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null')
 const keyOf = (rule: Omit<SiteRule, 'answer'>, scope = ''): string =>
@@ -262,14 +271,11 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Pending permission prompts across all tabs (including background tabs). */
   pendingEntries(): readonly PendingPermissionEntry<P>[] {
-    return this.#pending.map(({ id, page, origin, permissions, app, scope }) => ({
-      id,
-      page,
-      origin,
-      permissions: [...permissions],
-      app,
-      canKeep: scope === '' && !isShare(permissions),
-    }))
+    return this.#pending.map((asked) => {
+      const { id, page, origin, permissions, app } = asked
+      const kept = canKeep(asked)
+      return { id, page, origin, permissions: [...permissions], app, canKeep: kept }
+    })
   }
 
   /** The question of the page in front of the person within a single window. */
@@ -279,14 +285,14 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   ): PermissionPrompt | null {
     const asked = this.#pending.find(({ page }) => ownsPage(page) && !this.#isBehind(page))
     if (!asked) return null
-    const { id, origin, permissions, app, scope, page } = asked
+    const { id, origin, permissions, app, page } = asked
     const agent = agentOf?.(page)
     return {
       id,
       origin,
       permissions,
       app,
-      canKeep: scope === '' && !isShare(permissions),
+      canKeep: canKeep(asked),
       ...(agent !== undefined ? { agentId: agent.id, agentName: agent.title } : {}),
     }
   }
@@ -335,8 +341,10 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     }
     if (!stillOwned()) return
     const rules = scope === '' ? this.#rules : this.#passing
+    // A card that offers no "Always here" keeps none, whatever is sent.
+    const given = answer === 'always' && !canKeep(asked) ? 'now' : answer
     for (const permission of permissions) {
-      const rule = { origin, permission, app, answer }
+      const rule = { origin, permission, app, answer: given }
       rules.set(keyOf(rule, scope), rule)
     }
     this.#save()
