@@ -8,6 +8,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -106,8 +107,16 @@ const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 
-/** The person's click, on the first page of the browser that has `selector`, its own screens too. */
-async function press(profile: string, selector: string): Promise<void> {
+type Send = (method: string, params: object) => Promise<unknown>
+type Evaluate = (expression: string) => Promise<string | undefined>
+
+/**
+ * Gives `act` each page of the browser in turn, its own screens too, until one says it was the one.
+ */
+async function onPage(
+  profile: string,
+  act: (evaluate: Evaluate, send: Send) => Promise<boolean>,
+): Promise<boolean> {
   const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
   const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
   const targets = TARGETS.parse(await list.json())
@@ -115,7 +124,7 @@ async function press(profile: string, selector: string): Promise<void> {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await once(socket, 'open')
     let sent = 0
-    const send = async (method: string, params: object): Promise<unknown> => {
+    const send: Send = async (method, params) => {
       const id = ++sent
       socket.send(JSON.stringify({ id, method, params }))
       for (;;) {
@@ -124,14 +133,36 @@ async function press(profile: string, selector: string): Promise<void> {
         if (message.id === id) return message.result
       }
     }
-    const evaluate = async (expression: string): Promise<string | undefined> =>
+    const evaluate: Evaluate = async (expression) =>
       EVALUATED.parse(
         await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
       ).result.value
-    const element = `document.querySelector(${JSON.stringify(selector)})`
     try {
-      // A page that has not drawn a frame yet drops what is pressed, without a word.
-      const found = await evaluate(`new Promise((done) => {
+      if (await act(evaluate, send)) return true
+    } finally {
+      socket.close()
+    }
+  }
+  return false
+}
+
+/** What one of the browser's own screens asks of it, as the person who uses it. */
+async function run(profile: string, command: object): Promise<void> {
+  const ran = await onPage(profile, async (evaluate) => {
+    const done = await evaluate(
+      `window.browser ? window.browser.run(${JSON.stringify(command)}).then(() => 'ran') : undefined`,
+    )
+    return done === 'ran'
+  })
+  assert.ok(ran, JSON.stringify(command))
+}
+
+/** The person's click, on the first page of the browser that has `selector`. */
+async function press(profile: string, selector: string): Promise<void> {
+  const element = `document.querySelector(${JSON.stringify(selector)})`
+  const pressed = await onPage(profile, async (evaluate, send) => {
+    // A page that has not drawn a frame yet drops what is pressed, without a word.
+    const found = await evaluate(`new Promise((done) => {
         if (!${element}) return done(undefined)
         setTimeout(() => done('not drawn'), 10000)
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -142,21 +173,18 @@ async function press(profile: string, selector: string): Promise<void> {
           done(JSON.stringify(${element}.getBoundingClientRect()))
         }))
       })`)
-      if (found === undefined) continue
-      assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
-      const box = BOX.parse(JSON.parse(found))
-      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
-      }
-      // The timer of a page not in front may be late: the click itself settles this.
-      assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
-      return
-    } finally {
-      socket.close()
+    if (found === undefined) return false
+    assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
+    const box = BOX.parse(JSON.parse(found))
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
     }
-  }
-  assert.fail(`Nothing to press at ${selector}`)
+    // The timer of a page not in front may be late: the click itself settles this.
+    assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
+    return true
+  })
+  assert.ok(pressed, `Nothing to press at ${selector}`)
 }
 
 void test(
@@ -293,6 +321,56 @@ void test(
     assert.ok(!existsSync(first), 'it was saved as the download of the person')
     await press('a[href="/file"]')
     while (!existsSync(first)) await sleep(50, undefined, { signal: context.signal })
+  },
+)
+
+void test(
+  'a certificate accepted by the person is warned about again once taken back in Settings',
+  { timeout: 90_000 },
+  async (context) => {
+    const { press, profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    const certificate = join(profile, 'site.pem')
+    const key = join(profile, 'site.key')
+    const made = spawnSync('openssl', [
+      ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1'],
+      ...['-keyout', key, '-out', certificate],
+    ])
+    assert.equal(made.status, 0, String(made.stderr))
+    let served = 0
+    const site = createSecureServer(
+      { cert: await readFile(certificate), key: await readFile(key) },
+      (_, response) => {
+        served++
+        response.setHeader('cache-control', 'no-store').end('<title>Let in</title>')
+      },
+    ).listen(0, '127.0.0.1')
+    await once(site, 'listening')
+    context.after(() => {
+      site.closeAllConnections()
+      site.close()
+    })
+    const url = `https://127.0.0.1:${(site.address() as AddressInfo).port}/`
+
+    const pressWhenThere = (selector: string): Promise<void> =>
+      until(context.signal, () =>
+        press(selector).then(
+          () => true,
+          () => false,
+        ),
+      )
+    await run(profile, { type: 'new-tab', url })
+    await pressWhenThere('.cert-proceed')
+    await until(context.signal, () => Promise.resolve(served > 0))
+
+    await run(profile, { type: 'open-settings', section: 'privacy/site-permissions' })
+    await pressWhenThere('li[data-kind="certificate"] button.remove')
+    const before = served
+    await run(profile, { type: 'close-settings' })
+    await pressWhenThere('.cert-proceed')
+    // Warned before the site was asked for anything more; going on is the person's choice again.
+    await until(context.signal, () => Promise.resolve(served > before))
   },
 )
 
