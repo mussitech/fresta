@@ -151,6 +151,21 @@ interface DraftEntry {
   wake: () => void
 }
 
+/** One file on a download card, and who waits for the answer on it. */
+interface Wanted {
+  readonly name: string
+  readonly tabId: number | undefined
+  readonly settle: (isAllowed: boolean) => void
+}
+
+/** The one card of an agent and a site, and the files it asks for. */
+interface DownloadCard {
+  readonly pending: Pending
+  isAllowed: boolean
+  wanted: Wanted[]
+  deadline?: NodeJS.Timeout
+}
+
 /** Every question about accounts, one at a time, and what the person answered. */
 export class LoginDesk {
   readonly #vault: Vault
@@ -165,8 +180,7 @@ export class LoginDesk {
   /** Accounts the person is writing right now: no agent writes to them meanwhile. */
   readonly #writing = new Set<string>()
   #pending: Pending[] = []
-  /** Whether the person allowed the downloads on each card. */
-  readonly #downloads = new Map<string, { isAllowed: boolean }>()
+  readonly #downloads = new Map<string, DownloadCard>()
   readonly #drafts = new Map<number, DraftEntry>()
   #nextId = 1
   #disposed = false
@@ -668,30 +682,95 @@ export class LoginDesk {
 
   /**
    * Whether the agent may have the file: true now, else once the person answers the one card of the
-   * site, which lists all that wait. Without a yes in time, no.
+   * site, which lists all that wait. A file is on the card as long as it waits: `signal` or its tab
+   * closing takes it off, and the card goes when empty. Without a yes in time, no.
    */
   allowDownload(
     agent: Agent,
     { origin, name, isRetry }: { origin: string; name: string; isRetry: boolean },
     target?: LoginPromptTarget,
+    signal?: AbortSignal,
   ): true | Promise<boolean> {
     if (this.mayDownload(origin)) return true
     const key = `download ${agent.id} ${origin}`
     // The person asked for it again: an earlier "no" does not answer for them.
     if (isRetry) this.#refused.delete(key)
-    const card = this.#pending.find((pending) => pending.key === key)
-    let said = card && this.#downloads.get(key)
-    if (card?.prompt.kind === 'download') {
-      // A new card: a click meant for the shorter list is not taken for this one.
-      const names = [...card.prompt.names, name]
-      card.prompt = { ...card.prompt, id: this.#nextId++, names }
-      this.#onChange()
+    if (this.#isDisposed() || agent.connected === false || this.#isRefused(key)) {
+      return Promise.resolve(false)
     }
-    if (!said) {
-      said = { isAllowed: false }
-      this.#downloads.set(key, said)
+    if (signal?.aborted) return Promise.resolve(false)
+    let card = this.#downloads.get(key)
+    const isNew = !card || !this.#pending.includes(card.pending)
+    if (!card || isNew) card = this.#downloadCard(agent, key, origin, target)
+    else addTarget(card.pending.targets, target)
+    const { pending } = card
+    // Each file added gets the whole time to be answered.
+    clearTimeout(card.deadline)
+    card.deadline = setTimeout(() => {
+      this.#cancel(pending)
+    }, DOWNLOAD_WAIT)
+    const answer = Promise.withResolvers<boolean>()
+    const wanted = { name, tabId: target?.tabId, settle: answer.resolve }
+    card.wanted.push(wanted)
+    // A new card for a longer list: a click meant for the shorter one is not taken for it.
+    this.#list(card, isNew ? pending.prompt.id : this.#nextId++)
+    if (isNew) this.#notify(agent, texts().ask.notifyDownload(hostOf(origin)), target)
+    const added = card
+    signal?.addEventListener('abort', () => {
+      this.#withdraw(added, (one) => one === wanted)
+    })
+    return answer.promise
+  }
+
+  #downloadCard(
+    agent: Agent,
+    key: string,
+    origin: string,
+    target: LoginPromptTarget | undefined,
+  ): DownloadCard {
+    const pending = this.#add({
+      key,
+      target,
+      covered: () => this.mayDownload(origin),
+      prompt: { kind: 'download', agentId: agent.id, agent: agent.title, origin, names: [] },
+      answer: async ({ type }) => {
+        // Without a site to name there is nothing to keep.
+        if (type === 'always' && origin !== '') await this.#vault.allowSite(origin, 'download')
+        card.isAllowed = true
+      },
+    })
+    const card: DownloadCard = { pending, isAllowed: false, wanted: [] }
+    this.#downloads.set(key, card)
+    void pending.done.then(() => {
+      clearTimeout(card.deadline)
+      if (this.#downloads.get(key) === card) this.#downloads.delete(key)
+      const yes = card.isAllowed || (!pending.cancelled && this.mayDownload(origin))
+      for (const { settle } of card.wanted) settle(yes)
+    })
+    return card
+  }
+
+  #list({ pending, wanted }: DownloadCard, id: number): void {
+    if (pending.prompt.kind !== 'download') return
+    pending.prompt = { ...pending.prompt, id, names: wanted.map(({ name }) => name) }
+    this.#onChange()
+  }
+
+  #withdraw(card: DownloadCard, isGone: (wanted: Wanted) => boolean): void {
+    if (this.#isDisposed() || !this.#pending.includes(card.pending)) return
+    const gone = card.wanted.filter(isGone)
+    if (gone.length === 0) return
+    card.wanted = card.wanted.filter((wanted) => !isGone(wanted))
+    for (const { settle } of gone) settle(false)
+    if (card.wanted.length === 0) this.#cancel(card.pending)
+    else this.#list(card, card.pending.prompt.id)
+  }
+
+  /** The downloads of tabs that closed leave their cards. */
+  #withdrawTabs(isClosed: (tabId: number) => boolean): void {
+    for (const card of [...this.#downloads.values()]) {
+      this.#withdraw(card, ({ tabId }) => tabId !== undefined && isClosed(tabId))
     }
-    return this.#askDownload(agent, key, { origin, name }, said, target)
   }
 
   /** True while a download of the agent waits for the person. */
@@ -699,35 +778,6 @@ export class LoginDesk {
     return this.#pending.some(
       ({ prompt }) => prompt.kind === 'download' && prompt.agentId === agentId,
     )
-  }
-
-  async #askDownload(
-    agent: Agent,
-    key: string,
-    { origin, name }: { origin: string; name: string },
-    said: { isAllowed: boolean },
-    target: LoginPromptTarget | undefined,
-  ): Promise<boolean> {
-    const allowed = (): boolean => said.isAllowed || this.mayDownload(origin)
-    const outcome = await this.#ask(key, allowed, DOWNLOAD_WAIT, {
-      agent,
-      target,
-      covered: () => this.mayDownload(origin),
-      prompt: { kind: 'download', agentId: agent.id, agent: agent.title, origin, names: [name] },
-      answer: async ({ type }) => {
-        // Without a site to name there is nothing to keep.
-        if (type === 'always' && origin !== '') await this.#vault.allowSite(origin, 'download')
-        said.isAllowed = true
-      },
-      notify: () => {
-        this.#notify(agent, texts().ask.notifyDownload(hostOf(origin)), target)
-      },
-    })
-    if (outcome === 'waiting') {
-      const card = this.#pending.find((pending) => pending.key === key)
-      if (card) this.#cancel(card)
-    }
-    return outcome === 'yes'
   }
 
   /**
@@ -913,6 +963,7 @@ export class LoginDesk {
   /** Drops any page-bound pending prompts or unbound draft owned by `tabId`. */
   dropForTab(tabId: number): void {
     if (this.#disposed) return
+    this.#withdrawTabs((id) => id === tabId)
     let changed = false
     for (const pending of [...this.#pending]) {
       if (!pending.targets.tabIds.delete(tabId)) continue
@@ -928,6 +979,7 @@ export class LoginDesk {
   /** Drops any pending prompts or draft bound to `windowId` or to tabs matched by `ownsTab`. */
   dropForWindow(windowId: number, ownsTab: (tabId: number) => boolean): void {
     if (this.#disposed) return
+    this.#withdrawTabs(ownsTab)
     let changed = false
     for (const pending of [...this.#pending]) {
       let removed = pending.targets.windowIds.delete(windowId)
@@ -1211,6 +1263,7 @@ export class LoginDesk {
     this.#once.clear()
     this.#claims.clear()
     this.#refused.clear()
+    for (const { deadline } of this.#downloads.values()) clearTimeout(deadline)
     for (const draft of drafts) {
       draft.dropped = true
       draft.wake()

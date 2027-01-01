@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
+import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 
@@ -22,7 +23,7 @@ export class Agent {
   readonly #entries: AgentEntry[] = []
   readonly #downloads: string[] = []
   /** The downloads it does not get, still to be told. */
-  #refused: string[] = []
+  #refused: { name: string; why: NotDownloaded }[] = []
   readonly #downloaded = new Set<string>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
@@ -150,12 +151,12 @@ export class Agent {
     this.#changed()
   }
 
-  refuseDownload(name: string): void {
-    this.#refused.push(name)
+  refuseDownload(name: string, why: NotDownloaded): void {
+    this.#refused.push({ name, why })
     this.#changed()
   }
 
-  takeRefused(): string | undefined {
+  takeRefused(): { name: string; why: NotDownloaded } | undefined {
     return this.#refused.shift()
   }
 

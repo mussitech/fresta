@@ -210,6 +210,8 @@ export class Tabs {
   onSession: (session: Session, partition: string) => void = () => undefined
   /** Called when an ephemeral private session is erased after its last tab closes. */
   onSessionEnd: (session: Session) => void = () => undefined
+  /** Called when the page of a tab opens another tab, before that one loads anything. */
+  onOpened: (id: number, openerId: number) => void = () => undefined
   /** Called when a human tab (or another pop-up) opens a real pop-up window. */
   onPopup: (popup: Electron.BrowserWindow) => void = () => undefined
   /** Called when a tab's WebContents is added to the window; may return a per-tab cleanup hook. */
@@ -1865,7 +1867,10 @@ export class Tabs {
             // Electron passes the page it already made, though its types leave that out.
             const view = new WebContentsView(options)
             const child = this.#add(view, { owner, account })
-            if (tab !== undefined) this.#openers.set(child, tab)
+            if (tab !== undefined) {
+              this.#openers.set(child, tab)
+              this.onOpened(child, tab)
+            }
             return view.webContents
           },
         }
@@ -1893,7 +1898,8 @@ export class Tabs {
           },
         }
       }
-      this.open(url, account, url === 'about:blank' ? undefined : tab)
+      const child = this.open(url, account, url === 'about:blank' ? undefined : tab)
+      if (tab !== undefined) this.onOpened(child, tab)
       return { action: 'deny' }
     })
 

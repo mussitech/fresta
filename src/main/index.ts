@@ -788,6 +788,11 @@ function startApp(): void {
           } catch {
             topUrl = undefined
           }
+          const page = details.webContents
+          if (page) {
+            const agent = profileAgentOf(target, page.id)
+            target.downloads.requested(details.url, details.resourceType, page, agent)
+          }
           const decision = decideBeforeRequest({
             url: details.url,
             resourceType: details.resourceType,

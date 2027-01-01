@@ -276,7 +276,7 @@ export class ProfileContext<
     this.downloads = new Downloads(join(options.dataDir, 'downloads.json'), notify, {
       ...options.downloadDeps,
       heldFolder: join(options.dataDir, 'held-downloads'),
-      mayDownload: (download) => this.#mayDownload(download),
+      mayDownload: (download, signal) => this.#mayDownload(download, signal),
       askWhereToSave: () => this.#settings.askWhereToSave,
       isViewingDownloads: () => this.#host.isViewingDownloads(),
       onHumanDownloadStart: (pageId) => {
@@ -327,14 +327,16 @@ export class ProfileContext<
     this.permissions.forgetUploadSites(origins)
   }
 
-  #mayDownload({ agentId, origin, name, tabId, isRetry }: AskedDownload): true | Promise<boolean> {
-    const agent = this.agents.get(agentId)
-    // Where nobody could answer, it is not asked.
-    if (!agent || (!this.#host.canAsk() && !this.desk.mayDownload(origin))) {
-      return Promise.resolve(false)
-    }
+  #mayDownload(
+    { agent, origin, name, tabId, isRetry }: AskedDownload,
+    signal: AbortSignal,
+  ): true | Promise<boolean> {
+    if (this.desk.mayDownload(origin)) return true
+    // No agent to name on a card, or nobody to answer one: it is refused.
+    if (!agent || !this.#host.canAsk()) return Promise.resolve(false)
+    // Without an open tab, the card shows in the window in front.
     const target = tabId === undefined ? undefined : { tabId }
-    return this.desk.allowDownload(agent, { origin, name, isRetry }, target)
+    return this.desk.allowDownload(agent, { origin, name, isRetry }, target, signal)
   }
 
   get disposed(): boolean {

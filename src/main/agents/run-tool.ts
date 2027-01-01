@@ -246,12 +246,26 @@ export class ToolRunner {
 
   /** The person clicked, typed or moved the tab somewhere: what comes of it is theirs. */
   touched(tab: number): void {
-    this.#drivers.set(tab, null)
+    this.#drive(tab, null)
+  }
+
+  /** A tab opened by another: what it does comes from who drove that one when it opened. */
+  opened(tab: number, opener: number): void {
+    if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
+  }
+
+  #drive(tab: number, agent: string | null): void {
+    if (!this.#drivers.has(tab)) {
+      this.#tabs.contentsOf(tab)?.once('destroyed', () => {
+        this.#drivers.delete(tab)
+      })
+    }
+    this.#drivers.set(tab, agent)
   }
 
   /**
    * The agent that what a tab does now comes from, which may not be one that still has it: a tab given
-   * to the person stays the agent's doing until the person uses it. A pop-up goes with its opener.
+   * to the person stays the agent's doing until the person uses it. A pop-up gets its opener's.
    */
   driverOf(tab: number): string | undefined {
     const last = this.#drivers.get(tab)
@@ -618,7 +632,7 @@ export class ToolRunner {
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
-    this.#drivers.set(id, agent.id)
+    this.#drive(id, agent.id)
     const { told, shown } = await page.do(() => step(page, id))
     agent.log('action', shown)
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
@@ -1001,9 +1015,11 @@ export class ToolRunner {
       }
       const refused = agent.takeRefused()
       if (refused !== undefined) {
-        throw new AgentError(
-          `"${refused}" was not downloaded: the person did not allow it or did not answer, or it failed. Do not try again unless they ask.`,
-        )
+        const why =
+          refused.why === 'failed'
+            ? 'the download failed. You may try again.'
+            : 'the person did not allow it, cancelled it or did not answer. Do not try again unless they ask.'
+        throw new AgentError(`"${refused.name}" was not downloaded: ${why}`)
       }
       return `Downloaded to ${agent.takeDownload() ?? ''}`
     },

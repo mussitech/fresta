@@ -17,8 +17,10 @@ import {
   type DownloadState,
 } from '../shared/downloads.ts'
 import { freePath } from './agents/downloads.ts'
+import { DownloadStarts, type ByAgent, type Start } from './download-starts.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
+import type { Asker } from './vault/vault.ts'
 
 const MOST = 200
 const SAVE_AFTER = 1000
@@ -70,29 +72,29 @@ export interface DownloadSession {
   downloadURL: (url: string) => void
 }
 
-export interface DownloadAgent {
+/** Why an agent does not get a file. */
+export type NotDownloaded = 'not-allowed' | 'failed'
+
+export interface DownloadAgent extends Asker {
   readonly id: string
   readonly title: string
+  /** False once it left. */
+  readonly connected: boolean
   log: (kind: 'action', text: string) => void
   addDownload: (path: string) => void
-  /** It does not get this file: the person did not allow it, or it did not arrive. */
-  refuseDownload: (name: string) => void
+  refuseDownload: (name: string, why: NotDownloaded) => void
 }
 
-/** A file an agent is about to get. */
+/** A file an agent is about to get, or one that nothing tells who started. */
 export interface AskedDownload {
-  agentId: string
+  agent: DownloadAgent | undefined
   /** The site that started it; empty when nothing tells. */
   origin: string
   name: string
+  /** The tab it came from, while that is open. */
   tabId: number | undefined
   /** The person asked for it again. */
   isRetry: boolean
-}
-
-interface Getter {
-  agent: DownloadAgent
-  tabId: number | undefined
 }
 
 export interface DownloadsViewWindow {
@@ -124,8 +126,11 @@ export interface DownloadDeps {
   agentFolder: () => string
   userDownloadsFolder: () => string
   askWhereToSave: () => boolean
-  /** True when the agent may have it now; else whether the person allows it, once they answer. */
-  mayDownload: (download: AskedDownload) => true | Promise<boolean>
+  /**
+   * True when it may be handed out now; else whether the person allows it, once they answer. `signal`
+   * aborts when the download ends: its question goes with it.
+   */
+  mayDownload: (download: AskedDownload, signal: AbortSignal) => true | Promise<boolean>
   /** Where a file stays, out of the agent's way, until the person allows it. */
   heldFolder: string
   isViewingDownloads?: () => boolean
@@ -231,6 +236,12 @@ function parseDownloads(
   return items
 }
 
+type Finish = (
+  state: 'completed' | 'cancelled' | 'interrupted',
+  finalPath: string,
+  why?: NotDownloaded,
+) => void
+
 /** Tracks downloads of both the person and agents, newest first. */
 export class Downloads {
   readonly #path: string
@@ -243,11 +254,11 @@ export class Downloads {
   readonly #endedSessions = new WeakSet<DownloadSession>()
   readonly #reserved = new Set<string>()
   readonly #watched = new WeakSet<DownloadSession>()
-  /** The downloads that wait for the yes of the person. */
-  readonly #held = new Map<number, LiveDownload>()
-  /** Who got each download, and who waits for one the person asked for again. */
-  readonly #getters = new Map<number, Getter>()
-  #retried: (Getter & { url: string })[] = []
+  /** What ends each download that waits for the yes of the person, question and file. */
+  readonly #held = new Map<number, () => void>()
+  /** The agent that got each download. */
+  readonly #getters = new Map<number, ByAgent>()
+  readonly #starts = new DownloadStarts()
   #saveTimer: NodeJS.Timeout | undefined
   #progressTimer: NodeJS.Timeout | undefined
   #dirty = false
@@ -265,6 +276,16 @@ export class Downloads {
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
     // Nothing of what was waiting when the browser closed, or stopped, is left.
     this.#removeHeld(deps.heldFolder)
+  }
+
+  /** A page sent a request, which may turn into a download: `agent` drives its tab, if one does. */
+  requested(
+    url: string,
+    resourceType: string,
+    page: DownloadPage,
+    agent: DownloadAgent | undefined,
+  ): void {
+    if (!this.#disposed) this.#starts.requested(url, resourceType, page, agent)
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
@@ -386,9 +407,7 @@ export class Downloads {
 
   cancel(id: number): void {
     if (this.#disposed) return
-    const live = this.#live.get(id)
-    if (!live) return
-    live.cancel()
+    this.#stop(id)
   }
 
   markAllSeen(): void {
@@ -456,9 +475,8 @@ export class Downloads {
     const original = this.#sessionOf(id)
     const target = entry.private ? original : (original ?? sessionFor(entry.partition))
     if (!target) return false
-    // What an agent got is asked for the same way again.
     const getter = this.#getters.get(id)
-    if (getter) this.#retried.push({ ...getter, url })
+    this.#starts.retried(url, getter?.agent.connected ? getter : undefined, entry.origin)
     target.downloadURL(url)
     if (this.#clearUnseen(entry)) {
       this.#scheduleSave()
@@ -472,12 +490,7 @@ export class Downloads {
     const index = this.#items.findIndex((item) => item.id === id)
     if (index === -1) return
     this.#items.splice(index, 1)
-    this.#sessions.delete(id)
-    const live = this.#live.get(id)
-    if (live) {
-      this.#live.delete(id)
-      live.cancel()
-    }
+    this.#forget(id)
     this.#scheduleSave()
     this.#notifyImmediate()
   }
@@ -488,7 +501,7 @@ export class Downloads {
     if (kept.length === this.#items.length) return
     const keptIds = new Set(kept.map((item) => item.id))
     for (const item of this.#items) {
-      if (!keptIds.has(item.id)) this.#sessions.delete(item.id)
+      if (!keptIds.has(item.id)) this.#forget(item.id)
     }
     this.#items = kept
     this.#dirty = true
@@ -524,15 +537,29 @@ export class Downloads {
         clearTimeout(this.#progressTimer)
         this.#progressTimer = undefined
       }
-      for (const item of this.#held.values()) item.cancel()
-      this.#held.clear()
+      for (const end of [...this.#held.values()]) end()
       this.#removeHeld(this.#deps.heldFolder)
       this.#getters.clear()
-      this.#retried = []
+      this.#starts.clear()
       this.#live.clear()
       this.#sessions.clear()
       this.#reserved.clear()
     }
+  }
+
+  /** Cancels it, and what waited for it. */
+  #stop(id: number): void {
+    const end = this.#held.get(id)
+    if (end) end()
+    else this.#live.get(id)?.cancel()
+  }
+
+  /** It left the list: nothing of it stays. */
+  #forget(id: number): void {
+    this.#stop(id)
+    this.#live.delete(id)
+    this.#sessions.delete(id)
+    this.#getters.delete(id)
   }
 
   #isDisposed(): boolean {
@@ -580,24 +607,22 @@ export class Downloads {
     partition: string | null,
   ): void {
     if (this.#disposed) return
-    const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : null
+    const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : undefined
     const url = sanitizeDownloadUrl(item.getURL())
+    const chain = (item.getURLChain?.() ?? []).map(sanitizeDownloadUrl)
+    const start = this.#starts.startOf([...chain, url], livePage, agentOf)
+    const agent = start.by === 'agent' ? start.agent : undefined
+    const initiator = item.getInitiatorOrigin()
+    // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =
-      originOf(item.getInitiatorOrigin()) ||
-      originOf(url) ||
-      (livePage ? originOf(livePage.getURL()) : '')
+      start.by === 'agent' && start.origin !== undefined
+        ? start.origin
+        : initiator === 'null'
+          ? ''
+          : originOf(initiator) || originOf(url) || (livePage ? originOf(livePage.getURL()) : '')
     const mimeType = item.getMimeType()
-    const getter = this.#getterOf(item, url, livePage, agentOf)
-    const agent = getter?.agent
-    const verdict = getter
-      ? this.#deps.mayDownload({
-          agentId: getter.agent.id,
-          origin,
-          name: item.getFilename(),
-          tabId: getter.tabId,
-          isRetry: getter.isRetry,
-        })
-      : true
+    const held = new AbortController()
+    const verdict = this.#mayHandOut(start, origin, item.getFilename(), held.signal)
     const heldFolder = verdict === true ? null : join(this.#deps.heldFolder, randomUUID())
 
     let reservedPath: string | null = null
@@ -654,11 +679,11 @@ export class Downloads {
     if (!this.#endedSessions.has(session)) {
       this.#sessions.set(id, new WeakRef(session))
     }
-    if (getter) this.#getters.set(id, { agent: getter.agent, tabId: getter.tabId })
+    if (start.by === 'agent') this.#getters.set(id, { agent: start.agent, page: start.page })
 
     let notifiedHumanStart = false
     const notifyHumanStart = (): void => {
-      if (notifiedHumanStart || agent || livePage === null) return
+      if (notifiedHumanStart || agent || !livePage) return
       notifiedHumanStart = true
       this.#deps.onHumanDownloadStart?.(livePage.id)
     }
@@ -691,7 +716,7 @@ export class Downloads {
     })
 
     let isFinished = false
-    const finish = (state: 'completed' | 'cancelled' | 'interrupted', finalPath: string): void => {
+    const finish: Finish = (state, finalPath, why = 'failed') => {
       if (this.#disposed || isFinished) return
       isFinished = true
       if (reservedPath !== null) this.#reserved.delete(reservedPath)
@@ -737,17 +762,19 @@ export class Downloads {
           agent.addDownload(resolved)
         } else {
           agent.log('action', texts().log.downloadFailed(item.getFilename()))
-          agent.refuseDownload(item.getFilename())
+          agent.refuseDownload(item.getFilename(), why)
         }
       }
       notifyHumanStart()
     }
 
     if (heldFolder !== null && verdict !== true) {
-      this.#hold(id, item, heldFolder, verdict, finish)
+      this.#hold(id, item, heldFolder, verdict, held, finish)
     } else {
       item.once('done', (_event, state) => {
-        finish(state, item.getSavePath() || reservedPath || entry.savePath)
+        // Cancelled, and not by a folder it could not be saved in: the person did it.
+        const why = state === 'cancelled' && !agentSaveFailed ? 'not-allowed' : 'failed'
+        finish(state, item.getSavePath() || reservedPath || entry.savePath, why)
       })
     }
 
@@ -768,66 +795,75 @@ export class Downloads {
     }
   }
 
-  /** Who gets the file: the agent that drives its tab, or the one it was retried for. */
-  #getterOf(
-    item: LiveDownload,
-    url: string,
-    page: DownloadPage | null,
-    agentOf: (pageId: number) => DownloadAgent | undefined,
-  ): (Getter & { isRetry: boolean }) | undefined {
-    if (page) {
-      const agent = agentOf(page.id)
-      return agent && { agent, tabId: page.id, isRetry: false }
-    }
-    // A retry comes from no page: its first address tells which one it is.
-    const chain = [url, ...(item.getURLChain?.() ?? []).map(sanitizeDownloadUrl)]
-    const index = this.#retried.findIndex((retry) => chain.includes(retry.url))
-    const [retried] = index === -1 ? [] : this.#retried.splice(index, 1)
-    return retried && { ...retried, isRetry: true }
+  /** True, or the answer to come, on whether who started it may have the file. */
+  #mayHandOut(
+    start: Start,
+    origin: string,
+    name: string,
+    signal: AbortSignal,
+  ): true | Promise<boolean> {
+    if (start.by === 'person') return true
+    const byAgent = start.by === 'agent' ? start : undefined
+    const page = byAgent?.page
+    const tabId = page && !page.isDestroyed() ? page.id : undefined
+    const isRetry = byAgent?.isRetry ?? false
+    return this.#deps.mayDownload({ agent: byAgent?.agent, origin, name, tabId, isRetry }, signal)
   }
 
-  /** Hands the file over only once it has arrived and the person allowed it. */
+  /**
+   * Hands the file over only once it has arrived and the person allowed it. However it ends first, its
+   * question and its file end with it.
+   */
   #hold(
     id: number,
     item: LiveDownload,
     folder: string,
     verdict: Promise<boolean>,
-    finish: (state: 'completed' | 'cancelled' | 'interrupted', finalPath: string) => void,
+    question: AbortController,
+    finish: Finish,
   ): void {
-    this.#held.set(id, item)
-    const drop = (): void => {
-      this.#held.delete(id)
+    let isAllowed = false
+    let hasArrived = false
+    const drop = (state: 'cancelled' | 'interrupted', why: NotDownloaded): void => {
+      if (!this.#held.delete(id)) return
+      question.abort()
+      finish(state, '', why)
+      item.cancel()
       this.#removeHeld(folder)
     }
-    const arrived = Promise.withResolvers<undefined>()
-    item.once('done', (_event, state) => {
-      if (state === 'completed') {
-        arrived.resolve(undefined)
-        return
-      }
-      finish(state, '')
-      drop()
-    })
-    const decide = async (): Promise<void> => {
-      if (!(await verdict)) {
-        finish('cancelled', '')
-        item.cancel()
-        drop()
-        return
-      }
-      await arrived.promise
-      if (this.#disposed) return
+    const handOver = (): void => {
+      if (!isAllowed || !hasArrived || this.#disposed || !this.#held.delete(id)) return
       try {
         finish('completed', this.#moveToAgent(item.getSavePath()))
       } catch (error: unknown) {
         console.error('Could not hand a download over:', codeOf(error))
         finish('interrupted', '')
       }
-      drop()
+      this.#removeHeld(folder)
     }
-    decide().catch((error: unknown) => {
-      console.error('A held download was not settled:', codeOf(error))
+    this.#held.set(id, () => {
+      drop('cancelled', 'not-allowed')
     })
+    item.once('done', (_event, state) => {
+      if (state !== 'completed') {
+        drop(state, 'failed')
+        return
+      }
+      hasArrived = true
+      handOver()
+    })
+    verdict
+      .then((yes) => {
+        if (!yes) {
+          drop('cancelled', 'not-allowed')
+          return
+        }
+        isAllowed = true
+        handOver()
+      })
+      .catch((error: unknown) => {
+        console.error('A held download was not settled:', codeOf(error))
+      })
   }
 
   #moveToAgent(held: string): string {
@@ -863,13 +899,7 @@ export class Downloads {
       }
       if (drop === -1) drop = this.#items.length - 1
       const [removed] = this.#items.splice(drop, 1)
-      if (!removed) continue
-      this.#sessions.delete(removed.id)
-      const live = this.#live.get(removed.id)
-      if (live) {
-        this.#live.delete(removed.id)
-        live.cancel()
-      }
+      if (removed) this.#forget(removed.id)
     }
   }
 

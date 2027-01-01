@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
+import { ProfileContext } from '../src/main/profile-context.ts'
 import {
   Downloads,
   isViewingDownloads,
@@ -39,6 +40,8 @@ import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
 import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
+
+const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 
 class FakeDownload implements LiveDownload {
   filename: string
@@ -563,6 +566,7 @@ void test('agent downloads preserve auto-save, dedup, logging, and addDownload',
   const added: string[] = []
   const agent: DownloadAgent = {
     id: 'agent-1',
+    ...claude,
     refuseDownload: () => undefined,
     title: 'Claude',
     log: (_kind, text) => {
@@ -794,6 +798,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   }
   const agent: DownloadAgent = {
     id: 'agent-1',
+    ...claude,
     refuseDownload: () => undefined,
     title: 'Claude',
     log: () => undefined,
@@ -906,6 +911,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   const blockedAgentAdded: string[] = []
   const blockedAgent: DownloadAgent = {
     id: 'agent-1',
+    ...claude,
     refuseDownload: () => undefined,
     title: 'Claude',
     log: (_kind, text) => {
@@ -1362,12 +1368,17 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
   }
   const got: string[] = []
   const refused: string[] = []
+  const reasons: string[] = []
   const agent: DownloadAgent = {
     id: 'agent-1',
+    ...claude,
     title: 'Claude',
     log: () => undefined,
     addDownload: (path) => void got.push(path),
-    refuseDownload: (name) => void refused.push(name),
+    refuseDownload: (name, why) => {
+      refused.push(name)
+      reasons.push(why)
+    },
   }
   const store = join(folder, 'downloads.json')
   const open = (): Downloads => {
@@ -1401,6 +1412,7 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
     asked,
     got,
     refused,
+    reasons,
   }
 }
 
@@ -1467,6 +1479,8 @@ void test('C6 C7 C10: the site that started it, never the person, and again on a
     ['https://cdn.test/redirected', 'https://a.test', 'https://a.test'],
     ['blob:https://b.test/1', '', 'https://a.test'],
     ['data:text/plain,x', 'https://c.test', 'https://c.test'],
+    // A sandboxed frame has no site: what is allowed to the page around it does not cover it.
+    ['https://a.test/sandboxed', 'null', ''],
     ['https://d.test/file', '', 'https://d.test'],
   ] as const) {
     session.emit(new FakeDownload({ filename: 'f', url, initiatorOrigin }), agentPage)
@@ -1481,7 +1495,7 @@ void test('C6 C7 C10: the site that started it, never the person, and again on a
     true,
   )
   const again = start(null)
-  assert.deepEqual([asked.at(-1)?.agentId, asked.at(-1)?.isRetry], ['agent-1', true])
+  assert.deepEqual([asked.at(-1)?.agent?.id, asked.at(-1)?.isRetry], ['agent-1', true])
   assert.equal(
     existsSync(join(folder, 'mine', 'a 2.csv')),
     false,
@@ -1489,4 +1503,162 @@ void test('C6 C7 C10: the site that started it, never the person, and again on a
   )
   await answer(false)
   assert.equal(again.getState(), 'cancelled')
+})
+
+/** A whole profile where agent downloads are asked about, with its own desk and agents. */
+function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fresta-dl-profile-')))
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ agentDownloads: level }))
+  const profile = new ProfileContext({
+    id: 'default',
+    dataDir: dir,
+    cipher: {
+      problem: () => Promise.resolve(null),
+      encrypt: (text) => Promise.resolve(Buffer.from(text)),
+      decrypt: (data) => Promise.resolve(data.toString()),
+    },
+    clipboard: { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() },
+    isOwner: () => Promise.resolve(true),
+    downloadDeps: {
+      agentFolder: () => join(dir, 'Fresta'),
+      userDownloadsFolder: () => join(dir, 'mine'),
+      openPath: () => Promise.resolve(''),
+      showItemInFolder: () => undefined,
+      writeClipboard: () => Promise.resolve(),
+    },
+  })
+  t.after(() => {
+    profile.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const agent = profile.agents.connect('claude-code', '/shop')
+  const session = new FakeSession()
+  let closed = false
+  const page: DownloadPage = {
+    id: 7,
+    isDestroyed: () => closed,
+    getURL: () => 'https://a.test/',
+  }
+  profile.downloads.watch(session, (id) => (id === page.id ? agent : undefined))
+  const start = (
+    from: DownloadPage | null = page,
+    url = 'https://files.test/a.csv',
+  ): FakeDownload => {
+    const item = new FakeDownload({ filename: 'a.csv', url, initiatorOrigin: 'https://a.test' })
+    session.emit(item, from)
+    return item
+  }
+  /** What the download is, once every promise that was due has run. */
+  const settled = async (item: FakeDownload): Promise<string> => {
+    if (item.savePath !== '') writeFileSync(item.savePath, 'data')
+    item.finish('completed')
+    await new Promise(setImmediate)
+    return item.getState()
+  }
+  const answer = async (type: 'no' | 'now'): Promise<void> => {
+    const { prompt } = profile.desk
+    assert.ok(prompt, 'there is a question')
+    await profile.desk.answer(prompt.id, { type })
+    await new Promise(setImmediate)
+  }
+  const close = (): void => {
+    closed = true
+    profile.desk.dropForTab(page.id)
+  }
+  const names = (): string[] =>
+    profile.desk.prompt?.kind === 'download' ? profile.desk.prompt.names : []
+  const newest = () => profile.downloads.list()[0]
+  const retry = (): boolean => profile.downloads.retry(newest()?.id ?? 0, () => session)
+  const mine = (name = 'a.csv'): string => join(dir, 'mine', name)
+  return { dir, profile, agent, session, page, start, settled, answer, close, names, retry, mine }
+}
+
+void test('B1: a retry after the agent left is the download of the person', async (t) => {
+  const { profile, agent, start, answer, retry, mine } = browsing(t)
+  start()
+  await answer('no')
+  agent.disconnect()
+  assert.equal(retry(), true)
+  assert.equal(start(null).savePath, mine())
+  assert.equal(profile.desk.prompt, null)
+})
+
+void test('B2: a retry with its tab closed asks in the window in front', async (t) => {
+  const { profile, agent, start, settled, answer, close, retry, dir } = browsing(t)
+  start()
+  await answer('no')
+  close()
+  retry()
+  const again = start(null)
+  // The tab is no window's any more.
+  const shown = profile.desk.promptFor(1, ({ tabId }) => (tabId === undefined ? 1 : null), 1)
+  assert.equal(shown?.kind, 'download')
+  await answer('now')
+  assert.equal(await settled(again), 'completed')
+  assert.equal(agent.takeDownload(), join(dir, 'Fresta', 'a.csv'))
+})
+
+void test('B3: who sent the request started it, whatever is left when the file comes', async (t) => {
+  const { profile, agent, page, start, close, names, mine } = browsing(t)
+  const person: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
+  profile.downloads.requested('https://files.test/mine.csv', 'other', person, undefined)
+  profile.downloads.requested('https://files.test/a.csv', 'other', page, agent)
+  close()
+  assert.equal(start(null, 'https://files.test/mine.csv').savePath, mine())
+  assert.equal(profile.desk.prompt, null, 'the person is never asked')
+  assert.notEqual(start(null).savePath, mine('a 2.csv'))
+  assert.equal(names().length, 1)
+  // Nothing tells who started this one: it is not taken for the person's.
+  const unknown = start(null, 'https://files.test/other.csv')
+  await new Promise(setImmediate)
+  assert.equal(unknown.getState(), 'cancelled')
+})
+
+void test('B3: where agents are not asked, nothing is, whoever started it', (t) => {
+  const { profile, start, mine } = browsing(t, 'any-site')
+  assert.equal(start(null).savePath, mine())
+  assert.equal(profile.desk.prompt, null)
+})
+
+void test('B4: a retry that never started does not leave its agent to a later download', async (t) => {
+  const { profile, start, answer, retry } = browsing(t)
+  start()
+  await answer('no')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  retry()
+  t.mock.timers.tick(60 * 60_000)
+  start(null)
+  assert.equal(profile.desk.prompt, null, 'no card for the agent')
+})
+
+void test('C1 C3: a file is on the card as long as it waits, and goes with it', async (t) => {
+  const { agent, profile, page, start, settled, answer, names, dir } = browsing(t)
+  const removed = start()
+  assert.equal(await settled(removed), 'completed')
+  const failed = start()
+  const kept = start()
+  assert.equal(names().length, 3)
+  profile.downloads.remove(profile.downloads.list().at(-1)?.id ?? 0)
+  failed.finish('interrupted')
+  await new Promise(setImmediate)
+  assert.equal(names().length, 1)
+  assert.equal(existsSync(removed.savePath), false)
+  await answer('now')
+  assert.equal(await settled(kept), 'completed')
+  assert.deepEqual(
+    [agent.takeRefused()?.why, agent.takeRefused()?.why],
+    ['not-allowed', 'failed'],
+    'a network failure is not told as a refusal',
+  )
+  assert.deepEqual(
+    [agent.takeDownload(), agent.takeDownload()],
+    [join(dir, 'Fresta', 'a.csv'), undefined],
+  )
+  const cancelled = start()
+  assert.equal(await settled(cancelled), 'completed')
+  profile.downloads.cancel(profile.downloads.list()[0]?.id ?? 0)
+  await new Promise(setImmediate)
+  assert.equal(profile.desk.prompt, null, 'the card goes when it is empty')
+  assert.equal(existsSync(cancelled.savePath), false)
+  assert.equal(page.isDestroyed(), false)
 })

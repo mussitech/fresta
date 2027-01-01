@@ -583,3 +583,20 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(popUp(1)), undefined, 'a pop-up of what the person did')
   assert.equal(runner.driverOf(99), undefined)
 })
+
+void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
+  const { done, popUp, runner } = setup(t)
+  await done('open_tab', { url: site })
+  const child = popUp(1)
+  runner.opened(child, 1)
+  runner.touched(1)
+  assert.equal(runner.driverOf(child), 'agent-1')
+})
+
+void test('C4: a download that failed is not told as one the person refused', async (t) => {
+  const { call, agent } = setup(t)
+  agent.refuseDownload('a.csv', 'failed')
+  const failed = await call('wait_for_download', {})
+  assert.match(failed.text, /a\.csv.*the download failed/)
+  assert.doesNotMatch(failed.text, /did not allow/)
+})

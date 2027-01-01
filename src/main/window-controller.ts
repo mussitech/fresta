@@ -724,6 +724,9 @@ export class WindowController {
         this.profile.history.setTitle(url, title, this.#agentOf(tab)?.title ?? null)
       }
     }
+    this.tabs.onOpened = (tab, opener) => {
+      this.profile.tools?.opened(tab, opener)
+    }
     this.tabs.onTabInput = (tab) => {
       const tools = this.profile.tools
       if (!tools || tools.isActing(tab)) return

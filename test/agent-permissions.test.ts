@@ -1001,3 +1001,19 @@ void test('C4: no answer in time, a no, or its tab closed, and it is not downloa
   await answer(desk, 'no')
   assert.equal(await refused, false)
 })
+
+void test('C2 C3: each file has the whole time to be answered, and leaves with its tab', async (t) => {
+  const { desk, files } = setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
+  files.agentDownloads = 'ask'
+  const almost = 5 * 60_000 - 10_000
+  const first = desk.allowDownload(claude, download, { tabId: 3 })
+  t.mock.timers.tick(almost)
+  const second = desk.allowDownload(claude, { ...download, name: 'b.csv' }, { tabId: 4 })
+  t.mock.timers.tick(almost)
+  desk.dropForTab(3)
+  assert.equal(await first, false)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['b.csv'])
+  await answer(desk, 'now')
+  assert.equal(await second, true)
+})
