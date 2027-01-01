@@ -17,6 +17,8 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
   const [password, setPassword] = useState('')
   const [allowAgents, setAllowAgents] = useState(false)
   const [error, setError] = useState('')
+  // Asked only once the agent's nickname did not get in: what was typed stays, under another.
+  const [name, setName] = useState<string | null>(null)
   const answer = (given: { type: 'no' | 'now' } | { type: 'fill' }): void => {
     if (!isReady) return
     window.browser
@@ -25,11 +27,12 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
         id: prompt.id,
         answer:
           given.type === 'fill'
-            ? { type: 'fill', username, password, allowAgents, }
+            ? { type: 'fill', username, password, allowAgents, ...(name !== null && { name }) }
             : given,
       })
       .catch((failure: unknown) => {
         setError(messageOf(failure))
+        if (given.type === 'fill') setName((typed) => typed ?? prompt.name)
       })
   }
   return (
@@ -68,6 +71,19 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
           setPassword(event.target.value)
         }}
       />
+      {name !== null && (
+        <label>
+          {common.nickname}
+          <input
+            value={name}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => {
+              setName(event.target.value)
+            }}
+          />
+        </label>
+      )}
       <label className="check">
         <input
           type="checkbox"

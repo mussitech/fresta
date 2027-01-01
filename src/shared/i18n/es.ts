@@ -837,6 +837,8 @@ export const es: Texts = {
     changedElsewhere: 'La cuenta cambió en otro lugar mientras la editabas. No se guardó nada.',
     gone: 'Esa cuenta ya no existe.',
     taken: (name) => `Ya hay una cuenta llamada "${name}" en este sitio.`,
+    readsAs: (name, other) =>
+      `“${name}” se lee igual que “${other}”, ya guardada en este sitio. Usa otro apodo.`,
     notSaved: 'La cuenta no se guardó.',
     siteWithoutAccounts: 'Ese sitio no tiene cuentas.',
     ownAccounts: (host) => `${host} tiene cuentas propias.`,

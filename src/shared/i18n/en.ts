@@ -866,6 +866,8 @@ export const en = {
     changedElsewhere: 'Changed elsewhere while you were editing. Nothing was saved.',
     gone: 'That account is no longer there.',
     taken: (name: string) => `There is already an account called "${name}" on this site.`,
+    readsAs: (name: string, other: string) =>
+      `“${name}” reads the same as “${other}”, already saved for this site. Use another nickname.`,
     notSaved: 'The account was not saved.',
     siteWithoutAccounts: 'That site has no accounts.',
     ownAccounts: (host: string) => `${host} has accounts of its own.`,

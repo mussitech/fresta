@@ -40,7 +40,8 @@ reproduce it. Only the latest release gets fixes.
   **Agents**, **Account access**, can turn the question off on all sites, for signing in only or also for creating accounts.
   Where a host has more than one account, Fresta's screens say which ones an agent created, and which
   you saved because an agent asked and still have the nickname or username it gave. The second is only a
-  label: it allows nothing and refuses nothing.
+  label: it allows nothing and refuses nothing. A nickname an agent gave may not read as another of the
+  site.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.

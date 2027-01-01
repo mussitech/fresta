@@ -964,7 +964,8 @@ export class LoginDesk {
           return
         }
         const { username, password, allowAgents } = answer
-        const typed = { ...form, username, password }
+        const name = answer.name?.trim() || form.name
+        const typed = { ...form, name, username, password }
         const login = await this.#write(typed, record.saved, form)
         record.saved = this.#seen(login)
         if (this.#isDisposed() || !context.isActive()) return

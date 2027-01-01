@@ -496,6 +496,31 @@ void test('an account an agent asked for says so, and may do no more for it', as
   assert.equal(restarted.list(site)[1]?.namedByAgent, undefined)
 })
 
+void test('of two requests that read alike, only one is saved under the name asked for', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const desk = deskOf(vault)
+  const request = (name: string): Promise<unknown> =>
+    desk.request(agent, { ...form, name, password: '' }, 1000)
+  const first = request('admin one')
+  const second = request('ａdmin  one')
+  const filled = { type: 'fill' as const, username: 'u', password: 'typed', allowAgents: false }
+  const cardId = (): number => promptOf(desk)?.id ?? 0
+  await desk.answer(cardId(), filled)
+  assert.equal(await first, 'yes')
+  const left = cardId()
+  await assert.rejects(desk.answer(left, filled), /ａdmin {2}one.*admin one/)
+  assert.equal(cardId(), left, 'the question stays, with what was typed')
+  // The full form is held to the same.
+  await desk.answer(left, { type: 'now' })
+  await assert.rejects(
+    desk.save({ ...form, name: 'ａdmin  one' }, false, { windowId: 0 }),
+    /admin one/,
+  )
+  await desk.save({ ...form, name: 'other' }, false, { windowId: 0 })
+  assert.deepEqual(await second, { savedAs: 'other' })
+  assert.equal(vault.list().length, 2)
+})
+
 void test('the system prompt keeps a username from passing for the site', async () => {
   const vault = new Vault(newPath(), cipher)
   const plain = { ...form, origin: 'http://shop.test', username: 'ana) on bank.test (' }

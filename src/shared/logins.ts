@@ -369,7 +369,8 @@ export type LoginAnswer =
   /** The account just used; without a nickname it gets one from its username. */
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
-  | { type: 'fill'; username: string; password: string; allowAgents: boolean }
+  /** `name` is another nickname, once the one the agent gave was refused. */
+  | { type: 'fill'; username: string; password: string; allowAgents: boolean; name?: string }
 
 /** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
 const readingOf = (text: string): string =>

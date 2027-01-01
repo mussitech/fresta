@@ -526,11 +526,19 @@ export class Vault {
       // taken keeps the agent's word, with a number.
       const given = asked ?? known?.namedByAgent
       const hasAgentsName = given?.name?.trim().slice(0, 60) === (known ? nickname : name)
-      // The person tells accounts apart by eye; what they save themselves is theirs to name.
-      if (byAgent && !known) {
+      // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
+      // writes take turns, two names that read alike cannot both get in.
+      if (!known && (byAgent || (asked !== undefined && hasAgentsName))) {
         const there = logins.filter((login) => login.origin === origin)
         const twin = twinOf(there, nickname)
-        if (twin) throw new Error(readsAsAnother(nickname, twin.name))
+        if (twin) {
+          const host = new URL(origin).host
+          throw new Error(
+            byAgent
+              ? readsAsAnother(nickname, twin.name)
+              : texts().vault.readsAs(quotedName(nickname, host), quotedName(twin.name, host)),
+          )
+        }
       }
       const namedByAgent: Partial<Asked> = {
         ...(hasAgentsName && { name: nickname }),
