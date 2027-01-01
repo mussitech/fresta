@@ -32,8 +32,31 @@ const changed = (path: string): AgentError =>
     `"${path}" changed, so it was not sent. Call this again to ask about it as it is now.`,
   )
 
+/** The browser's data folder, of which an agent sends only what it downloaded, as it arrived. */
+export interface OwnData {
+  readonly folder: string
+  readonly arrivalStamp: (path: string) => Promise<string | undefined>
+}
+
+/** `path` with its links followed, as far as there is something there. */
+const followed = (path: string): Promise<string> =>
+  realpath(path).catch(() => (dirname(path) === path ? path : followed(dirname(path))))
+
+/**
+ * Whether `path` is `folder` or in it. Folders are told apart by what they are, not by their names:
+ * another case, spelling of an accent or way there (a link, a macOS firmlink) does not get past.
+ */
+async function isWithin(path: string, folder: string): Promise<boolean> {
+  const own = await stat(folder, { bigint: true })
+  for (let at = path; ; at = dirname(at)) {
+    const info = await stat(at, { bigint: true }).catch(() => undefined)
+    if (info?.dev === own.dev && info.ino === own.ino) return true
+    if (dirname(at) === at) return false
+  }
+}
+
 /** The real file behind a path an agent gave; says what is wrong before anyone is asked. */
-export async function fileToSend(given: string): Promise<string> {
+export async function fileToSend(given: string, own: OwnData): Promise<string> {
   const refuse = (why: string): AgentError => new AgentError(`"${given}" ${why}`)
   const explain = (error: unknown): never => {
     const code = codeOf(error)
@@ -46,6 +69,14 @@ export async function fileToSend(given: string): Promise<string> {
   // A relative one would be found from the folder of the browser, not from the agent's.
   if (!isAbsolute(given)) {
     throw refuse('is not an absolute path: give the absolute path of a file.')
+  }
+  // Before anything is said of what is there, or not, in the browser's own folder.
+  const found = await followed(given)
+  if (await isWithin(found, own.folder)) {
+    const arrived = await own.arrivalStamp(found)
+    if (arrived === undefined || arrived !== (await contentStamp(found).catch(() => undefined))) {
+      throw refuse('cannot be sent: it is in the folder where the browser keeps its own data.')
+    }
   }
   const path = await realpath(given).catch(explain)
   const info = await stat(path).catch(explain)
