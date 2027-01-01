@@ -1440,6 +1440,9 @@ async function movedTab(t: TestContext) {
     toolbar: () => {
       runner.moved(1)
     },
+    press: () => {
+      runner.touched(1)
+    },
     download,
   }
 }
@@ -1647,6 +1650,38 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
       m.download(m.file, site)
       m.loads(m.file, 'page')
       m.sends(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    "the person's request is not used up by a file that comes while the agent's address is awaited",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
+      m.download(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'nor when the page begins another load before their file comes',
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
+      m.download(m.file, site)
+      m.loads(`${site}/b`, 'page')
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'nor when the person presses in the tab again before their file comes',
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
+      m.download(m.file, site)
+      m.press()
       return m.download(m.file, site)
     },
   ],

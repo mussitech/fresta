@@ -4,20 +4,22 @@
  *
  * A request has the author who drove its page when it was sent, an agent or the person, and who drives
  * it later changes nothing. Tabs and pop-up windows are pages alike. A redirect does not ask again:
- * one request id has one author. A download takes one request, which speaks for no other.
+ * one request id has one author. A download takes one request, which speaks for no other, but for the
+ * one case in 2.
  *
  * Of several requests that fit, the newest gives the author; but the person's may still be waiting for
  * its file, so it comes before a newer one of an agent's. Which file a request brings is not told: once
- * the person's is taken, the agent's that fit are the person's too, and wait for its request as well.
+ * the person's gives a file its author, the agent's that fit are the person's too, and wait for its
+ * request as well.
  *
  * A download of a live page is of the first of these that can tell:
  *
  * 1. Unknown, when a request of that tab was dropped to keep the list short and none of the person's
  *    from the starter the download names is left.
  * 2. A request from that starter: the person's, or else one asked for as a download and not as a page.
- *    The person's always comes first. The other one waits while the address an agent sent the tab to
- *    has no request yet: the download may be what that move brings. So an agent's file can be the
- *    person's, when the person's request from there still waits for the same address.
+ *    The person's always comes first. While the address an agent sent the tab to has no request, the
+ *    person's is not used up: the file may be what that move brings, with the person's still to come.
+ *    So an agent's file can be the person's, also each later one asked for while their request is open.
  * 3. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
  * 4. Any other request of its page and address.
  * 5. Whoever drives the page as it arrives: no request is seen for `blob:`, `data:`, or what a service
@@ -99,7 +101,8 @@ interface Move {
  * - After Back, Forward or Reload the answer may name the site that first asked for the page. It is
  *   the agent's too if its first address is one the browser itself began to load since then.
  * - Only the person's own move from the browser's side, the agent's next one and the end of the tab
- *   change this. Nothing a page does ends it or uses it up, so none can take the agent's file.
+ *   change this. Nothing a page does ends it or uses it up. A request of the person's still comes
+ *   first (`startOf`, step 2), so it can take what the move brings.
  */
 export class AgentMoves {
   readonly #moves = new Map<number, Move>()
@@ -332,12 +335,14 @@ export class DownloadStarts {
       // 1. The dropped one may have been the person's, or have spoken for this file.
       if (this.#overflowed.has(tab.id) && !named.some(isPersons)) return { by: 'unknown' }
       // 2. Before the move: what the person asks in a tab an agent sent there is theirs. A page can
-      // send a decoy, so it is from the starter the download names, if any; and one that is not the
-      // person's is not taken for what the agent asked while that is still on its way.
+      // send a decoy, so it is from the starter the download names, if any.
       const own = named.findLast(isPersons) ?? named.findLast((one) => one.isDownload)
-      if (own && (isPersons(own) || initiator === '' || !authors.awaits(tab.id, first))) {
+      if (own) {
         shareWithPerson(own, seen)
-        return byRequest(take(this.#requests, own))
+        // While the agent's address is awaited, this file may be what that move brings, such as a
+        // worker's answer, with the person's still to come: their request is not used up.
+        if (!isPersons(own) || !authors.awaits(tab.id, first)) take(this.#requests, own)
+        return byRequest(own)
       }
       // 3. Before the other requests: one of the same address must not speak for what the agent asked.
       const moved = authors.ofMove(tab.id, first, { initiator, hasUserGesture })
