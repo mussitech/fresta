@@ -831,19 +831,37 @@ void test('a retry does not write over what the person changed meanwhile', async
       ['admin bob@shop.test of bob', 'admin-2 ana@shop.test second try'],
       way,
     )
-    desk.dispose()
-    await asked
+    assert.deepEqual(await asked, { savedAs: 'admin-2' }, way)
   }
 })
 
 void test('an account saved under another nickname answers the request, and says so', async (t) => {
+  // The second call comes while the card is up, or once the full form is.
+  for (const joins of ['card', 'form']) {
+    const { vault, desk } = setup(t)
+    const request = () => desk.request(claude, { ...form, password: '' }, 1000)
+    const first = request()
+    const early = joins === 'card' ? request() : null
+    await answer(desk, 'now')
+    const second = early ?? request()
+    await desk.save({ ...form, name: 'boss' }, false, { windowId: 0 })
+    assert.deepEqual([await first, await second], [{ savedAs: 'boss' }, { savedAs: 'boss' }], joins)
+    assert.equal(vault.list().length, 1)
+  }
+})
+
+void test('a call that joined a request does not freeze when the account is not found', async (t) => {
   const { vault, desk } = setup(t)
-  const first = desk.request(claude, { ...form, password: '' }, 1000)
+  const first = desk.request(claude, { ...form, password: '' }, 500)
+  const second = desk.request(claude, { ...form, password: '' }, 500)
   await answer(desk, 'now')
-  const second = desk.request(claude, { ...form, password: '' }, 1000)
-  await desk.save({ ...form, name: 'boss' }, false, { windowId: 0 })
-  assert.deepEqual([await first, await second], [{ savedAs: 'boss' }, { savedAs: 'boss' }])
-  assert.equal(vault.list().length, 1)
+  // The form wakes those waiting, and the account is not there for them to see.
+  t.mock.method(vault, 'list', () => [])
+  const started = Date.now()
+  await desk.save(form, false, { windowId: 0 })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(Date.now() - started < 400, 'timers still run while they wait')
+  assert.deepEqual([await first, await second], ['waiting', 'waiting'])
 })
 
 void test('an account the person saved for another site is not a question closed unanswered', async (t) => {

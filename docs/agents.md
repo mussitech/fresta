@@ -75,8 +75,10 @@ Each tool describes itself to the agent. The definitions are in
   five minutes or until the site takes the new password. The old one stays until then, and only the agent
   that changed it can confirm it. A sign-in that works settles it when it shows which one the site has; the
   new one is dropped on a refusal only once that agent is gone, and once refused, sign-ins try the old one
-  first. A password put aside by an agent or a sign-in is kept, and shows with the saved one. An account
-  keeps up to ten of them; then no agent gets a new one until you type the right one in. A "no" to
+  first. A password the site may have taken is never thrown away, also when you type another one: it is put
+  aside and shows with the saved one, and so is one the browser made up when you type over it. Your own
+  password, replaced by you, is not kept. An account keeps up to ten of them; then no agent gets a new
+  one until you remove the account and save it again. A "no" to
   creating an account holds for five minutes on
   that site, whatever nickname comes next. Typing a password into an account an agent created makes it
   yours, and ends the permissions given for that account.

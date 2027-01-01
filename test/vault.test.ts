@@ -93,6 +93,108 @@ void test('editing keeps the secrets left empty, and a nickname is never taken t
   await assert.rejects(vault.save({ ...form, id, origin: 'https://other.test' }), /no longer/)
 })
 
+void test('no write loses a password the site may have taken', async () => {
+  type Write = (vault: Vault, id: string) => Promise<unknown>
+  const type =
+    (changes: Partial<typeof form> | { password: string; kind: 'email' }): Write =>
+    (vault, id) =>
+      vault.save({ ...form, id, password: '', ...changes })
+  /** What the Update and Save cards do, with the account as they showed it. */
+  const card =
+    (password: string): Write =>
+    (vault, id) => {
+      const { name, username } = form
+      return vault.save({ ...form, password }, false, { id, name, username, password: 'in use' })
+    }
+  const writes: Record<string, Write> = {
+    'typed: a new one': type({ password: 'typed' }),
+    'typed: the one in use': type({ password: 'in use' }),
+    'typed: one set aside': type({ password: 'put aside' }),
+    'typed: the one waiting': type({ password: 'waiting' }),
+    'typed: none, renamed': type({ name: 'renamed' }),
+    'typed: another username': type({ username: 'bob', password: 'typed' }),
+    'typed: signs in by email now': type({ kind: 'email', password: '' }),
+    'card: a new one': card('typed'),
+    'card: the one in use': card('in use'),
+    'agent: a new one': (vault, id) => vault.save({ ...form, id, password: 'made up' }, true),
+    'agent: the one in use': (vault, id) => vault.save({ ...form, id, password: 'in use' }, true),
+    import: (vault) =>
+      vault.importLogins([
+        { url: site, name: 'admin', username: form.username, password: 'imported', code: '' },
+      ]),
+    setNext: (vault, id) => vault.setNext(id, 'another'),
+    refuseNext: (vault, id) => vault.refuseNext(id, 'waiting'),
+    setRefused: (vault, id) => vault.setRefused(id, true),
+    accepted: (vault, id) => vault.settleNext(id, true),
+    refused: (vault, id) => vault.settleNext(id, false),
+    'withdrawNext of another': (vault, id) => vault.withdrawNext(id, 'another', () => true),
+    withdrawNext: (vault, id) => vault.withdrawNext(id, 'waiting', () => true),
+    withdrawNew: async (vault, id) => {
+      const login = vault.find(id)
+      assert.ok(login)
+      assert.equal(await vault.withdrawNew(login, 'in use', () => true), false)
+    },
+    'signed in with the one waiting': (vault, id) =>
+      vault.signedIn(id, { typed: 'waiting', refused: null }, () => false),
+    'signed in with the one in use': (vault, id) =>
+      vault.signedIn(id, { typed: 'in use', refused: 'waiting' }, () => false),
+    allow: (vault, id) => vault.allow(id, agent),
+    allowSite: (vault) => vault.allowSite(site, 'sign-in'),
+    removePermission: async (vault, id) => {
+      await vault.allow(id, agent)
+      await vault.removePermission(vault.permissions()[0]?.id ?? '')
+    },
+    saveSite: (vault) => vault.saveSite(vault.siteFor(site), 'https://store.test'),
+  }
+  for (const byAgent of [false, true]) {
+    for (const [write, run] of Object.entries(writes)) {
+      const vault = new Vault(newPath(), cipher)
+      const { id } = await vault.save({ ...form, password: 'in use' }, byAgent)
+      await vault.setNext(id, 'put aside')
+      await vault.settleNext(id, false)
+      await vault.setNext(id, 'waiting')
+      await run(vault, id)
+      const { password, next, discarded } = vault.reveal(id)
+      const label = `${write}, ${byAgent ? 'of an agent' : 'of the person'}`
+      const must = ['put aside', 'waiting'].filter(
+        (one) => write !== 'withdrawNext' || one !== 'waiting',
+      )
+      // The one in use was never typed by anyone, or the one waiting took its place.
+      if (byAgent || password === 'waiting') must.push('in use')
+      const kept = [password, next, ...discarded]
+      assert.deepEqual(
+        must.filter((one) => !kept.includes(one)),
+        [],
+        label,
+      )
+      assert.equal(new Set(discarded).size, discarded.length, label)
+      assert.ok(!discarded.includes(password) && !discarded.includes(next ?? ''), label)
+      // A person's own, replaced by another, is not kept.
+      if (!byAgent && password === 'typed') assert.ok(!discarded.includes('in use'), label)
+    }
+  }
+})
+
+void test('an account with no room takes no new password, and what is typed still fits', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form, true)
+  for (let count = 0; !vault.isFull(id); count++) {
+    await vault.setNext(id, `refused ${count}`)
+    await vault.settleNext(id, false)
+  }
+  await assert.rejects(vault.setNext(id, 'one more'), /all the other passwords/)
+  await vault.save({ ...form, id, password: 'typed' })
+  assert.equal(vault.reveal(id).discarded.length, 10)
+})
+
+void test('a damaged file puts none of what was decrypted in the log', async (t) => {
+  const path = newPath()
+  writeFileSync(path, await cipher.encrypt('hunter2 is not JSON'))
+  const log = t.mock.method(console, 'error', () => undefined)
+  await new Vault(path, cipher).ready
+  assert.deepEqual(log.mock.calls[0]?.arguments, ['The accounts cannot be read:', 'SyntaxError'])
+})
+
 void test('a file that cannot be read is never replaced', async () => {
   const path = newPath()
   writeFileSync(path, 'damaged')

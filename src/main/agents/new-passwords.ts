@@ -2,7 +2,7 @@ import type { LoginInfo } from '../../shared/logins.ts'
 import { generatePassword } from '../vault/generate-password.ts'
 import type { LoginDesk } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
-import { MOST_SET_ASIDE, type Vault } from '../vault/vault.ts'
+import type { Vault } from '../vault/vault.ts'
 import { AgentError } from './agent-error.ts'
 import type { AgentPage } from './agent-page.ts'
 import type { Agent } from './agents.ts'
@@ -198,7 +198,7 @@ export class NewPasswords {
   #checkRoom({ id, name }: LoginInfo): void {
     if (!this.#vault.isFull(id)) return
     throw new AgentError(
-      `"${name}" already keeps ${MOST_SET_ASIDE} other passwords that its site may have, so no new one is made. Ask the person to type the right one into the account.`,
+      `"${name}" already keeps all the other passwords it can, and its site may have any of them, so no new one is made. Ask the person to remove the account and save it again with the right password.`,
     )
   }
 

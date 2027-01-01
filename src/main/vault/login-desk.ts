@@ -58,6 +58,14 @@ export interface SavedAs {
   readonly savedAs: string
 }
 
+/** What one question to add an account led to, shared by every call that waits on it. */
+interface Added {
+  /** The account saved for it, even when what came after failed: trying again reuses it. */
+  saved?: Seen
+  /** The nickname it was saved as, once all that was asked for is done. */
+  name?: string
+}
+
 /**
  * 'changed' is a question that no longer stands: the person changed or removed the account. 'closed'
  * is one that went away unanswered, with its tab or window. 'elsewhere' is an account the person was
@@ -119,6 +127,7 @@ interface Pending {
   answering?: boolean
   /** The account the question is about, when it is about one already saved. */
   account: string | undefined
+  added?: Added | undefined
   /** Whether what was decided since then answers it. */
   covered: () => boolean
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
@@ -136,8 +145,7 @@ interface DraftEntry {
   dropped: boolean
   /** Dropped because the person saved the account for another site. */
   elsewhere?: boolean
-  /** The account already saved for it, when what came after failed: trying again reuses it. */
-  saved?: Seen
+  added: Added
   signal: Promise<undefined>
   wake: () => void
 }
@@ -685,23 +693,28 @@ export class LoginDesk {
     const asked = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
     const key = `add ${agent.id} ${asked.origin} ${asked.name.toLowerCase()}`
     const existingDraft = this.#draftByKey(key)
-    // The full form may save it under another nickname: it writes that one here.
     const form = existingDraft?.form ?? asked
+    // A card or form already up for this answers this call too, whatever nickname it saves.
+    const record =
+      existingDraft?.added ?? this.#pending.find((pending) => pending.key === key)?.added ?? {}
+    const savedName = (): string => record.name ?? form.name
     const added = (): boolean =>
+      // Saved, but not yet all that was asked for: not done.
+      (record.saved === undefined || record.name !== undefined) &&
       this.#vault
         .list(form.origin)
-        .some((login) => login.name.toLowerCase() === form.name.toLowerCase())
+        .some((login) => login.name.toLowerCase() === savedName().toLowerCase())
     const told = (outcome: Outcome): Outcome | SavedAs =>
-      outcome === 'yes' && form.name.toLowerCase() !== wanted.name.toLowerCase()
-        ? { savedAs: form.name }
+      outcome === 'yes' &&
+      savedName().toLowerCase() !== wanted.name.trim().slice(0, 60).toLowerCase()
+        ? { savedAs: savedName() }
         : outcome
     if (added()) return told('yes')
     if (existingDraft) return told(await this.#until(added, waitMs, key, existingDraft))
-    /** Saved by an answer whose permission could not be written. */
-    let saved: Seen | undefined
     const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,
+      added: record,
       covered: () => false,
       prompt: {
         kind: 'add',
@@ -714,14 +727,15 @@ export class LoginDesk {
       answer: async (answer, context) => {
         if (this.#isDisposed() || !context.isActive()) return
         if (answer.type !== 'fill') {
-          this.#openDraft({ agent, form, key, target }, context)
+          this.#openDraft({ agent, form, key, target, added: record }, context)
           return
         }
         const { username, password, allowAgents } = answer
-        const login = await this.#write({ ...form, username, password }, saved)
-        saved = this.#seen(login)
+        const login = await this.#write({ ...form, username, password }, record.saved)
+        record.saved = this.#seen(login)
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
+        record.name = login.name
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyAdd(form.name), target)
@@ -732,7 +746,7 @@ export class LoginDesk {
 
   /** The person fills in the whole form, in Settings, of the window they answered from. */
   #openDraft(
-    asked: Pick<DraftEntry, 'agent' | 'form' | 'key' | 'target'>,
+    asked: Pick<DraftEntry, 'agent' | 'form' | 'key' | 'target' | 'added'>,
     context: AnswerContext,
   ): void {
     const windowId = context.windowId ?? asked.target?.windowId ?? 0
@@ -767,7 +781,7 @@ export class LoginDesk {
     if (this.#isDisposed()) return false
     const consumeDraft = options?.consumeDraft !== false
     const draft = consumeDraft ? (this.#drafts.get(options?.windowId ?? 0) ?? null) : null
-    const login = await this.#write(form, form.id === undefined ? draft?.saved : undefined)
+    const login = await this.#write(form, form.id === undefined ? draft?.added.saved : undefined)
     if (this.#isDisposed()) return false
     // The account shows even if what comes next fails.
     this.#onChange()
@@ -775,10 +789,10 @@ export class LoginDesk {
     if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
       if (login.origin === draft.form.origin) {
         // It stays until this worked, so that saving again finds the account already there.
-        draft.saved = this.#seen(login)
+        draft.added.saved = this.#seen(login)
         await this.#letSignIn(draft.agent, login, allowAgents)
         if (this.#isDisposed()) return false
-        draft.form.name = login.name
+        draft.added.name = login.name
       } else {
         draft.dropped = true
         draft.elsewhere = true
@@ -968,8 +982,9 @@ export class LoginDesk {
   }
 
   /**
-   * The one account a typed username points at: none without a username, and none when several have
-   * it and the nickname does not say which.
+   * The account a typed username and nickname point at. Without a nickname, the only one with that
+   * username. With one, the one with both: a nickname it does not have names another account, so what
+   * was typed is saved as a new one and no password is written over.
    */
   #ownerOf(origin: string, username: string, nickname: string): LoginInfo | undefined {
     if (username === '') return undefined
@@ -1181,6 +1196,7 @@ export class LoginDesk {
     answer,
     target,
     account,
+    added,
     covered = () => false,
     refusal = key,
   }: Card): Pending {
@@ -1189,6 +1205,7 @@ export class LoginDesk {
       key,
       refusal,
       account,
+      added,
       targets: makeTargets(target),
       cancelled: false,
       covered,
@@ -1242,6 +1259,7 @@ interface Card {
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   target?: LoginPromptTarget | undefined
   account?: string
+  added?: Added
   covered?: () => boolean
   refusal?: string
 }

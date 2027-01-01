@@ -321,7 +321,7 @@ void test('every password set aside is kept and hidden, up to a limit that stops
   }
   assert.deepEqual(vault.passwordsOf(site).passwords, all)
   const more = await call('set_password', changing)
-  assert.match(more.text, /already keeps 10 /)
+  assert.match(more.text, /already keeps all the other passwords it can/)
   assert.deepEqual(vault.passwordsOf(site).passwords, all)
 })
 

@@ -114,7 +114,10 @@ const permissionId = (
   account: string | null,
 ): string => JSON.stringify([origin, action, agent, account])
 
-/** How many passwords set aside an account keeps. None is dropped: at the limit, no new one is made. */
+/**
+ * How many passwords set aside an account keeps. None is dropped: when there is no room, no new one
+ * is made.
+ */
 export const MOST_SET_ASIDE = 10
 
 const withoutAdding = (grant: Grant): Grant => {
@@ -122,9 +125,6 @@ const withoutAdding = (grant: Grant): Grant => {
   delete rest.canAdd
   return rest
 }
-
-const setAside = (kept: string[] = [], password: string): string[] =>
-  password === '' ? kept : [...new Set([...kept, password])]
 
 const withoutNext = (login: Login): Login => {
   const rest = { ...login }
@@ -139,19 +139,41 @@ const withoutRefusal = (login: Login): Login => {
   return rest
 }
 
-/** The one waiting takes the place of the one in use, which is kept. */
+/** The one waiting takes the place of the one in use. */
 const promoted = (login: Login, next: string): Login => ({
   ...withoutRefusal(withoutNext(login)),
   password: next,
   kind: 'password',
-  discarded: setAside(login.discarded, login.password),
 })
 
-/** The one waiting is put aside, and kept. */
-const dropped = (login: Login, next: string): Login => ({
-  ...withoutNext(login),
-  discarded: setAside(login.discarded, next),
-})
+/**
+ * The rule of every write: no password the site may have taken is lost with it. The one waiting and
+ * those set aside stay, here or as the one in use. So does the one it replaces when nobody typed it (an
+ * agent's account) or the one waiting takes its place. A person's own, replaced by another, does not:
+ * they know it, and the list would grow with every change. Only `neverSent`, which no page got, goes.
+ */
+function keepingPasswords(before: Login, after: Login, neverSent?: string): Login {
+  const isKept = before.byAgent || after.byAgent || after.password === before.next
+  const passwords = [
+    ...(before.discarded ?? []),
+    ...(after.discarded ?? []),
+    before.next === neverSent ? '' : (before.next ?? ''),
+    isKept ? before.password : '',
+  ]
+  const aside = [...new Set(passwords)].filter(
+    (password) => password !== '' && password !== after.password && password !== after.next,
+  )
+  const rest = { ...after }
+  delete rest.discarded
+  return aside.length === 0 ? rest : { ...rest, discarded: aside }
+}
+
+/**
+ * Whether one more could not be set aside. An agent's account keeps a place for the one in use, so
+ * that whatever the person types over it still fits.
+ */
+const hasNoRoom = ({ discarded = [], byAgent }: Login): boolean =>
+  discarded.length + (byAgent ? 1 : 0) >= MOST_SET_ASIDE
 
 /** Without any secret. */
 const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
@@ -218,7 +240,9 @@ export class Vault {
     this.#queue = this.#load()
       .catch((error: unknown) => {
         this.#isReadable = false
-        console.error('The accounts cannot be read:', error)
+        // Never the message: a parse error quotes the decrypted text.
+        const name = error instanceof Error ? error.name : typeof error
+        console.error('The accounts cannot be read:', name)
       })
       .then(() => {
         this.#isOpen = true
@@ -369,11 +393,7 @@ export class Vault {
       // Whoever could use another account, or the one an agent made, must ask again for this one.
       const isTakenOver = known?.byAgent === true && !isAgents
       const grants = known?.username === username && !isTakenOver ? known.grants : []
-      // An agent's password over another keeps that one; one typed by the person starts afresh.
-      const kept = isSame || byAgent ? known?.discarded : undefined
-      const replaced = byAgent && known?.password !== password ? known : undefined
-      if (replaced) this.#checkRoom(replaced)
-      const discarded = replaced ? setAside(kept, replaced.password) : kept
+      if (byAgent && known && known.password !== password) this.#checkRoom(known)
       const login: Login = {
         id,
         origin,
@@ -386,7 +406,6 @@ export class Vault {
         ...(isAgents && { byAgent: true }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
         ...(isSame && known?.nextRefused && { nextRefused: true }),
-        ...(discarded !== undefined && { discarded }),
       }
       const changed = known
         ? logins.map((other) => (other === known ? login : other))
@@ -501,14 +520,15 @@ export class Vault {
 
   /** No room left to set one more aside. */
   isFull(id: string): boolean {
-    return (this.#accounts.get(id)?.login.discarded?.length ?? 0) >= MOST_SET_ASIDE
+    const login = this.#accounts.get(id)?.login
+    return login !== undefined && hasNoRoom(login)
   }
 
-  /** What its agent says of the one waiting. Either way, the other one is kept as discarded. */
+  /** What its agent says of the one waiting. */
   settleNext(id: string, accepted: boolean): Promise<void> {
     return this.#edit(id, (login) => {
       if (login.next === undefined) return login
-      return accepted ? promoted(login, login.next) : dropped(login, login.next)
+      return accepted ? promoted(login, login.next) : withoutNext(login)
     })
   }
 
@@ -525,7 +545,7 @@ export class Vault {
         return withoutNext(login)
       })
       return { logins: isWithdrawn ? edited : logins }
-    })
+    }, next)
     return isWithdrawn
   }
 
@@ -580,7 +600,7 @@ export class Vault {
         outcome = 'current'
       } else if (login.next === refused && !isHeld()) {
         outcome = 'dropped'
-        return dropped(proven, refused)
+        return withoutNext(proven)
       }
       return proven
     })
@@ -688,9 +708,9 @@ export class Vault {
   }
 
   /** Only agents get here, so it is said in English. */
-  #checkRoom({ name, discarded = [] }: Login): void {
-    if (discarded.length < MOST_SET_ASIDE) return
-    throw new Error(`"${name}" already keeps ${MOST_SET_ASIDE} other passwords.`)
+  #checkRoom(login: Login): void {
+    if (!hasNoRoom(login)) return
+    throw new Error(`"${login.name}" already keeps all the other passwords it can.`)
   }
 
   #sitesWith({ origin, group, env, domains }: SiteInfo, logins: Login[]): SiteInfo[] {
@@ -759,20 +779,29 @@ export class Vault {
     this.#listed = listedPermissions(logins, permissions)
   }
 
-  #change(change: (logins: Login[]) => Omit<Contents, 'version'>): Promise<void> {
+  /** Every write goes through here. */
+  #change(
+    change: (logins: Login[]) => Omit<Contents, 'version'>,
+    neverSent?: string,
+  ): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
       if (!this.#isReadable) throw new Error(texts().vault.unreadable)
       const problem = await this.#cipher.problem()
       if (problem !== null) throw new Error(problem)
       const {
-        logins,
+        logins: written,
         sites: all = this.#sites,
         permissions = this.#permissions,
       } = change(this.#logins)
-      if (logins === this.#logins && all === this.#sites && permissions === this.#permissions) {
+      if (written === this.#logins && all === this.#sites && permissions === this.#permissions) {
         return
       }
+      const logins = written.map((login) => {
+        const before = this.#accounts.get(login.id)?.login
+        if (before === undefined || before === login) return login
+        return keepingPasswords(before, login, neverSent)
+      })
       // A site goes with its last account: nobody could see what it still claims.
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
       const contents: Contents = { version: 1, logins, sites, permissions }
