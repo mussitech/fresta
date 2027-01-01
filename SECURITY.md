@@ -51,25 +51,28 @@ reproduce it. Only the latest release gets fixes.
   project send any file to that site. Settings, **Agents**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
   goes from where it is, with no copy.
-  Not covered: a public name, a tunnel or your router's public address that leads back to this computer
-  or your network counts as a public site; what is written to a download before its hash is first taken,
+  Not covered: a public name, a tunnel, your router's public address that leads back to this computer
+  or your network, or the global IPv6 address of another device of your network counts as a public site; what is written to a download before its hash is first taken,
   while it is being saved or right after, passes as what arrived; and the private copies are files of
   your user, which your other programs can write. Copies are deleted on a no or when the card goes
-  without a yes, and the ones sent when the profile closes (after a crash, when it opens again).
+  without a yes, or five minutes after a yes that no call used; the ones sent, when the profile closes
+  (after a crash, when it opens again). Where the disk cannot mark a copy, nothing is sent.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
   saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
   started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
-  agent that acted in it (input, files, a choice or a navigation; reading it is not acting), or your
+  agent that acted in it (input, scrolling, files, a choice or a navigation; reading or waiting is not
+  acting), or your
   click, key or toolbar. It stays so if the tab closes or changes hands before the file comes, and then
   the card shows in the window in front. What you download is not asked about. In a tab an agent is
   driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
   and one of yours both still wait for the same address, Fresta takes the agent and asks. A download
-  that nothing tells the author of is cancelled; press **Retry** to have it as yours (`blob:` and
-  `data:` ones have no Retry). Retry is yours, unless the file was got by an agent that is still
-  connected: then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
+  that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
+  you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
+  Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
+  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
   covers it. This is a question before the agent gets the file, not a sandbox: a program running as your
   user can read your files without Fresta.
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
