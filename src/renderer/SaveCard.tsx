@@ -18,8 +18,13 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
   const isCopy = prompt.isCopy === true
+  // The account a new password is written over before anything is typed: another prompt may change it.
+  const asksOver =
+    prompt.kind === 'save' && prompt.hasPassword && !isCopy
+      ? ownerOf(prompt.accounts ?? [], prompt.username, '')?.id
+      : undefined
   // The button may change its word under the pointer: the second click of a double one is not taken.
-  const isReady = useReady(isCopy)
+  const isReady = useReady(`${String(isCopy)} ${asksOver ?? ''}`)
   const byEmail = isNew && !prompt.hasPassword
   // The saved account whose password saving would change, by the rule of the write.
   const owner =

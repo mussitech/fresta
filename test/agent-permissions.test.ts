@@ -757,25 +757,34 @@ const savedAs = (vault: Vault): string[] =>
 const typeOver = (vault: Vault, login: LoginInfo, changes: Partial<LoginForm>) =>
   vault.save({ ...login, password: '', code: '', ...changes })
 
-/** Signs in by hand as the first account, changes something meanwhile, and presses Update. */
-async function updateAfter(desk: LoginDesk, meanwhile: () => Promise<unknown>): Promise<void> {
+/**
+ * Signs in by hand as the first account, changes something meanwhile, and presses Update. Gives what
+ * was saved right after a press that was refused, and null when it was taken.
+ */
+async function updateAfter(
+  desk: LoginDesk,
+  vault: Vault,
+  meanwhile: () => Promise<unknown>,
+): Promise<string[] | null> {
   desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
   const { prompt } = desk
   assert.equal(prompt?.kind, 'update')
   await meanwhile()
   // The press on "Update" that finds another account writes nothing: the card says so, and stays.
-  if (!(await desk.answer(prompt.id, { type: 'now' }))) {
-    const told = desk.prompt
-    assert.ok(told?.kind === 'update' && told.isCopy)
-    assert.equal(await desk.answer(prompt.id, { type: 'now', isCopy: true }), true)
-  }
+  if (await desk.answer(prompt.id, { type: 'now' })) return null
+  const held = savedAs(vault)
+  const told = desk.prompt
+  assert.ok(told?.kind === 'update' && told.isCopy)
+  assert.equal(await desk.answer(prompt.id, { type: 'now', isCopy: true }), true)
+  return held
 }
 
 void test('Update never writes an account that is not the one on the card', async (t) => {
   const { vault, desk } = setup(t)
   const work = await vault.save({ ...form, name: 'Work' })
   await vault.save({ ...form, name: 'Personal', password: 'of home' })
-  await updateAfter(desk, () => vault.remove(work.id))
+  const held = await updateAfter(desk, vault, () => vault.remove(work.id))
+  assert.deepEqual(held, ['Personal ana@shop.test of home'])
   assert.deepEqual(savedAs(vault), [
     'Personal ana@shop.test of home',
     'Work ana@shop.test typed by hand',
@@ -792,12 +801,13 @@ void test('Update leaves an account that is no longer what the card showed', asy
     const login = await vault.save(form)
     // Still being written at the press: "Update" is refused there too, never turned into a copy.
     let writing: Promise<unknown> = Promise.resolve()
-    await updateAfter(desk, () => {
+    const held = await updateAfter(desk, vault, () => {
       writing = typeOver(vault, login, changes)
       return Promise.resolve()
     })
     await writing
     const { name, username, password } = { ...form, ...changes }
+    assert.deepEqual(held, [`${name} ${username} ${password}`])
     assert.deepEqual(savedAs(vault), [
       `${name} ${username} ${password}`,
       `${name === 'admin' ? 'admin-2' : 'admin'} ana@shop.test typed by hand`,
@@ -808,7 +818,10 @@ void test('Update leaves an account that is no longer what the card showed', asy
 void test('Update that the account already holds makes no second one', async (t) => {
   const { vault, desk } = setup(t)
   const login = await vault.save(form)
-  await updateAfter(desk, () => typeOver(vault, login, { password: 'typed by hand' }))
+  const held = await updateAfter(desk, vault, () =>
+    typeOver(vault, login, { password: 'typed by hand' }),
+  )
+  assert.equal(held, null)
   assert.deepEqual(savedAs(vault), ['admin ana@shop.test typed by hand'])
   // The card said it saves a new one: it does, though the account is as it was again.
   desk.offer({ origin: site, username: form.username, password: 'typed again' })
