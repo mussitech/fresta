@@ -59,6 +59,11 @@
 }
 .ask-card p {
   color: var(--muted);
+  /* A name of sixty letters breaks: it never widens the card. */
+  overflow-wrap: anywhere;
+}
+.ask-card p[role='alert'] {
+  color: var(--danger-text);
 }
 .ask-card header p {
   color: var(--agent);

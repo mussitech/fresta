@@ -8,7 +8,8 @@ import {
 } from 'electron'
 import { isWebOrigin } from '../../shared/address.ts'
 import {
-  saysMadeByAgent,
+  agentMarkIn,
+  type AgentMark,
   type FieldKind,
   type Fill,
   type FillOffer,
@@ -25,8 +26,8 @@ const MIN_WIDTH = 300
 const MAX_WIDTH = 420
 const MAX_ROWS = 5
 const FOOTER = 41
-/** The line that a row with "Created by an agent" has on top of the others. */
-const MADE_BY_LINE = 14
+/** The line that a row with a word about an agent has on top of the others. */
+const MARK_LINE = 14
 /** Nobody can read the list faster: neither a double click nor keys a page asked for choose. */
 const READY_AFTER = 300
 const FRAME_BOX_TIMEOUT = 150
@@ -39,7 +40,7 @@ interface Point {
   y: number
 }
 
-interface Offered extends Omit<FillOffer, 'madeByAgent'> {
+interface Offered extends Omit<FillOffer, 'marks'> {
   page: WebContents
   frame: WebFrameMain
   origin: string
@@ -280,13 +281,18 @@ export class LoginFiller {
   get offer(): FillOffer | null {
     if (!this.#offered) return null
     const { kind, logins, chosen } = this.#offered
-    return { kind, logins, chosen, madeByAgent: this.#madeByAgent(logins) }
+    return { kind, logins, chosen, marks: this.#marks(logins) }
   }
 
-  /** Those of the offered accounts that the list says an agent created. */
-  #madeByAgent(logins: LoginInfo[]): string[] {
-    const all = this.#vault.list()
-    return logins.filter((login) => saysMadeByAgent(login, all)).map(({ id }) => id)
+  /** What the list says an agent had to do with each of the offered accounts. */
+  #marks(logins: LoginInfo[]): Partial<Record<string, AgentMark>> {
+    const markOf = agentMarkIn(this.#vault.list())
+    return Object.fromEntries(
+      logins.flatMap((login) => {
+        const mark = markOf(login)
+        return mark ? [[login.id, mark]] : []
+      }),
+    )
   }
 
   /** Leaves with the page it belongs to. */
@@ -566,7 +572,7 @@ export class LoginFiller {
         height: rect.height,
       },
       heightOf(Math.min(MAX_ROWS, logins.length)) +
-        this.#madeByAgent(logins.slice(0, MAX_ROWS)).length * MADE_BY_LINE +
+        Object.keys(this.#marks(logins.slice(0, MAX_ROWS))).length * MARK_LINE +
         FOOTER,
       currentPlace,
     )

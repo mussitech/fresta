@@ -145,8 +145,8 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
                 )}
               </span>
             )}
-            {'madeByAgent' in prompt && prompt.madeByAgent && (
-              <span className="label">{accounts.madeByAgent}</span>
+            {'agentMark' in prompt && prompt.agentMark && (
+              <span className="label">{accounts.agentMarks[prompt.agentMark]}</span>
             )}
           </div>
           {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
@@ -186,6 +186,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </ul>
       )}
       <p id="why">{why}</p>
+      {prompt.kind === 'add' && !!prompt.saved && (
+        <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
+      )}
       {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>

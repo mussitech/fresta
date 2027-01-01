@@ -2,7 +2,8 @@ import {
   isAgentPrompt,
   isAllowedByChoice,
   isFileAction,
-  saysMadeByAgent,
+  agentMarkIn,
+  othersOnHost,
   readsAsAnother,
   twinOf,
   nicknameOf,
@@ -34,7 +35,7 @@ import {
   type PendingTargets,
 } from './prompt-targets.ts'
 import { MOST_ON_A_CARD } from './card-limit.ts'
-import { freeName, type Asker, type Seen, type Vault } from './vault.ts'
+import { freeName, type Asker, type Seen, type Asked, type Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
 const NO_LASTS = 5 * 60_000
@@ -141,6 +142,10 @@ interface Pending {
   answering?: boolean
   /** The account the question is about, when it is about one already saved. */
   account: string | undefined
+  /** The saved account the question names, for its label: see `#read`. */
+  about?: string | undefined
+  /** That account as the card took it: its label, should it be removed. */
+  asSeen?: Seen | undefined
   added?: Added | undefined
   /** Shows the person one of the files it is about. */
   show?: (index: number) => void
@@ -241,7 +246,29 @@ export class LoginDesk {
   }
 
   get prompt(): LoginPrompt | null {
-    return this.#current?.prompt ?? null
+    const current = this.#current
+    return current ? this.#read(current) : null
+  }
+
+  /** A question as it is read: what it says of the saved accounts is of this moment. */
+  #read({ prompt, about, asSeen, added }: Pending): LoginPrompt {
+    if (prompt.kind === 'add') {
+      const { origin, name } = prompt
+      const saved = othersOnHost({ id: '', origin }, this.#vault.list()).length
+      // Not the one this card saved already, when the permission after it failed.
+      const others = this.#vault.list(origin).filter(({ id }) => id !== added?.saved?.id)
+      const isNameTaken = twinOf(others, name) !== undefined
+      return { ...prompt, saved, isNameTaken }
+    }
+    const login = about === undefined ? undefined : this.#vault.find(about)
+    const names = prompt.kind === 'use' || prompt.kind === 'change' || prompt.kind === 'update'
+    if (!names) return prompt
+    if (login) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    const { name, username } = asSeen?.agentsWords ?? {}
+    if (name === undefined && username === undefined) return prompt
+    // Removed: what is typed becomes a copy, labelled by the words the agent chose.
+    const copy = { id: '', origin: prompt.origin, byAgent: false, namedByAgent: true }
+    return { ...prompt, agentMark: agentMarkIn([...this.#vault.list(), copy])(copy) }
   }
 
   /** The pending prompt routed to `windowId`, keeping agent questions ahead of save offers. */
@@ -255,7 +282,7 @@ export class LoginDesk {
         ownerWindowOfTargets(pending.targets, resolveOwner, fallbackWindowId) === windowId,
     )
     const picked = matching.find(({ prompt }) => isAgentPrompt(prompt)) ?? matching[0]
-    return picked?.prompt ?? null
+    return picked ? this.#read(picked) : null
   }
 
   /** True when at least one pending prompt has no tab/window binding and tracks MRU focus. */
@@ -391,20 +418,16 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        ...this.#which(login),
+        name: login.name,
+        username: login.username,
         origin: login.origin,
         env,
       },
       account: login.id,
+      about: login.id,
       answer: ({ type }) =>
         this.#grant(type, key, { agent: agent.id, account: login.id }, login.origin, 'sign-in'),
     })
-  }
-
-  /** What tells the person which account a question is about. */
-  #which(login: LoginInfo): { name: string; username: string; madeByAgent: boolean } {
-    const { name, username } = login
-    return { name, username, madeByAgent: saysMadeByAgent(login, this.#vault.list()) }
   }
 
   /**
@@ -509,7 +532,7 @@ export class LoginDesk {
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     const { origin } = login
-    const which = this.#which(login)
+    const { name, username } = login
     return this.#ask(key, allowed, waitMs, {
       agent,
       target,
@@ -519,11 +542,13 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        ...which,
+        name,
+        username,
         origin,
         env,
       },
       account: login.id,
+      about: login.id,
       answer: () => {
         this.#allowOnce(key, { agent: agent.id, account: login.id })
         return Promise.resolve()
@@ -961,7 +986,9 @@ export class LoginDesk {
           return
         }
         const { username, password, allowAgents } = answer
-        const login = await this.#write({ ...form, username, password }, record.saved)
+        const name = answer.name?.trim() || form.name
+        const typed = { ...form, name, username, password }
+        const login = await this.#write(typed, record.saved, form)
         record.saved = this.#seen(login)
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
@@ -1008,7 +1035,12 @@ export class LoginDesk {
     if (this.#isDisposed()) return false
     const consumeDraft = options?.consumeDraft !== false
     const draft = consumeDraft ? (this.#drafts.get(options?.windowId ?? 0) ?? null) : null
-    const login = await this.#write(form, form.id === undefined ? draft?.added.saved : undefined)
+    const isNew = form.id === undefined
+    const login = await this.#write(
+      form,
+      isNew ? draft?.added.saved : undefined,
+      isNew ? draft?.form : undefined,
+    )
     if (this.#isDisposed()) return false
     // The account shows even if what comes next fails.
     this.#onChange()
@@ -1124,13 +1156,9 @@ export class LoginDesk {
       const seen = this.#seen(login)
       this.#add({
         key,
-        prompt: {
-          kind: 'update',
-          origin,
-          username,
-          name: login.name,
-          madeByAgent: saysMadeByAgent(login, this.#vault.list()),
-        },
+        about: login.id,
+        asSeen: seen,
+        prompt: { kind: 'update', origin, username, name: login.name },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
           const { name } = seen
@@ -1244,14 +1272,15 @@ export class LoginDesk {
   }
 
   /** What the person typed, saved. With `over`, see `Vault.save`. */
-  #write(form: LoginForm, over: Seen | undefined): Promise<LoginInfo> {
-    const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over)
+  #write(form: LoginForm, over: Seen | undefined, asked?: Asked): Promise<LoginInfo> {
+    const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over, asked)
     const id = over?.id ?? form.id
     return id === undefined ? write() : this.#byPerson(id, write)
   }
 
   #seen({ id, name, username }: LoginInfo): Seen {
-    return { id, name, username, password: this.#vault.reveal(id).password }
+    const { password } = this.#vault.reveal(id)
+    return { id, name, username, password, agentsWords: this.#vault.agentsWords(id) }
   }
 
   /**
@@ -1470,6 +1499,8 @@ export class LoginDesk {
     answer,
     target,
     account,
+    about,
+    asSeen,
     added,
     covered = () => false,
     refusal = key,
@@ -1479,6 +1510,8 @@ export class LoginDesk {
       key,
       refusal,
       account,
+      about,
+      asSeen,
       added,
       targets: makeTargets(target),
       cancelled: false,
@@ -1533,6 +1566,8 @@ interface Card {
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   target?: LoginPromptTarget | undefined
   account?: string
+  about?: string
+  asSeen?: Seen
   added?: Added
   covered?: () => boolean
   refusal?: string

@@ -1,4 +1,4 @@
-import { accountDisplayOf, type LoginInfo } from '../../../shared/logins.ts'
+import { accountDisplayOf, type AgentMark, type LoginInfo } from '../../../shared/logins.ts'
 import { quotedName } from '../../../shared/unseen.ts'
 import { AccountName } from '../../AccountName.tsx'
 import { MAIL, PENCIL } from '../../icons.tsx'
@@ -8,12 +8,12 @@ import { Password } from './Password.tsx'
 interface AccountProps {
   login: LoginInfo
   host: string
-  /** As `saysMadeByAgent` says. */
-  isByAgent: boolean
+  /** As `agentMarkIn` says. */
+  agentMark: AgentMark | null
   onEdit: () => void
 }
 
-export function Account({ login, host, isByAgent, onEdit }: AccountProps) {
+export function Account({ login, host, agentMark, onEdit }: AccountProps) {
   const { accounts: words, common } = useText()
   const { primary, secondary } = accountDisplayOf(login, host)
   const hasPrimary = primary !== ''
@@ -33,7 +33,7 @@ export function Account({ login, host, isByAgent, onEdit }: AccountProps) {
             {secondary ? <AccountName name={secondary} /> : words.noUsername}
           </p>
         )}
-        {isByAgent && <p className="label account-sub">{words.madeByAgent}</p>}
+        {agentMark && <p className="label account-sub">{words.agentMarks[agentMark]}</p>}
       </div>
       {login.kind === 'password' ? (
         <Password login={login} label={label} />

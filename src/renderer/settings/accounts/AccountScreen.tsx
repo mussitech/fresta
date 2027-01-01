@@ -1,6 +1,6 @@
 import {
   permissionsToUse,
-  saysMadeByAgent,
+  agentMarkIn,
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
@@ -41,6 +41,7 @@ export function AccountScreen({
   const isMounted = useMounted()
   const isNew = form.id === undefined
   const saved = logins.find(({ id }) => id === form.id)
+  const mark = saved ? agentMarkIn(logins)(saved) : null
   const named = <AccountName name={saved?.name ?? form.name} />
   return (
     <>
@@ -52,9 +53,9 @@ export function AccountScreen({
       <header>
         <h1>{isNew ? words.add : named}</h1>
         <p>
-          {saved && saysMadeByAgent(saved, logins) && (
+          {mark && (
             <>
-              <span className="chip">{words.madeByAgent}</span>
+              <span className="chip">{words.agentMarks[mark]}</span>
               <br />
             </>
           )}
@@ -66,6 +67,7 @@ export function AccountScreen({
         key={JSON.stringify([form.id, form.origin, form.name, form.username])}
         start={form}
         sites={sites}
+        logins={logins}
         permissions={saved ? permissionsToUse(permissions, saved) : []}
         saved={saved}
         level={level}

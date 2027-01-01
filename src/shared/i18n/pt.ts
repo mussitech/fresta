@@ -561,7 +561,7 @@ export const pt: Texts = {
     notFoundHint: 'Tente um site, usuário, apelido ou grupo.',
     emailCode: 'Código por e-mail',
     noUsername: 'Sem usuário',
-    madeByAgent: 'Criada por um agente',
+    agentMarks: { made: 'Criada por um agente', asked: 'Pedida por um agente' },
     openHint: 'Abrir o site em uma aba com o login próprio desta conta',
     passwordOf: (name) => `Senha de ${name}`,
     showPassword: 'Mostrar senha',
@@ -651,7 +651,7 @@ export const pt: Texts = {
       `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nUm atalho de menu criado por uma versão antiga do Fresta acrescenta --no-sandbox. Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire o que está indicado acima de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases`,
   },
   personCheck: {
-    account: (name, username, site) => `“${name}”${username && ` (${username})`} em ${site}`,
+    account: (name, username, site) => `“${name}”${username && ` (“${username}”)`} em ${site}`,
     reason: (account) => `mostrar a senha de ${account}`,
     question: (account) => `Mostrar a senha de ${account}?`,
     unprotected:
@@ -786,6 +786,8 @@ export const pt: Texts = {
     add: (agent) => `“${agent}” precisa de uma conta`,
     addWhy:
       'Fica salva neste navegador. Este agente pode entrar com ela desta vez, e nunca vê a senha.',
+    addSaved: (count) =>
+      `Este site já tem ${count === 1 ? 'uma conta salva' : `${count} contas salvas`}.`,
     new: (agent, site) => `“${agent}” quer criar uma conta em ${site}`,
     newAlways:
       '“Sempre neste site” deixa todos os seus agentes criarem contas aqui e entrarem nas criadas por agentes.',
@@ -828,6 +830,8 @@ export const pt: Texts = {
     changedElsewhere: 'A conta mudou em outro lugar enquanto você editava. Nada foi salvo.',
     gone: 'Essa conta não existe mais.',
     taken: (name) => `Já existe uma conta chamada "${name}" neste site.`,
+    readsAs: (name, other) =>
+      `“${name}” se lê igual a “${other}”, já salva neste site. Use outro apelido.`,
     notSaved: 'A conta não foi salva.',
     siteWithoutAccounts: 'Esse site não tem contas.',
     ownAccounts: (host) => `${host} tem contas próprias.`,

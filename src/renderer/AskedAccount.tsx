@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AgentPrompt } from '../shared/logins.ts'
 import { messageOf } from './message-of.ts'
 import { SecretInput } from './SecretInput.tsx'
+import { SpelledOut } from './SpelledOut.tsx'
 import { useText } from './text.ts'
 import { useReady } from './use-ready.ts'
 
@@ -15,13 +16,19 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
   const [password, setPassword] = useState('')
   const [allowAgents, setAllowAgents] = useState(false)
   const [error, setError] = useState('')
+  const [name, setName] = useState(prompt.name)
+  // Asked only once the agent's nickname did not get in: what was typed stays, under another.
+  const isNameAsked = error !== '' && prompt.isNameTaken === true
   const answer = (given: { type: 'no' | 'now' } | { type: 'fill' }): void => {
     if (!isReady) return
     window.browser
       .run({
         type: 'answer-login',
         id: prompt.id,
-        answer: given.type === 'fill' ? { type: 'fill', username, password, allowAgents } : given,
+        answer:
+          given.type === 'fill'
+            ? { type: 'fill', username, password, allowAgents, ...(isNameAsked && { name }) }
+            : given,
       })
       .catch((failure: unknown) => {
         setError(messageOf(failure))
@@ -46,6 +53,7 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
           setUsername(event.target.value)
         }}
       />
+      <SpelledOut label={words.username} value={username} />
       <SecretInput
         aria-label={common.password}
         placeholder={common.password}
@@ -57,6 +65,21 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
           setPassword(event.target.value)
         }}
       />
+      {isNameAsked && (
+        <label>
+          {common.nickname}
+          <input
+            value={name}
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+            onChange={(event) => {
+              setName(event.target.value)
+            }}
+          />
+          <SpelledOut label={common.nickname} value={name} />
+        </label>
+      )}
       <label className="check">
         <input
           type="checkbox"
