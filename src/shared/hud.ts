@@ -1,3 +1,4 @@
+import type { AgentState } from './agents.ts'
 import { HUD_CORNERS, type HudCorner } from './settings.ts'
 
 export const HUD_WIDTH = 360
@@ -159,4 +160,48 @@ export function updateOverlayBounds(
     width: safeWidth,
     height: safeHeight,
   }
+}
+
+/** How long a step still counts as what the agent is doing now: as long as a silence. */
+const ACTION_CURRENT = 20_000
+
+const readingTime = (text: string): number => 5000 + text.length * 60
+
+/** What a card says under the name, and until when if it ends by itself. */
+export type HudLine =
+  | { kind: 'needs'; text: string }
+  | { kind: 'paused' }
+  | { kind: 'message' | 'action'; id: number; text: string; until: number }
+
+/**
+ * Decided from the entries alone, so that no new state, remount or change of tab makes a message
+ * stay longer or come back.
+ */
+export function hudLine(
+  {
+    needs,
+    paused,
+    connected,
+    doing,
+    entries,
+  }: Pick<AgentState, 'needs' | 'paused' | 'connected' | 'doing' | 'entries'>,
+  now: number,
+): HudLine | null {
+  if (needs !== null) return { kind: 'needs', text: needs }
+  if (paused) return { kind: 'paused' }
+  const last = (kind: 'message' | 'action') =>
+    entries.findLast((entry) => entry.kind === kind && !entry.past)
+  // A time from after `now` means that the clock was moved back: that ends the line too.
+  const current = (since: number, lasts: number): boolean => now >= since && now < since + lasts
+  const message = last('message')
+  if (message) {
+    const { id, text, at, from = at } = message
+    const lasts = readingTime(text)
+    if (current(from, lasts)) return { kind: 'message', id, text, until: from + lasts }
+  }
+  if (!connected || doing === null) return null
+  const action = last('action')
+  if (!action || !current(action.at, ACTION_CURRENT)) return null
+  const { id, text, at } = action
+  return { kind: 'action', id, text, until: at + ACTION_CURRENT }
 }
