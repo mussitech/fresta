@@ -1,4 +1,4 @@
-import { readsAsAnother, twinOf, type LoginInfo } from '../../shared/logins.ts'
+import { readsAsAnother, sameName, twinOf, type LoginInfo } from '../../shared/logins.ts'
 import { generatePassword } from '../vault/generate-password.ts'
 import type { LoginDesk } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
@@ -39,9 +39,7 @@ export class NewPasswords {
 
   /** The accounts with that name whose password the agent may confirm. */
   find(agent: Agent, name: string): LoginInfo[] {
-    return this.#desk
-      .claimedBy(agent)
-      .filter((one) => one.name.toLowerCase() === name.toLowerCase())
+    return this.#desk.claimedBy(agent).filter((one) => sameName(one.name, name))
   }
 
   /** The account the password is for, once the person lets the agent go on; null for a new one. */
@@ -80,9 +78,7 @@ export class NewPasswords {
     }
     /** The one with that nickname that the agent may write over, read again after any wait. */
     const ownUnconfirmed = (): LoginInfo | null => {
-      const known = this.#vault
-        .list(origin)
-        .find((one) => one.name.toLowerCase() === name.toLowerCase())
+      const known = this.#vault.list(origin).find((one) => sameName(one.name, name))
       const claim = known && this.#desk.claimOf(agent, known.id)
       if (known && !(claim?.isOwn && claim.isNew)) {
         throw new AgentError(

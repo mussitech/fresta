@@ -7,7 +7,7 @@ import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/
 import { AgentMoves, type Asking } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
-import type { LoginInfo } from '../../shared/logins.ts'
+import { inLog, sameName, type LoginInfo } from '../../shared/logins.ts'
 import type { ClockWarning, TabState } from '../../shared/types.ts'
 import { MOST_ON_A_CARD } from '../vault/card-limit.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
@@ -117,11 +117,11 @@ function showSignIn(result: SettledSignIn, { name }: LoginInfo): string {
   const { log } = texts()
   switch (result.end) {
     case 'done':
-      return log.signedIn(name)
+      return log.signedIn(inLog(name))
     case 'email-sent':
-      return log.emailSent(name)
+      return log.emailSent(inLog(name))
     case 'needs-code':
-      return log.needsCode(name)
+      return log.needsCode(inLog(name))
     case 'elsewhere':
       return log.signInElsewhere(result.origin)
   }
@@ -158,8 +158,10 @@ export class ToolRunner {
   readonly #notify: (agent: Agent, request: string, tab: number | null) => void
   readonly #pages = new Map<number, AgentPage>()
   readonly #lastTab = new Map<string, number>()
-  /** What the last list of codes of each agent was made from. It holds no code. */
+  /** The field's tab of the last list of codes of each agent, and what it was made from. No code. */
   readonly #listedFrom = new Map<string, string>()
+  /** How many times each tab was read: a read gives the fields new [ref] numbers. */
+  readonly #reads = new Map<number, number>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
   readonly #leaving = new Map<string, NodeJS.Timeout>()
@@ -532,7 +534,7 @@ export class ToolRunner {
 
   #findLogin(sites: string[], name: string): LoginInfo {
     const logins = sites.flatMap((site) => this.#vault.list(site))
-    const login = logins.find((one) => one.name.toLowerCase() === name.toLowerCase())
+    const login = logins.find((one) => sameName(one.name, name))
     if (login) return login
     const names = logins.map((one) => `"${one.name}"`).join(', ') || 'none'
     throw new AgentError(
@@ -981,7 +983,7 @@ export class ToolRunner {
           : 'It is saved in the vault.'
         return {
           told: `Filled in a new password for "${name}", which you cannot see. ${saved} Now send the form, read the page, and call confirm_password with whether the site took it`,
-          shown: change ? texts().log.changingPassword(name) : texts().log.creatingAccount(name),
+          shown: texts().log[change ? 'changingPassword' : 'creatingAccount'](inLog(name)),
         }
       })
     },
@@ -995,10 +997,7 @@ export class ToolRunner {
           : `"${login.name}" has no new password waiting: nothing changed.`
       }
       const { log } = texts()
-      agent.log(
-        'action',
-        accepted ? log.passwordSaved(login.name) : log.passwordDropped(login.name),
-      )
+      agent.log('action', log[accepted ? 'passwordSaved' : 'passwordDropped'](inLog(login.name)))
       if (accepted) return `"${login.name}" is saved: call login to sign in with it.`
       return isNew
         ? `Noted that the site did not create "${login.name}". It stays saved in case it did: call set_password with the length and symbols the site asks for, or ask the person to remove it.`
@@ -1062,6 +1061,8 @@ export class ToolRunner {
     read_page: async (agent, { scope, include_urls: includeUrls, tab }) => {
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
+      // The [ref] numbers change: a list of codes made before no longer says which field it is for.
+      this.#reads.set(id, (this.#reads.get(id) ?? 0) + 1)
       const text = await page.do(() =>
         page.read({
           scope,
@@ -1124,6 +1125,8 @@ export class ToolRunner {
         )
       }
       const field = this.#pageOf(agent, id)
+      // Counted before the field is looked at, so a read that comes meanwhile voids the list.
+      const reads = this.#reads.get(id) ?? 0
       const shape = await field.do(() => field.codeField(into))
       const mail = this.#pageOf(agent, source)
       const found = await mail.do(() => mail.codes(shape, (raw) => this.#asShown(agent, raw)))
@@ -1138,7 +1141,7 @@ export class ToolRunner {
           : `No code that fits that field was found in tab ${source} outside its lists of messages. Open the message that has it and call fill_code again.`
         throw new AgentError([why, ...unread, TYPE_IT].join(' '))
       }
-      const from = JSON.stringify([source, id, into, shape, found.stamp])
+      const from = JSON.stringify([source, id, into, reads, shape, found.stamp])
       const listedFrom = this.#listedFrom.get(agent.id)
       this.#listedFrom.delete(agent.id)
       // Only a code of a list that was shown, of the same message, tab and field, is filled.
@@ -1300,7 +1303,14 @@ export class ToolRunner {
       return Promise.resolve('Shown.')
     },
     ask_human: (agent, { request, tab }) => {
-      const id = this.#tabs.ownedBy(agent.id).length > 0 ? this.#tabOf(agent, tab) : null
+      const { length } = this.#tabs.ownedBy(agent.id)
+      // The person is taken to this tab: it is not guessed from the one used last.
+      if (tab === undefined && length > 1) {
+        throw new AgentError(
+          'You have more than one tab: call ask_human again with `tab`, the one where the person has to act.',
+        )
+      }
+      const id = length > 0 ? this.#tabOf(agent, tab) : null
       agent.ask(request, id)
       this.#notify(agent, request, id)
       return this.#waitForHuman(agent, HUMAN_WAIT)

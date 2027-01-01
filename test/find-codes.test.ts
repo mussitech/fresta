@@ -8,22 +8,33 @@ const messages: [what: string, message: string, codes: string[]][] = [
   ['split by a space', 'Seu código de acesso é 123 456.', ['123456']],
   ['split by a Unicode dash', 'Introduce este código: 918\u2013273', ['918273']],
   ['digits of another script', 'Your code: \u0664\u0668\u0663\u0669', ['4839']],
-  ['unseen characters inside', 'Your code is HJ\u00adJH-AS\u200b9O', ['HJJHAS9O', 'AS9O', 'HJJH']],
+  ['unseen characters inside', 'Your code is HJ\u00adJH-AS\u200b9O', ['AS9O', 'HJJHAS9O', 'HJJH']],
   ['other scripts around it', 'コードは483920です', ['483920']],
   ['a number beside, after a full width comma', '483920，5分钟内', ['483920']],
   ['a number beside, after a space', 'Code 483920 10 min, 1) 7051', ['483920', '7051']],
-  ['one character in each cell', '4\n8\n3\n9\n2\n0\nExpires', ['483920', '48392', '83920']],
+  [
+    'one character in each cell',
+    '4\n8\n3\n9\n2\n0\nExpires',
+    ['483920', '48392', '4839', '83920', '8392', '3920'],
+  ],
   ['groups of two', 'Code 48 39 20', ['483920', '4839', '3920']],
+  [
+    'capitals only in parts, with a word on both sides',
+    'A Q W K Z P A B',
+    ['AQWKZPAB', 'AQWKZPA', 'AQWKZP', 'QWKZPAB', 'QWKZPA', 'QWKZP', 'WKZPAB', 'WKZPA', 'WKZP'],
+  ],
+  ['a half in small letters', 'Code ab12c-defgh', ['ab12c', 'ab12cdefgh']],
+  ['marked as slanted', '_483920_', ['483920']],
   ['halves, one of letters alone', 'Code X7K QRT', ['X7KQRT']],
-  ['a letter before a number', 'G-123456 is your code', ['G123456', '123456']],
+  ['a letter before a number', 'G-123456 is your code', ['123456', 'G123456']],
   [
     'what may be part of a longer number',
     '12/03/2027, +1 800 555 0199',
-    ['2027', '800555', '0199'],
+    ['2027', '0199', '800555'],
   ],
   [
     'an address, links with and without a scheme, and a UUID are none',
-    'a1234@site.example https://a.example/998877 bank.example/r/AB12CD34 123e4567-e89b-12d3-a456-426614174000',
+    'a1234@site.example HTTPS://A.EXAMPLE/998877 BANK.EXAMPLE/r/AB12CD34 123e4567-e89b-12d3-a456-426614174000',
     [],
   ],
 ]
@@ -51,9 +62,18 @@ void test('no code is in the words around one, however it is written again', () 
   assert.doesNotMatch(shown.join('\n').replace(/\[(\d+|-)\]/g, ''), /\d|k.?7.?q|q.?x|q.?w.?k/i)
 })
 
+void test('capitals no reading takes are hidden where the field takes letters, and only there', () => {
+  // Parts of two sizes, parts with marks between them, and a word too long to be listed.
+  const message = 'YOUR OTP, REF NO: QWK ZP, QWK - ZPT, QWKZPTRSB: 483920'
+  const aroundCode = (takesLetters: boolean): string =>
+    findCodes(message, (code) => /^\d{6}$/.test(code), takesLetters).listed[0]?.around ?? ''
+  assert.doesNotMatch(aroundCode(true), /QW|ZP/)
+  assert.equal(aroundCode(false), 'YOUR OTP, REF NO: QWK ZP, QWK - ZPT, QWKZPTRSB: [1]')
+})
+
 void test('a list that leaves codes out says how many there are, and a cut text that it was', () => {
-  const many = findCodes(Array.from({ length: 20 }, (_, at) => `${5000 + at}.`).join(' '))
-  assert.deepEqual([many.listed.length, many.count, many.cut], [15, 20, false])
+  const many = findCodes(Array.from({ length: 45 }, (_, at) => `${5000 + at}.`).join(' '))
+  assert.deepEqual([many.listed.length, many.count, many.cut], [40, 45, false])
   assert.equal(findCodes(`${'a '.repeat(25_000)}483920`).cut, true)
 })
 

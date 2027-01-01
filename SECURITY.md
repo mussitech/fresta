@@ -149,8 +149,8 @@ reproduce it. Only the latest release gets fixes.
   Once asked for, a file keeps its owner if the tab closes or changes hands. One exception: a download link
   that redirects to another site which takes more than five seconds to answer. While the tab is open, its
   file belongs to whoever used the tab last, so yours can go to the agent, and the agent's can be saved as
-  yours without the question. If Fresta cannot tell whose it is, which a page that floods it with requests
-  can cause even for yours, or the agent left, it is cancelled where it would be asked about. **Retry**
+  yours without the question. If Fresta cannot tell whose it is, as when that tab has closed, or a page
+  floods it with requests, which can happen even to yours, or the agent left, it is cancelled where it would be asked about. **Retry**
   makes it yours, where there is one. A sandboxed frame has no site for **Always on this site** to cover.
   After its profile closes, only your downloads go on. This asks before the agent gets the file; it is not a
   sandbox: a program running as your user can read your files without Fresta.

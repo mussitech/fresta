@@ -67,6 +67,13 @@ const PAIRED_APOSTROPHES = new RegExp(
   'gu',
 )
 
+/**
+ * One value of a sentence. Anything but plain ASCII keeps its direction to itself: no list of the
+ * scripts written right to left to fall behind.
+ */
+export const apart = (text: string): string =>
+  /^[ -~]*$/.test(text) ? text : `\u2068${text}\u2069`
+
 /** A file or folder name as it may be shown: nothing in it passes for another name. */
 export const visible = (name: string): string =>
   replaceUnseen(name, codeOf).replace(LONG_BLANK, (run) => `⟨␣×${lengthOf(run)}⟩`)

@@ -7,6 +7,7 @@ import {
   readsAsAnother,
   twinOf,
   nicknameOf,
+  nameKey,
   ownerOf,
   type AgentPermission,
   type StillAllowed,
@@ -21,6 +22,8 @@ import {
   signInSiteActions,
   siteOf,
   type SiteInfo,
+  keptName,
+  sameName,
 } from '../../shared/logins.ts'
 import type { AgentAccounts, Settings } from '../../shared/settings.ts'
 import { quotedName } from '../../shared/unseen.ts'
@@ -549,9 +552,7 @@ export class LoginDesk {
       if (covered()) return true
       const once = this.#onceFor(key)
       if (!once) return false
-      const named = this.#vault
-        .list(origin)
-        .find((login) => login.name.toLowerCase() === name.toLowerCase())
+      const named = this.#vault.list(origin).find((login) => sameName(login.name, name))
       return once.created === undefined || once.created === named?.id
     }
     if (allowed()) return 'yes'
@@ -1004,7 +1005,7 @@ export class LoginDesk {
   ): Promise<Outcome | SavedAs> {
     if (this.#isDisposed()) return 'no'
     const asked = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
-    const key = `add ${agent.id} ${asked.origin} ${asked.name.toLowerCase()}`
+    const key = `add ${agent.id} ${asked.origin} ${nameKey(asked.name)}`
     const existingDraft = this.#draftByKey(key)
     const form = existingDraft?.form ?? asked
     // A card or form already up for this answers this call too, whatever nickname it saves.
@@ -1014,12 +1015,9 @@ export class LoginDesk {
     const added = (): boolean =>
       // Saved, but not yet all that was asked for: not done.
       (record.saved === undefined || record.name !== undefined) &&
-      this.#vault
-        .list(form.origin)
-        .some((login) => login.name.toLowerCase() === savedName().toLowerCase())
+      this.#vault.list(form.origin).some((login) => sameName(login.name, savedName()))
     const told = (outcome: Outcome): Outcome | SavedAs =>
-      outcome === 'yes' &&
-      savedName().toLowerCase() !== wanted.name.trim().slice(0, 60).toLowerCase()
+      outcome === 'yes' && !sameName(savedName(), keptName(wanted.name))
         ? { savedAs: savedName() }
         : outcome
     if (added()) return told('yes')
@@ -1027,7 +1025,10 @@ export class LoginDesk {
     // As for one the agent creates, and before the person is asked. A card already up was checked.
     const isUp = this.#pending.some((pending) => pending.key === key)
     const twin = isUp ? undefined : twinOf(this.#vault.list(form.origin), form.name)
-    if (twin) throw new AgentError(readsAsAnother(form.name, twin.name))
+    if (twin) {
+      const other = readsAsAnother(form.name, twin.name)
+      throw new AgentError(`${other} To sign in with that one, call login with "${twin.name}".`)
+    }
     const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,
@@ -1267,8 +1268,9 @@ export class LoginDesk {
         const base = nickname || (owner?.name ?? nicknameOf(typed, origin))
         // A nickname of theirs that is taken is refused, unless it is the one of that account,
         // or of the one the card named before it changed.
-        const ofNamed = this.#vault.find(named ?? '')?.name.toLowerCase()
-        const isKept = nickname !== '' && !owner && nickname.toLowerCase() !== ofNamed
+        const ofNamed = this.#vault.find(named ?? '')?.name
+        const isOfNamed = ofNamed !== undefined && sameName(nickname, ofNamed)
+        const isKept = nickname !== '' && !owner && !isOfNamed
         const name = over?.name ?? (isKept ? nickname : freeName(base, this.#namesOn(origin), '-'))
         const form = { origin, name, username: typed, kind, password, code: '' }
         await this.#writeOnCard(form, over && { ...this.#seen(over), only: 'over' }, context)
@@ -1387,7 +1389,7 @@ export class LoginDesk {
   }
 
   #namesOn(origin: string): Set<string> {
-    return new Set(this.#vault.list(origin).map((login) => login.name.toLowerCase()))
+    return new Set(this.#vault.list(origin).map((login) => nameKey(login.name)))
   }
 
   /** The site took the password: what was for now and led to it is spent. */
@@ -1673,7 +1675,7 @@ type Question = WithoutId<LoginPrompt>
 
 /** One card, and one "just this time", for each account an agent wants to create. */
 function newKey(agent: Agent, origin: string, name: string, username: string): string {
-  const account = JSON.stringify([name.trim().slice(0, 60).toLowerCase(), username.trim()])
+  const account = JSON.stringify([keptName(name).toLowerCase(), username.trim()])
   return `new ${agent.id} ${account} ${origin}`
 }
 
