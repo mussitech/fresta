@@ -49,11 +49,16 @@ reproduce it. Only the latest release gets fixes.
   file you can read. Without the question, the file goes from where it is, with no copy.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
-  agent, only after your yes. No answer in five minutes, a no, a closed tab or a closed Fresta cancels it
-  and deletes what was saved. Fresta decides who started a download by what last drove the tab: an
-  agent's tool, or your click, key or toolbar. What you download is not asked about. In a tab an agent is
-  driving, a page that starts a download by itself counts as the agent's. This is a question before the
-  agent gets the file, not a sandbox: a program running as your user can read your files without Fresta.
+  agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
+  while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
+  saved. Who started a download is fixed when its request is sent, by what last drove the tab: an agent's
+  tool, or your click, key or toolbar. It stays so if the tab closes or changes hands before the file
+  comes, and then the card shows in the window in front. What you download is not asked about. In a tab
+  an agent is driving, a page that starts a download by itself counts as the agent's. A download that
+  nothing tells the author of is cancelled; press Retry to have it as yours. Retry gives it to the agent
+  that got it only while that agent is connected. A sandboxed frame has no site, so no **Always here**
+  covers it. This is a question before the agent gets the file, not a sandbox: a program running as your
+  user can read your files without Fresta.
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
