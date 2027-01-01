@@ -7,6 +7,7 @@ import {
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
 import { useText } from '../../text.ts'
+import { useMounted } from '../../useMounted.ts'
 import { Breadcrumb } from '../Breadcrumb.tsx'
 import { AccountForm } from './AccountForm.tsx'
 import { hostOf } from './login-form.ts'
@@ -35,6 +36,7 @@ export function AccountScreen({
   onClose,
 }: Props) {
   const { accounts: words, common } = useText()
+  const isMounted = useMounted()
   const isNew = form.id === undefined
   const saved = logins.find(({ id }) => id === form.id)
   return (
@@ -59,7 +61,15 @@ export function AccountScreen({
         onClose={onClose}
       />
       {saved && <SetAsidePasswords key={saved.id} login={saved} />}
-      {saved && <RemoveAccount key={`remove ${saved.id}`} login={saved} onRemoved={onClose} />}
+      {saved && (
+        <RemoveAccount
+          key={`remove ${saved.id}`}
+          login={saved}
+          onRemoved={() => {
+            if (isMounted.current) onClose()
+          }}
+        />
+      )}
     </>
   )
 }

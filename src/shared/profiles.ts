@@ -204,7 +204,9 @@ export function normalizeProfileName(raw: unknown): string | null {
  * up, and `most` characters at most. Null when nothing is left.
  */
 export function cleanName(raw: string, most: number): string | null {
-  const cleaned = replaceUnseen(raw.replace(LINE_BREAK_OR_TAB, ' '), () => '')
+  // Cut before it is cleaned: a name of millions of characters is not worth reading whole.
+  const read = raw.slice(0, most * 16).replace(LINE_BREAK_OR_TAB, ' ')
+  const cleaned = replaceUnseen(read, () => '')
     .trim()
     .slice(0, most)
     .trim()
