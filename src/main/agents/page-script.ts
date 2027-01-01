@@ -2019,6 +2019,7 @@ export function createPageTools(
           // What a field holds is not text of the message.
           if (['br', 'input', 'textarea', 'select'].includes(element.localName)) return
           if (isCustomTextbox(element) && isSecretCustomTextbox(element)) return
+          if (isRangeWidget(element) && isSecretRangeWidget(element)) return
         }
 
         const overlayInput = isOverlayStyledInput(element)
@@ -2159,6 +2160,9 @@ export function createPageTools(
           flush()
           rows++
         }
+        // "483920" and a button "Copy" beside it are two words, not one.
+        const gap = plain && rawInteractive ? ' ' : ''
+        line += gap
         let shouldWalkChildren = true
         if (isInteractive) {
           flush()
@@ -2217,6 +2221,7 @@ export function createPageTools(
           }
           if (block && style.display !== 'table-cell') flush()
         }
+        line += gap
         if (isRow) {
           flush()
           rows--
@@ -3772,7 +3777,7 @@ export function createPageTools(
   const SIGNING_IN =
     /\b(sign(ing)? ?in|log(ging)? ?in|two[- ]?(factor|step)|2fa|authenticat\w+|verify (your|it'?s)|(sent|emailed|texted) (you|to|a|the)|check your (e-?mail|inbox|phone)|entrar|iniciar sesi[oó]n|enviamos)\b/i
   const PAYING =
-    /\b(card|cart[aã]o|tarjeta|cvv|cvc|visa|mastercard|amex|payment|checkout|billing|pay now|pagamento|pagar)\b/i
+    /\b(card|cart[aã]o|tarjeta|cvv|cvc|visa|mastercard|amex|payment|checkout|billing|pay|pagamento|pagar|place (your )?order|cart|back of)\b/i
 
   const namedAs = (input: Element): string =>
     namesOf(input).map(normalizeSensitiveCandidate).join(' | ')
@@ -3810,8 +3815,8 @@ export function createPageTools(
     ) {
       return 'forbidden'
     }
-    if (isOneTime) return null
     if (PASSWORD_WORD.test(names.replace(ONE_TIME, ' '))) return 'forbidden'
+    if (isOneTime) return null
     if (input.type === 'password') {
       const words = wordsAround(input).replace(ONE_TIME, ' code ')
       const isCodeBoxes =
@@ -3819,13 +3824,17 @@ export function createPageTools(
         isSingleCharInput(input) &&
         CODE.test(words) &&
         !PASSWORD_WORD.test(words) &&
-        !SENSITIVE_PIN_NAME.test(words)
+        !SENSITIVE_PIN_NAME.test(words) &&
+        // "Create your passcode" asks for a secret to keep.
+        (!/\bpasscode\b/i.test(words) || SIGNING_IN.test(words))
       if (!isCodeBoxes) return 'forbidden'
     }
     if (!SECURITY_CODE.test(names)) return null
     const words = wordsAround(input)
-    if (PAYING.test(words)) return 'forbidden'
-    return SIGNING_IN.test(words) ? null : 'not-a-code-field'
+    const isSigningIn = SIGNING_IN.test(words)
+    // With words of both it is not sure, and it does not call it a card field.
+    if (PAYING.test(words)) return isSigningIn ? 'not-a-code-field' : 'forbidden'
+    return isSigningIn ? null : 'not-a-code-field'
   }
 
   /** The field or boxes that start at `element`, wherever the page has them. */

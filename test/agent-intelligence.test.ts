@@ -5495,6 +5495,7 @@ const codeFields: [
   attrs: Record<string, string>,
   takes: boolean,
   type?: string,
+  boxes?: number,
 ][] = [
   ['a card security code', 'Confirm your payment', { 'aria-label': 'Security code' }, false],
   ['a CVV2 code', 'Confirm', { 'aria-label': 'CVV2 code' }, false],
@@ -5511,17 +5512,33 @@ const codeFields: [
   ['autocomplete one-time-code', 'Sign in', { autocomplete: 'one-time-code' }, true, 'password'],
   ['a password', 'Enter your code', { 'aria-label': 'Password' }, false, 'password'],
   ['a masked field', 'Enter your code', { 'aria-label': 'Code' }, false, 'password'],
+  [
+    'a new password marked one-time-code',
+    'Sign in',
+    { 'aria-label': 'New password', autocomplete: 'one-time-code' },
+    false,
+  ],
+  ['a security code to place an order', 'Place your order', { name: 'security_code' }, false],
+  ['six masked boxes', 'Enter the code we sent', {}, true, 'password', 6],
+  ['masked boxes of a new passcode', 'Create your passcode', {}, false, 'password', 6],
 ]
 
-for (const [what, words, attrs, takes, type = 'text'] of codeFields) {
+for (const [what, words, attrs, takes, type = 'text', boxes = 1] of codeFields) {
   void test(`a code from a message and ${what}`, () => {
     const { doc, el } = makeDoc()
     const other = el('input', { type: 'text', attrs: { 'aria-label': 'Verification code' } })
-    const input = el('input', { type, attrs })
+    const inputs = Array.from({ length: boxes }, () =>
+      el('input', {
+        type,
+        attrs: boxes > 1 ? { ...attrs, maxlength: '1' } : attrs,
+        // Boxes are one row by their top.
+        rect: Object.assign({ top: BOX.y }, BOX),
+      }),
+    )
     // The field given is not the first code field of the page.
     doc.documentElement = el('html').append(
       el('form').append(other),
-      el('form', { text: words }).append(input),
+      el('form', { text: words }).append(...inputs),
     )
     const tools = makeSandbox(doc, 'https://app.test/verify')
     tools.read()

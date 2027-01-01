@@ -1,7 +1,8 @@
 /**
  * The codes a message gives, as text in and codes out. A code has 4 to 8 digits, also written as
  * "123 456" or "123-456", or letters and digits together. It stands near a word for code in
- * English, Portuguese or Spanish, or near the words that the agent saw beside it.
+ * English, Portuguese or Spanish, or where a person reads it as the code of the words that the agent
+ * saw beside it.
  */
 
 const WORD =
@@ -28,9 +29,12 @@ const SAYS_NOW = /(?:(?<!\p{L})(?:is|é|es)|:)\s*$/iu
 const STATE_BEFORE = /, ?[A-Z]{2} $/
 const AMOUNT =
   /^\d+(?:p|k|kb|mb|gb|tb|px|pt|ms|min|km|cm|mm|kg|mg|ml|hz|khz|mhz|ghz|mah|kw|am|pm|th|st|nd|rd|fps|dpi|mp|usd|eur|brl|gbp|[smhdglwvx])$/i
-/** Between a word and a code of letters only: "code: ABCD", "code is ABCD", or a line of its own. */
-const LEADS_TO_LETTERS = /^(?: ?(?:is|é|es)(?!\p{L}))? ?:?[ \n]?$/iu
+/** Between words and the code that they lead to: "code: ABCD", "code is ABCD", or the next line. */
+const LEADS = /^(?: ?(?:is|é|es)(?!\p{L}))? ?:?[ \n]?$/iu
 const ALONE_AFTER = /^\.?(?:\n|$)/
+/** What may stand before a code that starts its line, and after one that ends it. */
+const LINE_START = /^[^\p{L}\p{N}]*(?:[A-Z]-)?$/u
+const LINE_END = /^[^\p{L}\p{N}\n]*\n$/u
 
 /** How far after its word a code may start, and how far before it may end. */
 const AFTER_WORD = 100
@@ -70,13 +74,54 @@ export function showsWords(text: string, near: string): boolean {
   return wordsOf(plainOf(text), near).length > 0
 }
 
-const distance = (word: Span, code: Span): number => {
-  if (word.end <= code.start && code.start - word.end <= AFTER_WORD) return code.start - word.end
-  // At the same distance, the one after the words wins: "Your code is 123456".
-  if (word.start >= code.end && word.start - code.end <= BEFORE_WORD) {
-    return word.start - code.end + 0.5
+const inReach = (word: Span, code: Span): boolean =>
+  code.start - word.end <= AFTER_WORD && word.start - code.end <= BEFORE_WORD
+
+const lineStartOf = (text: string, at: number): number => text.lastIndexOf('\n', at) + 1
+
+function lineEndOf(text: string, at: number): number {
+  const end = text.indexOf('\n', at)
+  return end < 0 ? text.length : end
+}
+
+const startsLine = (text: string, { start }: Span): boolean =>
+  LINE_START.test(text.slice(lineStartOf(text, start), start))
+
+function lineAbove(text: string, at: number): string {
+  const end = lineStartOf(text, at) - 1
+  return end < 0 ? '' : text.slice(lineStartOf(text, end - 1), end)
+}
+
+/** What a person reads as the code of these words. Two different codes: it is not sure. */
+function besideWords<Code extends Span>(plain: string, word: Span, found: Code[]): Code[] {
+  const lineStart = lineStartOf(plain, word.start)
+  const lineEnd = lineEndOf(plain, word.end)
+  const after = found.find((code) => code.start >= word.end && inReach(word, code))
+  const led = after && LEADS.test(plain.slice(word.end, after.start)) ? after : undefined
+  // "New code: 483920", also with an old one before the words.
+  if (led && led.start < lineEnd) return [led]
+  const onLine = found.filter((code) => code.start < lineEnd && code.end > lineStart)
+  if (onLine.length > 0) {
+    const close = onLine.filter((code) => inReach(word, code))
+    return led ? [...close, led] : close
   }
-  return Infinity
+  // "Your code is" and the code under it.
+  if (led && SAYS_NOW.test(plain.slice(word.start, led.start))) return [led]
+  // The code alone on the line before, and what the next line with a code starts with.
+  const last = found.findLast((code) => code.end <= lineStart)
+  const alone =
+    last !== undefined &&
+    inReach(word, last) &&
+    startsLine(plain, last) &&
+    LINE_END.test(plain.slice(last.end, lineStart)) &&
+    // Under "Old code" it is the code of those words, not of these.
+    lineAbove(plain, last.start).search(WORD) < 0
+  const next = found.find((code) => code.start > lineEnd && inReach(word, code))
+  const below =
+    next && startsLine(plain, next)
+      ? found.filter((code) => code.start >= next.start && code.end <= lineEndOf(plain, next.end))
+      : []
+  return alone ? [last, ...below] : below
 }
 
 function isCode(plain: string, { start, end }: Span, code: string, words: Span[]): boolean {
@@ -90,10 +135,8 @@ function isCode(plain: string, { start, end }: Span, code: string, words: Span[]
     return !(code.length === 5 && STATE_BEFORE.test(before))
   }
   if (/^[A-Z]+$/.test(code)) {
-    return (
-      ALONE_AFTER.test(after) &&
-      words.some((word) => word.end <= start && LEADS_TO_LETTERS.test(plain.slice(word.end, start)))
-    )
+    const word = words.findLast((one) => one.end <= start)
+    return word !== undefined && ALONE_AFTER.test(after) && LEADS.test(plain.slice(word.end, start))
   }
   // One case only, and not an amount with its unit, as "1080p".
   const isOneCase = code === code.toUpperCase() || code === code.toLowerCase()
@@ -102,28 +145,26 @@ function isCode(plain: string, { start, end }: Span, code: string, words: Span[]
 
 /**
  * The different codes in `text`, without the space or dash inside them, in the order they come. With
- * `near`, only the one closest to each place that shows those words. `fits` drops what the field
- * cannot take.
+ * `near`, only what a person reads as the code of each place that shows those words. `fits` drops
+ * what the field cannot take. `anywhere` also takes a code with no word beside it.
  */
 export function findCodes(
   text: string,
-  { near, fits = () => true }: { near?: string; fits?: (code: string) => boolean } = {},
+  {
+    near,
+    fits = () => true,
+    anywhere = false,
+  }: { near?: string; fits?: (code: string) => boolean; anywhere?: boolean } = {},
 ): string[] {
   const plain = plainOf(text)
   const words = near === undefined ? spansOf(plain, WORD) : wordsOf(plain, near)
   const found = [...plain.matchAll(CANDIDATE)].flatMap(({ index, 0: shown }) => {
     const span = { start: index, end: index + shown.length }
     const code = shown.replace(/[ -]/g, '')
-    return isCode(plain, span, code, words) && fits(code) ? [{ ...span, code }] : []
+    return isCode(plain, span, code, words) ? [{ ...span, code }] : []
   })
-  const codes =
-    near === undefined
-      ? found.filter((code) => words.some((word) => distance(word, code) < Infinity))
-      : words.flatMap((word) => {
-          const [closest] = found
-            .filter((code) => distance(word, code) < Infinity)
-            .sort((one, other) => distance(word, one) - distance(word, other))
-          return closest ? [closest] : []
-        })
-  return [...new Set(codes.map(({ code }) => code))]
+  let codes = found
+  if (near !== undefined) codes = words.flatMap((word) => besideWords(plain, word, found))
+  else if (!anywhere) codes = found.filter((code) => words.some((word) => inReach(word, code)))
+  return [...new Set(codes.map(({ code }) => code).filter(fits))]
 }

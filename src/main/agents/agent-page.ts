@@ -238,7 +238,7 @@ function effectOfCommand(method: string, params: object): Effect {
 
 /** The last way on when the browser cannot do it. Not for password or card fields. */
 export const TYPE_IT =
-  'As the person asked you for this code, you may type it with type_text. Otherwise use ask_human.'
+  'Only if the person asked you for this code, and the message is from the site that asks, you may type it with type_text. Otherwise use ask_human.'
 
 function codeRefusal(ref: number, why: 'forbidden' | 'not-a-code-field'): AgentError {
   if (why === 'forbidden') {
@@ -1086,15 +1086,15 @@ export class AgentPage {
 
   /**
    * The codes that fit the field, in what the page shows. A row of a list of messages counts only
-   * with `near`, and only when the rest of the page does not show those words: an old code of the
-   * list must not go in place of the one of the open message. The [ref] numbers of the last read
+   * with `near`, and only when the rest of the page shows neither those words nor a code that fits:
+   * an old code of the list must not go in place of the one of the open message. The [ref] numbers of the last read
    * stay as they were.
    */
   async codes(
     near: string | undefined,
     shape: CodeShape,
     hideSecrets: (text: string) => string,
-  ): Promise<{ codes: string[]; onlyInList: boolean }> {
+  ): Promise<{ codes: string[]; why?: 'only-in-list' | 'words-not-there' }> {
     const read = await this.read({ preserveRefs: true, plain: true, scope: 'page', hideSecrets })
     // Lines of the browser, not of the page: an address of a frame has digits too.
     const lines = read
@@ -1109,12 +1109,17 @@ export class AgentPage {
       (shape.boxes > 1 ? code.length === shape.boxes : true) &&
       (shape.longest < 0 || code.length <= shape.longest) &&
       (!shape.digits || /^\d+$/.test(code))
-    const codes = findCodes(message, { near, fits })
     if (near !== undefined && !showsWords(message, near)) {
-      return { codes: findCodes(list, { near, fits }), onlyInList: false }
+      if (findCodes(message, { fits, anywhere: true }).length > 0) {
+        return { codes: [], why: 'words-not-there' }
+      }
+      return { codes: findCodes(list, { near, fits }) }
     }
-    const onlyInList = near === undefined && codes.length === 0
-    return { codes, onlyInList: onlyInList && findCodes(list, { fits }).length > 0 }
+    const codes = findCodes(message, { near, fits })
+    if (near === undefined && codes.length === 0 && findCodes(list, { fits }).length > 0) {
+      return { codes, why: 'only-in-list' }
+    }
+    return { codes }
   }
 
   /** What the field `ref` takes, or why no code from a message goes there. */

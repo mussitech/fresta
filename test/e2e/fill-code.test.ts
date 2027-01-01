@@ -39,7 +39,7 @@ const PAGES: Record<string, string> = {
     <div>Your verification code is:<br><b>483 920</b><br>It expires in 10 minutes.</div>
     <p>Acme, 1 Main St, San Francisco, CA 94103. Help: help@example.com</p>`,
   '/two': `<title>Mail</title><div><p>Old code: 111222</p><button>Reply to the old</button></div>
-    <div><p>New code: ${CODE}</p><button>Reply to the new</button></div>`,
+    <div><p>New code: ${CODE}<button>Copy</button></p><button>Reply to the new</button></div>`,
   '/one': `<title>Code</title><form><label>Verification code <input autocomplete="one-time-code"></label>
     <label>Password <input type="password"></label></form>${REPORT}`,
   '/boxes': `<title>Code</title><form><h2>Enter your verification code</h2>
@@ -51,13 +51,14 @@ void test(
   'the code of a message goes into the code field, and the agent is never told it',
   { timeout: 90_000 },
   async (context) => {
-    let got = ''
+    // Every report: the boxes send one each, and they may arrive out of order.
+    const got = new Set<string>()
     const site = createServer((request, response) => {
       if (request.url === '/got') {
         let body = ''
         request.on('data', (chunk: Buffer) => (body += chunk.toString()))
         request.on('end', () => {
-          got = body
+          got.add(body)
           response.end()
         })
         return
@@ -119,7 +120,7 @@ void test(
     }
     const tabOf = (said: string): number => Number(/Tab (\d+)/.exec(said)?.[1])
     const holds = async (value: string): Promise<void> => {
-      while (got !== value) await sleep(50, undefined, { signal: context.signal })
+      while (!got.has(value)) await sleep(50, undefined, { signal: context.signal })
     }
     const fill = async (input: Record<string, unknown>) => {
       const result = await answer('fill_code', input)
@@ -135,6 +136,16 @@ void test(
     assert.ok(refused.isError, refused.text)
     assert.match(refused.text, /password or card field/)
     assert.doesNotMatch(refused.text, /type_text/)
+
+    // The list has the words of `near`, and the open message has another code.
+    const old = await fill({
+      into: refOf(one, 'Verification code'),
+      from_tab: mail,
+      near: 'Your code is',
+      tab: code,
+    })
+    assert.ok(old.isError, old.text)
+    assert.match(old.text, /not in the open message/)
 
     const filled = await fill({ into: refOf(one, 'Verification code'), from_tab: mail, tab: code })
     assert.ok(!filled.isError, filled.text)

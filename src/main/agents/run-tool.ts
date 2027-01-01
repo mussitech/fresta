@@ -1123,12 +1123,17 @@ export class ToolRunner {
       const field = this.#pageOf(agent, id)
       const shape = await field.do(() => field.codeField(into))
       const mail = this.#pageOf(agent, source)
-      const { codes, onlyInList } = await mail.do(() =>
+      const { codes, why } = await mail.do(() =>
         mail.codes(near, shape, (raw) => this.#asShown(agent, raw)),
       )
       const [code, another] = codes
       if (code === undefined) {
-        if (onlyInList) {
+        if (why === 'words-not-there') {
+          throw new AgentError(
+            `The words of \`near\` are not in the open message of tab ${source}, so nothing was filled. Give words that it shows beside the code. ${TYPE_IT}`,
+          )
+        }
+        if (why === 'only-in-list') {
           throw new AgentError(
             `The only code in tab ${source} is in a list of messages, so nothing was filled: open the message and call fill_code again, or give \`near\`. ${TYPE_IT}`,
           )
