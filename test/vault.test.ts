@@ -14,10 +14,12 @@ import {
   typedInto,
   signInAccessOf,
   SECRET_SHOWN_FOR,
+  ownerOf,
   siteOf,
   type LoginForm,
   type LoginPrompt,
   type ShownAccount,
+  type ShownOwner,
 } from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
@@ -212,6 +214,7 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['constructor', 'ready', 'isOpen', 'isReadable', 'homeOf', 'siteFor', 'sites', 'list'],
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
+    'isAsSeen',
     'askers',
     'agentsWords',
   ]
@@ -455,7 +458,7 @@ void test('an agent cannot ask for an account that reads as another of the site'
   const vault = new Vault(newPath(), cipher)
   await vault.save({ ...form, name: 'admin one' })
   const desk = deskOf(vault)
-  const twin = { ...form, name: 'ａdmin  one', password: '' }
+  const twin = { ...form, name: 'ａdmin\uFFFC  one\u070F', password: '' }
   await assert.rejects(desk.request(agent, twin, 5), /reads the same as "admin one"/)
   assert.equal(desk.prompt, null)
 })
@@ -539,16 +542,15 @@ void test('the words an agent chose stay marked once the account is the person�
   const longMade = new Vault(newPath(), cipher)
   await longMade.save(long, true)
   assert.deepEqual(await takeOver(longMade, kept), [false, true], 'created')
-  const longAsked = new Vault(newPath(), cipher)
-  await longAsked.save(long, false, undefined, long)
-  assert.deepEqual(await takeOver(longAsked, kept), [false, true], 'asked for')
-
   // A card about an account that is gone by the time of the answer saves a copy, marked as well.
   const vault = new Vault(newPath(), cipher)
   const { id } = await vault.save(form, true)
   const desk = deskOf(vault)
   desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
   await vault.save({ ...form, name: 'mine' })
+  await vault.save({ ...form, id, name: 'renamed', password: '' })
+  const old = promptOf(desk)
+  assert.deepEqual(old?.kind === 'update' && [old.isCopy, old.agentMark], [true, 'asked'])
   await vault.remove(id)
   const gone = promptOf(desk)
   assert.equal(gone?.kind === 'update' && gone.agentMark, 'asked', 'the copy will say so')
@@ -574,7 +576,7 @@ void test('of two requests that read alike, only one is saved under the name ask
   writes = 1
   await assert.rejects(desk.answer(cardId(), { ...filled, allowAgents: true }), /disk full/)
   const again = promptOf(desk)
-  assert.equal(again?.kind === 'add' && again.isNameTaken, false)
+  assert.deepEqual(again?.kind === 'add' && [again.saved, again.isNameTaken], [0, false])
   writes = Infinity
   await desk.answer(cardId(), filled)
   assert.equal(await first, 'yes')
@@ -634,7 +636,8 @@ void test('asks who signed in when the page does not say', async () => {
     desk.offer({ origin: site, username: '', password })
     const { prompt } = desk
     assert.ok(prompt?.kind === 'save' && prompt.username === '')
-    await desk.answer(prompt.id, { type: 'save', username, name: '' })
+    const over = ownerOf(prompt.accounts ?? [], username, '')
+    await desk.answer(prompt.id, { type: 'save', username, name: '', over })
   }
   await answer('first one', ' ana@shop.test ')
   assert.deepEqual(
@@ -647,6 +650,31 @@ void test('asks who signed in when the page does not say', async () => {
   await answer('second one', 'ana@shop.test')
   assert.equal(vault.list().length, 1)
   assert.equal(vault.reveal(vault.list()[0]?.id ?? '').password, 'second one')
+})
+
+void test('the card to save one writes over only the account it named', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const desk = deskOf(vault)
+  const typed = { type: 'save' as const, username: form.username, name: '' }
+  const offer = (password: string): { id: number; over: ShownOwner | undefined } => {
+    desk.offer({ origin: site, username: '', password })
+    const prompt = promptOf(desk)
+    assert.ok(prompt?.kind === 'save')
+    return { id: prompt.id, over: ownerOf(prompt.accounts ?? [], form.username, '') }
+  }
+  const unsaid = offer('second one')
+  await desk.answer(unsaid.id, typed)
+  assert.equal(vault.reveal(id).password, form.password)
+  assert.equal(vault.list().length, 2)
+  await vault.remove(vault.list()[1]?.id ?? '')
+  // Renamed between the card and the press: a new one is saved.
+  const stale = offer('third one')
+  assert.equal(stale.over?.id, id)
+  await vault.save({ ...form, id, name: 'renamed', password: '' })
+  await desk.answer(stale.id, { ...typed, over: stale.over })
+  assert.equal(vault.reveal(id).password, form.password)
+  assert.equal(vault.list().length, 2)
 })
 
 void test('a site shares its group, environment and domains with all its accounts', async () => {

@@ -11,6 +11,7 @@ import {
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
+  ownerOf,
 } from '../src/shared/logins.ts'
 import { parseProfileSettings, type AgentAccounts } from '../src/shared/settings.ts'
 
@@ -802,8 +803,9 @@ void test('Save writes over an account only when the username points at one', as
   const save = async (username: string, name: string, password: string): Promise<void> => {
     desk.offer({ origin: site, username: 'guessed by the page', password })
     const { prompt } = desk
-    assert.equal(prompt?.kind, 'save')
-    await desk.answer(prompt.id, { type: 'save', username, name })
+    assert.ok(prompt?.kind === 'save')
+    const over = ownerOf(prompt.accounts ?? [], username, name)
+    await desk.answer(prompt.id, { type: 'save', username, name, over })
   }
   await save('', '', 'typed')
   await save(form.username, 'second', 'of the second')

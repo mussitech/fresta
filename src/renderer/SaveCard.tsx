@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { nicknameOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
+import { nicknameOf, ownerOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
 import { visible } from '../shared/unseen.ts'
 import { AccountName } from './AccountName.tsx'
+import { SpelledOut } from './SpelledOut.tsx'
 import { KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -10,14 +11,21 @@ import { useReady } from './use-ready.ts'
 
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
-  const { accountForm, accounts, common, save } = useText()
+  const { accountForm, accounts, ask, common, save } = useText()
   const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
+  const isCopy = prompt.kind === 'update' && prompt.isCopy === true
   const byEmail = isNew && !prompt.hasPassword
+  // The saved account whose password saving would change, by the rule of the write.
+  const owner =
+    prompt.kind === 'save' && prompt.hasPassword
+      ? ownerOf(prompt.accounts ?? [], username, name)
+      : undefined
+  const ownerMark = owner?.agentMark ? accounts.agentMarks[owner.agentMark] : ''
   const answer = (given: LoginAnswer): void => {
     if (!isReady) return
     window.browser
@@ -35,7 +43,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
     >
       <header>
         <span className="ask-key">{KEY}</span>
-        <h1 id="ask">{isNew ? save.account : save.update}</h1>
+        <h1 id="ask">{isNew && !owner ? save.account : save.update}</h1>
       </header>
       <div className="ask-account">
         <Monogram host={host} />
@@ -43,8 +51,17 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           <strong className="label">
             {isNew ? <bdi>{host}</bdi> : <AccountName name={prompt.name} />}
           </strong>
-          <span className="label">
-            {isNew ? (
+          <span
+            className={owner ? 'label ask-owner' : 'label'}
+            title={owner && [ownerMark, visible(owner.name)].filter(Boolean).join(' · ')}
+          >
+            {owner ? (
+              // One line, as the one it takes the place of: nothing moves while they type.
+              <>
+                {ownerMark && `${ownerMark} · `}
+                <AccountName name={owner.name} />
+              </>
+            ) : isNew ? (
               byEmail ? (
                 save.byEmail
               ) : (
@@ -70,7 +87,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
         className="ask-fields"
         onSubmit={(event) => {
           event.preventDefault()
-          answer(isNew ? { type: 'save', username, name } : { type: 'now' })
+          answer(isNew ? { type: 'save', username, name, over: owner } : { type: 'now' })
         }}
       >
         {isNew && (
@@ -86,12 +103,14 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
                   setUsername(event.target.value)
                 }}
               />
+              {/* As typed in the page, by the person or by an agent before them. */}
+              <SpelledOut label={accountForm.username} value={username} />
             </label>
             <label>
               {common.nickname}
               <input
                 value={name}
-                placeholder={visible(nicknameOf(username, prompt.origin))}
+                placeholder={visible(owner?.name ?? nicknameOf(username, prompt.origin))}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(event) => {
@@ -102,6 +121,10 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           </>
         )}
         <p id="why">{isNew && prompt.username === '' ? save.noUsername : save.why}</p>
+        {prompt.kind === 'save' && !!prompt.saved && (
+          <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
+        )}
+        {isCopy && <p className="ask-scope">{save.asCopy}</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button
@@ -113,7 +136,9 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           >
             {common.notNow}
           </button>
-          <button className="primary">{isNew ? save.saveButton : save.updateButton}</button>
+          <button className={isNew ? 'primary ask-save' : 'primary'}>
+            {(isNew && !owner) || isCopy ? save.saveButton : save.updateButton}
+          </button>
         </footer>
       </form>
     </section>

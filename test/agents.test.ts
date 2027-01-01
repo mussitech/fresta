@@ -4,6 +4,7 @@ import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.
 import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
+import { TOOLS } from '../src/shared/tools.ts'
 import { insideQuotes, visible } from '../src/shared/unseen.ts'
 import { bodyOfAgentPrompt } from '../src/main/vault/prompt-targets.ts'
 import { cleanName } from '../src/shared/profiles.ts'
@@ -120,6 +121,7 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
 
 void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
   assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
+  assert.equal(visible('ad\uFFFCmin\u070F'), 'ad⟨U+FFFC⟩min⟨U+070F⟩')
   assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(4)}b`)
   assert.equal(cleanName(`ก${'\u0E49'.repeat(40)}`, 60), `ก${'\u0E49'.repeat(8)}`)
   for (const name of [
@@ -232,4 +234,19 @@ void test('the name of an agent cannot close the quotes around it', () => {
   assert.equal(insideQuotes('\u3164\u030E \u202E'), '')
   // A mark with no letter under it can be drawn as a quote.
   assert.equal(insideQuotes('Claude \u030E x'), 'Claude  x')
+})
+
+void test('the nickname and the username an agent gives for a new account are one short line', () => {
+  for (const tool of [TOOLS.request_login, TOOLS.set_password]) {
+    const given = (account: string, username: string) => tool.input.safeParse({ account, username })
+    assert.ok(given(' منی‌پول \n', 'u'.repeat(320)).success)
+    for (const [account, username] of [
+      ['a'.repeat(61), 'ana'],
+      ['admin', 'u'.repeat(321)],
+      ['ad\nmin', 'ana'],
+      ['admin', 'ana\u2028bo'],
+    ] as const) {
+      assert.equal(given(account, username).success, false)
+    }
+  }
 })

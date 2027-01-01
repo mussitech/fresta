@@ -133,6 +133,16 @@ export interface Seen {
   readonly agentsWords?: Partial<Asked> | undefined
 }
 
+/**
+ * Whether this is still the account a card showed, or already holds the password to be written:
+ * only then is it written over.
+ */
+const isStill = (login: Login | undefined, origin: string, seen: Seen, password: string): boolean =>
+  login?.origin === origin &&
+  login.name === seen.name &&
+  login.username === seen.username &&
+  (login.password === seen.password || login.password === password)
+
 /** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
 export function freeName(base: string, taken: ReadonlySet<string>, separator: string): string {
   let name = base.slice(0, 60).trim()
@@ -472,6 +482,11 @@ export class Vault {
     return this.#accounts.get(id)?.info
   }
 
+  /** Whether `save` would write `password` over the account seen, and not as a new one. */
+  isAsSeen(seen: Seen, origin: string, password: string): boolean {
+    return isStill(this.#accounts.get(seen.id)?.login, this.homeOf(origin), seen, password)
+  }
+
   /** The account as an editor shows it. */
   #shownNow({ id, origin, name, username, kind }: Login): ShownAccount {
     const { password = 0, code = 0 } = this.#accounts.get(id)?.info.revisions ?? {}
@@ -512,12 +527,7 @@ export class Vault {
       const wanted = known && !over ? this.#edited(form, known) : form
       const username = wanted.username.trim()
       let nickname = wanted.name.trim().slice(0, 60)
-      const isAsSeen =
-        known?.origin === origin &&
-        known.name === over?.name &&
-        known.username === over.username &&
-        (known.password === over.password || known.password === form.password)
-      if (over && !isAsSeen) {
+      if (over && !isStill(known, origin, over, form.password)) {
         id = randomUUID()
         known = undefined
         const there = logins.filter((login) => login.origin === origin)
