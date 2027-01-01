@@ -15,6 +15,7 @@ import { AppContext, DEFAULT_PROFILE_ID, type UpdatesLike } from '../src/main/ap
 import { Downloads, type DownloadSession, type LiveDownload } from '../src/main/downloads.ts'
 import { History } from '../src/main/history.ts'
 import { language, texts } from '../src/main/language.ts'
+import { LegacyCopies } from '../src/main/legacy-copies.ts'
 import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import type { Cipher } from '../src/main/vault/vault.ts'
@@ -114,6 +115,7 @@ function makeProfile(
   isOwner: (account: string, target?: string) => Promise<boolean>,
   pages: FakePage[] = [],
   systemAllows: (permission: Permission) => Promise<boolean> = () => Promise.resolve(true),
+  oldCopies?: LegacyCopies,
 ): TestProfile {
   return new ProfileContext<string, FakePage, { dispose(): void }, FakeSession>({
     id,
@@ -121,6 +123,7 @@ function makeProfile(
     cipher,
     clipboard,
     isOwner,
+    ...(oldCopies && { oldCopies }),
     downloadDeps: {
       agentFolder: () => join(dataDir, 'downloads-agent'),
       userDownloadsFolder: () => join(dataDir, 'downloads'),
@@ -1175,4 +1178,35 @@ void test('Downloads.dispose and History.dispose stay disposed even if flush thr
   assert.equal(downloads.version, downloadsVersion)
   assert.equal(downloads.list().length, 1)
   downloads.dispose()
+})
+
+void test('the old copy of the accounts goes before the upload rules of 1.1.0 rewrite the file', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-ctx-old-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+  // As an install of 1.1.0 left it: the copy it made, and a site that files may go to.
+  const dataDir = join(root, 'profiles', 'default')
+  mkdirSync(dataDir, { recursive: true })
+  const accounts = await cipher.encrypt(JSON.stringify({ version: 1, logins: [] }))
+  writeFileSync(join(root, 'accounts'), accounts)
+  writeFileSync(join(dataDir, 'accounts'), accounts)
+  const rule = { origin: 'https://docs.example', permission: 'files', app: '', answer: 'always' }
+  writeFileSync(join(dataDir, 'permissions.json'), JSON.stringify([rule]))
+  const oldCopies = new LegacyCopies(root, dataDir, { migratedNow: false })
+  const profile = makeProfile(
+    DEFAULT_PROFILE_ID,
+    dataDir,
+    { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() },
+    () => Promise.resolve(false),
+    [],
+    () => Promise.resolve(true),
+    oldCopies,
+  )
+  t.after(() => {
+    profile.dispose()
+  })
+  await profile.settleAccounts()
+  assert.equal(existsSync(join(root, 'accounts')), false)
+  assert.equal(profile.vault.isSiteAllowed(rule.origin, 'upload'), true)
 })

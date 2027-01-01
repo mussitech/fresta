@@ -81,7 +81,8 @@ With the script, the installer runs by itself: only step 2 is yours.
 
 ## Linux
 
-- **Debian and Ubuntu:** `sudo apt install ./Fresta-linux-amd64.deb`
+- **Debian and Ubuntu:** use the `.deb` first: `sudo apt install ./Fresta-linux-amd64.deb`. The AppImage
+  needs FUSE 2, which Ubuntu does not bring: there it stops at `libfuse.so.2`.
 - **Others:** make the `.AppImage` executable and run it. Agents cannot connect to it, because its path
   changes on every start: use the `.deb`, or build it from source.
 
@@ -94,7 +95,14 @@ to the menu again. If it still does not open, use the `.deb` on Ubuntu or Debian
 same folder, `~/.config/Fresta`.
 
 Saving accounts needs an unlocked keyring, such as GNOME Keyring or KWallet. Without one, as on many
-servers, Fresta browses normally but refuses to save accounts.
+servers, Fresta browses normally but saves no password. With one that is locked, the saved accounts stay
+as they are and none can be used. Unlock or install the keyring, then quit Fresta and open it again.
+
+Version 1.1.0 and older could save accounts without a keyring, with a key that anyone can know. Such
+accounts still open, and Fresta writes them again with the keyring's key when it opens their profile with
+the keyring working.
+
+Fresta asks the system to keep no core dump of its processes, because one would hold what you had typed.
 
 ## From source
 

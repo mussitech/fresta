@@ -19,11 +19,15 @@ import {
   type ToolSpec,
 } from '../shared/tools.ts'
 import { addressIn } from './agents/address.ts'
+import { turnOffCoreDumps } from './core-dumps.ts'
 import { sessionName } from './agents/session-name.ts'
 import { sleep } from './sleep.ts'
 
 const START_TIMEOUT = 20_000
 const PRESENCE_INTERVAL = 3000
+
+// What agents send passes through here, and the browser it starts takes the limit from it.
+turnOffCoreDumps()
 
 const [, , socketPath, ...browserArgs] = process.argv
 if (!socketPath) throw new Error('Usage: connector <socket> [browser arguments]')

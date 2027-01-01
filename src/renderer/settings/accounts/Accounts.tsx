@@ -7,9 +7,10 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
-import { KEY, SEARCH, UPLOAD } from '../../icons.tsx'
+import { KEY, SEARCH, UPLOAD, WARN } from '../../icons.tsx'
 import { useText } from '../../text.ts'
 import { Empty } from '../Empty.tsx'
+import { ExposedNotice } from './ExposedNotice.tsx'
 import { focusAfter, onScreen } from '../focus.ts'
 import { AccountScreen } from './AccountScreen.tsx'
 import { AccountsToolbar } from './AccountsToolbar.tsx'
@@ -23,6 +24,9 @@ import { useImportCsv } from './useImportCsv.ts'
 
 interface Props {
   isOpen: boolean
+  isReadable: boolean
+  needsKeyring: boolean
+  isExposed: boolean
   logins: LoginInfo[]
   permissions: AgentPermission[]
   level: AgentAccounts
@@ -31,8 +35,9 @@ interface Props {
   draft: LoginForm | null
 }
 
-export function Accounts({ isOpen, logins, sites, draft, permissions, level }: Props) {
-  const { accounts: words, common } = useText()
+export function Accounts(props: Props) {
+  const { isOpen, isReadable, needsKeyring, logins, sites, draft, permissions, level } = props
+  const { accounts: words, common, vault } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
   const filters = useAccountFilters(logins, sites)
@@ -109,8 +114,14 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
         </div>
       </header>
       {result !== null && <ImportNotice result={result} onDismiss={dismiss} />}
+      {props.isExposed && logins.length > 0 && <ExposedNotice />}
       {!isOpen ? (
         <Empty icon={KEY} title={words.locked} hint={words.lockedHint} />
+      ) : !isReadable ? (
+        <div className="card empty" role="alert">
+          {WARN}
+          <p>{needsKeyring ? vault.keyringClosed : vault.unreadable}</p>
+        </div>
       ) : (
         logins.length === 0 && <NoAccounts isImporting={isImporting} onImport={importCsv} />
       )}

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { messageOf } from '../message-of.ts'
 import { focusAfterRemoving } from './focus.ts'
 
 /** A row removed on this screen, which says so in its place for as long as the screen is open. */
@@ -16,7 +17,8 @@ export interface Removal<T> {
 /** The removals of a screen: the row stays, the focus moves on and a failure is said on the row. */
 export function useRemovals<T extends { id: string }>() {
   const [removed, setRemoved] = useState<Removal<T>[]>([])
-  const [failed, setFailed] = useState('')
+  /** The removal that did not work, and why. */
+  const [failure, setFailure] = useState({ id: '', why: '' })
   /** The removal read out last: what its row says now is what is said. */
   const [saidOf, setSaidOf] = useState('')
 
@@ -29,7 +31,7 @@ export function useRemovals<T extends { id: string }>() {
   ): void => {
     const { id } = item
     const others = (known: Removal<T>[]) => known.filter((one) => one.item.id !== id)
-    setFailed('')
+    setFailure({ id: '', why: '' })
     setRemoved((known) => [
       ...others(known),
       { item, index, seen, isDone: false, answer: undefined },
@@ -42,9 +44,9 @@ export function useRemovals<T extends { id: string }>() {
         )
         setSaidOf(id)
       },
-      () => {
+      (error: unknown) => {
         setRemoved(others)
-        setFailed(id)
+        setFailure({ id, why: messageOf(error) })
       },
     )
   }
@@ -59,5 +61,5 @@ export function useRemovals<T extends { id: string }>() {
     return rows.map((row, index) => ({ ...row, index }))
   }
 
-  return { removed, failed, saidOf, remove, rowsOf }
+  return { removed, failed: failure.id, why: failure.why, saidOf, remove, rowsOf }
 }

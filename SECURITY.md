@@ -10,6 +10,17 @@ reproduce it. Only the latest release gets fixes.
 
 - **The vault** is one encrypted file. Its key is kept by the system: Keychain on macOS, Data Protection
   on Windows, the keyring on Linux. On Windows and Linux, other programs of your user can ask for it too.
+  On Linux no password is saved without a working keyring. Version 1.1.0 and older did save then, with a
+  key that anyone can know: such a file is readable by whoever has it, until Fresta opens that profile
+  with a working keyring and writes it again, and Settings, **Accounts**, says so meanwhile. Until then you
+  can still remove an account, take back a permission or clear passwords set aside: the file is written
+  with that same key, with less in it. Writing it again does not wipe the old bytes from the disk, and
+  copies and backups made before stay readable: if others could have read your disk or a backup, change
+  those passwords.
+- **Asking the keyring may open its window.** After it was found locked or missing, Fresta refuses what
+  agents ask to save without asking it again, until you try yourself. The exception is an agent that
+  creates or changes a password without asking you, as **Create without asking** and **Always on this
+  site** allow: before the first try of a run, that may open the window of the system.
 - **Agents are never given a password or a 2FA key.** They see the nicknames saved for a site and how
   each account signs in; the username only of one you allowed. The browser fills in the form
   and clears the password from it after a sign-in. If a
@@ -186,6 +197,13 @@ reproduce it. Only the latest release gets fixes.
   its graphics cache and crash report folder in Fresta's data folder. The launcher of the AppImage adds
   `--no-sandbox` by itself where the system does not let programs make a sandbox, such as Ubuntu 23.10
   and later: use the `.deb` there. The connector that agents start loads no pages and is not affected.
+- **On Linux, a crash is not to leave your text on disk.** A core dump holds what was typed, passwords
+  included, so Fresta and the connector set their soft core size limit to 1, and their processes inherit
+  it: the kernel then gives no dump to a program that takes dumps through a pipe, such as
+  `systemd-coredump` or apport, and writes no file. It needs `prlimit`, of util-linux; without it, or where
+  the hard limit is 0, a crash may leave a dump. A system that hands crashes over a socket does not read
+  the limit. macOS writes no core dump unless the system is set to; Windows error reporting was not
+  checked.
 - **Profiles stay isolated from one another.** Each profile keeps its own vault, cookies and session
   partitions (`persist:default` and `persist:account-*` for the default profile; `persist:profile-<id>` and
   `persist:p-<id>-account-*` for others), permissions, history, bookmarks, downloads and settings. The

@@ -43,6 +43,7 @@ import {
 } from './prompt-targets.ts'
 import { MOST_ON_A_CARD } from './card-limit.ts'
 import {
+  CannotSaveError,
   ChangedSinceSeenError,
   freeName,
   type Over,
@@ -763,7 +764,8 @@ export class LoginDesk {
     const account = this.#vault.find(id)
     const isRefused = account?.isRefused === true
     const isWaiting = claim !== undefined || account?.isChanging === true || isRefused
-    if (this.#isDisposed() || !isWaiting) return
+    // Writing would ask the system again, and nobody asked for that: it was closed at the last try.
+    if (this.#isDisposed() || !isWaiting || this.#vault.knownProblem !== null) return
     const isHeld = (): boolean =>
       this.#claims.get(id) !== undefined && this.#claims.get(id)?.by.connected !== false
     const outcome = await this.#vault.signedIn(id, { typed, refused }, isHeld)
@@ -1021,6 +1023,8 @@ export class LoginDesk {
         ? { savedAs: savedName() }
         : outcome
     if (added()) return told('yes')
+    // Known not to be saved: nobody is asked to type a password.
+    this.#vault.checkKnown()
     if (existingDraft) return told(await this.#until(added, waitMs, key, existingDraft))
     // As for one the agent creates, and before the person is asked. A card already up was checked.
     const isUp = this.#pending.some((pending) => pending.key === key)
@@ -1371,6 +1375,10 @@ export class LoginDesk {
     try {
       await this.#write(form, over)
     } catch (error) {
+      // Typed in a page, it is nowhere else: signing in again is what brings this card back.
+      if (error instanceof CannotSaveError && form.password !== '') {
+        throw new CannotSaveError(`${error.message} ${texts().save.notKept}`)
+      }
       if (!(error instanceof ChangedSinceSeenError)) throw error
       context.mustAskAgain = true
     }

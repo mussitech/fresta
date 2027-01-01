@@ -100,9 +100,11 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       className={look}
       onClick={() => {
         if (!isReady) return
-        window.browser.run({ type: 'answer-login', id: prompt.id, answer: { type } }).catch(() => {
-          setError(ask.failed)
-        })
+        window.browser
+          .run({ type: 'answer-login', id: prompt.id, answer: { type } })
+          .catch((failure: unknown) => {
+            setError(messageOf(failure))
+          })
       }}
     >
       {label}
