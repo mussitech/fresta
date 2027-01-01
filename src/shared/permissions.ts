@@ -93,7 +93,12 @@ export function questionOf(
   const [first] = permissions
   if (!first) return ''
   const what = permissions.length > 1 ? words.call : words.uses[first]
-  return origin === undefined ? words.question(what) : words.questionFrom(siteOf(origin), what)
+  return origin === undefined ? words.question(what) : words.questionFrom(siteLabel(origin), what)
+}
+
+/** The host of an address; what is not one stays as it is. */
+export function hostOf(origin: string): string {
+  return URL.canParse(origin) ? new URL(origin).host : origin
 }
 
 const LONGEST_SITE = 40
@@ -102,7 +107,7 @@ const LONGEST_SITE = 40
  * The host, as a question names it. A long one loses its start and never its end, which says whose
  * it is.
  */
-export function siteOf(origin: string): string {
-  const host = (URL.canParse(origin) && new URL(origin).host) || origin
+export function siteLabel(origin: string): string {
+  const host = hostOf(origin) || origin
   return host.length > LONGEST_SITE ? `…${host.slice(1 - LONGEST_SITE)}` : host
 }

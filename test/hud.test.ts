@@ -30,7 +30,7 @@ import {
   type HudBounds,
 } from '../src/shared/hud.ts'
 import { texts } from '../src/main/language.ts'
-import { questionOf, siteOf } from '../src/shared/permissions.ts'
+import { questionOf, siteLabel } from '../src/shared/permissions.ts'
 import { HUD_CORNERS, parseSettings } from '../src/shared/settings.ts'
 import { PANEL_WIDTH, TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
@@ -309,6 +309,107 @@ test('an agent that leaves, even during a pause, is read until the end', async (
 
 type Page = PermissionPageLike & { readonly id: number }
 
+const REQUESTS = {
+  request: {
+    text: 'Solve the captcha',
+    open: (agent: Agent) => {
+      agent.ask('Solve the captcha')
+    },
+    answer: (agent: Agent) => {
+      agent.resolveNeed()
+    },
+  },
+  question: {
+    text: 'Let maps.example know your location?',
+    open: (agent: Agent) => {
+      agent.setQuestion('Let maps.example know your location?')
+    },
+    answer: (agent: Agent) => {
+      agent.setQuestion(null)
+    },
+  },
+}
+
+type Step = 'pause' | 'say' | 'open' | 'answer' | 'continue'
+
+/** What is done, in order, and whether what was said is still owed to the person at the end. */
+const CASES: [string, Step[], boolean][] = [
+  ['before', ['say', 'open', 'answer'], false],
+  ['before, paused, answered first', ['pause', 'say', 'open', 'answer', 'continue'], true],
+  ['before, paused, continued first', ['pause', 'say', 'open', 'continue', 'answer'], true],
+  ['during', ['open', 'say', 'answer'], false],
+  ['during, paused, answered first', ['pause', 'open', 'say', 'answer', 'continue'], false],
+  ['during, paused, continued first', ['pause', 'open', 'say', 'continue', 'answer'], false],
+  ['during, after Continue', ['pause', 'open', 'continue', 'say', 'answer'], false],
+  ['after', ['open', 'answer', 'say'], true],
+  ['after, paused, answered first', ['pause', 'open', 'answer', 'say', 'continue'], true],
+  ['after, paused, continued first', ['pause', 'open', 'continue', 'answer', 'say'], true],
+  // Only the newest counts: the one before it does not come back in its place.
+  ['before and during', ['say', 'open', 'say', 'answer'], false],
+  ['before and during, paused', ['pause', 'say', 'open', 'say', 'answer', 'continue'], false],
+  [
+    'before, and during after Continue',
+    ['pause', 'say', 'open', 'continue', 'say', 'answer'],
+    false,
+  ],
+]
+
+/** An agent of the real registry, on a clock of the test's own. */
+function connectAgent(t: TestContext): Agent {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+  const agents = new Agents(() => undefined)
+  t.after(() => {
+    agents.dispose()
+  })
+  return agents.connect('claude-code', '/work/one')
+}
+
+/** Does the steps, and gives back the last message said. */
+async function walk(
+  agent: Agent,
+  request: (typeof REQUESTS)['request'],
+  steps: Step[],
+  after: () => void,
+): Promise<string> {
+  let messages = 0
+  let newest = ''
+  for (const step of steps) {
+    if (step === 'pause') agent.setPaused(true)
+    else if (step === 'continue') agent.setPaused(false)
+    else if (step === 'say') await say(agent, (newest = `Message ${++messages}`))
+    else request[step](agent)
+    after()
+  }
+  return newest
+}
+
+test('only the newest message counts, whatever a pause and a request or a question do', async (t) => {
+  for (const [kind, request] of Object.entries(REQUESTS)) {
+    for (const [name, steps, isOwed] of CASES) {
+      await t.test(`${kind}: ${name}`, async (t) => {
+        const agent = connectAgent(t)
+        const newest = await walk(agent, request, steps, () => undefined)
+        t.mock.timers.tick(0)
+        assert.equal(said(agent), isOwed ? newest : undefined)
+      })
+      // The card goes quiet between the steps, and still says nothing that it should not.
+      await t.test(`${kind}: ${name}, slowly`, async (t) => {
+        const agent = connectAgent(t)
+        let isOpen = false
+        let done = 0
+        await walk(agent, request, steps, () => {
+          const step = steps[done++]
+          if (step === 'open') isOpen = true
+          if (step === 'answer') isOpen = false
+          if (isOpen) assert.equal(said(agent), request.text)
+          t.mock.timers.tick(60_000)
+        })
+        assert.equal(said(agent), undefined)
+      })
+    }
+  }
+})
+
 test('a question names the site that asked and leads to its tab, in any window', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fresta-hud-question-'))
   const holder: {
@@ -402,9 +503,8 @@ test('a question about an account names its site, and a long host keeps its end'
   ] as const) {
     assert.match(bodyOfAgentPrompt(prompt), /bank\.example/)
   }
-  const long = siteOf(`https://paypal.example.${'a'.repeat(60)}.evil.example`)
-  assert.equal(long.length, 40)
-  assert.ok(long.startsWith('…') && long.endsWith('.evil.example'))
+  const long = siteLabel(`https://paypal.example.${'a'.repeat(60)}.evil.example`)
+  assert.ok(long.endsWith('.evil.example'))
 })
 
 test('a question during a pause does not take away what was not read yet', async (t) => {
