@@ -1,4 +1,5 @@
 import { brandNameOf, isLocalHost } from './address.ts'
+import type { AgentAccounts, Settings } from './settings.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -30,6 +31,17 @@ export interface LoginInfo {
   isChanging: boolean
   /** The agent that created it said the site did not. */
   isRefused: boolean
+  /** How many passwords are set aside for it; missing when there is none. */
+  setAside?: number
+  /** How often those changed since the browser started; missing when they did not. */
+  setAsideRevision?: number
+  /** How often its secrets changed since the browser started; missing when neither did. */
+  revisions?: Revisions
+}
+
+export interface Revisions {
+  password: number
+  code: number
 }
 
 export type AgentAction = 'sign-in' | 'create' | FileAction
@@ -45,13 +57,41 @@ export interface AgentPermission {
   id: string
   origin: string
   action: AgentAction
-  /** Null for every agent; otherwise the one program and folder, as "Claude in ~/my-project". */
-  agent: string | null
+  /** Null for every agent; otherwise the one program and folder. */
+  agent: { name: string; folder: string } | null
   /** The account it is limited to; null for the whole site. */
   account: { id: string; name: string } | null
   /** When it was given; null for one from before dates were kept. */
   at: number | null
 }
+
+/** What Settings, Agents, has chosen for all agents. */
+export interface Choices {
+  agentAccounts: AgentAccounts
+  agentUploads: Settings['agentUploads']
+  agentDownloads: Settings['agentDownloads']
+}
+
+/** Whether the choice in Settings, Agents, for all agents allows this by itself. */
+export function isAllowedByChoice(
+  action: AgentAction,
+  { agentAccounts, agentUploads, agentDownloads }: Choices,
+): boolean {
+  if (action === 'sign-in') return agentAccounts !== 'ask'
+  if (action === 'create') return agentAccounts === 'create'
+  return (action === 'upload' ? agentUploads : agentDownloads) === 'any-site'
+}
+
+const STILL_ALLOWED = ['no', 'choice', 'permission', 'part'] as const
+
+/**
+ * What still allows what a removed permission did: nothing, the choice for all agents, other
+ * permissions, or one of those only part of it.
+ */
+export type StillAllowed = (typeof STILL_ALLOWED)[number]
+
+export const isStillAllowed = (value: unknown): value is StillAllowed =>
+  STILL_ALLOWED.some((one) => one === value)
 
 /** The permissions to show with an account: its own, and those of its whole site. */
 export function permissionsToUse(
@@ -93,6 +133,118 @@ export interface LoginForm {
   site?: SiteDetails
   /** The key a site shows when 2FA is set up: base32 or an otpauth:// address. */
   code: string
+  /** What the editor showed, so that only what the person changed is saved. */
+  shown?: ShownAccount
+}
+
+/** What an editor showed of an account. For a secret, its revision: never the secret. */
+export interface ShownAccount extends SiteDetails, Revisions {
+  name: string
+  username: string
+  kind: LoginKind
+}
+export type AccountField = keyof ShownAccount
+
+const FIELDS = [
+  'name',
+  'username',
+  'kind',
+  'password',
+  'code',
+  'group',
+  'env',
+  'domains',
+] as const satisfies readonly (keyof ShownAccount)[]
+
+/** What the person typed or chose in a field, and the account as it was shown when they did. */
+export interface Edit {
+  value: string
+  was: ShownAccount
+}
+export type Edits = ReadonlyMap<AccountField, Edit>
+
+/**
+ * What an editor sends of how the account signs in, and what the person had seen. A field left alone
+ * follows the saved account, but not what they acted on: a typed password keeps its field, and it and
+ * a choice of email are compared with the passwords of that moment.
+ */
+export function editedSignIn(
+  edits: Edits,
+  now: ShownAccount,
+): { kind: LoginKind; password: string; shown: ShownAccount } {
+  const shown: ShownAccount = { ...now }
+  for (const [field, { was }] of edits) Object.assign(shown, { [field]: was[field] })
+  const chosen = edits.get('kind')
+  const typed = edits.get('password')
+  const picked = chosen?.value
+  const kind: LoginKind =
+    picked === 'password' || picked === 'email' ? picked : typed ? 'password' : now.kind
+  if (typed && !chosen) shown.kind = typed.was.kind
+  if (chosen && kind === 'email') {
+    shown.password = Math.min(shown.password, chosen.was.password)
+  }
+  return { kind, password: kind === 'password' ? (typed?.value ?? '') : '', shown }
+}
+
+/** What the person changed in the editor. An empty secret keeps the saved one. */
+function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, boolean> {
+  const { site } = form
+  const isOther = (field: keyof SiteDetails): boolean =>
+    site !== undefined && String(site[field]) !== String(shown[field])
+  return {
+    name: form.name.trim() !== shown.name,
+    username: form.username.trim() !== shown.username,
+    // A typed password is also a word on how the account signs in.
+    kind: form.kind !== shown.kind || (form.kind === 'password' && form.password !== ''),
+    // Signing in by email takes the saved password away.
+    password: form.kind === 'password' ? form.password !== '' : shown.kind === 'password',
+    code: form.code.trim() !== '',
+    group: isOther('group'),
+    env: isOther('env'),
+    domains: isOther('domains'),
+  }
+}
+
+/** The fields the person changed that were changed elsewhere too, to something else. */
+export function conflictsOf(
+  form: LoginForm,
+  shown: ShownAccount,
+  now: ShownAccount,
+): AccountField[] {
+  const typed: Partial<ShownAccount> = {
+    name: form.name.trim(),
+    username: form.username.trim(),
+    kind: form.kind,
+    ...form.site,
+  }
+  const changed = changedBy(form, shown)
+  return FIELDS.flatMap((field) => {
+    const isChanged = changed[field]
+    const isElsewhere = String(now[field]) !== String(shown[field])
+    // A secret cannot be compared: any other change of it counts.
+    const isSame =
+      field !== 'password' && field !== 'code' && String(typed[field]) === String(now[field])
+    return isChanged && isElsewhere && !isSame ? [field] : []
+  })
+}
+
+/** What to write: what the person changed, over the account as it is now. */
+export function mergedForm(form: LoginForm, shown: ShownAccount, now: ShownAccount): LoginForm {
+  const changed = changedBy(form, shown)
+  const { site } = form
+  return {
+    ...form,
+    name: changed.name ? form.name : now.name,
+    username: changed.username ? form.username : now.username,
+    kind: changed.kind ? form.kind : now.kind,
+    ...(site && {
+      site: {
+        group: changed.group ? site.group : now.group,
+        env: changed.env ? site.env : now.env,
+        domains: changed.domains ? site.domains : now.domains,
+      },
+    }),
+  }
 }
 
 /** The field of a sign-in form that the person is in. */

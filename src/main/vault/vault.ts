@@ -5,6 +5,10 @@ import {
   nicknameOf,
   isFileAction,
   siteOf,
+  conflictsOf,
+  mergedForm,
+  type Revisions,
+  type ShownAccount,
   type AgentAction,
   type FileAction,
   type AgentPermission,
@@ -53,6 +57,11 @@ interface SiteGrant {
 interface Login extends LoginForm {
   id: string
   grants: Grant[]
+  /**
+   * Grants from 1.1.0 whose "sign in" the person removed and whose "create accounts" they kept. Apart,
+   * so that an older version does not read them as grants to sign in.
+   */
+  adders?: Grant[]
   byAgent?: boolean
   /**
    * Digest of the password the person typed or imported. Theirs only while it is that of the one in
@@ -118,9 +127,9 @@ function spelled(input: string, known: string[]): string {
 const permissionId = (
   origin: string,
   action: AgentAction,
-  agent: string | null,
+  agent: { name: string; folder: string } | null,
   account: string | null,
-): string => JSON.stringify([origin, action, agent, account])
+): string => JSON.stringify([origin, action, agent && `${agent.name} in ${agent.folder}`, account])
 
 /**
  * How many passwords set aside an account keeps. None is dropped: when there is no room, no new one
@@ -133,6 +142,22 @@ const withoutAdding = (grant: Grant): Grant => {
   delete rest.canAdd
   return rest
 }
+
+const withAdders = (login: Login, adders: Grant[]): Login => {
+  const rest = { ...login }
+  delete rest.adders
+  return adders.length === 0 ? rest : { ...rest, adders }
+}
+
+/** What lets programs create accounts on the site of this one. */
+const addingGrants = ({ grants, adders = [] }: Login): Grant[] => [
+  ...grants.filter(({ canAdd }) => canAdd),
+  ...adders,
+]
+
+/** The program of a grant, whose label is "<program> in <folder>". */
+const programOf = ({ label, folder }: Grant): string =>
+  label.endsWith(` in ${folder}`) ? label.slice(0, -` in ${folder}`.length) : label
 
 const withoutNext = (login: Login): Login => {
   const rest = { ...login }
@@ -198,8 +223,44 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
  */
 const hasNoRoom = ({ discarded = [] }: Login): boolean => discarded.length >= MOST_SET_ASIDE - 1
 
+const withoutSetAside = (login: Login): Login => {
+  const rest = { ...login }
+  delete rest.discarded
+  return rest
+}
+
+/** How often each secret changed, counted from what was read. */
+function revisionsOf(
+  before: { login: Login; info: LoginInfo } | undefined,
+  login: Login,
+): Revisions {
+  const { password = 0, code = 0 } = before?.info.revisions ?? {}
+  if (!before) return { password, code }
+  const { login: old } = before
+  const isNewPassword = old.password !== login.password || old.next !== login.next
+  return {
+    password: password + (isNewPassword ? 1 : 0),
+    code: code + (old.code !== login.code ? 1 : 0),
+  }
+}
+
+/** How often the passwords set aside changed, counted from what was read. */
+function asideRevisionOf(
+  before: { login: Login; info: LoginInfo } | undefined,
+  { discarded = [] }: Login,
+): number {
+  if (!before) return 0
+  const { setAsideRevision = 0 } = before.info
+  const isSame = JSON.stringify(before.login.discarded ?? []) === JSON.stringify(discarded)
+  return setAsideRevision + (isSame ? 0 : 1)
+}
+
 /** Without any secret. */
-const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
+const infoOf = (
+  { id, origin, name, username, kind, ...login }: Login,
+  revisions: Revisions,
+  aside: number,
+): LoginInfo => ({
   id,
   origin,
   name,
@@ -209,6 +270,9 @@ const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInf
   byAgent: login.byAgent === true,
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
+  ...(login.discarded && { setAside: login.discarded.length }),
+  ...(aside > 0 && { setAsideRevision: aside }),
+  ...((revisions.password > 0 || revisions.code > 0) && { revisions }),
 })
 
 /** One entry for each thing allowed, however many grants say it. */
@@ -222,10 +286,16 @@ function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission
   for (const { origin, action, at = null } of sites) {
     add({ origin, action, agent: null, account: null, at })
   }
-  for (const { id, origin, name, grants } of logins) {
-    for (const { label: agent, canAdd, at = null } of grants) {
-      add({ origin, action: 'sign-in', agent, account: { id, name }, at })
-      if (canAdd) add({ origin, action: 'create', agent, account: null, at })
+  const grantee = (grant: Grant) => ({ name: programOf(grant), folder: grant.folder })
+  for (const login of logins) {
+    const { id, origin, name, grants } = login
+    for (const grant of grants) {
+      const { at = null } = grant
+      add({ origin, action: 'sign-in', agent: grantee(grant), account: { id, name }, at })
+    }
+    for (const grant of addingGrants(login)) {
+      const { at = null } = grant
+      add({ origin, action: 'create', agent: grantee(grant), account: null, at })
     }
   }
   return [...listed.values()]
@@ -328,8 +398,8 @@ export class Vault {
       // A 1.1.0 grant to create accounts was for its own site, not for one with accounts already.
       const moved = logins.map((login) => {
         if (login.origin !== site.origin) return login
-        const grants = there.size === 0 ? login.grants : login.grants.map(withoutAdding)
-        return { ...login, origin, grants }
+        if (there.size === 0) return { ...login, origin }
+        return { ...withAdders(login, []), origin, grants: login.grants.map(withoutAdding) }
       })
       // The site permissions go with it; of two for the same thing, the older stays. Onto an address
       // with accounts of its own they do not: nobody said "always" for those.
@@ -376,6 +446,25 @@ export class Vault {
     return this.#accounts.get(id)?.info
   }
 
+  /** The account as an editor shows it. */
+  #shownNow({ id, origin, name, username, kind }: Login): ShownAccount {
+    const { password = 0, code = 0 } = this.#accounts.get(id)?.info.revisions ?? {}
+    const { group, env, domains } = this.siteFor(origin)
+    return { name, username, kind, password, code, group, env, domains }
+  }
+
+  /**
+   * Only what the person changed in the editor is written. Nothing is, when one of those was changed
+   * elsewhere meanwhile: they choose, seeing both.
+   */
+  #edited(form: LoginForm, known: Login): LoginForm {
+    const { shown } = form
+    if (!shown) return form
+    const now = this.#shownNow(known)
+    if (conflictsOf(form, shown, now).length > 0) throw new Error(texts().vault.changedElsewhere)
+    return mergedForm(form, shown, now)
+  }
+
   /**
    * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
    * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
@@ -383,18 +472,19 @@ export class Vault {
   async save(form: LoginForm, byAgent = false, over?: Seen): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
-    const username = form.username.trim()
     const code = form.code.trim()
     if (typed === null) throw new Error(texts().vault.notASite)
     if (name === '') throw new Error(texts().vault.noNickname)
     // A router, for one, asks only for a password.
-    if (username === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
+    if (form.username.trim() === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
     if (code !== '' && !parseCodeKey(code)) throw new Error(texts().vault.notACodeKey)
     let id = over?.id ?? form.id ?? randomUUID()
     await this.#change((logins) => {
       const origin = this.homeOf(typed)
       let known = logins.find((login) => login.id === id)
-      let nickname = name
+      const wanted = known && !over ? this.#edited(form, known) : form
+      const username = wanted.username.trim()
+      let nickname = wanted.name.trim().slice(0, 60)
       const isAsSeen =
         known?.origin === origin &&
         known.name === over?.name &&
@@ -417,28 +507,34 @@ export class Vault {
           login.name.toLowerCase() === nickname.toLowerCase(),
       )
       if (isTaken) throw new Error(texts().vault.taken(nickname))
-      const password = form.kind === 'email' ? '' : form.password || (known?.password ?? '')
-      if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
-      const isSame = form.password === '' && form.kind === 'password'
+      const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
+      if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
+      const isSame = wanted.password === '' && wanted.kind === 'password'
       // With another username, or a password typed by the person, it is no longer the agent's.
       const isAgents = byAgent || (isSame && known?.byAgent === true && known.username === username)
       // Whoever could use another account, or the one an agent made, must ask again for this one.
       const isTakenOver = known?.byAgent === true && !isAgents
-      const grants = known?.username === username && !isTakenOver ? known.grants : []
+      const isGranted = known?.username === username && !isTakenOver
+      const grants = isGranted ? (known?.grants ?? []) : []
+      const adders = isGranted ? (known?.adders ?? []) : []
+      // Typed for an account that signs in by email: kept, never dropped.
+      const unused = wanted.kind === 'email' ? wanted.password : ''
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
       // One the vault already had, in any account, may have been made up and only copied from here.
       const held = logins.flatMap(passwordsIn)
-      const isNews = !byAgent && form.password !== '' && !held.includes(form.password)
-      const typedByPerson = isNews ? digestOf(password) : known?.typedByPerson
+      const isNews = !byAgent && wanted.password !== '' && !held.includes(wanted.password)
+      const typedByPerson = isNews && !unused ? digestOf(password) : known?.typedByPerson
       const login: Login = {
         id,
         origin,
         name: nickname,
         username,
-        kind: form.kind,
+        kind: wanted.kind,
         password,
         code: code || (known?.code ?? ''),
         grants,
+        ...(adders.length > 0 && { adders }),
+        ...(unused !== '' && { discarded: [unused] }),
         ...(isAgents && { byAgent: true }),
         ...(typedByPerson !== undefined && { typedByPerson }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
@@ -447,8 +543,8 @@ export class Vault {
       const changed = known
         ? logins.map((other) => (other === known ? login : other))
         : [...logins, login]
-      if (!form.site) return { logins: changed }
-      return { logins: changed, sites: this.#sitesWith({ ...form.site, origin }, changed) }
+      if (!wanted.site) return { logins: changed }
+      return { logins: changed, sites: this.#sitesWith({ ...wanted.site, origin }, changed) }
     })
     const saved = this.find(id)
     if (!saved) throw new Error(texts().vault.notSaved)
@@ -577,14 +673,17 @@ export class Vault {
    */
   async withdrawNext(id: string, next: string, isHeld: () => boolean): Promise<boolean> {
     let isWithdrawn = false
-    await this.#change((logins) => {
-      const edited = logins.map((login) => {
-        if (login.id !== id || login.next !== next || !isHeld()) return login
-        isWithdrawn = true
-        return withoutNext(login)
-      })
-      return { logins: isWithdrawn ? edited : logins }
-    }, next)
+    await this.#change(
+      (logins) => {
+        const edited = logins.map((login) => {
+          if (login.id !== id || login.next !== next || !isHeld()) return login
+          isWithdrawn = true
+          return withoutNext(login)
+        })
+        return { logins: isWithdrawn ? edited : logins }
+      },
+      { neverSent: next },
+    )
     return isWithdrawn
   }
 
@@ -644,6 +743,28 @@ export class Vault {
       return proven
     })
     return outcome
+  }
+
+  /**
+   * The person throws away the passwords set aside for an account: the only write that loses one of
+   * them with the account still there. The one in use and the one waiting stay. `shown` is the
+   * `setAsideRevision` of the list they saw: nothing goes once it changed.
+   */
+  clearSetAside(id: string, shown: number): Promise<void> {
+    return this.#change(
+      (logins) => {
+        const account = this.#accounts.get(id)?.info
+        if (!account) throw new Error(texts().vault.gone)
+        if ((account.setAsideRevision ?? 0) !== shown) {
+          throw new Error(texts().vault.setAsideChanged)
+        }
+        const cleared = logins.map((login) =>
+          login.id === id && login.discarded ? withoutSetAside(login) : login,
+        )
+        return { logins: cleared.every((one, index) => one === logins[index]) ? logins : cleared }
+      },
+      { cleared: id },
+    )
   }
 
   remove(id: string): Promise<void> {
@@ -709,17 +830,38 @@ export class Vault {
       permissions: this.#permissions.filter(
         ({ origin, action }) => permissionId(origin, action, null, null) !== id,
       ),
-      logins: logins.map((login) => ({
-        ...login,
-        grants: login.grants
-          .filter(({ label }) => permissionId(login.origin, 'sign-in', label, login.id) !== id)
-          .map((grant) =>
-            permissionId(login.origin, 'create', grant.label, null) === id
-              ? withoutAdding(grant)
-              : grant,
-          ),
-      })),
+      // Only what the row said goes: a grant from 1.1.0 holds two things.
+      logins: logins.map((login) => {
+        const grantee = (grant: Grant) => ({ name: programOf(grant), folder: grant.folder })
+        const isSignIn = (grant: Grant): boolean =>
+          permissionId(login.origin, 'sign-in', grantee(grant), login.id) === id
+        const isCreate = (grant: Grant): boolean =>
+          permissionId(login.origin, 'create', grantee(grant), null) === id
+        if (!login.grants.some(isSignIn) && !addingGrants(login).some(isCreate)) return login
+        const kept = login.grants.filter((grant) => !isSignIn(grant))
+        const adders = [
+          ...(login.adders ?? []),
+          ...login.grants.filter((grant) => grant.canAdd && isSignIn(grant)),
+        ]
+        const edited = {
+          ...login,
+          grants: kept.map((grant) => (isCreate(grant) ? withoutAdding(grant) : grant)),
+        }
+        return withAdders(
+          edited,
+          adders.filter((grant) => !isCreate(grant)),
+        )
+      }),
     }))
+  }
+
+  /** Every program and folder given something on this site, account by account. */
+  askers(origin: string): Asker[] {
+    const home = this.homeOf(origin)
+    return this.#logins
+      .filter((login) => login.origin === home)
+      .flatMap((login) => [...login.grants, ...(login.adders ?? [])])
+      .map((grant) => ({ client: grant.client, folder: grant.folder, name: programOf(grant) }))
   }
 
   isAllowed(id: string, { client, folder }: Asker): boolean {
@@ -733,7 +875,7 @@ export class Vault {
     return this.#logins.some(
       (login) =>
         login.origin === home &&
-        login.grants.some((one) => one.canAdd && one.client === client && one.folder === folder),
+        addingGrants(login).some((one) => one.client === client && one.folder === folder),
     )
   }
 
@@ -827,14 +969,21 @@ export class Vault {
     this.#logins = logins
     this.#sites = sites
     this.#permissions = permissions
-    this.#accounts = new Map(logins.map((login) => [login.id, { login, info: infoOf(login) }]))
+    const before = this.#accounts
+    this.#accounts = new Map(
+      logins.map((login) => {
+        const revisions = revisionsOf(before.get(login.id), login)
+        const aside = asideRevisionOf(before.get(login.id), login)
+        return [login.id, { login, info: infoOf(login, revisions, aside) }]
+      }),
+    )
     this.#listed = listedPermissions(logins, permissions)
   }
 
   /** Every write goes through here. */
   #change(
     change: (logins: Login[]) => Omit<Contents, 'version'>,
-    neverSent?: string,
+    { neverSent, cleared }: { neverSent?: string; cleared?: string } = {},
   ): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
@@ -852,7 +1001,8 @@ export class Vault {
       const logins = written.map((login) => {
         const before = this.#accounts.get(login.id)?.login
         if (before === undefined || before === login) return login
-        return keepingPasswords(before, login, neverSent)
+        const held = login.id === cleared ? withoutSetAside(before) : before
+        return keepingPasswords(held, login, neverSent)
       })
       // A site goes with its last account: nobody could see what it still claims.
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))

@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import {
   AGENT_ACCOUNT_LEVELS,
@@ -7,11 +7,12 @@ import {
   type AgentAttentionMode,
   type Settings,
 } from '../shared/settings.ts'
-import { isFileAction, type AgentPermission } from '../shared/logins.ts'
-import { Grants } from './AccountForm.tsx'
+import type { AgentPermission } from '../shared/logins.ts'
 import { AgentRow } from './AgentRow.tsx'
+import { Choices } from './Choices.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
-import { BELL, DOWNLOAD, FILE, KEY, VOLUME, VOLUME_OFF } from './icons.tsx'
+import { BELL, DOWNLOAD, KEY, UPLOAD, VOLUME, VOLUME_OFF } from './icons.tsx'
+import { PermissionRecord } from './PermissionRecord.tsx'
 import { Segments } from './Segments.tsx'
 import { useText } from './text.ts'
 
@@ -76,90 +77,69 @@ function Attention({ settings }: { settings: Settings }) {
   )
 }
 
-/** What agents stop to ask; the only way for one that works with nobody around. */
-function Access({ settings }: { settings: Settings }) {
+/** What every agent of this profile may do without asking; the only way with nobody around. */
+function May({ settings }: { settings: Settings }) {
   const { agents: words } = useText()
-  const accessHintId = useId()
-  const { agentAccounts } = settings
+  const { may } = words
+  const [isFailed, setFailed] = useState(false)
+  const save = (change: Partial<Settings>): void => {
+    setFailed(false)
+    window.browser
+      .run({ type: 'save-settings', settings: { ...settings, ...change } })
+      .catch(() => {
+        setFailed(true)
+      })
+  }
+  const fileOptions = (texts: typeof may.uploadLevel, warns: boolean) =>
+    AGENT_FILE_LEVELS.map((value) => ({
+      value,
+      ...texts[value],
+      isWarning: warns && value === 'any-site',
+    }))
   return (
-    <section className="card">
-      <div className="setting setting-attention">
-        <span className="app-icon">{KEY}</span>
+    <section className="card may">
+      <div className="setting may-title">
         <span>
-          {words.savedAccounts}
-          <small id={accessHintId}>{words.meaning[agentAccounts]}</small>
-        </span>
-        <Segments
-          label={words.savedAccounts}
-          describedBy={accessHintId}
-          name="agent-accounts"
-          options={AGENT_ACCOUNT_LEVELS.map((value) => ({ value, text: words.access[value] }))}
-          value={agentAccounts}
-          onPick={(value) => {
-            void window.browser.run({
-              type: 'save-settings',
-              settings: { ...settings, agentAccounts: value },
-            })
-          }}
-        />
-      </div>
-    </section>
-  )
-}
-
-/** Whether agents ask before files leave or arrive, and the sites where they no longer do. */
-function Files({ settings, permissions }: Pick<Props, 'settings' | 'permissions'>) {
-  const { agents: words } = useText()
-  const hintId = useId()
-  const given = permissions.filter(({ action }) => isFileAction(action))
-  const rows = [
-    { kind: 'upload', key: 'agentUploads', icon: FILE },
-    { kind: 'download', key: 'agentDownloads', icon: DOWNLOAD },
-  ] as const
-  return (
-    <section className="card">
-      {rows.map(({ kind, key, icon }) => (
-        <div key={kind} className="setting setting-attention">
-          <span className="app-icon">{icon}</span>
-          <span>
-            {words.files[kind].name}
-            <small id={`${hintId}-${kind}`}>{words.files[kind].meaning[settings[key]]}</small>
-          </span>
-          <Segments
-            label={words.files[kind].name}
-            describedBy={`${hintId}-${kind}`}
-            name={`agent-${kind}s`}
-            options={AGENT_FILE_LEVELS.map((value) => ({
-              value,
-              text: words.files[kind].level[value],
-            }))}
-            value={settings[key]}
-            onPick={(value) => {
-              void window.browser.run({
-                type: 'save-settings',
-                settings: { ...settings, [key]: value },
-              })
-            }}
-          />
-        </div>
-      ))}
-      <div className="setting">
-        <span>
-          <small>{words.neverOpens}</small>
+          {may.title}
+          <small>{may.hint}</small>
         </span>
       </div>
-      {given.length > 0 && (
-        <>
-          <div className="setting">
-            <span>
-              {words.given}
-              <small>{words.givenHint}</small>
-            </span>
-          </div>
-          <div className="site-rules">
-            <Grants permissions={given} />
-          </div>
-        </>
+      <Choices
+        label={may.accounts}
+        icon={KEY}
+        name="agent-accounts"
+        options={AGENT_ACCOUNT_LEVELS.map((value) => ({ value, ...may.account[value] }))}
+        value={settings.agentAccounts}
+        note={may.accountsNote}
+        onPick={(agentAccounts) => {
+          save({ agentAccounts })
+        }}
+      />
+      <Choices
+        label={may.upload}
+        icon={UPLOAD}
+        name="agent-uploads"
+        options={fileOptions(may.uploadLevel, true)}
+        value={settings.agentUploads}
+        onPick={(agentUploads) => {
+          save({ agentUploads })
+        }}
+      />
+      <Choices
+        label={may.download}
+        icon={DOWNLOAD}
+        name="agent-downloads"
+        options={fileOptions(may.downloadLevel, false)}
+        value={settings.agentDownloads}
+        note={may.downloadNote}
+        onPick={(agentDownloads) => {
+          save({ agentDownloads })
+        }}
+      />
+      {isFailed && (
+        <p className="may-error" role="alert">
+          {may.failed}
+        </p>
       )}
     </section>
   )
@@ -169,9 +149,12 @@ interface Props {
   agents: AgentState[]
   settings: Settings
   permissions: AgentPermission[]
+  isVaultOpen: boolean
+  isVaultReadable: boolean
 }
 
-export function AgentsSection({ agents, settings, permissions }: Props) {
+export function AgentsSection(props: Props) {
+  const { agents, settings, permissions, isVaultOpen, isVaultReadable } = props
   const { agents: words, common } = useText()
   const connected = agents.filter((agent) => agent.connected)
   return (
@@ -188,8 +171,13 @@ export function AgentsSection({ agents, settings, permissions }: Props) {
         </ul>
       )}
       <Attention settings={settings} />
-      <Access settings={settings} />
-      <Files settings={settings} permissions={permissions} />
+      <May settings={settings} />
+      <PermissionRecord
+        permissions={permissions}
+        settings={settings}
+        isOpen={isVaultOpen}
+        isReadable={isVaultReadable}
+      />
       <ConnectAgents />
     </>
   )

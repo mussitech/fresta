@@ -22,18 +22,18 @@ reproduce it. Only the latest release gets fixes.
   leaves the clipboard then, though a clipboard manager may keep a copy.
 - **A password you did not type or import is not thrown away.** When another takes its place, or a change
   is not confirmed, it stays in the vault, shown with the saved one. It goes only if the page never got it,
-  or with the account when you remove it.
+  or with the account when you remove it, or when you clear it, and then only the ones the list showed you.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
-- **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
-  password change, by the agent that asked. **"Always on this site" is broad:** every program that
+- **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
+  agent that asked, and "Change it" one password change. The card names the site on a line of its own,
+  apart from the names that agents choose. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
-  vault, with the date it was given, and you can take it back from an account of that site (Settings,
-  Accounts, edit), where the permission to create accounts there shows with every account of the site; a
-  site with no account left keeps it, with no screen to remove it from yet. Permissions from 1.1.0 stay
+  vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
+  permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
   **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
@@ -45,9 +45,9 @@ reproduce it. Only the latest release gets fixes.
   includes a file from this computer or your network (`localhost`, a private IP address or one of this
   computer's, a name with no dot or ending in `.local`, `.localdomain`, `.internal`, `.lan`, `.home` or
   `.home.arpa`), from a `data:` address, or made up by such a page: an agent could serve itself any
-  file. **Just this time** is for one send of those files. Fresta makes one private copy of each for the
+  file. **This time** is for one send of those files. Fresta makes one private copy of each for the
   question: **Show in folder** on the card shows it, marked on macOS and Windows as a downloaded file,
-  and it is what is sent, whatever happens to the file meanwhile. **Always here** lets every agent and
+  and it is what is sent, whatever happens to the file meanwhile. **Always on this site** lets every agent and
   project send any file to that site. Settings, **Agents**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
   goes from where it is, with no copy.
@@ -74,7 +74,7 @@ reproduce it. Only the latest release gets fixes.
   that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
   you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
   Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
-  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
+  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always on this site**
   covers it. A download that starts after its profile closed goes on only if it is yours; any other is
   cancelled. This is a question before the agent gets the file, not a sandbox: a program running as your
   user can read your files without Fresta.
@@ -86,7 +86,7 @@ reproduce it. Only the latest release gets fixes.
   its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
   file without it. Not marked: what is left of a download that did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
-  you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
+  you can remove it. Without a working vault, **Always on this site** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
   and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.

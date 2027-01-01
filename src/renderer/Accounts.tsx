@@ -9,6 +9,7 @@ import {
   permissionsToUse,
   type AgentPermission,
 } from '../shared/logins.ts'
+import type { AgentAccounts } from '../shared/settings.ts'
 import type { ImportPasswordsResult } from '../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
 import { Breadcrumb } from './Breadcrumb.tsx'
@@ -34,6 +35,7 @@ import { Monogram } from './Monogram.tsx'
 import { namesOf } from './names-of.ts'
 import { SearchField } from './SearchField.tsx'
 import { Segments } from './Segments.tsx'
+import { SetAsidePasswords } from './SetAsidePasswords.tsx'
 import { SiteForm } from './SiteForm.tsx'
 import { useText } from './text.ts'
 import { usePassword } from './usePassword.ts'
@@ -348,13 +350,13 @@ interface Props {
   isOpen: boolean
   logins: LoginInfo[]
   permissions: AgentPermission[]
-  isOpenToAll: boolean
+  level: AgentAccounts
   sites: SiteInfo[]
   /** An account an agent asked for. */
   draft: LoginForm | null
 }
 
-export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAll }: Props) {
+export function Accounts({ isOpen, logins, sites, draft, permissions, level }: Props) {
   const { accounts: words, common, siteForm } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
@@ -427,11 +429,11 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAl
       <>
         <Breadcrumb
           parent={common.accounts}
-          path={isNew ? [words.add] : [hostOf(form.origin), form.name]}
+          path={isNew ? [words.add] : [hostOf(form.origin), saved?.name ?? form.name]}
           onBack={close}
         />
         <header>
-          <h1>{isNew ? words.add : form.name}</h1>
+          <h1>{isNew ? words.add : (saved?.name ?? form.name)}</h1>
           <p>{words.addIntro}</p>
         </header>
         <AccountForm
@@ -439,11 +441,12 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAl
           start={form}
           sites={sites}
           permissions={saved ? permissionsToUse(permissions, saved) : []}
-          isByAgent={saved?.byAgent === true}
-          isOpenToAll={isOpenToAll}
+          saved={saved}
+          level={level}
           isAsked={draft !== null}
           onClose={close}
         />
+        {saved && <SetAsidePasswords key={saved.id} login={saved} />}
         {saved && <RemoveAccount login={saved} onRemoved={close} />}
       </>
     )

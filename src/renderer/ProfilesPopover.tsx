@@ -54,7 +54,9 @@ function ProfilesPanel({
     }
   }, [])
 
+  // After the form closes, or after it failed and the name can be typed in again.
   useEffect(() => {
+    if (submitting) return
     if (creating) {
       nameInputRef.current?.focus()
       return
@@ -63,7 +65,7 @@ function ProfilesPanel({
       returnFocusToNewRef.current = false
       newButtonRef.current?.focus()
     }
-  }, [creating])
+  }, [creating, submitting])
 
   useEffect(() => {
     const shell = shellRef.current

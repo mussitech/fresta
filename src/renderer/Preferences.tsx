@@ -216,6 +216,20 @@ export function Privacy({ rules, settings }: { rules: SiteRule[]; settings: Sett
       </section>
       <SitePermissions rules={rules} />
       <section className="card">
+        <div className="setting quiet-link">
+          <span>
+            <small>{words.agentsLink}</small>
+          </span>
+          <button
+            type="button"
+            className="secondary compact"
+            onClick={() => void window.browser.run({ type: 'open-settings', section: 'agents' })}
+          >
+            {words.openAgents}
+          </button>
+        </div>
+      </section>
+      <section className="card">
         <div className="setting">
           <span>
             {words.data}

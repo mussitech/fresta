@@ -1017,6 +1017,7 @@ export class WindowController {
       agentPermissions: vault.permissions(),
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
+      accountsReadable: vault.isReadable,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state,
@@ -1454,7 +1455,7 @@ export class WindowController {
       })
   }
 
-  async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<void> {
+  async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
     if (this.isDestroyed()) return
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
     switch (command.type) {
@@ -2456,11 +2457,17 @@ export class WindowController {
         }
         return
       }
-      case 'remove-agent-permission':
-        await desk.removePermission(command.id)
+      case 'clear-set-aside-passwords':
+        await vault.clearSetAside(command.id, command.revision)
         this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
+      case 'remove-agent-permission': {
+        const still = await desk.removePermission(command.id)
+        this.#erased(command.type)
+        this.#host.publishProfile(this.profile.id)
+        return still
+      }
       case 'open-login': {
         const login = vault.find(command.id)
         if (!login) return

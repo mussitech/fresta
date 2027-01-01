@@ -56,6 +56,23 @@ export function brandNameOf(host: string): string {
   return parts.slice(start).join('.')
 }
 
+/** The host of an origin; what is there when it is damaged. */
+export const hostOf = (origin: string): string =>
+  URL.canParse(origin) ? new URL(origin).host : origin
+
+/**
+ * A host as the parts a line may break before: its first labels one by one, and the end, which names
+ * who the site is, in one piece.
+ */
+export function hostParts(host: string): { labels: string[]; end: string } {
+  const parts = host.split('.')
+  const isAddress = /^\d+\.\d+\.\d+\.\d+(:\d+)?$/.test(host)
+  const [second = '', last = ''] = parts.slice(-2)
+  const isTwoLevel = SECOND_LEVEL_TLDS.has(second) && last.split(':', 1)[0]?.length === 2
+  const kept = isAddress ? parts.length : isTwoLevel ? 3 : 2
+  return { labels: parts.slice(0, -kept), end: parts.slice(-kept).join('.') }
+}
+
 /** Single uppercase brand initial for site monograms (`accounts.google.com` -> `G`). */
 export function brandInitialOf(host: string): string {
   const brand = brandNameOf(host)
