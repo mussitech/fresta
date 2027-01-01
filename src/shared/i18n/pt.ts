@@ -581,7 +581,8 @@ export const pt: Texts = {
     allowAgents: 'Todos os agentes podem entrar neste site sem perguntar, com qualquer conta dele',
     save: 'Salvar conta',
     revoke: (agent) => `Remover o acesso de ${agent}`,
-    revokeHint: 'Remover acesso: ele vai perguntar de novo',
+    revokeHint:
+      'Remover esta permissão. Os agentes voltam a perguntar, a menos que outra ainda libere',
   },
   siteForm: {
     address: 'Endereço',
@@ -674,7 +675,8 @@ export const pt: Texts = {
       `O navegador cria a nova; ${agent} nunca a vê. A antiga continua salva até o site aceitar a troca.`,
     alwaysHere: 'Sempre aqui',
     useAlways: '“Sempre neste site” vale para todos os agentes e todas as contas do site.',
-    newAlways: '“Sempre neste site” deixa todos os agentes criarem contas aqui.',
+    newAlways:
+      '“Sempre neste site” deixa todos os agentes criarem contas aqui e entrarem nas contas criadas por agentes aqui.',
     moreOptions: 'Mais opções',
     worksIn: (folder) => `Trabalha em ${folder}`,
     waiting: 'Está esperando sua resposta',

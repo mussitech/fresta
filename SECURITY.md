@@ -28,8 +28,8 @@ reproduce it. Only the latest release gets fixes.
 - **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
   password change, by the agent that asked. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
-  vault, dated, and you can take it back; one given in a private tab is not kept. Permissions from 1.1.0
-  stay with their account, program and folder. Settings, **Agents**, can turn the question off on all
+  vault, dated, and you can take it back. Permissions from 1.1.0 stay with their account, program and
+  folder. Settings, **Agents**, can turn the question off on all
   sites, for signing in only or also for creating accounts. Changing the password of an account you saved
   yourself is always asked.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other

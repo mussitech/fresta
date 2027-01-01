@@ -304,7 +304,7 @@ void test('an account the site refused is forgotten', async () => {
   const desk = deskOf(vault, () => 'create')
   const login = await desk.create(agent, form)
   assert.ok(login)
-  await desk.settlePassword(agent, login, false)
+  await desk.settlePassword(agent, login.id, false)
   assert.equal(vault.list().length, 0)
 })
 

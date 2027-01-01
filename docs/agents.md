@@ -65,13 +65,16 @@ Each tool describes itself to the agent. The definitions are in
   its own: signing in or out there changes no other tab. It is gone when the browser closes.
 - An agent asks before it signs in with a saved account. **Just this time** is one sign-in, two-step and
   2FA included, by the agent that asked; one that does not finish can be tried again for five minutes.
+  With `open_tab` and `as` it covers one tab and the sign-in in it.
   **Always on this site** is for every agent and project, and every account of that site, also ones saved
   later.
 - An agent can create an account, or change a password, without seeing one: the browser makes it up, fills
   it in and saves it. It asks first: **Just this time** is one new account, which that agent may then sign
   in to; **Always on this site** lets every agent create accounts there and sign in to the ones agents
   created. Changing the password of an account you saved yourself is asked every time. The old password
-  stays until the site takes the new one.
+  stays until the site takes the new one, and only the agent that changed it can confirm it. If that
+  agent is gone, a sign-in with the account tries the new password and then the old one, and keeps the
+  one that works; saving the account yourself also ends the agent's claim on it.
 - Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
   account (**Sign in**), or also creating accounts (**Sign in and create**). An agent that works with
   nobody around needs one of the last two, or an "always" you already gave. Whoever had **Always allow**

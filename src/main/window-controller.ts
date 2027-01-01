@@ -2413,11 +2413,11 @@ export class WindowController {
         }
         return
       case 'save-site':
-        await vault.saveSite(command.site, command.address)
+        await desk.saveSite(command.site, command.address)
         this.#host.publishProfile(this.profile.id)
         return
       case 'remove-login': {
-        await removeLogin(vault, command.id, (type) => {
+        await removeLogin(desk, command.id, (type) => {
           this.#erased(type)
         })
         for (const win of this.#host.windowsForProfile(this.profile.id)) {

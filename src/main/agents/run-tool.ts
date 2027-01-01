@@ -1,19 +1,19 @@
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import type { WebFrameMain } from 'electron'
+import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
-import type { ClockWarning } from '../../shared/types.ts'
+import type { ClockWarning, TabState } from '../../shared/types.ts'
 import type { LoginDesk, LoginPromptTarget, TypedLogin } from '../vault/login-desk.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
-import { AgentPage } from './agent-page.ts'
+import { AgentPage, type AgentWebContents } from './agent-page.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -36,6 +36,33 @@ const SHORTEST_PASSWORD = 8
 type Input<Name extends ToolName> = z.output<(typeof TOOLS)[Name]['input']>
 type Handlers = {
   [Name in ToolName]: (agent: Agent, input: Input<Name>) => Promise<string | ToolResult>
+}
+
+/** What the tools need of the page of a tab. */
+export type ToolPage = AgentWebContents & {
+  once(event: 'destroyed', listener: () => void): unknown
+  readonly mainFrame?: WebFrameMain
+  readonly navigationHistory?: WebContents['navigationHistory']
+  reload?(): void
+  readonly session: Pick<WebContents['session'], 'fetch'>
+}
+
+/** What the tools need of the tabs. */
+export type ToolTabs = Pick<
+  TabHost,
+  | 'ownerOf'
+  | 'ownedBy'
+  | 'accountOf'
+  | 'isOnScreen'
+  | 'isLastSeen'
+  | 'isAdBlockHostAllowed'
+  | 'openFor'
+  | 'close'
+  | 'release'
+  | 'blockAgentCertificate'
+> & {
+  stateOf(id: number): Pick<TabState, 'url' | 'title' | 'account' | 'error' | 'loading'> | undefined
+  contentsOf(id: number): ToolPage | undefined
 }
 
 /** A step as the agent is told of it, always in English, and as the person reads it. */
@@ -117,7 +144,7 @@ function toUrl(input: string): string {
 }
 
 export class ToolRunner {
-  readonly #tabs: TabHost
+  readonly #tabs: ToolTabs
   readonly #notify: (agent: Agent, request: string, tab: number | null) => void
   readonly #pages = new Map<number, AgentPage>()
   readonly #lastTab = new Map<string, number>()
@@ -135,7 +162,7 @@ export class ToolRunner {
   #disposed = false
 
   constructor(
-    tabs: TabHost,
+    tabs: ToolTabs,
     {
       vault,
       desk,
@@ -231,7 +258,6 @@ export class ToolRunner {
     this.#kept.clear()
     this.#taken.clear()
     this.#given.clear()
-    this.#newPasswords.clear()
   }
 
   #isDisposed(): boolean {
@@ -384,9 +410,9 @@ export class ToolRunner {
     return [`Accounts for ${origin}${about && ` (${about})`}:`, ...lines]
   }
 
-  /** Where a question about this tab goes, and whether the tab is private. */
+  /** Where a question about this tab goes. */
   #targetOf(tabId: number | undefined): LoginPromptTarget | undefined {
-    return tabId === undefined ? undefined : { tabId, isPrivate: this.#tabs.isPrivate(tabId) }
+    return tabId === undefined ? undefined : { tabId }
   }
 
   /** Goes on only if the person lets this agent use the account. */
@@ -400,7 +426,7 @@ export class ToolRunner {
 
   /** One use of the permission: over once the site has what it needed. */
   async #signInAs(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
-    const end = this.#desk.startSignIn(agent, login)
+    const end = this.#desk.startSignIn(agent, login, tabId)
     if (!end) {
       throw new AgentError(
         `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
@@ -409,7 +435,8 @@ export class ToolRunner {
     let isComplete = false
     try {
       const result = await this.#fillIn(agent, tabId, page, login)
-      isComplete = result.end === 'done' || result.end === 'email-sent'
+      // A code the browser has no key for is typed by hand: it had all it was going to get.
+      isComplete = ['done', 'email-sent', 'needs-code'].includes(result.end)
       return result
     } finally {
       end(isComplete)
@@ -457,11 +484,12 @@ export class ToolRunner {
     }
     if (next !== null) {
       const result = await enter(next)
-      if (result.end === 'done') await this.#newPasswords.settle(agent, login, true)
+      if (result.end === 'done') await this.#desk.learned(login.id, true)
       if (result.end !== 'refused' || result.codeTried || result.onMfa) return result
     }
     const result = await enter(password)
-    if (result.end === 'done') await this.#newPasswords.settle(agent, login, next === null)
+    // The old one worked: a new one that waited was not taken, and a new account's one was.
+    if (result.end === 'done') await this.#desk.learned(login.id, next === null)
     return result
   }
 
@@ -478,7 +506,7 @@ export class ToolRunner {
       agent,
       { origin, paths },
       HUMAN_WAIT,
-      tabId !== undefined ? { tabId } : undefined,
+      this.#targetOf(tabId),
     )
     if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
     if (outcome === 'waiting') {
@@ -575,7 +603,17 @@ export class ToolRunner {
           ? undefined
           : { id: `${agent.id}-${session}`, name: session, isTemporary: true }
       const others = this.#tabs.ownedBy(agent.id)
-      const id = await this.#tabs.openFor(agent.id, account ?? apart)
+      const keep = account && this.#desk.reserveTab(agent, account)
+      if (keep === null) {
+        throw new AgentError(`The permission to use "${as ?? ''}" ended: call open_tab again.`)
+      }
+      let opening: number | null = null
+      try {
+        opening = await this.#tabs.openFor(agent.id, account ?? apart)
+      } finally {
+        keep?.(opening)
+      }
+      const id = opening
       const opened = await this.#act(agent, id, async (page) => {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
@@ -674,10 +712,11 @@ export class ToolRunner {
         this.#newPasswords.find(agent, account) ??
         this.#findLogin(await this.#sitesFor(agent), account)
       const isNew = this.#desk.isUnproven(agent, login.id)
-      if (!login.isChanging && !isNew) {
-        return `"${login.name}" has no new password waiting: nothing changed.`
+      if (!(await this.#desk.settlePassword(agent, login.id, accepted))) {
+        return login.isChanging
+          ? `"${login.name}" has a changed password that only the agent that made it can confirm. Nothing changed: a login with it finds out which password the site has.`
+          : `"${login.name}" has no new password waiting: nothing changed.`
       }
-      await this.#newPasswords.settle(agent, login, accepted)
       const { log } = texts()
       agent.log(
         'action',
@@ -725,7 +764,7 @@ export class ToolRunner {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
             page.clearRefs()
-            this.#tabs.contentsOf(id)?.reload()
+            this.#tabs.contentsOf(id)?.reload?.()
             await page.settle()
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }

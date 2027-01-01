@@ -203,13 +203,13 @@ void test('A8: "just this time" creates one account, and that agent signs in to 
   const login = await desk.create(claude, newAccount)
   assert.ok(login)
   // The site refuses it: it was not created, so trying again does not ask.
-  await desk.settlePassword(claude, login, false)
+  await desk.settlePassword(claude, login.id, false)
   assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
   const again = await desk.create(claude, newAccount)
   assert.ok(again)
   const second = { ...newAccount, name: 'second' }
   assert.equal(await desk.create(claude, second), null, 'one account only')
-  await desk.settlePassword(claude, again, true)
+  await desk.settlePassword(claude, again.id, true)
   assert.equal(await desk.allowNew(claude, { ...wanted, name: 'second' }, 0), 'waiting')
   await answer(desk, 'no')
   assert.equal(await desk.allow(claude, again, 0), 'yes')
@@ -254,22 +254,17 @@ void test('A10 A11: a password change asks for the person, and follows signing i
   assert.equal(await desk.allowChange(claude, own, 0), 'waiting')
   await answer(desk, 'now')
   assert.equal(await desk.allowChange(claude, own, 0), 'yes')
-  await desk.settlePassword(claude, own, true)
+  assert.equal(await desk.change(claude, own.id, 'another secret'), true)
+  assert.equal(await desk.change(claude, own.id, 'a third'), false, 'the first is kept')
+  assert.equal(await desk.settlePassword(codex, own.id, false), false, 'not its to say')
+  assert.equal(await desk.settlePassword(claude, own.id, true), true)
   assert.equal(await desk.allowChange(claude, own, 0), 'waiting', 'one change')
   await answer(desk, 'no')
-  const made = await desk.create(claude, newAccount)
-  assert.ok(made)
-  assert.equal(await desk.allowChange(codex, made, 0), 'yes')
-})
-
-void test('A11: "just this time" on an agent account is spent by the change', async (t) => {
-  const { vault, desk } = setup(t)
-  const made = await vault.save(newAccount, true)
-  assert.equal(await desk.allowChange(claude, made, 0), 'waiting')
-  await answer(desk, 'now')
-  await vault.setNext(made.id, 'another secret')
-  await desk.settlePassword(claude, byName(vault, 'buyer'), true)
-  assert.ok(await asks(desk, claude, byName(vault, 'buyer')))
+  level.value = 'ask'
+  // One an agent created follows signing in: without that, it asks on the card for a change.
+  const made = await vault.save({ ...newAccount, origin: 'https://other.test' }, true)
+  assert.equal(await desk.allowChange(codex, made, 0), 'waiting')
+  assert.equal(desk.prompt?.kind, 'change')
 })
 
 void test('A12: the account the person saves for an agent, for all agents or this time', async (t) => {
@@ -322,14 +317,68 @@ void test('D5: "always" settles the others waiting, "just this time" only its ow
   assert.equal(desk.prompt, null)
 })
 
-void test('D10: "always" from a private tab is not written to disk', async (t) => {
-  const { path, vault, desk } = setup(t)
+void test('the password the person types over an agent account makes it theirs', async (t) => {
+  const { vault } = setup(t)
+  const made = await vault.save({ ...newAccount, origin: 'https://other.test' }, true)
+  await vault.setNext(made.id, 'waiting secret')
+  await vault.setNext(made.id, 'another secret')
+  assert.equal(vault.reveal(made.id).next, 'waiting secret', 'the first is kept')
+  await vault.settleNext(made.id, true)
+  assert.equal(byName(vault, 'buyer').byAgent, true, 'the agent change stays its account')
+  await vault.setPassword(made.id, 'typed by the person')
+  assert.equal(byName(vault, 'buyer').byAgent, false)
+})
+
+void test('a question about an account the person removed or changed no longer stands', async (t) => {
+  const { vault, desk } = setup(t)
   const login = await vault.save(form)
-  const before = readFileSync(path)
-  await desk.allow(claude, login, 0, { tabId: 7, isPrivate: true })
-  await answer(desk, 'always')
-  assert.deepEqual(readFileSync(path), before)
-  assert.equal(await desk.allow(claude, login, 0), 'yes', 'it counts as this time')
+  const removed = desk.allow(claude, login, 1000)
+  await desk.remove(login.id)
+  assert.equal(await removed, 'changed')
+  assert.equal(desk.prompt, null)
+  assert.equal(await desk.allow(claude, login, 0), 'changed')
+})
+
+void test('the first answer on a card wins', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const asked = desk.allow(claude, login, 1000)
+  const id = desk.prompt?.id ?? 0
+  const both = await Promise.all([
+    desk.answer(id, { type: 'always' }),
+    desk.answer(id, { type: 'no' }),
+  ])
+  assert.deepEqual(both, [true, false])
+  assert.equal(await asked, 'yes')
+})
+
+void test('saving again after the permission failed to be written reuses the account', async (t) => {
+  const { vault, desk } = setup(t)
+  const asked = desk.request(claude, { ...form, password: '' }, 1000)
+  const id = desk.prompt?.id ?? 0
+  const fill = {
+    type: 'fill',
+    username: 'u@shop.test',
+    password: 'typed',
+    allowAgents: true,
+  } as const
+  const failing = t.mock.method(vault, 'allowSite', () => Promise.reject(new Error('disk full')))
+  await assert.rejects(desk.answer(id, fill), /disk full/)
+  failing.mock.restore()
+  assert.equal(await desk.answer(id, fill), true)
+  assert.equal(await asked, 'yes')
+  assert.equal(vault.list().length, 1)
+})
+
+void test('a site moved to another address keeps its permissions, and they outlast its accounts', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  await vault.allowSite(site, 'sign-in')
+  await desk.saveSite(vault.siteFor(site), 'https://store.test')
+  assert.equal(vault.isSiteAllowed('https://store.test', 'sign-in'), true)
+  assert.equal(vault.isSiteAllowed(site, 'sign-in'), false)
+  await desk.remove(login.id)
+  assert.equal(vault.permissions().length, 1)
 })
 
 void test('D2: removing a permission works at once and ends what was for now', async (t) => {

@@ -613,7 +613,7 @@ export const en = {
     allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',
     revoke: (agent: string) => `Remove access of ${agent}`,
-    revokeHint: 'Remove access: it will ask you again',
+    revokeHint: 'Remove this permission. Agents ask again unless something else still allows it',
   },
   siteForm: {
     address: 'Address',
@@ -707,7 +707,8 @@ export const en = {
       `The browser makes up the new one; ${agent} never sees it. The old one stays saved until the site takes the change.`,
     alwaysHere: 'Always here',
     useAlways: '“Always on this site” covers every agent and every account of this site.',
-    newAlways: '“Always on this site” lets every agent create accounts here.',
+    newAlways:
+      '“Always on this site” lets every agent create accounts here, and sign in to the accounts agents created here.',
     moreOptions: 'More options',
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',

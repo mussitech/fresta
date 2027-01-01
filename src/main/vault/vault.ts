@@ -171,6 +171,16 @@ export class Vault {
       const moved = logins.map((login) =>
         login.origin === site.origin ? { ...login, origin } : login,
       )
+      // The site permissions go with it; of two for the same thing, the older stays.
+      const permissions = this.#permissions
+        .map((grant) => (grant.origin === site.origin ? { ...grant, origin } : grant))
+        .sort((one, other) => one.at - other.at)
+        .filter(
+          (grant, index, all) =>
+            all.findIndex(
+              (other) => other.origin === grant.origin && other.action === grant.action,
+            ) === index,
+        )
       // It may join accounts that are there already: what their site had stays.
       const known = this.#sites.find((other) => other.origin === origin)
       const joined = {
@@ -180,7 +190,11 @@ export class Vault {
         domains: [...site.domains, ...(known?.domains ?? [])],
       }
       const sites = this.#sitesWith(joined, moved)
-      return { logins: moved, sites: sites.filter((other) => other.origin !== site.origin) }
+      return {
+        logins: moved,
+        sites: sites.filter((other) => other.origin !== site.origin),
+        permissions,
+      }
     })
   }
 
@@ -334,17 +348,22 @@ export class Vault {
     return { added, skipped, failed }
   }
 
+  /** The person gave the password: it is no longer one nobody has seen. */
   setPassword(id: string, password: string): Promise<void> {
     return this.#edit(id, (login) => {
       const changed: Login = { ...login, password, kind: 'password' }
       delete changed.next
+      delete changed.byAgent
       return changed
     })
   }
 
-  /** Keeps a new password next to the one in use, until it is known which of them the site has. */
+  /**
+   * Keeps a new password next to the one in use, until it is known which of them the site has. One
+   * already waiting is never written over: the site may have it.
+   */
   setNext(id: string, next: string): Promise<void> {
-    return this.#edit(id, (login) => ({ ...login, next }))
+    return this.#edit(id, (login) => (login.next === undefined ? { ...login, next } : login))
   }
 
   settleNext(id: string, accepted: boolean): Promise<void> {
