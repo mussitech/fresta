@@ -582,8 +582,7 @@ function startApp(): void {
     const targetProfile = ensureProfileContext(created.id)
     if (targetProfile) {
       lastFocusedProfileId = created.id
-      const opened = openFreshWindow(targetProfile, { userInitiated: true })
-      refreshMenu(opened)
+      openFreshWindow(targetProfile, { userInitiated: true })
     } else {
       refreshMenu()
       windowManager.publishAll()

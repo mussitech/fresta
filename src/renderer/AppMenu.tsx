@@ -869,7 +869,7 @@ function MenuPanel({
             id="quit"
             icon={POWER}
             label={menu.quit}
-            hint={shortcut('⌘Q', 'Alt+F4')}
+            {...(IS_MAC && { hint: '⌘Q' })}
             onHover={hoverOtherRow}
             onSelect={() => {
               choose({ type: 'quit' })

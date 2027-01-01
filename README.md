@@ -97,7 +97,7 @@ Then start a new agent session and ask: _"Open example.com in Fresta and tell me
 | Zoom in / out / reset          | `⌘=` / `⌘-` / `⌘0`  | `Ctrl+=` / `Ctrl+-` / `Ctrl+0`       |
 | Full screen / Print            | `⌃⌘F` / `⌘P`        | `F11` / `Ctrl+P`                     |
 | Developer tools                | `⌥⌘I`               | `Ctrl+Shift+I`                       |
-| Settings / Quit                | `⌘,` / `⌘Q`         | `Ctrl+,` / `Alt+F4`                  |
+| Settings / Quit                | `⌘,` / `⌘Q`         | `Ctrl+,` / from the menu             |
 
 ## Status
 

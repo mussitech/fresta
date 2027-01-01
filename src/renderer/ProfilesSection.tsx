@@ -180,6 +180,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const isCreateOpenRef = useRef(false)
   const editingIdRef = useRef<string | null>(null)
   const returnFocusToNewRef = useRef(false)
+  const lastEditRef = useRef<HTMLButtonElement>(null)
   const createCardId = useId()
   const createHeadingId = useId()
   const createColorLabelId = useId()
@@ -252,25 +253,28 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     }
   }, [confirmDeleteId, editingId, profiles])
 
+  // New is disabled during a mutation, so its focus comes back once that has ended.
+  const hasInFlightMutation = creating || savingEdit || deletingId !== null
+  const atLimit = profiles.length >= MAX_PROFILES
+
   useEffect(() => {
     if (isCreateOpen) {
       createInputRef.current?.focus()
       return
     }
-    if (returnFocusToNewRef.current) {
+    if (returnFocusToNewRef.current && !hasInFlightMutation) {
       returnFocusToNewRef.current = false
-      newButtonRef.current?.focus()
+      // At the limit New stays disabled: the last profile's Edit takes the focus.
+      const target = atLimit ? lastEditRef : newButtonRef
+      target.current?.focus()
     }
-  }, [isCreateOpen])
+  }, [isCreateOpen, hasInFlightMutation, atLimit])
 
   useEffect(() => {
     if (editingId === null) return
     editInputRef.current?.focus()
     editInputRef.current?.select()
   }, [editingId])
-
-  const atLimit = profiles.length >= MAX_PROFILES
-  const hasInFlightMutation = creating || savingEdit || deletingId !== null
 
   const isTargetActive = (target: AvatarTarget): boolean =>
     target === 'create' ? isCreateOpenRef.current : editingIdRef.current === target.profileId
@@ -486,7 +490,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         if (!mountedRef.current) return
         fileSelectSeqRef.current += 1
         isCreateOpenRef.current = false
-        returnFocusToNewRef.current = false
+        returnFocusToNewRef.current = true
         setIsCreateOpen(false)
         setNewName('')
         setNewAvatar(null)
@@ -720,7 +724,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                       type="button"
                       className="secondary"
                       data-profile-switch={item.id}
-                      disabled={isDeleting}
+                      disabled={hasInFlightMutation}
                       onClick={() => {
                         void run({ type: 'switch-profile', profileId: item.id })
                       }}
@@ -729,6 +733,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     </button>
                   )}
                   <button
+                    ref={item === profiles.at(-1) ? lastEditRef : undefined}
                     type="button"
                     className="secondary profile-edit-btn"
                     data-profile-edit={item.id}
@@ -806,7 +811,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                           if (editError !== null) setEditError(null)
                         }}
                         onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
+                          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
                             event.preventDefault()
                             cancelEdit()
                           }

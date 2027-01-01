@@ -662,3 +662,26 @@ void test('Disconnected agent in BACK_WITHIN window does not trigger permission 
   assert.equal(connectedTarget.window.id, 1)
   assert.equal(connectedTarget.tabId, 42)
 })
+
+void test('A sign-in question from a forgotten agent is not alerted', () => {
+  const win = makeFakeWindow(1)
+  const targets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents: [],
+    loginPrompts: [
+      {
+        id: 1,
+        agentId: 'agent-1',
+        agentName: 'Claude',
+        body: 'Sign in?',
+        tabId: null,
+        windowId: 1,
+      },
+    ],
+    permissionEntries: [],
+    windows: [win],
+    byPageId: () => null,
+    fallbackWindow: () => win,
+  })
+  assert.deepEqual(targets, [])
+})
