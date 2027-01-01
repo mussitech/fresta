@@ -104,7 +104,7 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     origin: `http://127.0.0.1:${port}`,
     press: (selector: string, typing?: string) => press(profile, selector, typing),
     clickPage: (path: string, button: 'left' | 'back') =>
-      clickPage(profile, `http://127.0.0.1:${port}${path}`, button),
+      clickPage(context.signal, profile, `http://127.0.0.1:${port}${path}`, button),
   }
 }
 
@@ -156,8 +156,18 @@ async function debuggerOf(url: string) {
  * The person's click in the page of the site, without asking anything of it: a debugger holds a
  * question while a navigation is on its way.
  */
-async function clickPage(profile: string, at: string, button: 'left' | 'back'): Promise<void> {
-  const target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
+async function clickPage(
+  signal: AbortSignal,
+  profile: string,
+  at: string,
+  button: 'left' | 'back',
+): Promise<void> {
+  // While a navigation commits, the debugger lists its page with no address for a moment.
+  let target: z.output<typeof TARGETS>[number] | undefined
+  await until(signal, async () => {
+    target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
+    return target !== undefined
+  })
   assert.ok(target, `no page at ${at}`)
   const page = await debuggerOf(target.webSocketDebuggerUrl)
   try {
