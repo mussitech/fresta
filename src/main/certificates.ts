@@ -33,8 +33,8 @@ export class CertificateAllowlist<S extends object = object> {
   readonly #allowed = new Map<S, Map<string, Map<string, AllowedCertificate>>>()
   /** The sessions that Settings shows: none of a private tab is among them. */
   readonly #listed = new Set<S>()
-  /** Taken back, with connections that may still be open: how many times each origin is. */
-  readonly #leaving = new Map<S, Map<string, number>>()
+  /** Taken back, with connections or pages that may still be open: the latest try for each origin. */
+  readonly #leaving = new Map<S, Map<string, symbol>>()
   readonly #onChange: () => void
 
   constructor(onChange: () => void = () => undefined) {
@@ -78,9 +78,13 @@ export class CertificateAllowlist<S extends object = object> {
     return true
   }
 
-  /** The origins with an exception in a session that is not private. */
+  /** The origins with an exception, or one not yet taken back, in a session that is not private. */
   listed(): string[] {
-    return [...new Set([...this.#listed].flatMap((session) => [...this.originsOf(session)]))]
+    const held = [...this.#listed].flatMap((session) => [
+      ...this.originsOf(session),
+      ...(this.#leaving.get(session)?.keys() ?? []),
+    ])
+    return [...new Set(held)]
   }
 
   /** The listed sessions with an exception for `origin`: what Settings may take back. */
@@ -142,25 +146,23 @@ export class CertificateAllowlist<S extends object = object> {
   /**
    * Takes back the exceptions of `origins` in `session`. Nothing is allowed from this call on, and
    * `hasOrigin` holds until `close` ends the connections and pages that went by them. If it fails,
-   * it goes on holding.
+   * it goes on holding, until a later try succeeds.
    */
   async takeBack(
     session: S,
     origins: ReadonlySet<string>,
     close: () => Promise<void>,
   ): Promise<void> {
-    const leaving = this.#leaving.get(session) ?? new Map<string, number>()
+    const leaving = this.#leaving.get(session) ?? new Map<string, symbol>()
     this.#leaving.set(session, leaving)
+    const ticket = Symbol()
     for (const origin of origins) {
-      leaving.set(origin, (leaving.get(origin) ?? 0) + 1)
+      leaving.set(origin, ticket)
       this.revoke(session, origin)
     }
     await close()
-    for (const origin of origins) {
-      const left = (leaving.get(origin) ?? 1) - 1
-      if (left > 0) leaving.set(origin, left)
-      else leaving.delete(origin)
-    }
+    // The latest try started after every other one, so it closed what they were closing.
+    for (const origin of origins) if (leaving.get(origin) === ticket) leaving.delete(origin)
     if (leaving.size === 0) this.#leaving.delete(session)
     this.#onChange()
   }

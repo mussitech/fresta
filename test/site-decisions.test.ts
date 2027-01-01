@@ -61,8 +61,20 @@ test('a site stays closed to agents until the connections of its exception are g
   await taking
   assert.equal(allowlist.hasOrigin(own, SITE), false)
 
-  // What could not be closed goes on being kept off.
-  allowlist.allow(own, SITE, 'sha256/AAAA', false)
+  // What could not be closed is still listed and kept off, until a later try succeeds.
+  const certificate = {
+    subject: 'CN',
+    issuer: 'CN',
+    validFrom: 0,
+    validTo: 0,
+    fingerprint: 'sha256/AAAA',
+    serialNumber: '1',
+  }
+  allowlist.allow(own, SITE, 'sha256/AAAA', false, { certificate, error: 'e', isPrivate: false })
   await assert.rejects(allowlist.takeBack(own, new Set([SITE]), () => Promise.reject(new Error())))
   assert.equal(allowlist.hasOrigin(own, SITE), true)
+  assert.deepEqual(allowlist.listed(), [SITE])
+  await allowlist.takeBack(own, new Set([SITE]), () => Promise.resolve())
+  assert.equal(allowlist.hasOrigin(own, SITE), false)
+  assert.deepEqual(allowlist.listed(), [])
 })

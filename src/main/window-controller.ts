@@ -733,7 +733,9 @@ export class WindowController {
     this.tabs.onPassingPageGone = (own) => {
       const windows = this.#host.windowsForProfile(this.profile.id)
       if (windows.some((win) => win.tabs.usesSession(own))) return
-      void this.#takeBack(own, this.profile.certificates.originsOf(own))
+      this.#takeBack(own, this.profile.certificates.originsOf(own)).catch((error: unknown) => {
+        console.error('A certificate exception was not taken back:', error)
+      })
     }
     this.tabs.onPopupClosed = (popup) => {
       // As with a tab: what waits for an answer on its behalf goes with it.
@@ -1466,7 +1468,8 @@ export class WindowController {
 
   /**
    * The one way an exception is taken back: no connection or page of this profile goes on using it,
-   * and no agent goes near the site until that is done.
+   * and no agent goes near the site until that is done. It rejects when that could not be done, and
+   * the exception stays listed, to be taken back again.
    */
   async #takeBack(
     own: Session,
@@ -1474,21 +1477,22 @@ export class WindowController {
     awaitedTabId?: number,
   ): Promise<void> {
     if (origins.size === 0) return
-    await this.profile.certificates
-      .takeBack(own, origins, async () => {
-        // Closed first, so that what loads again is checked again.
-        const closed = own.closeAllConnections()
-        try {
-          await closed
-        } finally {
-          for (const win of this.#host.windowsForProfile(this.profile.id)) {
-            win.tabs.leaveOrigins(own, origins, win === this ? awaitedTabId : undefined)
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        console.error('Connections of a removed certificate exception were not closed:', error)
-      })
+    await this.profile.certificates.takeBack(own, origins, async () => {
+      // Closed first, so that what loads again is checked again.
+      const closed = own.closeAllConnections()
+      try {
+        await closed
+      } finally {
+        // Each window on its own: one that fails does not spare the others.
+        await Promise.all(
+          this.#host.windowsForProfile(this.profile.id).map((win) =>
+            Promise.resolve().then(() => {
+              win.tabs.leaveOrigins(own, origins, win === this ? awaitedTabId : undefined)
+            }),
+          ),
+        )
+      }
+    })
   }
 
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
@@ -2297,12 +2301,16 @@ export class WindowController {
           this.profile.id,
           accountIds,
         )
+        // Said at the end: the rest is erased all the same.
+        const left: unknown[] = []
         await Promise.all(
           partitions.map(async (partition) => {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
             await own.clearData()
-            await this.#takeBack(own, this.profile.certificates.originsOf(own))
+            await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(
+              (error: unknown) => left.push(error),
+            )
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()
@@ -2311,6 +2319,7 @@ export class WindowController {
           win.tabs.forgetPast()
         }
         history.clear()
+        if (left.length > 0) throw new AggregateError(left, 'Certificate exceptions were left')
         return
       }
       case 'answer-permission':
