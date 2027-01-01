@@ -658,8 +658,8 @@ export class Downloads {
       [...chain, sanitizeDownloadUrl(item.getURL())],
       askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
-      // Who drives a page, and what an agent was loading, went with the profile.
-      { ofLoad: () => undefined, now: () => ({ by: 'unknown' }) },
+      // Who drives a page, and where an agent sent it, went with the profile.
+      { ofMove: () => undefined, now: () => ({ by: 'unknown' }) },
     )
     if (start.by !== 'person') {
       item.cancel()

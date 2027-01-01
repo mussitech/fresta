@@ -73,6 +73,9 @@ const AGENT_PREFERENCES = {
   disableDialogs: true,
 }
 
+/** The side buttons of a mouse, which Electron's types leave out. */
+const HISTORY_BUTTONS: ReadonlySet<string> = new Set(['back', 'forward'])
+
 const isBlank = (page: WebContents): boolean => ['', 'about:blank'].includes(page.getURL())
 const isWebUrl = (url: string): boolean => /^https?:\/\//i.test(url) || url === 'about:blank'
 const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
@@ -556,6 +559,7 @@ export class Tabs {
       this.#certErrors.delete(target.id)
       this.#stagedCerts.delete(target.id)
       this.#head(target.id, target.url)
+      this.onTabMoved(target.id)
       if (sameUrl(target.page.getURL(), target.url)) target.page.reloadIgnoringCache()
       else this.#load(target.page, target.url)
       if (target.id === awaitedTabId) this.#awaited = awaitedTabId
@@ -1155,8 +1159,10 @@ export class Tabs {
     const touched = (): void => {
       this.onTabInput(id)
     }
-    const onMouse = (_event: Electron.Event, { type }: Electron.MouseInputEvent): void => {
-      if (type === 'mouseDown') touched()
+    const onMouse = (_event: Electron.Event, { type, button }: Electron.MouseInputEvent): void => {
+      if (type !== 'mouseDown') return
+      touched()
+      if (button !== undefined && HISTORY_BUTTONS.has(button)) this.onTabMoved(id)
     }
     page.on('before-mouse-event', onMouse)
     page.on('before-input-event', touched)
@@ -1760,6 +1766,7 @@ export class Tabs {
     if (!page || page.isDestroyed()) return
     const url = this.#asleep.get(id)?.url ?? page.getURL()
     if (siteHostOf(url) !== target) return
+    this.onTabMoved(id)
     if (sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
     else this.#load(page, url)
   }

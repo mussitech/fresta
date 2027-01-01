@@ -745,16 +745,8 @@ function startApp(): void {
   }
 
   // Who last drove it, not the owner of the tab: what the person does in it is theirs.
-  const authorSending = (
-    target: ProfileContext,
-    pageId: number,
-    url: string,
-    resourceType: string,
-    initiator: string | undefined,
-  ): Author =>
-    authorOf(target.tools?.senderOf(pageId, url, resourceType, initiator), (id) =>
-      target.agents.get(id),
-    )
+  const authorSending = (target: ProfileContext, pageId: number): Author =>
+    authorOf(target.tools?.driverOf(pageId), (id) => target.agents.get(id))
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {
     // A download with no request seen, as a service worker's answer: asked as for a request.
@@ -762,8 +754,8 @@ function startApp(): void {
     target.downloads.watch(
       own,
       {
-        ofLoad: (pageId, url, initiator) => {
-          const agent = target.tools?.loadOf(pageId, url, initiator)
+        ofMove: (pageId, asking) => {
+          const agent = target.tools?.moveOf(pageId, asking)
           return agent === undefined ? undefined : authorOf(agent, find)
         },
         now: (pageId) => authorOf(target.tools?.driverOf(pageId), find),
@@ -807,8 +799,8 @@ function startApp(): void {
           }
           const page = details.webContents
           if (page) {
-            const { url, resourceType, id, initiatorOrigin } = details
-            const author = authorSending(target, page.id, url, resourceType, initiatorOrigin)
+            const { url, resourceType, id } = details
+            const author = authorSending(target, page.id)
             target.downloads.requested(url, resourceType, page, author, id)
           }
           const decision = decideBeforeRequest({

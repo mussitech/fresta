@@ -51,7 +51,7 @@ import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const person: Author = { by: 'person' }
 /** A page with no load of an agent waiting in it. */
-const driven = (now: PageAuthors['now']): PageAuthors => ({ ofLoad: () => undefined, now })
+const driven = (now: PageAuthors['now']): PageAuthors => ({ ofMove: () => undefined, now })
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 
 class FakeDownload implements LiveDownload {
@@ -2124,18 +2124,6 @@ void test('a redirect to the same address keeps who sent it, though the person p
   downloads.requested(url, 'mainFrame', personPage, agent, 5)
   downloads.requested(url, 'mainFrame', personPage, person, 5)
   start(personPage)
-  assert.equal(asked.length, 1)
-})
-
-void test('only a download no gesture is behind may be what an agent loads', (t) => {
-  const { downloads, asked } = asking(t, agentPage)
-  const agent = authorOf('agent-1', () => ({ ...claude, id: 'agent-1', ...silent }))
-  const session = new FakeSession()
-  downloads.watch(session, { ofLoad: () => agent, now: () => person })
-  const url = 'https://files.test/a.csv'
-  for (const userGesture of [true, false]) {
-    session.emit(new FakeDownload({ filename: 'a.csv', url, userGesture }), personPage)
-  }
   assert.equal(asked.length, 1)
 })
 
