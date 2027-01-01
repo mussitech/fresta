@@ -107,7 +107,8 @@
   gap: 4px;
   /* Also what the strip counts for it when it measures itself, however short the title. */
   width: 220px;
-  min-width: 64px;
+  /* Still room for about eight letters of the title; past this the strip scrolls. */
+  min-width: 104px;
   height: 32px;
   /* The same room around the button that closes it, on its three sides. */
   padding-right: 4px;
@@ -129,7 +130,8 @@
   animation: tab-title-in var(--motion-fast) var(--ease-out);
 }
 .tab:not(.pinned):has(> .audio-button) {
-  min-width: 88px;
+  /* The same letters, and the audio button. */
+  min-width: 132px;
 }
 .tab.pinned {
   flex: 0 0 36px;
@@ -264,8 +266,29 @@
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 0 0 10px;
+  padding: 0 4px 0 10px;
   text-align: left;
+}
+/* How much of the end of a title the button that closes the tab covers. */
+@property --title-cover {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+/* A title that does not fit fades out. It takes all the room, so that a short one is not faded. */
+.tab .label {
+  flex: 1;
+  min-width: 0;
+  text-overflow: clip;
+  mask-image: linear-gradient(
+    to right,
+    #000 calc(100% - var(--title-cover) - 14px),
+    transparent calc(100% - var(--title-cover))
+  );
+  transition: --title-cover var(--motion-fast) var(--ease-out);
+}
+.tab:is(:hover, .active, :focus-within) .label {
+  --title-cover: 20px;
 }
 /* The keyboard focus is shown on the whole tab, not on half of it. */
 .tab-title:focus-visible {
@@ -277,7 +300,13 @@
 .tab > .icon {
   border-radius: 5px;
 }
+/* Over the end of the title, so that it takes no room while it is not shown. */
 .tab > .tab-close {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  bottom: 0;
+  margin-block: auto;
   opacity: 0;
   color: var(--muted);
   transition:
@@ -295,6 +324,10 @@
   opacity: 1;
   background: #ffffff1c;
   color: var(--text);
+}
+/* The audio button keeps the end, always in sight. */
+.tab > .audio-button ~ .tab-close {
+  right: 32px;
 }
 .tab > .icon.audio-button {
   color: var(--accent);

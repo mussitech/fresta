@@ -397,6 +397,13 @@ function TabGroup({
         title={`${titleOf(agent)}: ${statusOf(agent, tabs.length, texts)}`}
         onClick={() => {
           setFolded(!folded)
+          // After it unfolds, the tab on screen comes back into sight.
+          if (folded)
+            setTimeout(() =>
+              document
+                .querySelector('.tab.active')
+                ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+            )
         }}
       >
         {backgroundWaiting && <span className="group-alert-dot" aria-hidden="true" />}
