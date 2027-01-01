@@ -2475,20 +2475,17 @@ export class WindowController {
         return
       case 'answer-login': {
         if (this.isClosing()) return
-        const hadDraft = this.#loginDraft() !== null
+        const formBefore = this.#loginDraft()?.asked
         const answered = await desk.answer(command.id, command.answer, {
           windowId: this.id,
           resolveOwner: this.#resolveLoginTargetOwner,
           fallbackWindowId: this.#fallbackWindowId(),
         })
-        if (
-          !this.isDestroyed() &&
-          !this.isClosing() &&
-          answered &&
-          !hadDraft &&
-          this.#loginDraft() !== null
-        ) {
-          this.#beforeDraft = this.#settingsTab
+        const form = this.#loginDraft()?.asked
+        // A new form, also over one left behind; a plain yes makes none.
+        if (answered && form !== undefined && form !== formBefore) {
+          // Over another form, what to go back to is still what was there before the first.
+          if (formBefore === undefined) this.#beforeDraft = this.#settingsTab
           this.#openSettings('accounts')
         }
         return

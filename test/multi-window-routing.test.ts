@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
   ProfileTabHost,
   type TabHostedWindow,
@@ -228,6 +229,28 @@ void test('LoginDesk isolates prompts/offers/drafts per window, anchors tabless 
   desk.dropForWindow(2, (tabId) => tabOwners.get(tabId) === 2)
   assert.equal(desk.draftFor(2), null)
   assert.equal(await reqP, 'closed')
+})
+
+void test('a form asked for the same account in one window is a new one', async (t) => {
+  const { desk } = setupDesk(t)
+  const wanted = form('https://crm.test', 'sales', 's@crm.test')
+  const askedBy = async (agent: typeof agentA) => {
+    const ended = desk.request(agent, wanted, 60_000)
+    const prompt = desk.prompt
+    assert.ok(prompt)
+    await desk.answer(prompt.id, { type: 'now' }, { windowId: 1 })
+    // The call takes up the form it now waits on, as it does long before a person asks for another.
+    await setImmediate()
+    return { ended, asked: desk.draftFor(1)?.asked }
+  }
+  const first = await askedBy(agentA)
+  const second = await askedBy(agentB)
+
+  // The screen keys the form by it: what was typed in the first never shows in the second.
+  assert.notEqual(second.asked, first.asked)
+  assert.equal(await first.ended, 'closed')
+  desk.dropDraft({ windowId: 1 })
+  await second.ended
 })
 
 void test('LoginDesk.save blocks cross-window TOCTOU, keeps concurrent drafts isolated, and settles denied saves immediately', async (t) => {
