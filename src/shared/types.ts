@@ -398,7 +398,8 @@ export type BrowserCommand =
   | { type: 'dismiss-clock-warning' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
-  | { type: 'focus-waiting-agent'; agentId?: string }
+  /** From the card of an agent it only opens the panel; the toolbar pill also closes it. */
+  | { type: 'focus-waiting-agent'; agentId?: string; fromCard?: true }
   | { type: 'release-tabs'; agentId: string }
   | { type: 'answer-login'; id: number; answer: LoginAnswer }
   /** Shows the copy of a file of the card `id`, by its place on it. */

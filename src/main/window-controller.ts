@@ -2478,7 +2478,7 @@ export class WindowController {
       case 'focus-waiting-agent': {
         const target = this.#findWaitingAgentTarget(command.agentId)
         if (!target) {
-          this.showPanel(!this.#panelOpen)
+          this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
         const alreadyViewing =
@@ -2487,7 +2487,7 @@ export class WindowController {
             ? target.openPanel || !this.#settingsTab?.active
             : !this.#settingsTab?.active && this.tabs.activeId === target.tabId)
         if (alreadyViewing) {
-          this.showPanel(!this.#panelOpen)
+          this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
         if (target.window.id !== this.id) {

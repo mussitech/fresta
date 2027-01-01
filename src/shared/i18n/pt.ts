@@ -135,6 +135,7 @@ export const pt: Texts = {
   },
   hud: {
     watch: 'Acompanhar este agente',
+    answer: 'Ir ao que ele precisa, ou abrir o painel se já está à frente',
     openPanel: 'Abrir o painel de agentes',
     yours: (agent) =>
       `A página é sua por enquanto. Clique em Continuar quando ${agent} puder seguir.`,

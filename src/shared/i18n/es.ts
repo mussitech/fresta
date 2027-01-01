@@ -136,6 +136,7 @@ export const es: Texts = {
   },
   hud: {
     watch: 'Seguir a este agente',
+    answer: 'Ir a lo que necesita, o abrir el panel si ya está delante',
     openPanel: 'Abrir el panel de agentes',
     yours: (agent) =>
       `La página es tuya por ahora. Haz clic en Continuar cuando ${agent} pueda seguir.`,

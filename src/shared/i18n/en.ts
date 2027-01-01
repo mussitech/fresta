@@ -173,6 +173,7 @@ export const en = {
   },
   hud: {
     watch: 'Watch this agent',
+    answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
     yours: (agent: string) => `The page is yours for now. Click Continue when ${agent} can go on.`,
     collapse: 'Collapse agent bar',
