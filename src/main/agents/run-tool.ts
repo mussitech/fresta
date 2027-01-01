@@ -1,4 +1,4 @@
-import { realpath, stat, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
@@ -15,6 +15,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
+import { ApprovedFiles, fileToSend, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -112,13 +113,6 @@ function showSignIn(result: SettledSignIn, { name }: LoginInfo): string {
   }
 }
 
-/** The file itself, wherever a link with that name leads. */
-async function fileAt(path: string): Promise<string> {
-  const real = isAbsolute(path) ? await realpath(path).catch(() => null) : null
-  if (real !== null && (await stat(real)).isFile()) return real
-  throw new AgentError(`"${path}" is not the absolute path of a file.`)
-}
-
 async function savePicture(path: string, png: Buffer): Promise<void> {
   try {
     await writeFile(path, png, { flag: 'wx' })
@@ -160,6 +154,7 @@ export class ToolRunner {
   readonly #onClockSkew: (warning: ClockWarning | null) => void
   readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
+  readonly #approved: ApprovedFiles
   readonly #newPasswords: NewPasswords
   #disposed = false
 
@@ -168,11 +163,14 @@ export class ToolRunner {
     {
       vault,
       desk,
+      approvedFolder,
       onClockSkew = () => undefined,
       isAdBlockEnabled = () => true,
     }: {
       vault: Vault
       desk: LoginDesk
+      /** Where the copies of the files the person let agents send are kept. */
+      approvedFolder: string
       onClockSkew?: (warning: ClockWarning | null) => void
       isAdBlockEnabled?: () => boolean
     },
@@ -181,6 +179,7 @@ export class ToolRunner {
     this.#tabs = tabs
     this.#vault = vault
     this.#desk = desk
+    this.#approved = new ApprovedFiles(approvedFolder)
     this.#onClockSkew = onClockSkew
     this.#isAdBlockEnabled = isAdBlockEnabled
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
@@ -260,6 +259,7 @@ export class ToolRunner {
     this.#kept.clear()
     this.#taken.clear()
     this.#given.clear()
+    this.#approved.clear()
   }
 
   #isDisposed(): boolean {
@@ -531,27 +531,32 @@ export class ToolRunner {
     return again
   }
 
-  /** What the agent downloaded can go back out; for any other file the person decides. */
-  async #maySend(agent: Agent, origin: string, files: string[], tabId?: number): Promise<void> {
-    const paths = files.filter((file) => !agent.hasDownloaded(file))
-    if (paths.length === 0) return
-    if (HIDDEN && !this.#desk.maySend(origin)) {
+  /**
+   * The paths to hand to the page. What the agent downloaded can go back out; for any other file the
+   * person decides, and what they approved is sent as it was then.
+   */
+  async #toSend(agent: Agent, origin: string, files: SentFile[], tabId?: number) {
+    const asked = files.filter(({ path }) => !agent.hasDownloaded(path))
+    const asTheyAre = files.map(({ path }) => path)
+    if (asked.length === 0 || this.#desk.maySend(origin)) return asTheyAre
+    if (HIDDEN) {
       throw new AgentError(
         'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded can be sent.',
       )
     }
     const outcome = await this.#desk.allowFiles(
       agent,
-      { origin, paths },
+      { origin, paths: asked.map(({ path }) => path), stamps: asked.map(({ stamp }) => stamp) },
       HUMAN_WAIT,
       this.#targetOf(tabId),
     )
-    if (outcome === 'yes') return
     if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
-    throw new AgentError(CLOSED)
+    if (outcome !== 'yes') throw new AgentError(CLOSED)
+    const copies = await this.#approved.copy(asked)
+    return files.map((file) => copies[asked.indexOf(file)] ?? file.path)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -906,15 +911,15 @@ export class ToolRunner {
       }),
     upload_files: (agent, { ref, paths, tab }) =>
       this.#act(agent, tab, async (page, id) => {
-        const files = await Promise.all(paths.map(fileAt))
+        const files = await Promise.all(paths.map(fileToSend))
         const origin = await page.originOf(ref)
         if (!isWebOrigin(origin)) {
           throw new AgentError(
             'That field is in a frame that does not say which site it is, so no files go there.',
           )
         }
-        await this.#maySend(agent, origin, files, id)
-        const label = await page.upload(ref, files, origin)
+        const sent = await this.#toSend(agent, origin, files, id)
+        const label = await page.upload(ref, sent, origin)
         return {
           told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,
           shown: texts().log.gaveFiles(paths.length, label),

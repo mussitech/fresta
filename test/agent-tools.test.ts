@@ -1,6 +1,14 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +16,7 @@ import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
+import { ApprovedFiles, fileToSend } from '../src/main/agents/approved-files.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
@@ -139,7 +148,11 @@ function setup(t: TestContext, { damaged = false } = {}) {
   )
   t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
   const { tabs, popUp } = fakeTabs(web)
-  const runner = new ToolRunner(tabs, { vault, desk }, () => undefined)
+  const runner = new ToolRunner(
+    tabs,
+    { vault, desk, approvedFolder: join(dir, 'approved') },
+    () => undefined,
+  )
   const newAgent = (id: string, client: string): InstanceType<typeof Agent> =>
     new Agent({ id, name: client, folder: '~/shop', color: '#5aa9ff', client }, () => undefined)
   const agent = newAgent('agent-1', 'claude-code')
@@ -476,4 +489,84 @@ void test('another username after a refused account gets a new password by itsel
   const now = vault.reveal(made.id)
   assert.deepEqual([now.username, now.discarded], ['c@shop.test', [password]])
   assert.notEqual(now.password, password)
+})
+
+function folder(t: TestContext): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fresta-send-')))
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
+void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a copy', async (t) => {
+  const { call, desk, agent } = setup(t)
+  const dir = folder(t)
+  const [theirs, downloaded] = [join(dir, 'cv.pdf'), join(dir, 'export.csv')]
+  writeFileSync(theirs, 'approved')
+  writeFileSync(downloaded, 'its own')
+  agent.addDownload(downloaded)
+  const frame = 'https://frame.test'
+  const given: string[][] = []
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(frame))
+  t.mock.method(AgentPage.prototype, 'upload', (_ref: number, files: string[]) => {
+    given.push(files)
+    return Promise.resolve('Attach')
+  })
+  await call('open_tab', { url: site })
+  let shown: unknown
+  t.mock.method(desk, 'allowFiles', (_agent: unknown, asked: unknown) => {
+    shown = asked
+    return Promise.resolve('yes')
+  })
+  await call('upload_files', { ref: 1, paths: [downloaded, theirs] })
+  assert.ok(typeof shown === 'object' && shown !== null && 'origin' in shown && 'paths' in shown)
+  assert.deepEqual([shown.origin, shown.paths], [frame, [theirs]])
+  const [[first, second] = []] = given
+  assert.equal(first, downloaded, 'its own download goes as it is')
+  assert.ok(second !== undefined && second !== theirs)
+  writeFileSync(theirs, 'swapped after the yes')
+  assert.equal(readFileSync(second, 'utf8'), 'approved')
+})
+
+void test('B6: a file swapped or turned into a link after the question is not sent', async (t) => {
+  const dir = folder(t)
+  const approved = new ApprovedFiles(join(dir, 'copies'))
+  const secret = join(dir, 'secret')
+  writeFileSync(secret, 'secret')
+  for (const swap of [
+    (path: string) => {
+      writeFileSync(path, 'SHOWN')
+    },
+    (path: string) => {
+      rmSync(path)
+      symlinkSync(secret, path)
+    },
+  ]) {
+    const path = join(dir, 'shown')
+    rmSync(path, { force: true })
+    writeFileSync(path, 'shown')
+    const file = await fileToSend(path)
+    swap(path)
+    await assert.rejects(approved.copy([file]), /changed after the person was asked/)
+  }
+})
+
+void test('B8: a missing file, a folder or no access is said before any question', async (t) => {
+  const { call } = setup(t)
+  const dir = folder(t)
+  mkdirSync(join(dir, 'sub'))
+  writeFileSync(join(dir, 'locked'), 'x', { mode: 0o000 })
+  await call('open_tab', { url: site })
+  const cases = [
+    ['nothing', /does not exist/],
+    ['sub', /folder cannot be sent/],
+    // The superuser, and Windows, read it all the same.
+    ...(process.getuid?.() ? [['locked', /no access/] as const] : []),
+  ] as const
+  for (const [name, why] of cases) {
+    const result = await call('upload_files', { ref: 1, paths: [join(dir, name)] })
+    assert.deepEqual([result.isError, result.asked], [true, []], name)
+    assert.match(result.text, why)
+  }
 })

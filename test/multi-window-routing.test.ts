@@ -67,7 +67,13 @@ function setupDesk(t: TestContext) {
       await active.promise
     }),
   )
-  const desk = new LoginDesk(vault, noop, noop, () => 'ask', () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }))
+  const desk = new LoginDesk(
+    vault,
+    noop,
+    noop,
+    () => 'ask',
+    () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
+  )
   t.after(() => {
     desk.dispose()
   })

@@ -1202,6 +1202,7 @@ function startApp(): void {
     {
       vault: profile.vault,
       desk: profile.desk,
+      approvedFolder: join(profile.dataDir, 'approved-files'),
       onClockSkew: (warning) => {
         for (const win of windowManager.windowsForProfile(profile.id)) {
           win.setClockWarning(warning)
