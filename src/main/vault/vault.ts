@@ -29,8 +29,10 @@ import {
   passwordsIn,
   permissionId,
   programOf,
+  sitesWithAccounts,
   without,
   withoutSetAside,
+  withoutStaleTyped,
   withAdders,
   withoutAdding,
   type Asked,
@@ -198,12 +200,7 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
   )
   const rest = { ...after }
   delete rest.discarded
-  const kept = aside.length === 0 ? rest : { ...rest, discarded: aside }
-  // What says who typed a password goes with that password.
-  if (!passwordsIn(kept).some((one) => digestOf(one) === kept.typedByPerson)) {
-    delete kept.typedByPerson
-  }
-  return kept
+  return withoutStaleTyped(aside.length === 0 ? rest : { ...rest, discarded: aside })
 }
 
 /**
@@ -1116,8 +1113,7 @@ export class Vault {
         const held = login.id === cleared ? withoutSetAside(before) : before
         return keepingPasswords(held, login, neverSent)
       })
-      // A site goes with its last account: nobody could see what it still claims.
-      const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
+      const sites = sitesWithAccounts(all, logins)
       const contents: Contents = { version: 1, logins, sites, permissions }
       const data = await this.#cipher.encrypt(JSON.stringify(contents))
       this.#put(data)

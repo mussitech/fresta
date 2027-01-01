@@ -682,7 +682,10 @@ export class ToolRunner {
     if (second === undefined || !isRefusal) return result
     if (first === next) {
       refused = next
-      await record(this.#vault.refuseNext(login.id, next))
+      // As `learned` does: writing would ask the system again, and it was closed at the last try.
+      if (this.#vault.knownProblem === null) {
+        await record(this.#vault.refuseNext(login.id, next))
+      }
     }
     const again = await enter(second)
     await learn(again, second, refused)

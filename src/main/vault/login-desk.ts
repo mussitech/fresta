@@ -1376,7 +1376,7 @@ export class LoginDesk {
       await this.#write(form, over)
     } catch (error) {
       // Typed in a page, it is nowhere else: signing in again is what brings this card back.
-      if (error instanceof CannotSaveError) {
+      if (error instanceof CannotSaveError && form.password !== '') {
         throw new CannotSaveError(`${error.message} ${texts().save.notKept}`)
       }
       if (!(error instanceof ChangedSinceSeenError)) throw error

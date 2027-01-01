@@ -103,14 +103,23 @@ export const addingGrants = ({ grants, adders = [] }: Login): Grant[] => [
 export const programOf = ({ label, folder }: Grant): string =>
   label.endsWith(` in ${folder}`) ? label.slice(0, -` in ${folder}`.length) : label
 
-export const withoutSetAside = (login: Login): Login => {
+/** What says who typed a password goes with that password. */
+export const withoutStaleTyped = (login: Login): Login => {
   const rest = { ...login }
-  delete rest.discarded
-  // What says who typed a password goes with that password.
   if (!passwordsIn(rest).some((one) => digestOf(one) === rest.typedByPerson)) {
     delete rest.typedByPerson
   }
   return rest
+}
+
+/** A site goes with its last account: nobody could see what it still claims. */
+export const sitesWithAccounts = (sites: SiteInfo[], logins: Login[]): SiteInfo[] =>
+  sites.filter((site) => logins.some((login) => login.origin === site.origin))
+
+export const withoutSetAside = (login: Login): Login => {
+  const rest = { ...login }
+  delete rest.discarded
+  return withoutStaleTyped(rest)
 }
 
 /** What the person takes out. It names things and holds none, so nothing can be added with it. */
@@ -150,10 +159,7 @@ export function without(contents: Contents, { kind, id }: Removal): Contents {
     return {
       ...contents,
       logins: left,
-      // A site goes with its last account: nobody could see what it still claims.
-      ...(sites && {
-        sites: sites.filter((site) => left.some((login) => login.origin === site.origin)),
-      }),
+      ...(sites && { sites: sitesWithAccounts(sites, left) }),
     }
   }
   if (kind === 'set-aside') {

@@ -42,9 +42,14 @@ export function turnOffCoreDumps(): void {
         stdio: 'ignore',
         timeout: 5000,
       })
-      pids.push(...childrenOf(pid))
     } catch (error: unknown) {
       console.error(`A crash may leave a core dump (${codeOf(error)})`)
+    }
+    // Apart: a child can still be limited when its parent could not.
+    try {
+      pids.push(...childrenOf(pid))
+    } catch (error: unknown) {
+      console.error(`A child may leave a core dump, as they were not listed (${codeOf(error)})`)
     }
   }
 }
