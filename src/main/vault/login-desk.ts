@@ -2,7 +2,7 @@ import {
   isAgentPrompt,
   isAllowedByChoice,
   isFileAction,
-  isToldByMaker,
+  saysMadeByAgent,
   nicknameOf,
   type AgentPermission,
   type StillAllowed,
@@ -410,7 +410,7 @@ export class LoginDesk {
   /** What tells the person which account a question is about. */
   #which(login: LoginInfo): { name: string; username: string; madeByAgent: boolean } {
     const { name, username } = login
-    return { name, username, madeByAgent: isToldByMaker(login, this.#vault.list()) }
+    return { name, username, madeByAgent: saysMadeByAgent(login, this.#vault.list()) }
   }
 
   /**
@@ -1140,7 +1140,13 @@ export class LoginDesk {
       const seen = this.#seen(login)
       this.#add({
         key,
-        prompt: { kind: 'update', origin, username, name: login.name },
+        prompt: {
+          kind: 'update',
+          origin,
+          username,
+          name: login.name,
+          madeByAgent: saysMadeByAgent(login, this.#vault.list()),
+        },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
           const { name } = seen

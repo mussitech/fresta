@@ -220,7 +220,7 @@ void test('the name of an agent cannot close the quotes around it', () => {
   }
   // The Japanese and Hebrew marks are quotes only outside their own script, even two in a row.
   for (const marks of ['\u3099', '\u05F2', '\u05F2\u05F2', '\u05F2\u05B4']) {
-    assert.match(insideQuotes(`Claude${marks} x`), /^Claude'+ x$/u, JSON.stringify(marks))
+    assert.equal(insideQuotes(`Claude${marks} x`), "Claude' x", JSON.stringify(marks))
   }
   for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
     assert.equal(insideQuotes(name), name)

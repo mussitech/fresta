@@ -15,7 +15,6 @@ import {
   signInAccessOf,
   SECRET_SHOWN_FOR,
   siteOf,
-  othersOnHost,
   type LoginForm,
   type LoginPrompt,
   type ShownAccount,
@@ -416,28 +415,35 @@ void test('an agent cannot create an account that reads as another of the site',
   // Full width letters and two spaces: another name to the vault, the same to the eye.
   const twin = { ...form, name: 'ａdmin  one' }
   await assert.rejects(vault.save(twin, true), /reads the same as "admin one"/)
+  // A variation selector shows nothing after a letter.
+  const unseen = { ...form, name: 'admin\uFE0F one' }
+  await assert.rejects(vault.save(unseen, true), /reads the same as "admin one"/)
   await vault.save(twin)
   assert.equal(vault.list(site).length, 2)
 })
 
-void test('what is asked says which account: its username, and its maker if that is all', async () => {
+void test('an account an agent made says so once the host has another', async () => {
   const vault = new Vault(newPath(), cipher)
-  await vault.save(form)
-  const made = await vault.save({ ...form, name: 'аdmin' }, true)
+  const made = await vault.save(form, true)
   const desk = deskOf(vault)
-  const asked = desk.allow(agent, made, 1000)
-  const prompt = promptOf(desk)
-  assert.ok(prompt?.kind === 'use')
-  assert.deepEqual([prompt.username, prompt.madeByAgent], [form.username, true])
-  await desk.answer(prompt.id, { type: 'no' })
-  assert.equal(await asked, 'no')
-})
-
-void test('http and https of one host are neighbours, as the person reads them alike', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const one = await vault.save(form)
-  const other = await vault.save({ ...form, origin: 'http://shop.test' })
-  assert.deepEqual(othersOnHost(one, vault.list()), [other])
+  const ask = async (): Promise<unknown> => {
+    const asked = desk.allow(agent, made, 1000)
+    const prompt = promptOf(desk)
+    assert.ok(prompt?.kind === 'use')
+    await desk.answer(prompt.id, { type: 'now' })
+    await asked
+    desk.forget(agent.id)
+    return [prompt.username, prompt.madeByAgent]
+  }
+  assert.deepEqual(await ask(), [form.username, false])
+  // Another username and http: it still reads as a neighbour.
+  await vault.save({ ...form, origin: 'http://shop.test', name: 'mine', username: 'аna' })
+  assert.deepEqual(await ask(), [form.username, true])
+  await vault.save({ ...form, name: 'mine too' })
+  desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
+  const offered = promptOf(desk)
+  assert.ok(offered?.kind === 'update')
+  assert.equal(offered.madeByAgent, true)
 })
 
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {

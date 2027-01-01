@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isToldByMaker, othersOnHost, type LoginInfo } from '../../../shared/logins.ts'
+import { saysMadeByAgent, othersOnHost, type LoginInfo } from '../../../shared/logins.ts'
 import { siteNameOf } from '../../../shared/permissions.ts'
 import { visible } from '../../../shared/unseen.ts'
 import { AccountName } from '../../AccountName.tsx'
@@ -20,11 +20,11 @@ export function RemoveAccount({ login, logins, onRemoved }: Props) {
   const [isAsking, setAsking] = useState(false)
   // With another account on the site, a look-alike name is not enough to tell which one goes.
   const isShared = othersOnHost(login, logins).length > 0
-  const isToldApart = isToldByMaker(login, logins)
+  const isByAgent = saysMadeByAgent(login, logins)
   const said = [
     visible(login.name),
     isShared ? visible(login.username) || words.noUsername : '',
-    isToldApart ? words.madeByAgent : '',
+    isByAgent ? words.madeByAgent : '',
   ]
   return (
     <>
@@ -63,7 +63,7 @@ export function RemoveAccount({ login, logins, onRemoved }: Props) {
               )}
             </span>
           )}
-          {isToldApart && <span className="confirm-account">{words.madeByAgent}</span>}
+          {isByAgent && <span className="confirm-account">{words.madeByAgent}</span>}
           {words.removeText(siteNameOf(login.origin))}
         </ConfirmDialog>
       )}

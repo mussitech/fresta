@@ -10,7 +10,7 @@ import { useReady } from './use-ready.ts'
 
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
-  const { accountForm, common, save } = useText()
+  const { accountForm, accounts, common, save } = useText()
   const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
@@ -61,6 +61,9 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
               </>
             )}
           </span>
+          {prompt.kind === 'update' && prompt.madeByAgent && (
+            <span className="label">{accounts.madeByAgent}</span>
+          )}
         </div>
       </div>
       <form

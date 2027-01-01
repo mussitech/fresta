@@ -314,6 +314,8 @@ export interface FillOffer {
   kind: FieldKind
   logins: LoginInfo[]
   chosen: number
+  /** Those of `logins`, by id, that `saysMadeByAgent`. */
+  madeByAgent: string[]
 }
 /** What goes into the page once the person chose; empty for what it does not get. */
 export interface Fill {
@@ -331,7 +333,7 @@ interface AskedLogin {
 interface AskedAbout {
   name: string
   username: string
-  /** Set when only who made it tells it from another. */
+  /** Set as `saysMadeByAgent` says. */
   madeByAgent?: boolean
 }
 /** What an agent asks for, and waits for. */
@@ -347,7 +349,7 @@ export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
 export type SavePrompt = AskedLogin &
   (
     | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string }
+    | { kind: 'update'; username: string; name: string; madeByAgent: boolean }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
@@ -363,9 +365,14 @@ export type LoginAnswer =
   /** The account an agent asked for. */
   | { type: 'fill'; username: string; password: string; allowAgents: boolean }
 
-/** How a name reads at a glance, whatever its letter forms, case and spaces are. */
+/** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
 const readingOf = (text: string): string =>
-  text.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+  text
+    .normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase()
 
 /** The one of these accounts that a new one with this name would pass for. */
 export const twinOf = <Account extends { name: string }>(
@@ -384,15 +391,14 @@ export const othersOnHost = <Account extends Pick<LoginInfo, 'id' | 'origin'>>(
 ): Account[] =>
   accounts.filter((other) => other.id !== login.id && hostOf(other.origin) === hostOf(login.origin))
 
-/** Whether only who made it tells this account from another: an agent did, with a username in use. */
-export const isToldByMaker = (
-  login: Pick<LoginInfo, 'id' | 'origin' | 'username' | 'byAgent'>,
-  accounts: readonly Pick<LoginInfo, 'id' | 'origin' | 'username'>[],
-): boolean =>
-  login.byAgent &&
-  othersOnHost(login, accounts).some(
-    (other) => readingOf(other.username) === readingOf(login.username),
-  )
+/**
+ * Whether the screens say that an agent created this account: wherever the host has another that it
+ * could be taken for, whatever their names. An account alone there is listed with no such label.
+ */
+export const saysMadeByAgent = (
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+  accounts: readonly Pick<LoginInfo, 'id' | 'origin'>[],
+): boolean => login.byAgent && othersOnHost(login, accounts).length > 0
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>

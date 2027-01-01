@@ -8,10 +8,12 @@ import { Password } from './Password.tsx'
 interface AccountProps {
   login: LoginInfo
   host: string
+  /** As `saysMadeByAgent` says. */
+  isByAgent: boolean
   onEdit: () => void
 }
 
-export function Account({ login, host, onEdit }: AccountProps) {
+export function Account({ login, host, isByAgent, onEdit }: AccountProps) {
   const { accounts: words, common } = useText()
   const { primary, secondary } = accountDisplayOf(login, host)
   const hasPrimary = primary !== ''
@@ -31,6 +33,7 @@ export function Account({ login, host, onEdit }: AccountProps) {
             {secondary ? <AccountName name={secondary} /> : words.noUsername}
           </p>
         )}
+        {isByAgent && <p className="label account-sub">{words.madeByAgent}</p>}
       </div>
       {login.kind === 'password' ? (
         <Password login={login} label={label} />

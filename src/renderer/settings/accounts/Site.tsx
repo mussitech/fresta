@@ -1,4 +1,9 @@
-import type { LoginForm, LoginInfo, SiteInfo } from '../../../shared/logins.ts'
+import {
+  saysMadeByAgent,
+  type LoginForm,
+  type LoginInfo,
+  type SiteInfo,
+} from '../../../shared/logins.ts'
 import { siteNameOf } from '../../../shared/permissions.ts'
 import { PLUS, SLIDERS } from '../../icons.tsx'
 import { Monogram } from '../../Monogram.tsx'
@@ -9,11 +14,13 @@ import { EMPTY, hostOf } from './login-form.ts'
 interface SiteProps {
   site: SiteInfo
   accounts: LoginInfo[]
+  /** Every saved account, those a search leaves out too. */
+  logins: LoginInfo[]
   onEdit: (form: LoginForm) => void
   onConfigure: () => void
 }
 
-export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
+export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps) {
   const { accounts: words } = useText()
   const { origin, env, domains } = site
   const host = hostOf(origin)
@@ -62,6 +69,7 @@ export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
             key={login.id}
             login={login}
             host={host}
+            isByAgent={saysMadeByAgent(login, logins)}
             onEdit={() => {
               const { id, name, username, kind } = login
               onEdit({ ...EMPTY, id, origin, name, username, kind })

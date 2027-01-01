@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { Texts } from '../../../shared/i18n/en.ts'
 import {
   isAllowedByChoice,
-  isToldByMaker,
+  saysMadeByAgent,
   isStillAllowed,
   type AgentAction,
   type AgentPermission,
@@ -62,7 +62,7 @@ function aboutOf(
   const login = logins.find(({ id }) => id === account?.id)
   if (!login) return []
   const username = visible(login.username) || words.noUsername
-  return isToldByMaker(login, logins) ? [username, words.madeByAgent] : [username]
+  return saysMadeByAgent(login, logins) ? [username, words.madeByAgent] : [username]
 }
 
 /** Who it was given to: a program, and the folder it was in, each shown by itself. */
