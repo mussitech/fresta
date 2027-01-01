@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
-import { createServer, type RequestListener } from 'node:http'
+import { createServer, type RequestListener, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -101,26 +101,42 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
 }
 
 // What the debugger of the browser says.
-const TARGETS = z.array(z.object({ type: z.string(), webSocketDebuggerUrl: z.string() }))
+const TARGETS = z.array(
+  z.object({ type: z.string(), url: z.string(), webSocketDebuggerUrl: z.string() }),
+)
 const MESSAGE = z.tuple([z.object({ data: z.string() })])
-const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
+/** An answer, or something the page says on its own, which has neither. */
+const REPLY = z.object({
+  id: z.number().optional(),
+  result: z.unknown().optional(),
+  error: z.object({ message: z.string() }).optional(),
+})
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 
 type Send = (method: string, params: object) => Promise<unknown>
 type Evaluate = (expression: string) => Promise<string | undefined>
 
+/** The pages that are open, pop-ups and the browser's own screens too. */
+async function pages(profile: string) {
+  const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
+  const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
+  return TARGETS.parse(await list.json()).filter(({ type }) => type === 'page')
+}
+
 /**
- * Gives `act` each page of the browser in turn, its own screens too, until one says it was the one.
+ * Whether `url` is a screen of the browser itself. A page of a site that is closing, loading or
+ * crashed answers with an error or not at all, so only its own screens are asked about themselves.
  */
+const isScreen = (url: string): boolean => url.startsWith('file:')
+
+/** Gives `act` each of the pages in turn, until one says it was the one. */
 async function onPage(
   profile: string,
   act: (evaluate: Evaluate, send: Send) => Promise<boolean>,
+  isAsked: (url: string) => boolean = () => true,
 ): Promise<boolean> {
-  const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
-  const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
-  const targets = TARGETS.parse(await list.json())
-  for (const target of targets.filter(({ type }) => type === 'page')) {
+  for (const target of (await pages(profile)).filter(({ url }) => isAsked(url))) {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await once(socket, 'open')
     let sent = 0
@@ -130,7 +146,9 @@ async function onPage(
       for (;;) {
         const [event] = MESSAGE.parse(await once(socket, 'message'))
         const message = REPLY.parse(JSON.parse(event.data))
-        if (message.id === id) return message.result
+        if (message.id !== id) continue
+        assert.equal(message.error, undefined, `${method}: ${message.error?.message ?? ''}`)
+        return message.result
       }
     }
     const evaluate: Evaluate = async (expression) =>
@@ -148,21 +166,31 @@ async function onPage(
 
 /** What one of the browser's own screens asks of it, as the person who uses it. */
 async function run(profile: string, command: object): Promise<void> {
-  const ran = await onPage(profile, async (evaluate) => {
-    const done = await evaluate(
-      `window.browser ? window.browser.run(${JSON.stringify(command)}).then(() => 'ran') : undefined`,
-    )
-    return done === 'ran'
-  })
+  const ran = await onPage(
+    profile,
+    async (evaluate) => {
+      const done = await evaluate(
+        `window.browser ? window.browser.run(${JSON.stringify(command)}).then(() => 'ran') : undefined`,
+      )
+      return done === 'ran'
+    },
+    isScreen,
+  )
   assert.ok(ran, JSON.stringify(command))
 }
 
 /** The person's click, on the first page of the browser that has `selector`. */
-async function press(profile: string, selector: string): Promise<void> {
+async function press(
+  profile: string,
+  selector: string,
+  isAsked?: (url: string) => boolean,
+): Promise<void> {
   const element = `document.querySelector(${JSON.stringify(selector)})`
-  const pressed = await onPage(profile, async (evaluate, send) => {
-    // A page that has not drawn a frame yet drops what is pressed, without a word.
-    const found = await evaluate(`new Promise((done) => {
+  const pressed = await onPage(
+    profile,
+    async (evaluate, send) => {
+      // A page that has not drawn a frame yet drops what is pressed, without a word.
+      const found = await evaluate(`new Promise((done) => {
         if (!${element}) return done(undefined)
         setTimeout(() => done('not drawn'), 10000)
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -173,17 +201,19 @@ async function press(profile: string, selector: string): Promise<void> {
           done(JSON.stringify(${element}.getBoundingClientRect()))
         }))
       })`)
-    if (found === undefined) return false
-    assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
-    const box = BOX.parse(JSON.parse(found))
-    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
-    }
-    // The timer of a page not in front may be late: the click itself settles this.
-    assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
-    return true
-  })
+      if (found === undefined) return false
+      assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
+      const box = BOX.parse(JSON.parse(found))
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+      }
+      // The timer of a page not in front may be late: the click itself settles this.
+      assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
+      return true
+    },
+    isAsked,
+  )
   assert.ok(pressed, `Nothing to press at ${selector}`)
 }
 
@@ -353,6 +383,7 @@ const SHOWN = z.array(
   z.object({
     url: z.string(),
     title: z.string(),
+    error: z.string().nullable(),
     security: z.string(),
     loading: z.boolean(),
     certificateError: z.object({}).nullable(),
@@ -361,29 +392,43 @@ const SHOWN = z.array(
 
 /** Runs `script` in the page at `url` as on a touch of the person: a hidden tab draws nothing to press. */
 async function touch(profile: string, url: string, script: string): Promise<void> {
-  const ran = await onPage(profile, async (evaluate, send) => {
-    if ((await evaluate('location.href')) !== url) return false
-    await send('Runtime.evaluate', { expression: script, userGesture: true })
-    return true
-  })
+  const ran = await onPage(
+    profile,
+    async (_, send) => {
+      await send('Runtime.evaluate', { expression: script, userGesture: true })
+      return true
+    },
+    (open) => open === url,
+  )
   assert.ok(ran, `No page at ${url}`)
+}
+
+/** What the toolbar says of the tabs. */
+async function shownTabs(profile: string) {
+  let said: string | undefined
+  await onPage(
+    profile,
+    async (evaluate) => {
+      said = await evaluate(
+        'window.browser?.getState().then((state) => JSON.stringify(state.tabs))',
+      )
+      return said !== undefined
+    },
+    isScreen,
+  )
+  return SHOWN.parse(JSON.parse(said ?? '[]'))
 }
 
 /** What the toolbar says of the tab at `url`. */
 async function tabAt(profile: string, url: string) {
-  let said: string | undefined
-  await onPage(profile, async (evaluate) => {
-    said = await evaluate('window.browser?.getState().then((state) => JSON.stringify(state.tabs))')
-    return said !== undefined
-  })
-  return SHOWN.parse(JSON.parse(said ?? '[]')).find((tab) => tab.url === url)
+  return (await shownTabs(profile)).find((tab) => tab.url === url)
 }
 
 /** The person goes past the warning of `url`, and later takes that back in Settings. */
-function certificates(context: TestContext, profile: string, press: (on: string) => Promise<void>) {
+function certificates(context: TestContext, profile: string) {
   const pressWhenThere = (selector: string): Promise<void> =>
     until(context.signal, () =>
-      press(selector).then(
+      press(profile, selector, isScreen).then(
         () => true,
         () => false,
       ),
@@ -403,24 +448,29 @@ function certificates(context: TestContext, profile: string, press: (on: string)
 }
 
 void test(
-  'a certificate taken back is warned about again, also by a page that refuses to leave',
+  'a certificate taken back is warned about again, also by a form result that refuses to leave',
   { timeout: 90_000 },
   async (context) => {
-    const { press, profile } = await drive(context, (_, response) => {
+    const { profile } = await drive(context, (_, response) => {
       response.setHeader('content-type', 'text/html').end(PAGE)
     })
     let served = 0
-    const url = await untrusted(context, profile, (_, response) => {
-      served++
-      response
-        .setHeader('content-type', 'text/html')
-        .setHeader('cache-control', 'no-store')
-        .end(
-          '<title>Let in</title><script>onbeforeunload = (event) => event.preventDefault()</script>',
+    const form = await untrusted(context, profile, (request, response) => {
+      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+      if (request.url === '/') {
+        response.end(
+          '<form method="post" action="/result"></form><script>onload = () => document.forms[0].submit()</script>',
         )
+        return
+      }
+      served++
+      response.end(
+        '<title>Let in</title><script>onbeforeunload = (event) => event.preventDefault()</script>',
+      )
     })
-    const { accept, takeBack, pressWhenThere } = certificates(context, profile, press)
-    await accept(url)
+    const url = `${form}result`
+    const { accept, takeBack, pressWhenThere } = certificates(context, profile)
+    await accept(form)
     await until(context.signal, async () => (await tabAt(profile, url))?.title === 'Let in')
     // Only a page that was touched may ask to stay.
     await touch(profile, url, '1')
@@ -428,9 +478,10 @@ void test(
 
     await takeBack()
     // Never secure on the way: it is a bad certificate until the warning is back.
+    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
     let tab = await tabAt(profile, url)
     while (tab?.security === 'bad-cert' && tab.certificateError === null) {
-      await sleep(50, undefined, { signal: context.signal })
+      await sleep(50, undefined, { signal: deadline })
       tab = await tabAt(profile, url)
     }
     assert.equal(tab?.security, 'bad-cert')
@@ -444,49 +495,76 @@ void test(
 
 /** The addresses of the pages that are open, pop-ups too. */
 async function openPages(profile: string): Promise<string[]> {
-  const urls: string[] = []
-  await onPage(profile, async (evaluate) => {
-    urls.push((await evaluate('location.href')) ?? '')
-    return false
-  })
-  return urls
+  return (await pages(profile)).map(({ url }) => url)
+}
+
+/** The plain address of the site of `drive`, which its agent's tab shows. */
+async function plainSite(profile: string): Promise<string> {
+  const urls = await openPages(profile)
+  const found = urls.find((url) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url))
+  assert.ok(found)
+  return found
 }
 
 void test(
-  'a certificate taken back leaves no frame and no pop-up of the site open',
+  'a certificate taken back leaves no frame and no pop-up of the site open, also past a crashed tab',
   { timeout: 90_000 },
   async (context) => {
     let secure = ''
-    const { press, profile } = await drive(context, (request, response) => {
+    const { profile } = await drive(context, (request, response) => {
       response.setHeader('content-type', 'text/html')
-      if (request.url !== '/host') {
+      if (request.url !== '/host' && request.url !== '/other-host') {
         response.end(PAGE)
         return
       }
+      const framed = request.url === '/host' ? secure : `${secure}leaves`
       response.end(
         `<title>Host</title><script>onmessage = () => { document.title = 'Framed' }</script>
-        <iframe src="${secure}"></iframe>`,
+        <iframe src="${framed}"></iframe>`,
       )
     })
-    secure = await untrusted(context, profile, (_, response) => {
+    const tells = '<script>parent.postMessage("in", "*")</script>'
+    // A frame that leaves for an address that says nothing of where it came from.
+    const leaves = `<script>location = 'data:text/html,${encodeURIComponent(tells)}'</script>`
+    secure = await untrusted(context, profile, (request, response) => {
       response
         .setHeader('content-type', 'text/html')
         .setHeader('cache-control', 'no-store')
-        .end('<title>Let in</title><script>parent.postMessage("in", "*")</script>')
+        .end(request.url === '/leaves' ? leaves : `<title>Let in</title>${tells}`)
     })
-    const { accept, takeBack } = certificates(context, profile, press)
+    const { accept, takeBack } = certificates(context, profile)
+    const plain = await plainSite(profile)
+    // Opened first, so that it is gone over first. It has nothing to do with the site.
+    const crashed = `${plain}crashed`
+    await run(profile, { type: 'new-tab', url: crashed })
+    await until(context.signal, async () => (await tabAt(profile, crashed))?.title === 'Greeter')
+    // Nor has this one: what was typed in it stays.
+    const kept = `${plain}kept`
+    await run(profile, { type: 'new-tab', url: kept })
+    await until(context.signal, async () => (await tabAt(profile, kept))?.title === 'Greeter')
+    await touch(profile, kept, 'document.getElementById("n").value = "typed"')
     await accept(secure)
     await until(context.signal, async () => (await tabAt(profile, secure))?.title === 'Let in')
     // Another site than the one of `drive`: the same server by another name.
-    const port = (await openPages(profile))
-      .map((url) => /^http:\/\/127\.0\.0\.1:(\d+)\/$/.exec(url)?.[1])
-      .find((found) => found !== undefined)
-    const host = `http://localhost:${port ?? ''}/host`
+    const host = `${plain.replace('127.0.0.1', 'localhost')}host`
     await run(profile, { type: 'new-tab', url: host })
     await until(context.signal, async () => (await tabAt(profile, host))?.title === 'Framed')
+    const other = host.replace('/host', '/other-host')
+    await run(profile, { type: 'new-tab', url: other })
+    await until(context.signal, async () => (await tabAt(profile, other))?.title === 'Framed')
     const popup = `${secure}popup`
     await touch(profile, host, `window.open('${popup}', '_blank', 'width=300,height=300')`)
     await until(context.signal, async () => (await openPages(profile)).includes(popup))
+    await onPage(
+      profile,
+      async (_, send) => {
+        // A page that crashes does not answer.
+        void send('Page.crash', {})
+        await until(context.signal, async () => Boolean((await tabAt(profile, crashed))?.error))
+        return true
+      },
+      (url) => url === crashed,
+    )
 
     await takeBack()
     const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
@@ -494,6 +572,56 @@ void test(
       const tab = await tabAt(profile, host)
       return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
     })
+    await until(deadline, async () => (await tabAt(profile, other))?.title === 'Host')
+    // What could not be read loaded again.
+    await until(deadline, async () => (await tabAt(profile, crashed))?.error === null)
+    await onPage(
+      profile,
+      async (evaluate) => {
+        assert.equal(await evaluate('document.getElementById("n").value'), 'typed')
+        return true
+      },
+      (url) => url === kept,
+    )
+  },
+)
+
+void test(
+  'a certificate taken back stops what is still loading from the site',
+  { timeout: 90_000 },
+  async (context) => {
+    const { profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    const held = Promise.withResolvers<ServerResponse>()
+    const secure = await untrusted(context, profile, (request, response) => {
+      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+      // Asked for over the connection of the exception, and answered once it is taken back.
+      if (request.url === '/held') held.resolve(response)
+      else response.end('<title>Let in</title>')
+    })
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(secure)
+    await until(context.signal, async () => (await tabAt(profile, secure))?.title === 'Let in')
+    const from = `${await plainSite(profile)}from`
+    await run(profile, { type: 'new-tab', url: from })
+    await until(context.signal, async () => (await tabAt(profile, from))?.title === 'Greeter')
+    await touch(profile, from, `location.href = '${secure}held'`)
+    const response = await held.promise
+
+    // The reload may close the request before it is answered.
+    const answered = once(response, 'close')
+    await takeBack()
+    response.end('<title>Held</title>')
+    await answered
+    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
+    await until(deadline, async () => (await shownTabs(profile)).every((tab) => !tab.loading))
+    const shown = await shownTabs(profile)
+    assert.deepEqual(
+      shown.filter((tab) => tab.url === `${secure}held` && tab.security !== 'bad-cert'),
+      [],
+    )
+    assert.ok(!(await openPages(profile)).includes(`${secure}held`))
   },
 )
 
