@@ -40,13 +40,17 @@ reproduce it. Only the latest release gets fixes.
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.
 - **Files leave only with your OK**, unless you turn the question off. An agent can send back what its
-  own tabs downloaded. For any other file you are asked, with each file and the receiving site (the site
-  of the frame that takes the files). **Just this time** is for one send of those files: Fresta sends a
-  private copy made right after your yes, because a page reads a file only when it sends the form, so a
-  file swapped, changed or turned into a link after the yes is not what goes. The copies are deleted when
-  the profile closes. **Always here** lets every agent and project send any file to that site. Settings,
-  **Agents**, can also turn the question off for all sites; then a page that tricks an agent can take any
-  file you can read. Without the question, the file goes from where it is, with no copy.
+  own tabs downloaded, while the file holds what arrived. For any other file you are asked, with each file and the receiving site (the site
+  of the frame that takes the files). **Just this time** is for one send of those files. What leaves is the
+  content you approved, or that arrived: Fresta compares a hash of it and sends a private copy made on
+  the spot, because a page reads a file only when it sends the form. So a file changed, swapped or
+  turned into a link is not what goes: you are asked about it again, or nothing is sent. One limit:
+  what is written to a file before its hash is first taken, such as by a program that writes over a
+  download while it is being saved or right after, passes as that content. The copies are deleted when
+  the profile closes, or after a crash when it opens again. **Always here** lets every agent and project
+  send any file to that site. Settings, **Agents**, can also turn the question off for all sites; then a
+  page that tricks an agent can take any file you can read. Without the question, the file goes from
+  where it is, with no copy.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
@@ -63,7 +67,8 @@ reproduce it. Only the latest release gets fixes.
   downloaded.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
   you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
-  Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again.
+  Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
+  and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
