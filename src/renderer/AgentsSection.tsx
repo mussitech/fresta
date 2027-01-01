@@ -3,7 +3,7 @@ import type { AgentState } from '../shared/agents.ts'
 import {
   AGENT_ACCOUNT_LEVELS,
   AGENT_ATTENTION_MODES,
-  AGENT_UPLOAD_LEVELS,
+  AGENT_FILE_LEVELS,
   type AgentAttentionMode,
   type Settings,
 } from '../shared/settings.ts'
@@ -129,7 +129,7 @@ function Files({ settings, permissions }: Pick<Props, 'settings' | 'permissions'
             label={words.files[kind].name}
             describedBy={`${hintId}-${kind}`}
             name={`agent-${kind}s`}
-            options={AGENT_UPLOAD_LEVELS.map((value) => ({
+            options={AGENT_FILE_LEVELS.map((value) => ({
               value,
               text: words.files[kind].level[value],
             }))}

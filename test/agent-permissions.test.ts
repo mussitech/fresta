@@ -954,11 +954,13 @@ void test('E4: the upload rules of 1.1.0 move to the record, and stay until they
   ])
 })
 
-void test('E6: a damaged file level reads as the default of each', () => {
-  for (const damaged of [undefined, 'all', 7, null]) {
-    const read = parseProfileSettings({ agentUploads: damaged, agentDownloads: damaged })
-    assert.deepEqual([read.agentUploads, read.agentDownloads], ['ask', 'any-site'])
+void test('E6: a file level that is there and unknown asks', () => {
+  const read = (value: unknown) => {
+    const settings = parseProfileSettings({ agentUploads: value, agentDownloads: value })
+    return [settings.agentUploads, settings.agentDownloads]
   }
+  assert.deepEqual(read(undefined), ['ask', 'any-site'])
+  for (const damaged of ['all', 7, null]) assert.deepEqual(read(damaged), ['ask', 'ask'])
 })
 
 const download = { origin: docs.origin, name: 'a.csv', isRetry: false }
