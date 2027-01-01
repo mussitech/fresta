@@ -11,6 +11,7 @@ import { PermissionCard } from './PermissionCard.tsx'
 import { SaveCard } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
+import { insideQuotes } from '../shared/unseen.ts'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
@@ -97,8 +98,8 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const host = hostOf(origin)
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
-  // The agent chose its name: it must not close the quotes that the title puts around it.
-  const quoted = agent.replace(/(?!['‘’])\p{Quotation_Mark}|\u2033/gu, "'")
+  // The agent chose its name.
+  const quoted = insideQuotes(agent)
   const { title, why, scope } = wordsOf(prompt, quoted, host, texts)
   const listed =
     prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null

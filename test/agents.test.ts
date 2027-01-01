@@ -4,7 +4,7 @@ import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.
 import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
-import { visible } from '../src/shared/unseen.ts'
+import { insideQuotes, visible } from '../src/shared/unseen.ts'
 import { cleanName } from '../src/shared/profiles.ts'
 
 void test('agents get a short name, and a number when it is taken', () => {
@@ -119,7 +119,7 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
 
 void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
   assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
-  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(4)}b`)
+  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(8)}b`)
   for (const name of [
     '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}',
     '\u{1F3F3}\uFE0F\u200d\u{1F308}',
@@ -151,4 +151,41 @@ void test('a file name cannot pass for another name or extension', () => {
   )
   assert.equal(visible(`a.pdf${' '.repeat(300)}.exe`), 'a.pdf⟨␣×300⟩.exe')
   assert.equal(visible('relatório final (2).pdf'), 'relatório final (2).pdf')
+})
+
+void test('names written in any script stay whole', () => {
+  for (const name of [
+    'می\u200Cروم.pdf', // Persian, with its non-joiner
+    'क्\u200Dष हिन्दी क्\u200C.txt', // Hindi
+    'ကျွှေ့ မြန်မာ င်္\u200Cက.txt', // Burmese: a syllable takes five marks
+    'น้ำที่ปลื้ม.txt', // Thai
+    'בְּרֵאשִׁ֖ית שָּׁ֣\u05BD.txt', // Hebrew with points and accents
+    '👨\u200D👩\u200D👧 🏳️\u200D⚧️ 👍🏽 ❤️\u200D🔥 1️⃣.png',
+  ]) {
+    assert.equal(visible(name), name)
+  }
+  assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
+  assert.equal(visible(`a${'\u0301'.repeat(40)}.exe`), `a${'\u0301'.repeat(8)}⟨␣×32⟩.exe`)
+})
+
+void test('the name of an agent cannot close the quotes around it', () => {
+  for (const marks of [
+    '”',
+    '"',
+    '»',
+    '″',
+    'ʺ',
+    'ˮ',
+    '〃',
+    '’’',
+    '‘‘',
+    "''",
+    'ʼʼ',
+    '’\u200B’',
+    '“’',
+  ]) {
+    const inside = insideQuotes(`Claude${marks} x`)
+    assert.equal(inside, "Claude' x", JSON.stringify(marks))
+  }
+  assert.equal(insideQuotes('Ana’s agent'), 'Ana’s agent')
 })
