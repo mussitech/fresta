@@ -2153,13 +2153,14 @@ html.hud.compact-hud #root {
     inset 0 0 0 1px #ffffff24;
   pointer-events: none;
 }
-/* Where both do not fit, the status is cut: a name that shrinks at all gets an ellipsis. */
+/* Where both do not fit, the name is cut first, and the status only when the name has no more room. */
 .hud-who strong {
-  flex: none;
-  /* Less the beacon and the gaps. */
-  max-width: calc(100% - 24px);
+  min-width: 0;
 }
 .hud-status {
+  flex: none;
+  /* Less the beacon, the gaps and the least that a name is read in. */
+  max-width: calc(100% - 24px - 3.5em);
   color: var(--muted);
   animation: arrive 0.25s ease-out;
 }
