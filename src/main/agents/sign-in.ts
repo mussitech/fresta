@@ -1,7 +1,7 @@
 import { isMfaLocation } from '../../shared/mfa.ts'
 import { sleep } from '../sleep.ts'
 import type { Aim, KeyTarget } from './agent-page.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, PageReplaced } from './agent-error.ts'
 import type { Point } from './cursor-script.ts'
 import type { Frame, PageFrames } from './page-frames.ts'
 import type { LoginField, LoginStep, LoginView } from './page-script.ts'
@@ -292,7 +292,8 @@ class Flow {
     for (;;) {
       const button = await find()
       if (button) {
-        // A site that sends by itself once filled takes the button away: nothing is left to press.
+        // A site that sends by itself once filled takes the button or the page away: nothing is
+        // left to press.
         const gone = new Error('The button of the form is gone.')
         await this.#hands
           .clickAt(button.x, button.y, {
@@ -304,7 +305,7 @@ class Flow {
             },
           })
           .catch((error: unknown) => {
-            if (error !== gone) throw error
+            if (error !== gone && !(error instanceof PageReplaced)) throw error
           })
         return
       }

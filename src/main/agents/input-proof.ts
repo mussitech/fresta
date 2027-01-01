@@ -1,6 +1,6 @@
 import { INPUT_COUNT } from '../../shared/input-count.ts'
 import { sleep } from '../sleep.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, PageReplaced } from './agent-error.ts'
 import type { Frame, Send } from './page-frames.ts'
 
 /*
@@ -132,8 +132,7 @@ export class InputProofs {
     undone,
   }: Question): Promise<Proof> {
     const start = Date.now()
-    const changed = (): AgentError =>
-      new AgentError(`The page changed. ${undone}. Read the page before you try again.`)
+    const changed = (): AgentError => new PageReplaced(undone)
     let first: Context | null = null
     let wasAsked = false
     const proof = (docs: Doc[], isUnconfirmed = false): Proof => ({
@@ -176,9 +175,11 @@ export class InputProofs {
         )),
         ...(await this.#read(target ? [target] : [], !isMute)),
       ]
+      // Not told in time to hide the probe, it may show it to its page: asked again first.
+      const isArmed = typeof before.at(-1)?.state === 'object'
       try {
         check()
-        if (target && !isMute) {
+        if (target && !isMute && isArmed) {
           // A release that another frame than the wanted one got proves nothing.
           const arrived = async (): Promise<Doc[]> =>
             reached(before, await this.#read(frames)).filter(
@@ -250,8 +251,9 @@ export class InputProofs {
         for (const context of this.#contexts.values()) {
           if (context.frameId !== frame.id || context.session !== frame.session) continue
           const state = await this.#ask(context, isPage, hide)
-          if (state !== 'pending') doc = { isPage, context, state }
-          if (typeof state === 'object') break
+          // A silent frame answers in no world: the first is the preload's, as when it does answer.
+          if (typeof state === 'object') return { isPage, context, state }
+          if (state !== 'pending' && !doc.context) doc = { isPage, context, state }
         }
         return doc
       }),

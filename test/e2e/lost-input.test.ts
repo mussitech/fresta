@@ -83,8 +83,8 @@ addEventListener('pointerup', () => say('up ' + ++ups), true)</script>`,
 <script>let keys = 0
 addEventListener('keydown', () => {
   if (++keys === 2) location = '/next'
-  // Slow keys, so that the other page comes while most of them are still to be sent.
-  for (const end = Date.now() + 20; Date.now() < end; );
+  // Slow keys, and slower once it leaves: the other page comes with most of them still to be sent.
+  for (const end = Date.now() + (keys > 2 ? 100 : 20); Date.now() < end; );
 }, true)</script>`,
   next: `<input autofocus><script>say('next')
 addEventListener('keydown', (event) => say(event.key))</script>`,
@@ -93,9 +93,11 @@ addEventListener('keydown', (event) => say(event.key))</script>`,
 <script>let ups = 0, tasks = 0
 addEventListener('pointerup', () => say('up ' + ++ups), true)
 const { port1, port2 } = new MessageChannel()
+// In a frame the first two are short: it still answers, and is then too busy to be told to hide.
+const busy = top === window ? Array(7).fill(1300) : [600, 600, 3000]
 port1.onmessage = () => {
-  for (const end = Date.now() + 1300; Date.now() < end; );
-  if (++tasks < 7) port2.postMessage(0)
+  for (const end = Date.now() + busy[tasks]; Date.now() < end; );
+  if (++tasks < busy.length) port2.postMessage(0)
   else say('idle')
 }
 addEventListener('mousemove', () => port2.postMessage(0), { once: true })</script>`,
@@ -117,10 +119,11 @@ void test(
     const { call, answer, refOf, origin } = await startBrowser(context, (request, response) => {
       const [, path = '', said] = (request.url ?? '').split('/')
       if (said !== undefined) got.push(decodeURIComponent(said))
-      const body =
-        path === 'outer'
-          ? `<body style="margin:0"><iframe style="width:400px;height:200px" src="http://localhost:${port}/frame"></iframe>`
-          : Object.entries(ONCE).find(([name]) => name === path)?.[1]
+      // A frame of another site, with a thread of its own.
+      const inner = { outer: 'frame', framed: 'busy' }[path]
+      const body = inner
+        ? `<body style="margin:0"><iframe style="width:400px;height:200px" src="http://localhost:${port}/${inner}"></iframe>`
+        : Object.entries(ONCE).find(([name]) => name === path)?.[1]
       const say = `<script>const say = (what) => fetch('/got/' + what, { keepalive: true })</script>`
       response.setHeader('content-type', 'text/html').end(`<!doctype html>${say}${body ?? ''}`)
     })
@@ -180,6 +183,18 @@ void test(
       got.filter((what) => what !== 'idle'),
       ['up 1'],
       'what asked the page never reached it',
+    )
+
+    // The same in a frame, which is not waited for and so may not have been told to hide anything.
+    tab = await open('framed')
+    const pay = refOf(await call('read_page', { tab }), 'Pay')
+    await call('click', { ref: pay, tab })
+    await heard('idle')
+    await sleep(500)
+    assert.deepEqual(
+      got.filter((what) => what !== 'idle'),
+      ['up 1'],
+      'what asked the frame never reached it',
     )
 
     tab = await open('outer')

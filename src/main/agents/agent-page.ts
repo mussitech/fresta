@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
 import { findCodes, type Codes } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
-import { AgentError, PersonHasControl } from './agent-error.ts'
+import { AgentError, PageReplaced, PersonHasControl } from './agent-error.ts'
 import {
   dropPointFor,
   formatActionFeedback,
@@ -1382,7 +1382,7 @@ export class AgentPage {
   ): Promise<void> {
     this.#mustDrive()
     if (!this.#proofs.isSame(proof)) {
-      throw new AgentError(`The page changed. ${undone}. Read the page before you try again.`)
+      throw new PageReplaced(undone)
     }
     await send()
     if (proof.isUnconfirmed) this.#unconfirmed(what)
