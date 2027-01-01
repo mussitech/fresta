@@ -11,6 +11,7 @@ import {
   type PageDebugger,
 } from '../src/main/agents/agent-page.ts'
 import { Agent } from '../src/main/agents/agents.ts'
+import { GivenPasswords } from '../src/main/agents/given.ts'
 import {
   dropPointFor,
   formatActionFeedback,
@@ -1847,14 +1848,8 @@ void test('PageFrames avoids double-counting across session boundaries, interpol
   assert.deepEqual(isolatedWorlds, [])
 
   // CAPTCHA and chrome:// frames are NEVER injected even during screenshot veiling with secrets
-  await assert.rejects(
-    () => frames.callForVeil(captcha, 'veil', true, ['secret-value']),
-    /Frame policy blocked/,
-  )
-  await assert.rejects(
-    () => frames.callForVeil(internal, 'veil', true, ['secret']),
-    /Frame policy blocked/,
-  )
+  await assert.rejects(() => frames.documentForVeil(captcha, {}), /Frame policy blocked/)
+  await assert.rejects(() => frames.documentForVeil(internal, {}), /Frame policy blocked/)
   assert.deepEqual(isolatedWorlds, [])
 
   // Unknown frames fail closed before creating any isolated world
@@ -2059,6 +2054,10 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
       const expr = strProp(params, 'expression')
       const ctxRaw = prop(params, 'contextId')
       const ctx = typeof ctxRaw === 'number' ? ctxRaw : 0
+      if (expr.includes('.site(')) {
+        return res({ result: { value: ctx === 2 ? 'https://widget.test' : 'https://app.test' } })
+      }
+      if (expr.includes('.shownTexts(')) return res({ result: { value: [] } })
       if (expr.includes('.veil(')) {
         veiledContexts.push(ctx)
         return res({ result: { value: undefined } })
@@ -2300,16 +2299,15 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     await rm(tmpDir, { recursive: true, force: true })
   }
 
-  // screenshot() NEVER injects into CAPTCHA even when secretsOf(captchaOrigin) returns secrets,
-  // while veiling allowed OOPIFs even when secretsOf(oopifOrigin) is empty!
+  // screenshot() NEVER injects into CAPTCHA even when there are passwords to hide, and veils the
+  // allowed OOPIFs too.
   isolatedWorlds.length = 0
   veiledContexts.length = 0
   await tickUntil(
-    page.do(() =>
-      page.screenshot(false, (origin) =>
-        origin === 'https://www.google.com' ? ['google-secret-pw'] : [],
-      ),
-    ),
+    page.screenshot(false, () => ({
+      isIn: (text) => text === 'google-secret-pw',
+      patternsOf: () => [],
+    })),
   )
   assert.ok(!isolatedWorlds.includes('recaptcha'))
   assert.ok(veiledContexts.includes(1) && veiledContexts.includes(2))
@@ -2770,7 +2768,11 @@ void test('walk skips inert, avoids card text duplication, collapses duplicate l
 
   // Tracking query params stripped cleanly while preserving functional params & long spaceless URLs
   assert.match(out, /link "Job Listing" -> \/jobs\/view\/99\/\?page=2/)
-  assert.match(out, new RegExp(`link "Long Link" -> ${longPath.slice(0, 117)}\\.\\.\\.`))
+  // A long text comes marked, and is cut once the passwords are hidden.
+  assert.match(
+    new GivenPasswords().hide(out),
+    new RegExp(`link "Long Link" -> ${longPath.slice(0, 117)}\\.\\.\\.`),
+  )
 
   // veil([]) runs targeted query and masks revealed "Show password" inputs & secret textareas/textboxes, then unveils cleanly
   const withStyleFns = (node: NodeEl): NodeEl => {
@@ -2815,6 +2817,25 @@ void test('walk skips inert, avoids card text duplication, collapses duplicate l
   tools.unveil()
   assert.equal(toggledPassword.style['-webkit-text-security'], '')
   assert.equal(secretTextarea.style['-webkit-text-security'], 'circle')
+
+  // In a picture with a password to hide, only the frames that are covered too are shown.
+  const covered = withStyleFns(el('iframe', {}))
+  const other = withStyleFns(el('iframe', {}))
+  doc.documentElement.append(covered, other)
+  tools.setFrameId(covered, 'child')
+  tools.veil([], undefined, true)
+  assert.equal(covered.style['visibility'], 'visible')
+  assert.equal(other.style['visibility'], 'hidden')
+  tools.unveil()
+  assert.equal(other.style['visibility'], 'visible')
+
+  // Text right inside an open shadow root is covered on the element that holds it.
+  const host = withStyleFns(el('x-note', {}))
+  host.attachShadowRoot('open sesame 22')
+  doc.documentElement.append(host)
+  tools.veil(['open sesame'])
+  assert.equal(host.style['-webkit-text-security'], 'disc')
+  tools.unveil()
 })
 
 void test('combobox button trigger, stale aria-expanded, multi-alert feedback, and ES/PT login heuristics work accurately', () => {
@@ -3299,7 +3320,7 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   assert.equal(setFilesCalled, 0)
 })
 
-void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ignores secrets on mismatched window.origin', async () => {
+void test('covering refuses stale loaderId/no forceFresh retry and veil() ignores secrets on mismatched window.origin', async () => {
   // 1. PageFrames.callForVeil refuses stale loaderId and refuses forceFresh retry on stale execution context
   let createWorlds = 0
   let failEvalStale = false
@@ -3332,52 +3353,33 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
   const [root] = await frames.all()
   assert.ok(root)
   // Matching loaderId + origin succeeds
-  await frames.callForVeil(
-    root,
-    'veil',
-    { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
-    ['s3cr3t'],
-    'https://app.test',
-  )
+  const asJudged = { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' }
+  const covered = await frames.documentForVeil(root, asJudged)
+  await covered.veil(['s3cr3t'], 'https://app.test')
   assert.equal(createWorlds, 1)
 
   // Stale context with expectedLoaderId set MUST fail closed without retrying with forceFresh
   failEvalStale = true
-  await assert.rejects(
-    () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
-        ['s3cr3t'],
-        'https://app.test',
-      ),
-    /Cannot find context/,
-  )
+  await assert.rejects(() => frames.siteForVeil(root, asJudged), /Cannot find context/)
+  await assert.rejects(() => covered.veil(['s3cr3t'], 'https://app.test'), /Cannot find context/)
   assert.equal(createWorlds, 1)
   failEvalStale = false
 
   // Mismatched loaderId or origin fails before any isolated world / evaluate
   await assert.rejects(
     () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-OLD' },
-        ['s3cr3t'],
-        'https://app.test',
-      ),
+      frames.documentForVeil(root, {
+        expectedOrigin: 'https://app.test',
+        expectedLoaderId: 'L-OLD',
+      }),
     /stale loaderId/,
   )
   await assert.rejects(
     () =>
-      frames.callForVeil(
-        root,
-        'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://other.test', expectedLoaderId: 'L-1' },
-        ['s3cr3t'],
-        'https://other.test',
-      ),
+      frames.documentForVeil(root, {
+        expectedOrigin: 'https://other.test',
+        expectedLoaderId: 'L-1',
+      }),
     /origin mismatch/,
   )
 
@@ -3613,7 +3615,7 @@ void test('screenshot() skips descendants of transient about:blank CAPTCHA paren
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
 
-  await page.do(() => page.screenshot(false, () => ['secret-pw']))
+  await page.screenshot(false, () => null)
   // Only root was veiled; NEITHER cap-blank NOR cap-grandchild got an isolated world or owner inspection!
   assert.deepEqual(isolatedWorlds, ['root'])
   assert.deepEqual(ownerInspectParents, ['cap-blank'])
@@ -5580,6 +5582,9 @@ void test('masked boxes take a code on a sign-in page, and not where a passcode 
     ['We sent a new passcode, check your email', false],
     ['New sign-in: enter the passcode', false],
     ['Enviamos um novo passcode para entrar', false],
+    ['Need a new passcode? Sign in', false],
+    ['Enter the new passcode we sent you to sign in', false],
+    ['Reset your login passcode, then sign in', true],
     ['Solicitar un nuevo passcode. Iniciar sesión', false],
     ['Sign in: your new passcode', true],
     ['Create a passcode to sign in', true],

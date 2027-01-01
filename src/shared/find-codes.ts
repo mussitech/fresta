@@ -235,7 +235,16 @@ export function findCodes(
     (one, other) => rank(one) - rank(other) || one.start - other.start,
   )
   const shortList = ordered.slice(0, MOST_LISTED)
-  const secret = candidates.filter(({ code }) => takesLetters || /^\d+$/.test(code))
+  // With a digit it is a code even where the field takes none of its letters.
+  // Parts put together are one only where a part mixes both: `OTP-483920` is a label and its number.
+  const isMixed = ({ start, end }: Candidate): boolean =>
+    plain
+      .slice(start, end)
+      .split(/[^\p{L}\p{N}]+/u)
+      .some((part) => /\d/.test(part) && /\p{L}/u.test(part))
+  const secret = candidates.filter(
+    (one) => takesLetters || (/\d/.test(one.code) && (!one.isJoined || isMixed(one))),
+  )
   const labels = new Map(secret.map(({ code }) => [code.toLowerCase(), '[-]']))
   for (const [at, { code }] of shortList.entries()) labels.set(code.toLowerCase(), `[${at + 1}]`)
   const listed = shortList.map(({ code, start, end }, at) => ({
