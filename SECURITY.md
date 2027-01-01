@@ -61,45 +61,46 @@ reproduce it. Only the latest release gets fixes.
   (after a crash, when it opens again). Where the disk cannot mark the copy the card shows,
   that file is not sent.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**, **Files**),
-  the
-  file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
-  agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
-  while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
-  saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**.
+  the file waits in the profile's data folder. Only your yes moves it to `Downloads/Fresta` and tells the
+  agent where it is. You have five minutes for each file. A no, no answer, closing its tab or Fresta while it
+  waits, or removing or cancelling it deletes it. A card takes ten files of a site; more are refused while it is
+  up, but not your **Retry**.
 
-  A download is of whoever drove its tab or pop-up window when its request was sent: an agent that acted
-  there (reading and waiting are not acting), or you, by a click, a key or a control of Fresta. With no
-  request seen (`blob:`, `data:`, a service worker), it is whoever drives as the file comes. Your
-  **Retry** of a connected agent's file stays the agent's, asked about only with **Always ask**.
+  Whose a download is:
 
-  After an agent sends a tab somewhere (an address, Back, Forward or Reload), what comes of that is the
-  agent's, though you press in the page meanwhile. So, even if yours, is a later download there with no
-  gesture and no page named as its starter or, after its Back, Forward or Reload, of an address Fresta
-  loaded since, until a control of yours, or a reload for a setting you changed, loads something in the
-  tab's main frame. What a link, a script or a viewer asks to download goes by its own request instead,
-  if Fresta sees it and it has the starter the file names, if any; while the agent's address is on its
-  way, only if the file names none.
+  - It belongs to whoever used the tab when the file was asked for: an agent once it acts there (reading
+    and waiting are not acting), or you once you click, type or use a button of Fresta that loads a page.
+  - What an agent's address, Back, Forward or Reload brings is the agent's, though you click meanwhile.
+  - If you and an agent asked for the same address in one tab, yours comes first while it waits.
+  - **Retry** of an agent's file stays the agent's while it is connected, asked about only with **Always
+    ask**.
 
-  What can go wrong, where an agent and you use one tab:
+  An agent's file can be saved as yours, and then the agent is not told where it is, if:
 
-  - The agent's file is saved as yours, without its path for the agent, if after its input you press in
-    the page before the page starts the download or, with no request seen, before the file comes. A page
-    with a service worker can arrange this. So can your own older request of that address, still waiting,
-    and, after its Back, Forward or Reload, a page that downloads that address itself once you press.
-  - Your file counts as the agent's if the agent acts after your press and before the request is sent or, with
-    none seen, before the file comes. It can, too, while the agent's request of that address waits there.
-  - A control you press before what the agent sent the tab to begins to load makes that count as yours.
-  - Your Download in a viewer and an agent's Reload of that address, on their way at once and both
-    bringing a file, may be swapped.
-  - A download that starts as its tab closes can be taken for your **Retry** of that address, and your
-    Retry's for the tab's.
+  - you click or type in the tab after the agent acts and before the file is asked for, or press a button
+    of Fresta before the agent's page begins to load;
+  - your own request of that address still waits there, or ended within a second;
+  - a tab closes just as a download starts.
 
-  Once its request is sent, a download keeps its author if the tab closes or changes hands; the card then
-  shows in the window in front. With no author that can be told, or an agent that left, it is cancelled
-  where it would be asked about; **Retry** makes it yours (`blob:` and `data:` have none). A sandboxed
-  frame has no site for **Always on this site** to cover. A download that starts after its profile closed
-  goes on only if it is yours. This asks before the agent gets the file; it is not a sandbox: a program
-  running as your user can read your files without Fresta.
+  A page made to trick can bring these about.
+
+  Your file can be taken for the agent's if:
+
+  - the agent acts after your click and before the file is asked for;
+  - the agent sent that tab somewhere and the file starts there by itself, not from your click, before you
+    use Back, Forward, Reload or the address bar;
+  - your Download in a PDF or media viewer and the agent's Reload of that file are on their way at once;
+  - a tab closes as a download starts and you press **Retry** for the same address.
+
+  Some files are made by the page itself, or by a script the site keeps in the background, and Fresta
+  sees no request. For these, read "before the file arrives" for "before the file is asked for".
+
+  Once asked for, a file keeps its owner if the tab closes or changes hands. If Fresta cannot tell whose it is, which a
+  page that floods it with requests can cause even for yours, or the agent left, it is cancelled where it
+  would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
+  **Always on this site** to cover. After its profile closes, only your downloads go on. This asks before
+  the agent gets the file; it is not a sandbox: a program running as your user can read your files without
+  Fresta.
 
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
