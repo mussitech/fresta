@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   siteOf,
   conflictsOf,
+  editedSignIn,
   type AccountField,
   type AgentPermission,
+  type Edits as FieldEdits,
   type LoginForm,
   type LoginInfo,
   type ShownAccount,
@@ -13,7 +15,6 @@ import type { AgentAccounts } from '../../../shared/settings.ts'
 import { ORBIT } from '../../icons.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
-import { agentOf } from '../agents/PermissionsScreen.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from '../../text.ts'
@@ -50,8 +51,13 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
     .filter(({ action }) => action === 'sign-in' || isByAgent)
     .toSorted((one, other) => Number(one.action === 'create') - Number(other.action === 'create'))
   const site = covering.find(({ agent }) => agent === null)
+  // A permission of one program to create accounts, from 1.1.0, signs in to none.
   const own = new Map(
-    covering.flatMap(({ agent, at }) => (agent === null ? [] : [[agent, at] as const])),
+    covering.flatMap(({ action, agent, at }) =>
+      action !== 'sign-in' || agent === null
+        ? []
+        : [[`${agent.name} in ${agent.folder}`, { ...agent, at }] as const],
+    ),
   )
   const isNobody = level === 'ask' && !site && own.size === 0
   return (
@@ -97,35 +103,28 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
               <span className="chip">{words.site}</span>
             </li>
           )}
-          {[...own].map(([agent, at]) => {
-            const { name, folder } = agentOf(agent)
-            return (
-              <li key={agent} className="who-row">
-                <Monogram host={name} />
-                <span className="grant">
-                  <strong>{name}</strong>
-                  <small>
-                    {folder} · {at === null ? record.undated : dateOf(at)}
-                  </small>
-                </span>
-                <span className="chip">{words.account}</span>
-              </li>
-            )
-          })}
+          {[...own].map(([key, { name, folder, at }]) => (
+            <li key={key} className="who-row">
+              <Monogram host={name} />
+              <span className="grant">
+                <strong>
+                  <bdi>{name}</bdi>
+                </strong>
+                <small>
+                  <bdi>{folder}</bdi> · {at === null ? record.undated : dateOf(at)}
+                </small>
+              </span>
+              <span className="chip">{words.account}</span>
+            </li>
+          ))}
         </ul>
       )}
     </>
   )
 }
 
-/** What the person typed in a field, and the account as it was shown when they began. */
-interface Edit {
-  value: string
-  was: ShownAccount
-}
-
 interface Edits {
-  fields: ReadonlyMap<AccountField, Edit>
+  fields: FieldEdits
   /** The site whose details were typed over. */
   site: string | undefined
 }
@@ -193,6 +192,11 @@ export function AccountForm(props: Props) {
   const known = sites.find((site) => site.origin === origin || site.domains.includes(origin))
   const [allowAgent, setAllowAgent] = useState(false)
   const [error, setError] = useState('')
+  // What the person is saving comes back as the saved account: that is not a change elsewhere.
+  const [isSaving, setSaving] = useState(false)
+  const save = useRef<HTMLButtonElement>(null)
+  /** A choice was made in the box of what changed elsewhere, which goes away with it. */
+  const isResolved = useRef(false)
   const isEdit = start.id !== undefined
   const kept = isEdit ? words.keepSaved : ''
   // A field left alone shows the account as it is now.
@@ -219,21 +223,27 @@ export function AccountForm(props: Props) {
   const isSiteTyped = (['group', 'env', 'domains'] as const).some(
     (field) => typedOfSite(field) !== undefined,
   )
-  const shown: ShownAccount = { ...now }
-  for (const [field, { was }] of edits.fields) Object.assign(shown, { [field]: was[field] })
-  const kind = typed('kind')
+  const { kind, password, shown } = editedSignIn(edits.fields, now)
   const form: LoginForm = {
     ...(start.id !== undefined && { id: start.id }),
     origin: address,
     name: typed('name') ?? now.name,
     username: typed('username') ?? now.username,
-    kind: kind === 'password' || kind === 'email' ? kind : now.kind,
-    password: typed('password') ?? '',
+    kind,
+    password,
     code: typed('code') ?? '',
     ...(isSiteTyped && { site: detailsOf(siteText) }),
     ...(isEdit && { shown }),
   }
-  const conflicts = saved ? conflictsOf(form, shown, now) : []
+  const conflicts = saved && !isSaving ? conflictsOf(form, shown, now) : []
+  useEffect(() => {
+    if (!isResolved.current || conflicts.length > 0) return
+    isResolved.current = false
+    save.current?.focus()
+  })
+  /** The edits behind a conflict: how it signs in and the password go together. */
+  const behind = (names: AccountField[]): AccountField[] =>
+    names.includes('kind') || names.includes('password') ? [...names, 'kind', 'password'] : names
   const type = (field: AccountField, value: string, site?: string): void => {
     setEdits((before) => {
       const fields = new Map(before.fields)
@@ -243,8 +253,11 @@ export function AccountForm(props: Props) {
         field === 'password' || field === 'code'
           ? value === ''
           : value === (field === 'domains' ? textOf(was).domains : was[field])
-      if (isBack) fields.delete(field)
-      else fields.set(field, { value, was })
+      if (isBack) {
+        fields.delete(field)
+        // Back to signing in by email, which has no password field: what was typed goes with it.
+        if (field === 'kind' && value === 'email') fields.delete('password')
+      } else fields.set(field, { value, was })
       return { fields, site: site ?? before.site }
     })
   }
@@ -261,11 +274,13 @@ export function AccountForm(props: Props) {
       className="card account-form"
       onSubmit={(event) => {
         event.preventDefault()
-        if (conflicts.length > 0) return
+        if (conflicts.length > 0 || isSaving) return
         setError('')
+        setSaving(true)
         window.browser
           .run({ type: 'save-login', form, allowAgent: isAsked && allowAgent })
           .then(onClose, (failure: unknown) => {
+            setSaving(false)
             setError(messageOf(failure))
           })
       }}
@@ -370,9 +385,10 @@ export function AccountForm(props: Props) {
           fields={conflicts}
           now={now}
           onKeep={() => {
+            isResolved.current = true
             setEdits((before) => {
               const fields = new Map(before.fields)
-              for (const name of conflicts) {
+              for (const name of behind(conflicts)) {
                 const edit = fields.get(name)
                 if (edit) fields.set(name, { ...edit, was: now })
               }
@@ -380,9 +396,10 @@ export function AccountForm(props: Props) {
             })
           }}
           onUse={() => {
+            isResolved.current = true
             setEdits((before) => {
               const fields = new Map(before.fields)
-              for (const name of conflicts) fields.delete(name)
+              for (const name of behind(conflicts)) fields.delete(name)
               return { ...before, fields }
             })
           }}
@@ -393,7 +410,7 @@ export function AccountForm(props: Props) {
         <button type="button" className="secondary" onClick={onClose}>
           {common.cancel}
         </button>
-        <button className="primary" disabled={conflicts.length > 0}>
+        <button ref={save} className="primary" disabled={conflicts.length > 0 || isSaving}>
           {words.save}
         </button>
       </div>

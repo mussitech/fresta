@@ -38,11 +38,15 @@ function SetAsideRow({ id, index }: { id: string; index: number }) {
 export function SetAsidePasswords({ login }: { login: LoginInfo }) {
   const { accounts } = useText()
   const words = accounts.setAside
-  const [isAsking, setAsking] = useState(false)
+  /** The list the person is asked about, by its revision. */
+  const [askedAt, setAskedAt] = useState<number | null>(null)
   const [isCleared, setCleared] = useState(false)
   const [isFailed, setFailed] = useState(false)
   const done = useRef<HTMLParagraphElement>(null)
   const count = login.setAside ?? 0
+  const revision = login.setAsideRevision ?? 0
+  // The question was about another list: it closes, and says so.
+  const isStale = askedAt !== null && askedAt !== revision
   useEffect(() => {
     // The button that asked for it is gone with the list.
     if (isCleared && count === 0) done.current?.focus()
@@ -64,28 +68,32 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
       </div>
       <ul className="grants site-rules" aria-label={words.title}>
         {Array.from({ length: count }, (_, index) => (
-          <SetAsideRow key={`${count} ${index}`} id={login.id} index={index} />
+          <SetAsideRow key={`${revision} ${index}`} id={login.id} index={index} />
         ))}
       </ul>
       <div className="setting">
-        <span>{isFailed && <small role="alert">{words.failed}</small>}</span>
+        <span>
+          {(isFailed || isStale) && (
+            <small role="alert">{isStale ? words.changed : words.failed}</small>
+          )}
+        </span>
         <button
           type="button"
           className="secondary compact"
           onClick={() => {
             setFailed(false)
-            setAsking(true)
+            setAskedAt(revision)
           }}
         >
           {words.clear}
         </button>
       </div>
-      {isAsking && (
+      {askedAt === revision && (
         <ConfirmDialog
           title={words.sure}
           action={words.confirm}
           onConfirm={() => {
-            window.browser.run({ type: 'clear-set-aside-passwords', id: login.id }).then(
+            window.browser.run({ type: 'clear-set-aside-passwords', id: login.id, revision }).then(
               () => {
                 setCleared(true)
               },
@@ -95,7 +103,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
             )
           }}
           onClose={() => {
-            setAsking(false)
+            setAskedAt(null)
           }}
         >
           {words.sureText}

@@ -286,11 +286,11 @@ interface CardProps {
 }
 
 const isWaitingAgent = (agent: AgentState): boolean =>
-  agent.connected && (agent.needs !== null || agent.waitingPrompt === true)
+  agent.connected && (agent.needs !== null || agent.question !== undefined)
 
 function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps) {
   const texts = useText()
-  const { common, hud: words } = texts
+  const { common, hud: words, status } = texts
   const { run } = window.browser
   const line = useHudLine(agent)
   const isWaiting = isWaitingAgent(agent)
@@ -310,21 +310,37 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         <button
           type="button"
           className="hud-who"
-          title={tab ? words.watch : words.openPanel}
+          title={`${titleOf(agent)} · ${isWaiting ? words.answer : tab ? words.watch : words.openPanel}`}
           onClick={() =>
             void run(
-              tab
-                ? { type: 'select-tab', id: tab.id }
-                : isWaiting
-                  ? { type: 'focus-waiting-agent', agentId: agent.id }
+              isWaiting
+                ? { type: 'focus-waiting-agent', agentId: agent.id, fromCard: true }
+                : tab
+                  ? { type: 'select-tab', id: tab.id }
                   : { type: 'toggle-panel' },
             )
           }
         >
           <span className={isLive ? 'beacon live' : 'beacon'} />
           <strong className="label">{titleOf(agent)}</strong>
-          <span key={statusOf(agent, 1, texts)} className="label hud-status" role="status">
-            {statusOf(agent, tab ? 1 : 0, texts)}
+          <span key={statusOf(agent, 1, texts)} className="hud-status" role="status">
+            <span className="label">{statusOf(agent, tab ? 1 : 0, texts)}</span>
+            {/* Unseen, they keep the place of the status as wide as the widest of these. */}
+            {[
+              status.needsYou,
+              status.paused,
+              status.finished,
+              status.waiting,
+              status.connected,
+              status.thinking,
+            ].map((word) => (
+              <span
+                key={word}
+                className="label hud-status-room"
+                data-word={word}
+                aria-hidden="true"
+              />
+            ))}
           </span>
         </button>
         {agent.needs !== null ? (
@@ -358,7 +374,8 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
           </button>
         )}
       </header>
-      {tab && !watching && <p className="label hud-page">{tab.title}</p>}
+      {/* What waits may be in another tab than the last one, which is then not named. */}
+      {tab && !watching && !isWaiting && <p className="label hud-page">{tab.title}</p>}
       {line?.kind === 'needs' ? (
         <p className="hud-message">{line.text}</p>
       ) : line?.kind === 'paused' ? (

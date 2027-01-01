@@ -785,6 +785,9 @@ form[data-draft] .address-trailing {
 .secondary:disabled {
   cursor: default;
 }
+.account-form .primary:disabled {
+  opacity: 0.45;
+}
 .screen {
   display: flex;
   flex-direction: column;
@@ -2153,15 +2156,36 @@ html.hud.compact-hud #root {
     inset 0 0 0 1px #ffffff24;
   pointer-events: none;
 }
-/* Where both do not fit, the status is cut: a name that shrinks at all gets an ellipsis. */
+/*
+ * The status keeps a place as wide as the widest of the words it stays on, and the name takes the
+ * rest of the header: a new status does not cut the name again, nor move. A step, which is longer,
+ * is read whole when the name leaves room for it.
+ */
 .hud-who strong {
-  flex: none;
-  /* Less the beacon and the gaps. */
-  max-width: calc(100% - 24px);
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .hud-status {
+  display: grid;
+  flex: 1 0 auto;
   color: var(--muted);
   animation: arrive 0.25s ease-out;
+}
+.hud-status > * {
+  grid-area: 1 / 1;
+}
+/* Takes the width of the place, and gives it none. */
+.hud-status > :first-child {
+  contain: inline-size;
+}
+.hud-status-room::before {
+  content: attr(data-word);
+  visibility: hidden;
+}
+/* Pause, Continue and Done are as wide as each other, so that the name keeps its room. */
+.hud-action.compact {
+  min-width: 6.5em;
+  padding: 0 8px;
 }
 .beacon {
   position: relative;
@@ -2362,6 +2386,18 @@ html.hud.compact-hud #root {
 }
 .ask-card header p {
   color: var(--agent);
+}
+.ask-card p.ask-site {
+  margin-block: -4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* The end of a host moves to the next line whole; only one longer than a line breaks. */
+.ask-site span {
+  display: inline-block;
+  max-width: 100%;
 }
 .ask-card p.ask-scope {
   color: var(--text);

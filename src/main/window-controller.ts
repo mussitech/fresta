@@ -59,7 +59,7 @@ import {
   type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
-import { collectWaitingAgentTargets } from './agent-attention.ts'
+import { collectWaitingAgentTargets, firstQuestions } from './agent-attention.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -995,19 +995,13 @@ export class WindowController {
   }
 
   getState(): BrowserState {
-    const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
+    const { agents, bookmarks, downloads, history, permissions, vault } = this.profile
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     const appSettings = this.#appContext.settings
-    const permWaitingAgents = new Set<string>()
-    for (const pending of permissions.pendingEntries()) {
-      const owner = this.#host.byPageId(pending.page.id)
-      if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
-        const agentId = owner.tabs.ownerOf(pending.page.id)
-        if (agentId !== undefined && agents.get(agentId)?.connected === true) {
-          permWaitingAgents.add(agentId)
-        }
-      }
+    const questions = firstQuestions(this.#waitingTargets())
+    for (const agent of agents.all()) {
+      agent.setQuestion(questions.get(agent.id) ?? null)
     }
     return {
       ...this.tabs.state,
@@ -1025,11 +1019,7 @@ export class WindowController {
       accountsReadable: vault.isReadable,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
-      agents: agents.state.map((agent) =>
-        agent.connected && (desk.isWaiting(agent.id) || permWaitingAgents.has(agent.id))
-          ? { ...agent, doing: texts().status.waitingForOk, waitingPrompt: true }
-          : agent,
-      ),
+      agents: agents.state,
       suggestions: this.#suggested,
       fill: this.filler.offer,
       find: this.#finder.state,
@@ -1464,7 +1454,7 @@ export class WindowController {
       })
   }
 
-  async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<void> {
+  async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
     if (this.isDestroyed()) return
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
     switch (command.type) {
@@ -2467,15 +2457,16 @@ export class WindowController {
         return
       }
       case 'clear-set-aside-passwords':
-        await vault.clearSetAside(command.id)
+        await vault.clearSetAside(command.id, command.revision)
         this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
-      case 'remove-agent-permission':
-        await desk.removePermission(command.id)
+      case 'remove-agent-permission': {
+        const still = await desk.removePermission(command.id)
         this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
-        return
+        return still
+      }
       case 'open-login': {
         const login = vault.find(command.id)
         if (!login) return
@@ -2493,7 +2484,7 @@ export class WindowController {
       case 'focus-waiting-agent': {
         const target = this.#findWaitingAgentTarget(command.agentId)
         if (!target) {
-          this.showPanel(!this.#panelOpen)
+          this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
         const alreadyViewing =
@@ -2502,7 +2493,7 @@ export class WindowController {
             ? target.openPanel || !this.#settingsTab?.active
             : !this.#settingsTab?.active && this.tabs.activeId === target.tabId)
         if (alreadyViewing) {
-          this.showPanel(!this.#panelOpen)
+          this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
         if (target.window.id !== this.id) {
@@ -2734,24 +2725,29 @@ export class WindowController {
     )
   }
 
-  #findWaitingAgentTarget(
-    preferredAgentId?: string,
-  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
+  /** Everything that waits for the person in this profile, in any of its windows. */
+  #waitingTargets(preferredAgentId?: string) {
     const { agents, desk, permissions } = this.profile
-    const [first] = collectWaitingAgentTargets({
+    return collectWaitingAgentTargets({
       profileId: this.profile.id,
       agents: agents.all(),
       loginPrompts: desk.pendingAgentPrompts(),
       permissionEntries: permissions.pendingEntries().map((entry) => ({
         id: entry.id,
         pageId: entry.page.id,
-        body: questionOf(entry.permissions, texts()),
+        body: questionOf(entry.permissions, texts(), entry.origin),
       })),
       windows: this.#host.windowsForProfile(this.profile.id),
       byPageId: (pageId) => this.#host.byPageId(pageId),
       fallbackWindow: () => this,
       ...(preferredAgentId !== undefined ? { preferredAgentId } : {}),
     })
+  }
+
+  #findWaitingAgentTarget(
+    preferredAgentId?: string,
+  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
+    const [first] = this.#waitingTargets(preferredAgentId)
     return first ? { window: first.window, tabId: first.tabId, openPanel: first.openPanel } : null
   }
 

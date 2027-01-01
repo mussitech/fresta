@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Texts } from '../../../shared/i18n/en.ts'
-import type { AgentAction, AgentPermission } from '../../../shared/logins.ts'
+import { hostOf } from '../../../shared/address.ts'
+import {
+  isAllowedByChoice,
+  isStillAllowed,
+  type AgentAction,
+  type AgentPermission,
+  type StillAllowed,
+} from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
 import {
   CHECK,
@@ -28,21 +35,6 @@ const ICONS: Record<AgentAction, ReactNode> = {
   download: DOWNLOAD,
 }
 
-/** Whether the choice for all agents already allows what this permission does. */
-function isCovered({ action }: AgentPermission, settings: Settings): boolean {
-  if (action === 'sign-in') return settings.agentAccounts !== 'ask'
-  if (action === 'create') return settings.agentAccounts === 'create'
-  return (action === 'upload' ? settings.agentUploads : settings.agentDownloads) === 'any-site'
-}
-
-/** The program and the folder of a permission for one of them, as the vault names the two. */
-export function agentOf(agent: string): { name: string; folder: string } {
-  const at = agent.lastIndexOf(' in ')
-  return at < 0
-    ? { name: agent, folder: '' }
-    : { name: agent.slice(0, at), folder: agent.slice(at + ' in '.length) }
-}
-
 function labelOf({ action, account }: AgentPermission, { record }: Texts['agents']): string {
   if (action === 'sign-in') return account ? record.oneAccount(account.name) : record.anyAccount
   return record[action]
@@ -50,27 +42,44 @@ function labelOf({ action, account }: AgentPermission, { record }: Texts['agents
 
 function whoOf({ agent }: AgentPermission, { record }: Texts['agents']): string {
   if (agent === null) return record.allAgents
-  const { name, folder } = agentOf(agent)
+  const { name, folder } = agent
   return folder === '' ? name : record.inFolder(name, folder)
 }
 
 /** An http address is another site than the https one of the same name: it says so. */
 function siteNameOf(origin: string): string {
-  return origin.startsWith('https://') ? new URL(origin).host : origin
+  return origin.startsWith('https://') ? hostOf(origin) : origin
+}
+
+/** What a removed row says: only what is so with what is left. */
+function removedText(
+  { agent }: AgentPermission,
+  still: StillAllowed,
+  { record }: Texts['agents'],
+): string {
+  if (still === 'choice') return record.removedCovered
+  if (still === 'permission') return record.removedStill
+  if (still === 'part') return record.removedPartly
+  return agent === null ? record.removed : record.removedFor(agent.name)
 }
 
 interface Removed {
   permission: AgentPermission
   /** Where its row was, which is where it says that it went. */
   index: number
+  /** Known once the removal is done. */
+  still?: StillAllowed
 }
 
 /** The permissions kept, with a row left in the place of each one removed here. */
 function rowsOf(permissions: AgentPermission[], removed: Removed[]) {
   const kept = new Set(permissions.map(({ id }) => id))
-  const rows = permissions.map((permission) => ({ permission, isRemoved: false }))
-  for (const { permission, index } of removed.toSorted((one, other) => one.index - other.index)) {
-    if (!kept.has(permission.id)) rows.splice(index, 0, { permission, isRemoved: true })
+  const rows: { permission: AgentPermission; gone?: Removed }[] = permissions.map((permission) => ({
+    permission,
+  }))
+  for (const gone of removed.toSorted((one, other) => one.index - other.index)) {
+    const { permission, index } = gone
+    if (!kept.has(permission.id)) rows.splice(index, 0, { permission, gone })
   }
   return rows
 }
@@ -120,7 +129,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   })
 
   const remove = (permission: AgentPermission, index: number): void => {
-    const { id, agent } = permission
+    const { id } = permission
     setFailed('')
     setRemoved((known) => [
       ...known.filter((one) => one.permission.id !== id),
@@ -128,14 +137,12 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
     ])
     leaving.current = id
     window.browser.run({ type: 'remove-agent-permission', id }).then(
-      () => {
-        setSaid(
-          isCovered(permission, settings)
-            ? record.removedCovered
-            : agent === null
-              ? record.removed
-              : record.removedFor(agentOf(agent).name),
+      (still) => {
+        if (!isStillAllowed(still)) return
+        setRemoved((known) =>
+          known.map((one) => (one.permission.id === id ? { ...one, still } : one)),
         )
+        setSaid(removedText(permission, still, words))
       },
       () => {
         leaving.current = null
@@ -145,6 +152,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
     )
   }
 
+  const isCovered = ({ action }: AgentPermission): boolean => isAllowedByChoice(action, settings)
   const rows = rowsOf(permissions, removed).map((row, index) => ({ ...row, index }))
   const isSearched = rows.length >= SEARCHED_FROM
   const needle = isSearched ? query.trim().toLowerCase() : ''
@@ -186,7 +194,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
           />
         ) : (
           <>
-            {permissions.some((permission) => isCovered(permission, settings)) && (
+            {permissions.some(isCovered) && (
               <p className="record-note">
                 {INFO}
                 <span>{record.coveredNote}</span>
@@ -210,23 +218,19 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
               return (
                 <ul key={origin} className="grants site-rules" aria-label={site}>
                   <li className="site-head">
-                    <Monogram host={new URL(origin).host} />
+                    <Monogram host={hostOf(origin)} />
                     <strong className="site-name">{site}</strong>
                   </li>
-                  {own.map(({ permission, isRemoved, index }) => {
-                    const { id, action, agent, at } = permission
+                  {own.map(({ permission, gone, index }) => {
+                    const { id, action, at } = permission
                     const label = labelOf(permission, words)
-                    if (isRemoved) {
+                    if (gone) {
                       return (
                         <li key={id} className="permission removed" data-id={id}>
                           <span className="permission-icon">{CHECK}</span>
                           <span className="grant">
                             <strong>
-                              {isCovered(permission, settings)
-                                ? record.removedCovered
-                                : agent === null
-                                  ? record.removed
-                                  : record.removedFor(agentOf(agent).name)}
+                              {gone.still && removedText(permission, gone.still, words)}
                             </strong>
                             <small>{label}</small>
                           </span>
@@ -239,12 +243,12 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                         <span className="grant">
                           <strong>
                             {label}
-                            {isCovered(permission, settings) && (
+                            {isCovered(permission) && (
                               <span className="chip-covered">{record.covered}</span>
                             )}
                           </strong>
                           <small>
-                            {whoOf(permission, words)} ·{' '}
+                            <bdi>{whoOf(permission, words)}</bdi> ·{' '}
                             {at === null ? (
                               <span className="undated">{record.undated}</span>
                             ) : (

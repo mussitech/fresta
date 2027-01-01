@@ -12,7 +12,7 @@ export const placeOf = ({ session, name, project }: AgentState): string =>
   session === null ? project : `${name} · ${project}`
 
 export function statusOf(agent: AgentState, tabs: number, { status }: Texts): string {
-  if (agent.needs !== null) return status.needsYou
+  if (agent.needs !== null || agent.question !== undefined) return status.needsYou
   if (agent.paused) return status.paused
   if (!agent.connected) return status.finished
   return agent.doing ?? (tabs > 0 ? status.waiting : status.connected)

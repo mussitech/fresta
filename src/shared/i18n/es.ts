@@ -122,7 +122,6 @@ export const es: Texts = {
     waiting: 'En espera',
     connected: 'Conectado',
     thinking: 'Pensando',
-    waitingForOk: 'Esperando tu OK',
     agentNeedsYou: (agent) => `${agent} te necesita`,
   },
   panel: {
@@ -137,6 +136,7 @@ export const es: Texts = {
   },
   hud: {
     watch: 'Seguir a este agente',
+    answer: 'Ir a lo que necesita, o abrir el panel si ya está delante',
     openPanel: 'Abrir el panel de agentes',
     yours: (agent) =>
       `La página es tuya por ahora. Haz clic en Continuar cuando ${agent} pueda seguir.`,
@@ -249,7 +249,7 @@ export const es: Texts = {
       failed: 'No se pudo cambiar lo que pueden hacer los agentes. Inténtalo de nuevo.',
     },
     record: {
-      hint: 'Si lo quitas, vuelve a preguntar.',
+      hint: 'Quita uno para retirarlo.',
       emptyHint: 'Cada “Siempre en este sitio” aparece aquí.',
       none: 'Aún no hay permisos',
       noneHint: 'Los agentes preguntan antes y tú decides.',
@@ -273,6 +273,8 @@ export const es: Texts = {
       remove: (permission, site) => `Quitar “${permission}” en ${site}`,
       removed: 'Quitado. Los agentes volverán a preguntar.',
       removedFor: (agent) => `Quitado. ${agent} volverá a preguntar.`,
+      removedStill: 'Quitado. Otro permiso todavía lo permite.',
+      removedPartly: 'Quitado. Una parte sigue permitida.',
       removedCovered: 'Quitado. Tu opción general aún lo permite.',
       failed: 'No se pudo quitar el permiso. Inténtalo de nuevo.',
     },
@@ -620,6 +622,7 @@ export const es: Texts = {
       }
     },
     setAside: {
+      changed: 'La lista cambió. Revísala antes de borrar.',
       title: 'Contraseñas apartadas',
       hint: 'Un agente o un inicio de sesión las apartó. El sitio puede estar usando una de ellas.',
       row: (number) => `Contraseña apartada ${number}`,
@@ -719,6 +722,7 @@ export const es: Texts = {
   },
   permission: {
     question: (what) => `¿Dejar que este sitio pueda ${what}?`,
+    questionFrom: (site, what) => `¿Dejar que ${site} pueda ${what}?`,
     uses: {
       camera: 'usar tu cámara',
       microphone: 'usar tu micrófono',
@@ -805,12 +809,15 @@ export const es: Texts = {
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
-    notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,
+    notifyUse: (account, site) =>
+      `¿Puede usar la cuenta "${account}"${site === undefined ? '' : ` en ${site}`}?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
-    notifyAdd: (account) => `¿Puedes añadir la cuenta "${account}"?`,
+    notifyAdd: (account, site) =>
+      `¿Puedes añadir la cuenta "${account}"${site === undefined ? '' : ` de ${site}`}?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
-    notifyChange: (account) => `¿Puede cambiar la contraseña de "${account}"?`,
+    notifyChange: (account, site) =>
+      `¿Puede cambiar la contraseña de "${account}"${site === undefined ? '' : ` en ${site}`}?`,
   },
   vault: {
     notASite: 'Esa no es la dirección de un sitio.',
@@ -819,6 +826,7 @@ export const es: Texts = {
     noEmail: 'Completa el correo.',
     noPassword: 'Completa la contraseña.',
     notACodeKey: 'Esa no es una clave 2FA.',
+    setAsideChanged: 'Esa lista cambió. No se borró nada.',
     changedElsewhere: 'La cuenta cambió en otro lugar mientras la editabas. No se guardó nada.',
     gone: 'Esa cuenta ya no existe.',
     taken: (name) => `Ya hay una cuenta llamada "${name}" en este sitio.`,

@@ -159,7 +159,6 @@ export const en = {
     waiting: 'Waiting',
     connected: 'Connected',
     thinking: 'Thinking',
-    waitingForOk: 'Waiting for your OK',
     agentNeedsYou: (agent: string) => `${agent} needs you`,
   },
   panel: {
@@ -174,6 +173,7 @@ export const en = {
   },
   hud: {
     watch: 'Watch this agent',
+    answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
     yours: (agent: string) => `The page is yours for now. Click Continue when ${agent} can go on.`,
     collapse: 'Collapse agent bar',
@@ -282,7 +282,7 @@ export const en = {
       failed: 'Could not change what agents may do. Try again.',
     },
     record: {
-      hint: 'Once removed, it asks again.',
+      hint: 'Remove one to take it back.',
       emptyHint: 'Every “Always on this site” shows up here.',
       none: 'No permissions yet',
       noneHint: 'Agents ask first, and you decide.',
@@ -306,6 +306,8 @@ export const en = {
       remove: (permission: string, site: string): string => `Remove “${permission}” on ${site}`,
       removed: 'Removed. Agents will ask again.',
       removedFor: (agent: string): string => `Removed. ${agent} will ask again.`,
+      removedStill: 'Removed. Another permission still allows it.',
+      removedPartly: 'Removed. Part of it is still allowed.',
       removedCovered: 'Removed. Your general choice still allows it.',
       failed: 'Could not remove the permission. Try again.',
     },
@@ -647,6 +649,7 @@ export const en = {
       }
     },
     setAside: {
+      changed: 'The list changed. Check it again before you clear.',
       title: 'Passwords set aside',
       hint: 'An agent or a sign-in put them aside. The site may be using one of them.',
       row: (number: number): string => `Password set aside ${number}`,
@@ -748,6 +751,7 @@ export const en = {
   },
   permission: {
     question: (what: string) => `Let this site ${what}?`,
+    questionFrom: (site: string, what: string) => `Let ${site} ${what}?`,
     uses: {
       camera: 'use your camera',
       microphone: 'use your microphone',
@@ -830,12 +834,15 @@ export const en = {
       new: 'This time',
       change: 'Change it',
     },
-    notifyUse: (account: string) => `Can it use the account "${account}"?`,
+    notifyUse: (account: string, site?: string) =>
+      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string) => `Can you add the account "${account}"?`,
+    notifyAdd: (account: string, site?: string) =>
+      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string) => `Can it change the password of "${account}"?`,
+    notifyChange: (account: string, site?: string) =>
+      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',
@@ -844,6 +851,7 @@ export const en = {
     noEmail: 'Fill in the email.',
     noPassword: 'Fill in the password.',
     notACodeKey: 'That is not a 2FA key.',
+    setAsideChanged: 'That list changed. Nothing was cleared.',
     changedElsewhere: 'Changed elsewhere while you were editing. Nothing was saved.',
     gone: 'That account is no longer there.',
     taken: (name: string) => `There is already an account called "${name}" on this site.`,

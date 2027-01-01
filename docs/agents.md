@@ -79,18 +79,20 @@ Each tool describes itself to the agent. The definitions are in
   not type or import: when another takes its place, or a change is not confirmed, it is put aside and shows
   with the saved one. One it cannot tell about, saved by an earlier version or typed when Fresta already
   had it, is treated the same. Your own password goes when you replace it yourself. An account keeps up to
-  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then remove the
-  account and save it again. A "no" to
-  creating an account holds for five minutes on
-  that site, whatever nickname comes next. Typing a password into an account an agent created makes it
-  yours, and ends the permissions given for that account.
-- Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
-  account (**Sign in**), or also creating accounts (**Sign in and create**). An agent that works with
-  nobody around needs one of the last two, or an "always" you already gave. Whoever had **Always allow**
-  in 1.1.0 is on **Sign in**.
+  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then clear the
+  ones put aside, under the account's edit form in Settings, **Accounts**. A "no" to creating an account
+  holds for five minutes on that site, whatever nickname comes next. Typing a password into an account an
+  agent created makes it yours, and ends the permissions given for that account.
+- A question card names the site on a line of its own. The names in it, of the agent, the session and the
+  account, are what programs and agents chose.
+- Settings, **Agents**, chooses what is not asked: nothing (**Always ask**), signing in with any saved
+  account (**Sign in without asking**), or also creating accounts (**Sign in and create accounts without
+  asking**). An agent that works with nobody around needs one of the last two, or an "always" you already
+  gave. Whoever had **Always allow** in 1.1.0 is on **Sign in without asking**.
+- Every permission kept is listed in Settings, **Agents**, and removed there. After a removal the list
+  says whether something else still allows it. The edit form of an account shows who can use it.
 - Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
-  for. What lets agents use an account is listed when you edit it, in Settings, **Accounts**, where you
-  can remove it. The permission to create accounts on a site shows with every account of that site.
+  for. One that also let a program create accounts on the site shows as two, removed one at a time.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file, you chose
   **Always on this site** for that site, or Settings, **Agents**, says **Send without asking**. A missing file, a
   folder or a file with no read access is an error, with nothing asked.
