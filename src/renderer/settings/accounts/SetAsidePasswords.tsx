@@ -41,12 +41,13 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
   /** The list the person is asked about, by its revision. */
   const [askedAt, setAskedAt] = useState<number | null>(null)
   const [isCleared, setCleared] = useState(false)
-  const [isFailed, setFailed] = useState(false)
+  /** The revision of the list that could not be cleared. */
+  const [failedAt, setFailedAt] = useState<number | null>(null)
   const done = useRef<HTMLParagraphElement>(null)
   const count = login.setAside ?? 0
   const revision = login.setAsideRevision ?? 0
-  // The question was about another list: it closes, and says so.
-  const isStale = askedAt !== null && askedAt !== revision
+  // The question was about another list, open or refused: it closes, and says so.
+  const isStale = [askedAt, failedAt].some((at) => at !== null && at !== revision)
   useEffect(() => {
     // The button that asked for it is gone with the list.
     if (isCleared && count === 0) done.current?.focus()
@@ -73,7 +74,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
       </ul>
       <div className="setting">
         <span>
-          {(isFailed || isStale) && (
+          {(failedAt !== null || isStale) && (
             <small role="alert">{isStale ? words.changed : words.failed}</small>
           )}
         </span>
@@ -81,7 +82,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
           type="button"
           className="secondary compact"
           onClick={() => {
-            setFailed(false)
+            setFailedAt(null)
             setAskedAt(revision)
           }}
         >
@@ -98,7 +99,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
                 setCleared(true)
               },
               () => {
-                setFailed(true)
+                setFailedAt(revision)
               },
             )
           }}

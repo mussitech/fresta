@@ -271,6 +271,7 @@ export const pt: Texts = {
       remove: (permission, site) => `Remover “${permission}” em ${site}`,
       removed: 'Removida. Os agentes vão perguntar de novo.',
       removedFor: (agent) => `Removida. ${agent} vai perguntar de novo.`,
+      removedOnly: 'Removida.',
       removedStill: 'Removida. Outra permissão ainda libera isso.',
       removedPartly: 'Removida. Parte disso continua liberada.',
       removedCovered: 'Removida. Sua escolha geral continua liberando.',
@@ -763,30 +764,31 @@ export const pt: Texts = {
     forget: (name, site) => `Esquecer a resposta sobre ${name} em ${site}`,
   },
   ask: {
-    use: (agent, site) => `${agent} quer entrar em ${site}`,
+    use: (agent, site) => `“${agent}” quer entrar em ${site}`,
     useWhy: (agent) => `${agent} poderá agir como esta conta, sem ver a senha.`,
     useAlways: '“Sempre neste site” vale para todas as contas deste site e todos os seus agentes.',
     files: (agent, count, site) =>
-      `${agent} quer enviar ${count === 1 ? 'um arquivo' : `${count} arquivos`} para ${site}`,
+      `“${agent}” quer enviar ${count === 1 ? 'um arquivo' : `${count} arquivos`} para ${site}`,
     filesWhy: 'O site fica com uma cópia.',
     filesAlways:
       '“Sempre neste site” deixa todos os seus agentes enviarem qualquer arquivo para cá.',
     download: (agent, count, site) =>
-      `${agent} quer baixar ${count === 1 ? 'um arquivo' : `${count} arquivos`}${site && ` de ${site}`}`,
+      `“${agent}” quer baixar ${count === 1 ? 'um arquivo' : `${count} arquivos`}${site && ` de ${site}`}`,
     downloadWhy: (agent, count) =>
       `${agent} poderá ler ${count === 1 ? 'o arquivo' : 'os arquivos'}.`,
     downloadAlways:
       '“Sempre neste site” deixa todos os seus agentes baixarem qualquer arquivo daqui.',
-    add: (agent) => `${agent} precisa de uma conta`,
+    add: (agent) => `“${agent}” precisa de uma conta`,
     addWhy: (agent) =>
       `Fica salva neste navegador. ${agent} pode entrar com ela desta vez, e nunca vê a senha.`,
-    new: (agent, site) => `${agent} quer criar uma conta em ${site}`,
+    new: (agent, site) => `“${agent}” quer criar uma conta em ${site}`,
     newAlways:
       '“Sempre neste site” deixa todos os seus agentes criarem contas aqui e entrarem nas criadas por agentes.',
     newWhy: (agent) => `O Fresta cria e guarda a senha; ${agent} não a vê.`,
-    change: (agent) => `Deixar ${agent} trocar esta senha?`,
+    change: (agent) => `Deixar “${agent}” trocar esta senha?`,
     changeWhy: (agent) =>
       `O navegador cria a nova; ${agent} nunca a vê. A antiga continua salva até o site aceitar a troca.`,
+    site: 'Site',
     alwaysHere: 'Sempre aqui',
     moreOptions: 'Mais opções',
     worksIn: (folder) => `Trabalha em ${folder}`,

@@ -306,6 +306,7 @@ export const en = {
       remove: (permission: string, site: string): string => `Remove “${permission}” on ${site}`,
       removed: 'Removed. Agents will ask again.',
       removedFor: (agent: string): string => `Removed. ${agent} will ask again.`,
+      removedOnly: 'Removed.',
       removedStill: 'Removed. Another permission still allows it.',
       removedPartly: 'Removed. Part of it is still allowed.',
       removedCovered: 'Removed. Your general choice still allows it.',
@@ -796,28 +797,29 @@ export const en = {
     forget: (name: string, site: string) => `Forget the answer about ${name} on ${site}`,
   },
   ask: {
-    use: (agent: string, site: string) => `${agent} wants to sign in to ${site}`,
+    use: (agent: string, site: string) => `“${agent}” wants to sign in to ${site}`,
     useWhy: (agent: string) => `${agent} can act as this account, without seeing the password.`,
     useAlways: '“Always on this site” covers every account of this site and all your agents.',
     files: (agent: string, count: number, site: string) =>
-      `${agent} wants to send ${count === 1 ? 'a file' : `${count} files`} to ${site}`,
+      `“${agent}” wants to send ${count === 1 ? 'a file' : `${count} files`} to ${site}`,
     filesWhy: 'The site keeps a copy.',
     filesAlways: '“Always on this site” lets all your agents send any file here.',
     download: (agent: string, count: number, site: string) =>
-      `${agent} wants to download ${count === 1 ? 'a file' : `${count} files`}${site && ` from ${site}`}`,
+      `“${agent}” wants to download ${count === 1 ? 'a file' : `${count} files`}${site && ` from ${site}`}`,
     downloadWhy: (agent: string, count: number) =>
       `${agent} will be able to read the ${count === 1 ? 'file' : 'files'}.`,
     downloadAlways: '“Always on this site” lets all your agents download any file from here.',
-    add: (agent: string) => `${agent} needs an account`,
+    add: (agent: string) => `“${agent}” needs an account`,
     addWhy: (agent: string) =>
       `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
-    new: (agent: string, site: string) => `${agent} wants to create an account on ${site}`,
+    new: (agent: string, site: string) => `“${agent}” wants to create an account on ${site}`,
     newAlways:
       '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',
     newWhy: (agent: string) => `Fresta creates and keeps the password; ${agent} does not see it.`,
-    change: (agent: string) => `Let ${agent} change this password?`,
+    change: (agent: string) => `Let “${agent}” change this password?`,
     changeWhy: (agent: string) =>
       `The browser makes up the new one; ${agent} never sees it. The old one stays saved until the site takes the change.`,
+    site: 'Site',
     alwaysHere: 'Always here',
     moreOptions: 'More options',
     worksIn: (folder: string) => `It works in ${folder}`,

@@ -1,6 +1,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useRef, useState } from 'react'
 import { hostOf, hostParts, isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
+import { visible } from '../shared/unseen.ts'
 import { AskedAccount } from './AskedAccount.tsx'
 import { colorOf } from './agent-status.ts'
 import { FILE, KEY } from './icons.tsx'
@@ -20,29 +21,49 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
 }
 
+/**
+ * A file or folder name that cannot pass for another: what is unseen is shown, and no part of it
+ * between dots and slashes moves past another, whatever it is written in.
+ */
+function FileName({ name }: { name: string }) {
+  return (
+    <bdi dir="ltr" className="file-name">
+      {visible(name)
+        .split(/([./\\])/)
+        .map((part, index) => (index % 2 === 1 ? part : <bdi key={index}>{part}</bdi>))}
+    </bdi>
+  )
+}
+
 /** The text with each of these kept apart, so that none reorders what is around it. */
-function isolated(text: string, names: string[]): ReactNode {
+function isolated(
+  text: string,
+  names: string[],
+  show: (name: string) => ReactNode = (name) => <bdi>{name}</bdi>,
+): ReactNode {
   const escaped = names
     .filter((name) => name !== '')
     .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   if (escaped.length === 0) return text
   return text
     .split(new RegExp(`(${escaped.join('|')})`))
-    .map((part, index) => (index % 2 === 1 ? <bdi key={index}>{part}</bdi> : part))
+    .map((part, index) => (index % 2 === 1 ? <Fragment key={index}>{show(part)}</Fragment> : part))
 }
 
 /** The site, on a line of its own that no name can push away; it breaks only before its end. */
 function Site({ host }: { host: string }) {
+  const { ask } = useText()
   const { labels, end } = hostParts(host)
   return (
-    <p className="ask-site">
+    <p className="ask-site" id="ask-site">
+      <small>{ask.site}</small>
       <bdi>
         {labels.map((label, index) => (
           <Fragment key={index}>
             {label}.<wbr />
           </Fragment>
         ))}
-        <span>{end}</span>
+        <span className="ask-site-end">{end}</span>
       </bdi>
     </p>
   )
@@ -90,7 +111,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const host = hostOf(origin)
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
-  const { title, why, scope } = wordsOf(prompt, agent, host, texts)
+  // The agent chose its name: it must not close the quotes that the title puts around it.
+  const quoted = agent.replace(/(?!['‘’])\p{Quotation_Mark}|\u2033/gu, "'")
+  const { title, why, scope } = wordsOf(prompt, quoted, host, texts)
   const listed =
     prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null
   const button = (
@@ -115,15 +138,17 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       className="overlay-surface ask-card"
       role="alertdialog"
       aria-labelledby="ask"
-      aria-describedby="why"
+      aria-describedby={host === '' ? 'why' : 'ask-site why'}
     >
       <header>
         <span className="ask-key">{listed ? FILE : KEY}</span>
         <div>
-          <h1 id="ask">{isolated(title, [agent, host])}</h1>
+          <h1 id="ask">{isolated(title, [quoted, host])}</h1>
           <p className="label">
             {'folder' in prompt
-              ? isolated(ask.worksIn(prompt.folder), [prompt.folder])
+              ? isolated(ask.worksIn(prompt.folder), [prompt.folder], (folder) => (
+                  <FileName name={folder} />
+                ))
               : ask.waiting}
           </p>
         </div>
@@ -151,8 +176,14 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
             const { dir, name } = splitFilePath(filePath)
             return (
               <li key={`${index}:${filePath}`}>
-                {dir && <span className="ask-file-dir">{dir}</span>}
-                <span className="ask-file-name">{name}</span>
+                {dir && (
+                  <span className="ask-file-dir">
+                    <FileName name={dir} />
+                  </span>
+                )}
+                <span className="ask-file-name">
+                  <FileName name={name} />
+                </span>
                 {prompt.kind === 'files' && (
                   <button
                     className="secondary"
@@ -172,7 +203,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           })}
         </ul>
       )}
-      <p id="why">{isolated(why, [agent])}</p>
+      <p id="why">{isolated(why, [quoted])}</p>
       {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>

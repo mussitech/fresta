@@ -9,6 +9,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
+import { visible } from '../../../shared/unseen.ts'
 import {
   CHECK,
   DOWNLOAD,
@@ -43,7 +44,7 @@ function labelOf({ action, account }: AgentPermission, { record }: Texts['agents
 function whoOf({ agent }: AgentPermission, { record }: Texts['agents']): string {
   if (agent === null) return record.allAgents
   const { name, folder } = agent
-  return folder === '' ? name : record.inFolder(name, folder)
+  return folder === '' ? name : record.inFolder(name, visible(folder))
 }
 
 /** An http address is another site than the https one of the same name: it says so. */
@@ -67,8 +68,16 @@ interface Removed {
   permission: AgentPermission
   /** Where its row was, which is where it says that it went. */
   index: number
+  /** What `still` was said about: with anything of it changed, it may be false. */
+  seen: string
   /** Known once the removal is done. */
   still?: StillAllowed
+}
+
+function basisOf(permissions: AgentPermission[], settings: Settings, removedId: string): string {
+  const { agentAccounts, agentUploads, agentDownloads } = settings
+  const others = permissions.map(({ id }) => id).filter((id) => id !== removedId)
+  return JSON.stringify([agentAccounts, agentUploads, agentDownloads, others])
 }
 
 /** The permissions kept, with a row left in the place of each one removed here. */
@@ -133,7 +142,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
     setFailed('')
     setRemoved((known) => [
       ...known.filter((one) => one.permission.id !== id),
-      { permission, index },
+      { permission, index, seen: basisOf(permissions, settings, id) },
     ])
     leaving.current = id
     window.browser.run({ type: 'remove-agent-permission', id }).then(
@@ -153,6 +162,13 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   }
 
   const isCovered = ({ action }: AgentPermission): boolean => isAllowedByChoice(action, settings)
+  /** What the row of a removed permission says, which has to be so now and not only when removed. */
+  const goneText = ({ permission, still, seen }: Removed): string => {
+    if (isCovered(permission)) return record.removedCovered
+    if (still === undefined) return ''
+    if (seen !== basisOf(permissions, settings, permission.id)) return record.removedOnly
+    return removedText(permission, still, words)
+  }
   const rows = rowsOf(permissions, removed).map((row, index) => ({ ...row, index }))
   const isSearched = rows.length >= SEARCHED_FROM
   const needle = isSearched ? query.trim().toLowerCase() : ''
@@ -229,9 +245,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                         <li key={id} className="permission removed" data-id={id}>
                           <span className="permission-icon">{CHECK}</span>
                           <span className="grant">
-                            <strong>
-                              {gone.still && removedText(permission, gone.still, words)}
-                            </strong>
+                            <strong>{goneText(gone)}</strong>
                             <small>{label}</small>
                           </span>
                         </li>
