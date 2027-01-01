@@ -10,6 +10,10 @@ npm run package:dir     # the packaged app, in dist/
 npm run test:e2e        # an agent drives the packaged app, with no window
 ```
 
+Fresta does not start with `--no-sandbox`. On Linux, if the system does not let programs make a sandbox
+(Ubuntu 23.10 and later), `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` does until
+the next restart.
+
 `npm run dev` uses the same data folder as the installed app, and only one of them can run at a time. To
 keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
 
@@ -43,8 +47,24 @@ To add a language, translate `src/shared/i18n/en.ts` into a new file and list it
 missing text does not compile. `npm run dev -- -- --lang=es` starts the browser in another language, while
 its settings follow the system.
 
+## A new major of Electron
+
+Electron is the engine of the browser: Dependabot raises it in a pull request of its own. For a new
+major, before you merge it:
+
+1. Read the [breaking changes](https://www.electronjs.org/docs/latest/breaking-changes) of every major in
+   between, and look for each one in `src`.
+2. Compare the Node.js inside that Electron with `.nvmrc`: agents run the connector with it.
+3. Read the comments in `src` that name the old major. Some mark a workaround that the new one may end.
+4. Check that `electron-chrome-extensions`, `electron-builder` and `electron-vite` support it.
+5. Run `npm run check`, `npm run package:dir` and `npm run test:e2e`, and let CI pass on the three systems.
+6. Try what the tests cannot see, on a packaged app with its own `--user-data-dir`: a saved account and
+   its sign-in, a permission card, a download and screen sharing.
+
 ## Releases
 
 A maintainer changes `version` in `package.json`, and pushes the tag `v<version>`. The workflow builds
 the installers of the three systems into a draft release, to be read and published by hand. Keep the
 `latest*.yml` and `.blockmap` files in it: installed copies read them to update. They ignore a pre-release.
+`install.sh` and `install.ps1` ask for the installers and `SHA256SUMS.txt` by name: renaming one breaks
+them.

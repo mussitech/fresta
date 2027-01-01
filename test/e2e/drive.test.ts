@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { socketPathFor } from '../../src/main/agents/address.ts'
+import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 
 const mac = `dist/mac${process.arch === 'arm64' ? '-arm64' : ''}/Fresta.app/Contents/MacOS/Fresta`
 const packaged =
@@ -57,16 +58,16 @@ test(
         env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
       }),
     )
-    // Only now, so that the agent has already looked for a browser that was closed.
+    // Only now, so that the agent has already looked for a browser that was closed. The feature is
+    // one that people set, and does not touch the sandbox: it starts as ever.
     const browser = spawn(
       program,
       [
+        '--enable-features=WaylandWindowDecorations',
         '--hidden',
         '--use-mock-keychain',
         '--quiet',
         `--user-data-dir=${profile}`,
-        // Hosted Linux machines do not let programs make their own sandbox.
-        ...(process.platform === 'linux' && process.env['CI'] ? ['--no-sandbox'] : []),
       ],
       { stdio: 'inherit' },
     )
@@ -94,6 +95,60 @@ test(
     await call('type_text', { ref: refOf(page, 'Name'), text: 'Ada' })
     await call('click', { ref: refOf(page, 'Greet') })
     assert.match(await call('read_page'), /Hello Ada/)
+  },
+)
+
+for (const [how, args, env] of [
+  ['--no-sandbox', ['--no-sandbox'], {}],
+  ['ELECTRON_DISABLE_SANDBOX', [], { ELECTRON_DISABLE_SANDBOX: '1' }],
+  ['--in-process-gpu', ['--in-process-gpu'], {}],
+  ['a feature that removes a wall', ['--disable-features=AudioServiceSandbox'], {}],
+] as const) {
+  void test(`with ${how} it does not run, and leaves the profile unopened`, async () => {
+    const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+    const { status, stderr } = spawnSync(
+      program,
+      [...args, '--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
+      { encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...env } },
+    )
+    assert.equal(status, SANDBOX_REFUSED, stderr)
+    assert.match(stderr, /does not run without its sandbox/)
+    // `Singleton*` is the lock file of macOS and Linux: that it was not taken is proved there only.
+    const left = await readdir(profile)
+    assert.deepEqual(
+      left.filter((name) => name === 'profiles' || name.startsWith('Singleton')),
+      [],
+    )
+  })
+}
+
+void test(
+  'an agent is told at once that the sandbox is off',
+  {
+    timeout: 15_000,
+    skip: process.platform === 'darwin' && '`open` does not tell how the browser ended',
+  },
+  async (context) => {
+    const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
+    const agent = new Client({ name: 'e2e', version: '1' })
+    context.after(() => agent.close())
+    await agent.connect(
+      new StdioClientTransport({
+        command: program,
+        args: [
+          join(resources, 'app.asar/out/main/connector.js'),
+          socketPathFor(profile),
+          '--no-sandbox',
+          '--hidden',
+          '--quiet',
+          `--user-data-dir=${profile}`,
+        ],
+        env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
+      }),
+    )
+    const { content, isError } = await agent.callTool({ name: 'list_tabs', arguments: {} })
+    assert.ok(isError)
+    assert.match(JSON.stringify(content), /does not run without its sandbox/)
   },
 )
 

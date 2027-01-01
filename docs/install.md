@@ -1,12 +1,70 @@
 # Install Fresta
 
-Get the file for your system from the [releases](https://github.com/mussitech/fresta/releases). To
-check it, compare its SHA-256 with `SHA256SUMS.txt` in the same release.
+Use a [script](#install-with-a-script), or get the file for your system from the
+[releases](https://github.com/mussitech/fresta/releases). To check a file that you downloaded yourself,
+compare its SHA-256 with `SHA256SUMS.txt` in the same release.
 
 The installers are built in public by [this workflow](../.github/workflows/release.yml), but they are
 not signed by Apple or Microsoft. That is why the first start asks for a confirmation.
 
+## Install with a script
+
+[install.sh](../install.sh) for macOS and Linux, and [install.ps1](../install.ps1) for Windows, download
+the latest release from this repository and check it. macOS and Linux need `curl`. To read a script
+before you run it:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mussitech/fresta/main/install.sh -o install.sh
+less install.sh
+sh install.sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/mussitech/fresta/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
+```
+
+| System         | What the script does                                                             |
+| -------------- | -------------------------------------------------------------------------------- |
+| macOS          | Puts Fresta in `/Applications`, or in `~/Applications` if you cannot write there |
+| Windows        | Runs the installer, which installs for your user                                 |
+| Debian, Ubuntu | Saves the `.deb` in your downloads folder and shows the `sudo` command for it    |
+| Other Linux    | Puts the AppImage in `~/.local/bin`. Agents [cannot connect to it](#linux)       |
+
+None of them asks for `sudo` or an administrator, and none touches your data. On Windows, use a
+PowerShell that does not run as administrator. Quit Fresta first; on Windows, also the agents connected
+to it. Run the script again to update.
+
+Exit status 2 means that the `.deb` was saved and Fresta is not installed yet. The AppImage is refused
+where the system does not let it make its [sandbox](#linux).
+
+These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1.0 sh`, or
+`$env:FRESTA_VERSION = '1.1.0'` before `irm`:
+
+| Variable             | What it sets                                     |
+| -------------------- | ------------------------------------------------ |
+| `FRESTA_VERSION`     | A release, instead of the latest                 |
+| `FRESTA_INSTALL_DIR` | macOS and Linux: the folder, as an absolute path |
+| `FRESTA_PACKAGE`     | Linux: `appimage` or `deb`                       |
+
+On Windows and Linux an older version updates itself again; on macOS it only offers the download (see
+[Update](#update)). It may not read what a newer one saved.
+
+If Fresta is gone after a power cut on macOS, run the script again.
+
+**What the check protects.** The script compares the file with `SHA256SUMS.txt` before it opens or runs
+it. That stops a damaged or cut download, and a file that does not match the list of its release. It does
+**not** protect you from a compromised release or repository: whoever can change the installers can
+change the list and these scripts too, and no signature of Apple or Microsoft stands behind them.
+
+The scripts leave the protections of your system on. On macOS and Windows they mark what they download
+as coming from the internet, as a browser does, so the first start asks for the same confirmation as
+below. Linux has no such mark.
+
 ## macOS
+
+With the script, Fresta is already in place: start at step 2.
 
 1. Open the `.dmg`: `arm64` for Apple silicon, `x64` for Intel. Drag Fresta to Applications.
 2. Open it. macOS says that it could not verify the app: press **Done**.
@@ -16,6 +74,8 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
 
 ## Windows
 
+With the script, the installer runs by itself: only step 2 is yours.
+
 1. Run the `.exe`.
 2. If SmartScreen appears, press **More info** and **Run anyway**.
 
@@ -24,6 +84,14 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
 - **Debian and Ubuntu:** `sudo apt install ./Fresta-linux-amd64.deb`
 - **Others:** make the `.AppImage` executable and run it. Agents cannot connect to it, because its path
   changes on every start: use the `.deb`, or build it from source.
+
+Fresta does not run without its sandbox. The AppImage cannot make one where the system restricts it, as
+Ubuntu 23.10 and later do: it then says so and closes. Install the `.deb`.
+
+A menu entry made by version 1.1.0 or older of the AppImage has `--no-sandbox` in it, and Fresta does not
+start with it, even where the system allows the sandbox. Remove that entry, open the file itself and add it
+to the menu again. If it still does not open, use the `.deb` on Ubuntu or Debian: it keeps its data in the
+same folder, `~/.config/Fresta`.
 
 Saving accounts needs an unlocked keyring, such as GNOME Keyring or KWallet. Without one, as on many
 servers, Fresta browses normally but refuses to save accounts.
@@ -107,7 +175,7 @@ Nothing restarts until you click, and your accounts, sessions and history stay.
 | System         | What happens                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------ |
 | Windows        | It downloads by itself. **Restart now** installs it; so does closing Fresta                |
-| Linux AppImage | The same, and the file is replaced where it is                                             |
+| Linux AppImage | The same, and the file is replaced where it is. From 1.1.0, see [Linux](#linux)            |
 | Linux deb      | It downloads by itself. **Restart now** asks for your system password                      |
 | macOS          | **Download** opens the release. Apple only lets an app with its paid signature do the rest |
 

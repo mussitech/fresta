@@ -64,6 +64,7 @@ import {
   type SavedSession,
   type WindowBounds,
 } from './saved-tabs.ts'
+import { isSandboxOff, refuseToRun } from './sandbox.ts'
 import { watchForErrors } from './support.ts'
 import { createTabDragGhost, TabDragCoordinator, type TabDragWindowLike } from './tab-drag.ts'
 import { Updates } from './updates.ts'
@@ -1322,7 +1323,10 @@ function startApp(): void {
 
 watchForErrors()
 
-if (app.requestSingleInstanceLock()) {
+// Before the lock, which is the first thing written to the profile.
+if (isSandboxOff()) {
+  refuseToRun()
+} else if (app.requestSingleInstanceLock()) {
   if (HIDDEN) app.dock?.hide()
   app.on('open-url', (event, rawUrl) => {
     event.preventDefault()

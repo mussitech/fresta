@@ -63,5 +63,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd installers
+          # install.sh and install.ps1 ask for these by name.
+          for file in Fresta-mac-arm64.zip Fresta-mac-x64.zip Fresta-win-x64.exe \
+            Fresta-linux-x86_64.AppImage Fresta-linux-amd64.deb; do
+            test -f "$file" || { echo "::error::$file is missing"; exit 1; }
+          done
           sha256sum -- * > SHA256SUMS.txt
           gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "Fresta $TAG"
