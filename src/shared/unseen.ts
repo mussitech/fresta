@@ -2,8 +2,12 @@
 // script or of Burmese, and one non-joiner between two Arabic or Syriac letters. The rest of what is
 // not seen (controls, direction marks, blank letters) may hide or reorder what is read around it.
 
-/** Not in those classes, measured on macOS: the first draws as nothing, the second reorders digits. */
-export const UNMARKED = String.raw`\uFFFC\u070F`
+/**
+ * Not in those classes, measured on macOS: the first has no width and covers the letters beside it,
+ * the second draws as nothing, the third reorders digits. The first is a mark: in a class of a
+ * pattern, keep these after a property, not after a character.
+ */
+export const UNMARKED = String.raw`\u{13440}\uFFFC\u070F`
 
 /** A letter of Devanagari to Sinhala, or of Burmese, with any mark it already has. */
 const INDIC = String.raw`(?=\p{L})[\u0900-\u0DFF\u1000-\u109F]\p{M}{0,8}`
@@ -22,7 +26,7 @@ const KEPT = [
   String.raw`(?<=\u{1F3F4})[\u{E0030}-\u{E007A}]{2,6}\u{E007F}`,
 ]
 const UNSEEN = new RegExp(
-  String.raw`(${KEPT.join('|')})|[\p{Cc}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\uFFF9-\uFFFB${UNMARKED}]`,
+  String.raw`(${KEPT.join('|')})|[\p{Cc}\p{Default_Ignorable_Code_Point}${UNMARKED}\u2028\u2029\u2800\uFFF9-\uFFFB]`,
   'gu',
 )
 

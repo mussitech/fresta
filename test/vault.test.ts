@@ -14,10 +14,12 @@ import {
   typedInto,
   signInAccessOf,
   SECRET_SHOWN_FOR,
+  ownerOf,
   siteOf,
   type LoginForm,
   type LoginPrompt,
   type ShownAccount,
+  type ShownOwner,
 } from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
@@ -634,7 +636,8 @@ void test('asks who signed in when the page does not say', async () => {
     desk.offer({ origin: site, username: '', password })
     const { prompt } = desk
     assert.ok(prompt?.kind === 'save' && prompt.username === '')
-    await desk.answer(prompt.id, { type: 'save', username, name: '' })
+    const over = ownerOf(prompt.accounts ?? [], username, '')
+    await desk.answer(prompt.id, { type: 'save', username, name: '', over })
   }
   await answer('first one', ' ana@shop.test ')
   assert.deepEqual(
@@ -647,6 +650,31 @@ void test('asks who signed in when the page does not say', async () => {
   await answer('second one', 'ana@shop.test')
   assert.equal(vault.list().length, 1)
   assert.equal(vault.reveal(vault.list()[0]?.id ?? '').password, 'second one')
+})
+
+void test('the card to save one writes over only the account it named', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const desk = deskOf(vault)
+  const typed = { type: 'save' as const, username: form.username, name: '' }
+  const offer = (password: string): { id: number; over: ShownOwner | undefined } => {
+    desk.offer({ origin: site, username: '', password })
+    const prompt = promptOf(desk)
+    assert.ok(prompt?.kind === 'save')
+    return { id: prompt.id, over: ownerOf(prompt.accounts ?? [], form.username, '') }
+  }
+  const unsaid = offer('second one')
+  await desk.answer(unsaid.id, typed)
+  assert.equal(vault.reveal(id).password, form.password)
+  assert.equal(vault.list().length, 2)
+  await vault.remove(vault.list()[1]?.id ?? '')
+  // Renamed between the card and the press: a new one is saved.
+  const stale = offer('third one')
+  assert.equal(stale.over?.id, id)
+  await vault.save({ ...form, id, name: 'renamed', password: '' })
+  await desk.answer(stale.id, { ...typed, over: stale.over })
+  assert.equal(vault.reveal(id).password, form.password)
+  assert.equal(vault.list().length, 2)
 })
 
 void test('a site shares its group, environment and domains with all its accounts', async () => {

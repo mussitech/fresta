@@ -7,6 +7,7 @@ import {
   readsAsAnother,
   twinOf,
   nicknameOf,
+  ownerOf,
   type AgentPermission,
   type StillAllowed,
   type Choices,
@@ -16,6 +17,7 @@ import {
   type LoginInfo,
   type LoginKind,
   type LoginPrompt,
+  type ShownOwner,
   signInSiteActions,
   siteOf,
   type SiteInfo,
@@ -209,6 +211,24 @@ interface AskedFiles {
 const filesKey = (agent: Agent, { origin, paths, stamps = [] }: FilesToSend): string =>
   `files ${agent.id} ${origin} ${JSON.stringify([paths, stamps])}`
 
+const shownOwner = ({ id, name, username, revisions }: LoginInfo): ShownOwner => ({
+  id,
+  name,
+  username,
+  revision: revisions?.password ?? 0,
+})
+
+/** Whether the account is still the one a card named. */
+const isAsShown = (login: LoginInfo, shown: ShownOwner | undefined): boolean => {
+  const now = shownOwner(login)
+  return (
+    shown?.id === now.id &&
+    shown.name === now.name &&
+    shown.username === now.username &&
+    shown.revision === now.revision
+  )
+}
+
 /** Every question about accounts, one at a time, and what the person answered. */
 export class LoginDesk {
   readonly #vault: Vault
@@ -265,7 +285,11 @@ export class LoginDesk {
     }
     if (prompt.kind === 'save') {
       const saved = othersOnHost({ id: '', origin: prompt.origin }, this.#vault.list()).length
-      return { ...prompt, saved }
+      const markOf = agentMarkIn(this.#vault.list())
+      const accounts = this.#vault.list(prompt.origin).map((login) => {
+        return { ...shownOwner(login), agentMark: markOf(login) }
+      })
+      return { ...prompt, saved, accounts }
     }
     const login = about === undefined ? undefined : this.#vault.find(about)
     const names = prompt.kind === 'use' || prompt.kind === 'change' || prompt.kind === 'update'
@@ -1191,13 +1215,16 @@ export class LoginDesk {
         // The page may not have said who signed in, or said it wrong: the person's word counts.
         const typed = answer.username.trim()
         const nickname = answer.name.trim()
-        const owner = this.#ownerOf(origin, typed, nickname)
+        const owner = ownerOf(this.#vault.list(origin), typed, nickname)
         if (owner && kind !== 'password') return
-        const name =
-          owner?.name ??
-          (nickname || freeName(nicknameOf(typed, origin), this.#namesOn(origin), '-'))
+        // Only the account the card named, as it was then: else what they typed is a new one.
+        const over = owner && isAsShown(owner, answer.over) ? owner : undefined
+        const base = nickname || (owner?.name ?? nicknameOf(typed, origin))
+        // A nickname of theirs that is taken is refused, unless it is the one of that account.
+        const isKept = nickname !== '' && !owner && !answer.over
+        const name = over?.name ?? (isKept ? nickname : freeName(base, this.#namesOn(origin), '-'))
         const form = { origin, name, username: typed, kind, password, code: '' }
-        await this.#write(form, owner && this.#seen(owner))
+        await this.#write(form, over && this.#seen(over))
       },
       target,
     })
@@ -1296,18 +1323,6 @@ export class LoginDesk {
   #seen({ id, name, username }: LoginInfo): Seen {
     const { password } = this.#vault.reveal(id)
     return { id, name, username, password, agentsWords: this.#vault.agentsWords(id) }
-  }
-
-  /**
-   * The account a typed username and nickname point at. Without a nickname, the only one with that
-   * username. With one, the one with both: a nickname it does not have names another account, so what
-   * was typed is saved as a new one and no password is written over.
-   */
-  #ownerOf(origin: string, username: string, nickname: string): LoginInfo | undefined {
-    if (username === '') return undefined
-    const named = this.#vault.list(origin).filter((account) => account.username === username)
-    if (nickname === '') return named.length === 1 ? named[0] : undefined
-    return named.find((account) => account.name.toLowerCase() === nickname.toLowerCase())
   }
 
   #namesOn(origin: string): Set<string> {
