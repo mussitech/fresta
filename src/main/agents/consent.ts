@@ -15,7 +15,8 @@ export function mustBeYes(
   about: 'account' | 'site',
   whenHidden: string,
 ): void {
-  if (outcome === 'closed') throw new AgentError(CLOSED)
+  // Only a request to add an account ends 'elsewhere', and it does not come through here.
+  if (outcome === 'closed' || outcome === 'elsewhere') throw new AgentError(CLOSED)
   if (outcome === 'changed') {
     throw new AgentError(
       'The person changed or removed that account meanwhile. Call list_logins and try again.',

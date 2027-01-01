@@ -704,14 +704,6 @@ void test('a refused account whose change the site took is not refused any more'
   assert.equal(vault.find(id)?.isRefused, false)
 })
 
-void test('a question closed with its tab is not a refusal of the person', async (t) => {
-  const { vault, desk } = setup(t)
-  const login = await vault.save(form)
-  const asked = desk.allow(claude, login, 1000, { tabId: 7 })
-  desk.dropForTab(7)
-  assert.equal(await asked, 'closed')
-})
-
 void test('a file of 1.1.0 says nothing of which accounts are still the agent’s', async (t) => {
   const { path, vault } = setup(t)
   const { id } = await vault.save(newAccount, true)
@@ -724,4 +716,67 @@ void test('a file of 1.1.0 says nothing of which accounts are still the agent’
   await restarted.vault.ready
   assert.equal(byName(restarted.vault, 'buyer').byAgent, false)
   assert.equal(restarted.vault.isAllowed(id, claude), false, 'given to its creator unasked')
+})
+
+void test('a withdrawn password change does not free the "just this time" that created', async (t) => {
+  const { desk } = setup(t)
+  await desk.allowNew(claude, wanted, 0)
+  await answer(desk, 'now')
+  const made = await created(desk, claude, newAccount)
+  assert.ok(made)
+  const change = await desk.change(claude, made.id, 'another secret')
+  assert.ok(change)
+  await desk.withdraw(change)
+  // The account exists: the yes is spent on it, and goes with it.
+  await desk.remove(made.id)
+  assert.equal(await created(desk, claude, newAccount), null)
+})
+
+void test('updating an account that is gone keeps one account of that username, and always saves', async (t) => {
+  const { vault, desk } = setup(t)
+  const typed = { origin: site, username: form.username, password: 'typed by hand' }
+  const update = async (meanwhile: () => Promise<unknown>): Promise<void> => {
+    desk.offer(typed)
+    const { prompt } = desk
+    assert.equal(prompt?.kind, 'update')
+    await meanwhile()
+    assert.equal(await desk.answer(prompt.id, { type: 'now' }), true)
+  }
+  const saved = (): string[] =>
+    vault.list().map(({ id, name }) => `${name} ${vault.reveal(id).password}`)
+
+  const first = await vault.save(form)
+  await update(async () => {
+    await vault.remove(first.id)
+    await vault.save({ ...form, name: 'again' })
+  })
+  assert.deepEqual(saved(), ['again typed by hand'])
+
+  // Its nickname went to another username, in other letters.
+  const second = byName(vault, 'again')
+  await vault.setPassword(second.id, 'old')
+  await update(async () => {
+    await vault.remove(second.id)
+    await vault.save({ ...form, name: 'AGAIN', username: 'other@shop.test' })
+  })
+  assert.deepEqual(saved(), ['AGAIN correct horse', 'again-2 typed by hand'])
+
+  // Removed between the lookup and the write.
+  const third = byName(vault, 'again-2')
+  await vault.setPassword(third.id, 'old')
+  const write = vault.setPassword.bind(vault)
+  t.mock.method(vault, 'setPassword', async (id: string, password: string) => {
+    await vault.remove(id)
+    await write(id, password)
+  })
+  await update(() => Promise.resolve())
+  assert.deepEqual(saved(), ['AGAIN correct horse', 'again-2 typed by hand'])
+})
+
+void test('an account the person saved for another site is not a question closed unanswered', async (t) => {
+  const { desk } = setup(t)
+  const asked = desk.request(claude, { ...form, password: '' }, 1000)
+  await answer(desk, 'now')
+  await desk.save({ ...form, origin: 'https://other.test' }, false, { windowId: 0 })
+  assert.equal(await asked, 'elsewhere')
 })

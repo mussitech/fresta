@@ -33,7 +33,9 @@ reproduce it. Only the latest release gets fixes.
   site with no account left keeps it, with no screen to remove it from yet. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
   **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
-  Changing the password of an account you saved yourself is always asked.
+  Changing the password of an account you saved yourself is always asked. One case remains: if an agent
+  created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
+  the agent's, so its old permission stays, listed and removable.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
   file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
   file, until you take that back in Settings, **Privacy**.

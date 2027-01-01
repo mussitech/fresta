@@ -452,24 +452,20 @@ export class ToolRunner {
         `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
       )
     }
+    /** The site had what it needed. */
+    let isComplete = false
     try {
-      return await this.#fillIn(agent, tabId, page, login, () => {
-        end(true)
-      })
+      const result = await this.#fillIn(agent, tabId, page, login)
+      // A code the browser has no key for is typed by hand: it had all it was going to get.
+      isComplete = ['done', 'email-sent', 'needs-code'].includes(result.end)
+      return result
     } finally {
-      end(false)
+      end(isComplete)
     }
   }
 
   /** Signs in, and learns which password the site has when a change was never confirmed. */
-  async #fillIn(
-    agent: Agent,
-    tabId: number,
-    page: AgentPage,
-    login: LoginInfo,
-    /** The site had what it needed. */
-    spend: () => void,
-  ): Promise<SignIn> {
+  async #fillIn(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
     const { username, password, next, isNextRefused, code } = this.#vault.reveal(login.id)
     const { domains } = this.#vault.siteFor(login.origin)
     const origins = [login.origin, ...domains]
@@ -500,15 +496,12 @@ export class ToolRunner {
       : undefined
     const enter = async (secret: string): Promise<SignIn> => {
       this.#given.add(secret, origins)
-      const result = await page.signIn({
+      return page.signIn({
         origins,
         username,
         password: secret,
         ...(getCode ? { getCode } : {}),
       })
-      // A code the browser has no key for is typed by hand: it had all it was going to get.
-      if (['done', 'email-sent', 'needs-code'].includes(result.end)) spend()
-      return result
     }
     /** What a sign-in showed is worth keeping, not failing it for. */
     const record = (write: Promise<void>): Promise<void> =>
@@ -712,6 +705,11 @@ export class ToolRunner {
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
       if (outcome === 'closed') throw new AgentError(CLOSED)
+      if (outcome === 'elsewhere') {
+        throw new AgentError(
+          `The person saved it for another site, not for ${origin}. Tell them, or call this again to ask.`,
+        )
+      }
       throw new AgentError(
         outcome === 'no'
           ? 'The person does not want to add that account now.'

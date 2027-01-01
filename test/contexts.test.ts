@@ -616,7 +616,7 @@ void test('PasswordViewer and AppContext close clipboard copy/clear/dispose race
   )
 })
 
-void test('LoginDesk.dispose settles awaiting prompts immediately as no and closes post-dispose actions', async (t) => {
+void test('LoginDesk.dispose settles awaiting prompts immediately as closed and refuses post-dispose actions', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'fresta-ctx-desk-'))
   const clip = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
   const profile = makeProfile(DEFAULT_PROFILE_ID, dir, clip, () => Promise.resolve(true))

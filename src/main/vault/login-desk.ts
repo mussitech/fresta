@@ -55,9 +55,10 @@ export interface TypedLogin {
 
 /**
  * 'changed' is a question that no longer stands: the person changed or removed the account. 'closed'
- * is one that went away unanswered, with its tab or window.
+ * is one that went away unanswered, with its tab or window. 'elsewhere' is an account the person was
+ * asked to add and saved for another site.
  */
-export type Outcome = 'yes' | 'no' | 'waiting' | 'changed' | 'closed'
+export type Outcome = 'yes' | 'no' | 'waiting' | 'changed' | 'closed' | 'elsewhere'
 type Agent = Asker & {
   readonly id: string
   readonly title: string
@@ -128,6 +129,8 @@ interface DraftEntry {
   windowId: number
   target: LoginPromptTarget | undefined
   dropped: boolean
+  /** Dropped because the person saved the account for another site. */
+  elsewhere?: boolean
   /** The account already saved for it, when what came after failed: trying again reuses it. */
   saved?: string
   signal: Promise<undefined>
@@ -532,10 +535,13 @@ export class LoginDesk {
       ? await this.#vault.withdrawNew(claim.login, claim.password, isHeld)
       : await this.#vault.withdrawNext(id, claim.password, isHeld)
     if (!isWithdrawn) return
-    this.#claims.delete(id)
+    // Another may have gone on with the account while the vault was writing.
+    if (this.#claims.get(id) === claim) this.#claims.delete(id)
     // The account was not created: the same yes serves the next try.
-    for (const once of this.#once.values()) {
-      if (once.created === id) delete once.created
+    if (claim.isNew) {
+      for (const once of this.#once.values()) {
+        if (once.created === id) delete once.created
+      }
     }
     this.#onChange()
   }
@@ -769,6 +775,7 @@ export class LoginDesk {
         if (this.#isDisposed()) return false
       } else {
         draft.dropped = true
+        draft.elsewhere = true
       }
       if (this.#drafts.get(draft.windowId) === draft) this.#drafts.delete(draft.windowId)
       consumed = true
@@ -869,8 +876,9 @@ export class LoginDesk {
         key,
         prompt: { kind: 'update', origin, username, name: login.name },
         answer: async () => {
-          if (this.#vault.find(login.id)) return this.#setByPerson(login.id, password)
           // Removed since the card came up: what they typed is kept all the same.
+          const owner = this.#vault.find(login.id) ?? this.#ownerOf(origin, username)
+          if (owner && (await this.#setIfThere(owner.id, password))) return
           const name = this.#freeName(origin, login.name)
           await this.#vault.save({ origin, name, username, kind, password, code: '' })
         },
@@ -886,8 +894,8 @@ export class LoginDesk {
         // The page may not have said who signed in, or said it wrong: the person's word counts.
         const typed = answer.username.trim()
         const owner = this.#vault.list(origin).find((account) => account.username === typed)
-        if (owner && kind === 'password') await this.#setByPerson(owner.id, password)
-        if (owner) return
+        if (owner && kind !== 'password') return
+        if (owner && (await this.#setIfThere(owner.id, password))) return
         const name = answer.name.trim() || this.#freeName(origin, nicknameOf(typed, origin))
         await this.#vault.save({ origin, name, username: typed, kind, password, code: '' })
       },
@@ -938,6 +946,23 @@ export class LoginDesk {
 
   #setByPerson(id: string, password: string): Promise<void> {
     return this.#byPerson(id, () => this.#vault.setPassword(id, password))
+  }
+
+  /** False when the account was removed before the password could be written to it. */
+  async #setIfThere(id: string, password: string): Promise<boolean> {
+    try {
+      await this.#setByPerson(id, password)
+      return true
+    } catch (error) {
+      if (this.#vault.find(id)) throw error
+      return false
+    }
+  }
+
+  /** The account of that username. Without one, nothing tells the accounts of a site apart. */
+  #ownerOf(origin: string, username: string): LoginInfo | undefined {
+    if (username === '') return undefined
+    return this.#vault.list(origin).find((account) => account.username === username)
   }
 
   /** The site took the password: what was for now and led to it is spent. */
@@ -1078,10 +1103,14 @@ export class LoginDesk {
     return this.#disposed
   }
 
+  /** A nickname the vault takes: it ignores letter case and keeps 60 characters. */
   #freeName(origin: string, base: string): string {
-    const taken = this.#vault.list(origin).map((login) => login.name)
-    let name = base
-    for (let count = 2; taken.includes(name); count++) name = `${base}-${count}`
+    const taken = new Set(this.#vault.list(origin).map((login) => login.name.toLowerCase()))
+    let name = base.slice(0, 60).trim()
+    for (let count = 2; taken.has(name.toLowerCase()); count++) {
+      const suffix = `-${count}`
+      name = `${base.slice(0, 60 - suffix.length).trim()}${suffix}`
+    }
     return name
   }
 
@@ -1131,6 +1160,7 @@ export class LoginDesk {
       await within(signal, Math.min(200, remaining))
     }
     if (this.#isRefused(refusal)) return 'no'
+    if (draft?.elsewhere === true) return 'elsewhere'
     return stopped() ? 'closed' : 'yes'
   }
 
