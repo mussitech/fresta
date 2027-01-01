@@ -46,6 +46,8 @@ export interface FrameReadResult {
   lines: FrameReadLine[]
   refCount: number
   frames: string[]
+  /** A `plain` read did not reach all of the frame. */
+  partial?: boolean
 }
 
 export type LocateScroll = boolean | 'offscreen'
@@ -1765,6 +1767,7 @@ export function createPageTools(
       const frames: string[] = []
       let line = ''
       let dedupFloor = 0
+      let partial = false
       const pushLine = (text: string, lineRefs: number[] = [], dedup = false): void => {
         const safe = text.replace(/\0/g, '')
         if (
@@ -1780,7 +1783,8 @@ export function createPageTools(
       }
       const flush = (): void => {
         const cleaned = clean(line)
-        if (cleaned) pushLine(rows > 0 ? `${ROW}${cleaned}` : cleaned, [], true)
+        // Equal lines of a code written one character in each cell are all kept.
+        if (cleaned) pushLine(rows > 0 ? `${ROW}${cleaned}` : cleaned, [], !plain)
         line = ''
       }
       const activeModal = scope === 'page' ? null : findActiveModal()
@@ -2087,6 +2091,8 @@ export function createPageTools(
               frames.push(frameId)
               lines.push({ text: `\0FRESTA_FRAME_${frameNonce}:${frameId}\0`, refs: [] })
               dedupFloor = lines.length
+            } else {
+              partial = true
             }
             return
           }
@@ -2160,8 +2166,8 @@ export function createPageTools(
           flush()
           rows++
         }
-        // "483920" and a button "Copy" beside it are two words, not one.
-        const gap = plain && rawInteractive ? ' ' : ''
+        // "483920" and a button "Copy", or an inline box, beside it are two words, not one.
+        const gap = plain && (rawInteractive || style.display.startsWith('inline-')) ? ' ' : ''
         line += gap
         let shouldWalkChildren = true
         if (isInteractive) {
@@ -2261,9 +2267,9 @@ export function createPageTools(
       }
       walk(document.documentElement, false, false, 1, false, 'none')
       flush()
-      // A code may be in what was left out, so none is taken as the only one of the page.
-      if (plain && visited >= maxNodes) pushLine('[page truncated]')
-      return { text: lines.map((entry) => entry.text).join('\n'), lines, refCount, frames }
+      const text = lines.map((entry) => entry.text).join('\n')
+      if (plain) partial ||= visited >= maxNodes
+      return { text, lines, refCount, frames, ...(partial ? { partial } : {}) }
     })
   }
 

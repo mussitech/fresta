@@ -1,28 +1,17 @@
 /**
  * What may be a code in the text of a message, as text in and codes out. A code is 4 to 8 digits,
- * also in two halves, or capitals in groups, or letters and digits up to 12. Which one a message means is not guessed: a
- * code stands alone only when it is the only one there and a word for code is beside it. Otherwise
- * the agent picks from a list that shows the words around each, with every code hidden.
+ * capitals, or letters and digits up to 12, also written in parts. Which one a message means is not
+ * guessed: in doubt it is listed, with every code hidden in the words around it, and the agent picks.
  */
 
-const WORDS =
-  'codes?|c[oó]digos?|passcode|otp|pin|clave|token|one[- ]time password|senha de uso [uú]nico|contrase[nñ]a de un solo uso'
-const WORD = new RegExp(`\\b(?:${WORDS})(?![\\p{L}\\p{N}])`, 'giu')
-const IS_WORD = new RegExp(`^(?:${WORDS})$`, 'i')
-
-/** Two halves with a space ("123 456", "X7K 29Q"), or else letters and digits joined by dashes. */
-const CANDIDATE =
-  /(?<![\p{sc=Latin}\p{N}_-])(?:\d{3} \d{3}|\d{4} \d{4}|(?=[A-Z]{0,2}\d)[A-Z\d]{3} (?=[A-Z]{0,2}\d)[A-Z\d]{3}|(?=[A-Z]{0,3}\d)[A-Z\d]{4} (?=[A-Z]{0,3}\d)[A-Z\d]{4})(?![\p{sc=Latin}\p{N}_-])|[\p{sc=Latin}\p{M}\p{N}_]+(?:-[\p{sc=Latin}\p{M}\p{N}_]+)*/gu
-/** Part of a longer number: a phone, a date, a time, an amount. */
-const DIGITS_BEFORE = /\d\)?[ .,:/-]?$/
-const DIGITS_AFTER = /^[ .,:/-]?\d/
-/** "G-123456": a field of digits takes what follows the letter. */
-const PREFIXED = /^[A-Z]-(\d{4,8})$/
+/** Letters of other scripts do not glue to a code: "コードは483920です". */
+const TOKEN = /[\p{sc=Latin}\p{M}\p{N}_]+/gu
+/** What by shape is no code: an email address, a link with or without its scheme, a UUID. */
+const NEVER =
+  /(?<![\w.+%'-])[\w.+%'-]{1,64}@[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+|\b(?:https?:\/\/|www\.)[!-~]+|(?<![\p{L}\p{N}.-])(?:[\p{L}\p{N}-]+\.)+[a-z]{2,}(?::\d+)?\/[!-~]*|\b[\da-fA-F]{8}-(?:[\da-fA-F]{4}-){3}[\da-fA-F]{12}\b/gu
 /** A run of letters and digits that shows a digit. */
 const WITH_DIGIT = /[\p{sc=Latin}\p{N}]*\p{N}[\p{sc=Latin}\p{N}]*/gu
 
-/** How far from a word for code a code is still beside it. */
-const REACH = 100
 /** More than a page gives, and it keeps the search short. */
 const LONGEST_TEXT = 50_000
 /** How many codes a list shows, and how much of the text before and after each. */
@@ -31,23 +20,25 @@ const BEFORE = 60
 const AFTER = 40
 const MARGIN = 100
 
-interface Span {
+interface Token {
+  text: string
   start: number
   end: number
 }
 
-interface Candidate extends Span {
-  /** What may be typed for it: the whole code first. */
-  forms: string[]
+interface Candidate {
+  code: string
+  start: number
+  end: number
 }
 
 export interface Codes {
-  /** The codes that fit, those beside a word for code first, each with the words around it. */
+  /** The codes that fit, those with a digit first, each with the words around it. */
   listed: { code: string; around: string }[]
   /** How many there are, also those that `listed` leaves out. */
   count: number
-  /** The only one of the text, beside a word for code. */
-  sure?: string
+  /** The end of the text was not looked at. */
+  cut: boolean
 }
 
 /** Any decimal digit as 0 to 9: the digits of a script stand in a row, from its zero. */
@@ -58,10 +49,9 @@ function asciiDigit(digit: string): string {
   return String((point - zero) % 10)
 }
 
-const plainOf = (text: string): string =>
-  text
-    .slice(0, LONGEST_TEXT)
-    .normalize('NFKC')
+function plainOf(text: string): { plain: string; cut: boolean } {
+  const whole = text.slice(0, LONGEST_TEXT).normalize('NFKC')
+  const plain = whole
     .slice(0, LONGEST_TEXT)
     // Characters that are not seen.
     .replace(/\p{Cf}/gu, '')
@@ -69,75 +59,93 @@ const plainOf = (text: string): string =>
     .replace(/(?![0-9])\p{Nd}/gu, asciiDigit)
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ ?\n[ \n]*/g, '\n')
-    .replace(/\b(?:https?:\/\/|www\.)\S+|[^\s@]{1,64}@[^\s@]{1,255}/gi, ' ')
-
-/** What may be typed for one group of letters and digits, or for groups joined by dashes. */
-function formsOf(groups: string[]): string[] {
-  const code = groups.join('')
-  if (!groups.every((group) => /^[A-Za-z\d]+$/.test(group))) return []
-  if (code.length < 4 || code.length > 12) return []
-  if (/^\d+$/.test(code)) {
-    const halves = groups.length === 2 && groups[0]?.length === groups[1]?.length
-    return code.length <= 8 && (groups.length === 1 || halves) ? [code] : []
-  }
-  // Letters alone are a code only in capitals, and a word for code is none.
-  if (!/\d/.test(code)) {
-    const isCapitals = /^[A-Z]+$/.test(code) && (groups.length > 1 || code.length <= 8)
-    return isCapitals && !IS_WORD.test(code) ? [code] : []
-  }
-  return [code]
+    // What a list writes in brackets is of the browser, and a page cannot write it.
+    .replaceAll('[', '(')
+    .replaceAll(']', ')')
+    .replace(NEVER, ' ')
+  return { plain, cut: text.length > LONGEST_TEXT || whole.length > LONGEST_TEXT }
 }
 
-function candidatesIn(plain: string): Candidate[] {
-  const candidate = (written: string, start: number, forms: string[]): Candidate[] => {
-    const end = start + written.length
-    const isPart =
-      (/^\d/.test(written) && DIGITS_BEFORE.test(plain.slice(Math.max(0, start - 3), start))) ||
-      (/\d$/.test(written) && DIGITS_AFTER.test(plain.slice(end, end + 3)))
-    return forms.length === 0 || isPart ? [] : [{ start, end, forms }]
-  }
-  return [...plain.matchAll(CANDIDATE)].flatMap(({ index, 0: written }) => {
-    const groups = written.split(/[ -]/)
-    // More groups than three: a UUID, a serial number or a phone.
-    if (groups.length > 3) return []
-    const prefixed = PREFIXED.exec(written)?.[1]
-    // "482913-it" and "Acme-4829": a word with small letters is no part of a code.
-    const hasWord = groups.some((group) => !/\d/.test(group) && /[a-z]/.test(group))
-    if (groups.length === 1 || !hasWord) {
-      const forms = formsOf(groups)
-      return candidate(written, index, prefixed === undefined ? forms : [...forms, prefixed])
+const isCode = (code: string): boolean =>
+  /^\d{4,8}$/.test(code) || /^(?=.*\d)(?=.*[A-Za-z])[A-Za-z\d]{4,12}$/.test(code)
+
+/** The runs of tokens that `links` holds together, by what stands between two of them. */
+function runsOf(
+  plain: string,
+  tokens: Token[],
+  links: (one: Token, next: Token, between: string) => boolean,
+): Token[][] {
+  const runs: Token[][] = []
+  let last: Token | undefined
+  for (const token of tokens) {
+    if (last !== undefined && links(last, token, plain.slice(last.end, token.start))) {
+      runs.at(-1)?.push(token)
+    } else {
+      runs.push([token])
     }
-    let at = index
-    return groups.flatMap((group) => {
-      const start = at
-      at += group.length + 1
-      return candidate(group, start, formsOf([group]))
-    })
-  })
+    last = token
+  }
+  return runs
 }
 
-/** Where the first span that `passes` is. Every span after it, in the order of the text, passes too. */
-function firstWhere(spans: Span[], passes: (span: Span) => boolean): number {
-  let low = 0
-  let high = spans.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    const span = spans[middle]
-    if (span !== undefined && passes(span)) high = middle
-    else low = middle + 1
-  }
-  return low
+function joined(run: Token[]): Candidate {
+  const code = run.map(({ text }) => text).join('')
+  return { code, start: run[0]?.start ?? 0, end: run.at(-1)?.end ?? 0 }
 }
 
-/** What stands in the place of each code in a list: its number there, or a dot if it has none. */
-function labelsOf(candidates: Candidate[], numbers: Map<string, number>): Map<string, string> {
-  const labels = new Map<string, string>()
-  for (const { forms } of candidates) {
-    const number = forms.map((form) => numbers.get(form)).find((found) => found !== undefined)
-    const label = number === undefined ? '•' : `[${number}]`
-    for (const form of forms) labels.set(form.toLowerCase(), label)
-  }
-  return labels
+/** What a run of parts of one size may say. */
+function readingsOf(run: Token[]): Candidate[] {
+  // A number beside the code may be of the same size: also without the first or the last part,
+  // and, for parts that may be halves, each two that are side by side.
+  const halves = (run[0]?.text.length ?? 0) >= 3
+  const readings =
+    run.length <= 2
+      ? [run]
+      : halves
+        ? [run, ...run.slice(1).map((_, at) => run.slice(at, at + 2))]
+        : [run, run.slice(0, -1), run.slice(1)]
+  return readings
+    .filter((parts) => parts.length > 1)
+    .map(joined)
+    .filter(({ code }) => /\d/.test(code) && isCode(code))
+}
+
+/** Every reading of the text that may be a code: two of them may be of one place. */
+function candidatesIn(plain: string): Candidate[] {
+  const tokens = [...plain.matchAll(TOKEN)].map(({ index, 0: text }) => ({
+    text,
+    start: index,
+    end: index + text.length,
+  }))
+  const alone = tokens
+    .map((token) => joined([token]))
+    .filter(({ code }) => isCode(code) || /^[A-Z]{4,8}$/.test(code))
+  // In parts of one size: "123 456", "48 39 20", one character in each cell. Also with the end of a
+  // line between them, and without, as the line above may be of another number.
+  const inParts = [false, true].flatMap((overLines) =>
+    runsOf(plain, tokens, (one, next, between) => {
+      const { length } = one.text
+      const isNear =
+        between === ' ' || between === '-' || (overLines && between === '\n' && length <= 3)
+      return (
+        isNear &&
+        length <= 4 &&
+        next.text.length === length &&
+        /^[A-Z\d]+$/.test(one.text + next.text)
+      )
+    }).flatMap(readingsOf),
+  )
+  // By dashes: "G-123456", "HJJH-AS9O". A word in small letters is no part of a code.
+  const dashed = runsOf(plain, tokens, (_one, _next, between) => between === '-')
+    .filter(
+      (run) =>
+        run.length > 1 &&
+        run.length <= 3 &&
+        run.every(({ text }) => /\d/.test(text) || !/[a-z]/.test(text)),
+    )
+    .map(joined)
+    .filter(({ code }) => isCode(code) || /^[A-Z]{4,12}$/.test(code))
+  return [...alone, ...inParts, ...dashed]
 }
 
 /**
@@ -161,7 +169,8 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
     }
   }
   for (const { index, 0: run } of text.matchAll(WITH_DIGIT)) {
-    for (let at = index; at < index + run.length; at += 1) hidden[at] ||= '•'
+    const label = run.replace(/\P{N}/gu, '').length >= 4 ? '[-]' : '•'
+    for (let at = index; at < index + run.length; at += 1) hidden[at] ||= label
   }
   let shown = ''
   const first = Math.max(0, from) - start
@@ -175,38 +184,26 @@ function shownWith(plain: string, labels: Map<string, string>, from: number, to:
 
 /** The codes of `text` that the field takes, as `fits` says. */
 export function findCodes(text: string, fits: (code: string) => boolean = () => true): Codes {
-  const plain = plainOf(text)
-  const words = [...plain.matchAll(WORD)].map(({ index, 0: word }) => ({
-    start: index,
-    end: index + word.length,
-  }))
-  const isBeside = ({ start, end }: Span): boolean => {
-    const word = words[firstWhere(words, (one) => start - one.end <= REACH)]
-    return word !== undefined && word.start - end <= REACH
+  const { plain, cut } = plainOf(text)
+  const candidates = candidatesIn(plain).sort((one, other) => one.start - other.start)
+  /** Each code once, at its first place. */
+  const places = new Map<string, Candidate>()
+  for (const candidate of candidates) {
+    if (fits(candidate.code) && !places.has(candidate.code)) places.set(candidate.code, candidate)
   }
-  const candidates = candidatesIn(plain)
-  /** Each code once, at a place beside a word for code if it has one. */
-  const places = new Map<string, Span & { beside: boolean }>()
-  for (const { start, end, forms } of candidates) {
-    const code = forms.find(fits)
-    if (code === undefined || places.get(code)?.beside === true) continue
-    const beside = isBeside({ start, end })
-    if (beside || !places.has(code)) places.set(code, { start, end, beside })
-  }
-  const ordered = [...places].sort(
-    ([, one], [, other]) => Number(other.beside) - Number(one.beside) || one.start - other.start,
+  // Words in capitals are many, so they do not push the codes with a digit out of the list.
+  const ordered = [...places.values()].sort(
+    (one, other) => Number(/\d/.test(other.code)) - Number(/\d/.test(one.code)),
   )
   const shortList = ordered.slice(0, MOST_LISTED)
-  const numbers = new Map(shortList.map(([code], at) => [code, at + 1]))
-  const labels = labelsOf(candidates, numbers)
-  const listed = shortList.map(([code, { start, end }], at) => ({
+  const labels = new Map(candidates.map(({ code }) => [code.toLowerCase(), '[-]']))
+  for (const [at, { code }] of shortList.entries()) labels.set(code.toLowerCase(), `[${at + 1}]`)
+  const listed = shortList.map(({ code, start, end }, at) => ({
     code,
     around:
       shownWith(plain, labels, start - BEFORE, start) +
       `[${at + 1}]` +
       shownWith(plain, labels, end, end + AFTER),
   }))
-  const [first] = ordered
-  const sure = ordered.length === 1 && first?.[1].beside === true ? first[0] : undefined
-  return { listed, count: ordered.length, ...(sure === undefined ? {} : { sure }) }
+  return { listed, count: ordered.length, cut }
 }

@@ -55,13 +55,13 @@ Each tool describes itself to the agent. The definitions are in
 
 ## Codes sent by email
 
-Ask for it: "get the code in Gmail". The agent opens the message as any site, and `fill_code` takes the
-code from it and types it in the code field. It never goes into a password or card field. It does so at
-once only when the open message has one thing that may be a code, beside a word for code in English,
-Portuguese or Spanish. Otherwise the agent gets a numbered list of the words around each, with the codes
-hidden, and says which with `pick`: this works in any language. When `fill_code` cannot find the code or
-does not know the field, the agent may type the code with `type_text`, as you asked for it. For an SMS, a
-captcha, or a message it cannot open, it uses `ask_human`.
+Ask for it: "get the code in Gmail". The agent opens the message as any site and calls `fill_code`, which
+answers with a numbered list of the words around each code it found, with the codes hidden. Nothing is
+filled yet. The agent says which with `pick`, and `fill_code` types it in the code field, if the message,
+the tab and the field are still the same. It refuses the password and card fields it recognises. The list
+says when a part of the page was not read, or when it leaves codes out. When `fill_code` cannot find the
+code or does not know the field, the agent may type the code with `type_text`, as you asked for it. For an
+SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
 not out of what it can read.

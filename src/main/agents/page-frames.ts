@@ -641,7 +641,8 @@ function parseFrameReadResult(value: unknown): FrameReadResult {
   ) {
     throw new Error('Invalid readFrame result from page')
   }
-  return { text, lines, refCount, frames }
+  const partial = getField(value, 'partial') === true
+  return { text, lines, refCount, frames, ...(partial ? { partial } : {}) }
 }
 
 function parseActionContext(value: unknown): ActionContext {
@@ -1232,9 +1233,10 @@ export class PageFrames {
     try {
       return await invoke(false)
     } catch (error: unknown) {
-      // A fill of a new password may have written before the error, and a second one, in the page
+      // A fill of a new password or of a code may have written before the error, and a second one, in the page
       // that came after, would answer that nothing was.
-      const isOnce = options.expectedLoaderId !== undefined || name === 'fillNewPassword'
+      const isOnce =
+        options.expectedLoaderId !== undefined || name === 'fillNewPassword' || name === 'fillCode'
       if (isOnce || !isStaleContextError(error, name)) throw error
       this.#evictWorld(frame.session, frame.id)
       return invoke(true)
