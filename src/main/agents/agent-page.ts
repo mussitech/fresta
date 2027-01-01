@@ -17,6 +17,7 @@ import {
 } from './click-screenshot.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
 import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
+import { InputReceipts } from './input-receipt.ts'
 import { keyStepsForText, parseKey, type KeyPress, type KeyStep } from './keys.ts'
 import {
   isBlankOrSrcdocUrl,
@@ -119,7 +120,11 @@ interface ProtocolEvents {
     type: string
     args: { value?: string | number | boolean | null; description?: string }[]
   }
-  'Runtime.executionContextDestroyed': { executionContextId?: number }
+  'Runtime.executionContextCreated': { context?: unknown }
+  'Runtime.executionContextDestroyed': {
+    executionContextId?: number
+    executionContextUniqueId?: unknown
+  }
   'Runtime.executionContextsCleared': object
   'Target.attachedToTarget': { sessionId: string }
   'Target.detachedFromTarget': { sessionId: string }
@@ -332,6 +337,7 @@ export class AgentPage {
   readonly #onAct: () => void
   readonly #isWatched: () => boolean
   readonly #frames: PageFrames
+  readonly #receipts: InputReceipts
   #refs = new Map<number, RefEntry>()
   #cursor: Point | null = null
   #cursorShown = false
@@ -369,7 +375,15 @@ export class AgentPage {
       (method, params, session, effect) => this.#send(method, params, session, effect),
       policy,
     )
+    this.#receipts = new InputReceipts(
+      (method, params, session) => this.#send(method, params, session),
+      async () => {
+        await Promise.all(this.#enablingSessions)
+        return this.#frames.all()
+      },
+    )
     page.debugger.on('detach', () => {
+      this.#receipts.reset()
       this.#ready = null
       this.#cursorShown = false
       this.#frames.reset()
@@ -746,7 +760,9 @@ export class AgentPage {
     this.#mustDrive()
     for (let clickCount = 1; clickCount <= (double ? 2 : 1); clickCount++) {
       const button = { x, y, button: 'left', clickCount }
-      await this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button })
+      await this.#deliver('click', () =>
+        this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button }),
+      )
       await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
     }
     if (settleMs < 150) {
@@ -869,14 +885,17 @@ export class AgentPage {
       y: start.y,
       buttons: 0,
     })
-    await this.#send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: start.x,
-      y: start.y,
-      button: 'left',
-      buttons: 1,
-      clickCount: 1,
-    })
+    // Nothing moves before the page has the press.
+    await this.#deliver('press', () =>
+      this.#send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: start.x,
+        y: start.y,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      }),
+    )
 
     let pressed = true
     let last = start
@@ -1213,11 +1232,26 @@ export class AgentPage {
     }
   }
 
+  /** A press or a key, which is never taken for done while the page does not have it. */
+  async #deliver(what: 'click' | 'press' | 'key', send: () => Promise<unknown>): Promise<void> {
+    const receipt = await this.#receipts.deliver(
+      send,
+      () => {
+        this.#mustDrive()
+      },
+      () => this.#page.isDestroyed(),
+    )
+    const note = `Could not confirm that the page got the ${what}. It was sent once: read the page before you do it again.`
+    if (receipt === 'unknown' && !this.#notes.includes(note)) this.#notes.push(note)
+  }
+
   async #dispatchKeyPress(press: KeyPress): Promise<void> {
-    await this.#send('Input.dispatchKeyEvent', {
-      type: press.text ? 'keyDown' : 'rawKeyDown',
-      ...press,
-    })
+    await this.#deliver('key', () =>
+      this.#send('Input.dispatchKeyEvent', {
+        type: press.text ? 'keyDown' : 'rawKeyDown',
+        ...press,
+      }),
+    )
     await this.#send('Input.dispatchKeyEvent', {
       type: 'keyUp',
       key: press.key,
@@ -2489,6 +2523,7 @@ export class AgentPage {
     })
     on('Target.detachedFromTarget', ({ sessionId }) => {
       this.#frames.onDetached(sessionId)
+      this.#receipts.onCleared(sessionId)
       this.#pruneRefsForSession(sessionId)
       if (this.#fileChooser?.watchedSessions.has(sessionId)) {
         this.#fileChooser.abort('Upload cancelled: the frame disconnected before selecting a file.')
@@ -2528,12 +2563,17 @@ export class AgentPage {
         }
       }
     })
-    on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
+    on('Runtime.executionContextCreated', ({ context }) => {
+      this.#receipts.onCreated(eventSession, context)
+    })
+    on('Runtime.executionContextDestroyed', ({ executionContextId, executionContextUniqueId }) => {
+      this.#receipts.onDestroyed(eventSession, executionContextUniqueId)
       if (typeof executionContextId === 'number') {
         this.#frames.onExecutionContextDestroyed(executionContextId, eventSession)
       }
     })
     on('Runtime.executionContextsCleared', () => {
+      this.#receipts.onCleared(eventSession)
       this.#frames.onExecutionContextsCleared(eventSession)
     })
     on('Runtime.exceptionThrown', ({ exceptionDetails }) => {
