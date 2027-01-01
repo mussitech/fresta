@@ -107,16 +107,37 @@ export function isFromTheInternet(url: string, own: readonly string[] = []): boo
   if (own.some((one) => hostnameOfAddress(one) === host)) return false
   // Of IPv6, only the addresses given out to the internet.
   if (host.startsWith('[')) return /^\[[23]/.test(host)
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
-      host,
-    )
+  return !isLocalNetworkHost(host)
+}
+
+const PRIVATE_IPV4 =
+  /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./
+
+/**
+ * Whether `hostname`, as a parsed URL writes it, is of this computer or its network: a private IP
+ * address, or a name that only a local network answers.
+ * shortcut: by the name only; a public name that leads to a private address passes.
+ */
+export function isLocalNetworkHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, '')
+  if (host.startsWith('[')) {
+    const address = host.slice(1, -1)
+    // An IPv4 address written as IPv6, mapped, compatible (`::/96`, with `::` and `::1`) or through
+    // NAT64 (`64:ff9b::/96`): the first of its two groups has the bytes that tell.
+    const embedded = /^(?:::(?:ffff:(?=\w+:))?|64:ff9b::)(?:([\da-f]{1,4}):)?(?:[\da-f]{1,4})?$/
+    const parts = embedded.exec(address)
+    if (parts) {
+      const group = Number.parseInt(parts[1] ?? '0', 16)
+      return PRIVATE_IPV4.test(`${String(group >> 8)}.${String(group & 255)}.`)
+    }
+    // `fc00::/7`, `fe80::/10` and `fec0::/10`.
+    return /^(f[cd][\da-f]{2}|fe[89a-f][\da-f]):/.test(address)
   }
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return PRIVATE_IPV4.test(host)
   // A name with no dot is one of the local network, as are these endings.
   return (
-    host.includes('.') &&
-    !isLocalHost(host) &&
-    !/\.(local|localdomain|internal|lan|home|home\.arpa)$/.test(host)
+    !host.includes('.') ||
+    /\.(localhost|local|localdomain|internal|lan|home|home\.arpa)$/.test(host)
   )
 }
 

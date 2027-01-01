@@ -13,12 +13,28 @@ import {
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
 
+/** After any of these nobody waits for an answer. */
+const GONE = ['did-navigate', 'destroyed', 'render-process-gone'] as const
+type PageGone = (typeof GONE)[number]
+/** What `did-fail-load` says. */
+type LoadFailed = (
+  event: unknown,
+  errorCode: number,
+  errorDescription: string,
+  validatedURL: string,
+  isMainFrame: boolean,
+) => void
+/** Chromium's `ERR_ABORTED`: the load was given up, and the page that was there still is. */
+const ABORTED = -3
+
 export interface PermissionPageLike {
   readonly session: object
   isDestroyed(): boolean
   send(channel: string): void
-  once(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
-  off(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
+  once(event: PageGone, listener: () => void): unknown
+  off(event: PageGone, listener: () => void): unknown
+  on(event: 'did-fail-load', listener: LoadFailed): unknown
+  off(event: 'did-fail-load', listener: LoadFailed): unknown
 }
 
 export interface PermissionSessionLike<P extends PermissionPageLike = PermissionPageLike> {
@@ -79,11 +95,27 @@ export interface PermissionAgentRef {
   readonly title: string
 }
 
+type Settle = (allowed: boolean) => void
+
 interface Pending<P> extends Asked {
   id: number
   page: P
-  settle: (allowed: boolean) => void
+  settle: Settle
+  /** Who else waits for the same answer. */
+  also: Settle[]
 }
+
+/** Whether anything about the question is kept, a No at least: not of a private tab or a screen. */
+const keepsAnswers = ({ permissions, scope }: Asked): boolean =>
+  scope === '' && !isShare(permissions)
+
+/**
+ * Whether an answer can be kept: nothing of a private tab or of a screen, nor a yes to reach the
+ * local network for a site that anyone on the way to it can write.
+ */
+const canKeep = (asked: Asked): boolean =>
+  keepsAnswers(asked) &&
+  (!asked.permissions.includes('local-network') || asked.origin.startsWith('https://'))
 
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null')
@@ -93,12 +125,13 @@ const keyOf = (rule: Omit<SiteRule, 'answer'>, scope = ''): string =>
 function parse(value: unknown): SiteRule[] {
   if (!Array.isArray(value)) return []
   return (value as unknown[]).flatMap((entry) => {
-    const raw: { origin?: unknown; permission?: unknown; app?: unknown } =
+    const raw: { origin?: unknown; permission?: unknown; app?: unknown; answer?: unknown } =
       typeof entry === 'object' && entry !== null ? entry : {}
     const { origin, permission, app } = raw
     if (typeof origin !== 'string' || originOf(origin) !== origin) return []
     if (typeof permission !== 'string' || !isRuleSubject(permission)) return []
-    return [{ origin, permission, app: typeof app === 'string' ? app : '', answer: 'always' }]
+    const answer = permission === 'local-network' && raw.answer === 'no' ? 'no' : 'always'
+    return [{ origin, permission, app: typeof app === 'string' ? app : '', answer }]
   })
 }
 
@@ -155,6 +188,30 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     const known = this.#known({ origin, permissions: [name], app: '', scope })
     if (known === undefined) return 'prompt'
     return known ? 'granted' : 'denied'
+  }
+
+  /** What was answered about `origin` reaching the local network; undefined when nothing was. */
+  localNetworkAnswer(session: object, origin: string): boolean | undefined {
+    const scope = this.#scopes.get(session)
+    if (this.#disposed || scope === undefined) return false
+    return this.#known({ origin, permissions: ['local-network'], app: '', scope })
+  }
+
+  /** One question for a page and a site, however many requests wait for its answer. */
+  askLocalNetwork(page: P, origin: string, settle: Settle): void {
+    const scope = this.#scopes.get(page.session)
+    if (this.#disposed || scope === undefined) {
+      settle(false)
+      return
+    }
+    const waiting = this.#pending.find(
+      (pending) =>
+        pending.page === page &&
+        pending.origin === origin &&
+        pending.permissions[0] === 'local-network',
+    )
+    if (waiting) waiting.also.push(settle)
+    else this.#ask({ origin, permissions: ['local-network'], app: '', scope }, page, settle)
   }
 
   /** Pages may be showing what they were told before. */
@@ -229,14 +286,11 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   /** Pending permission prompts across all tabs (including background tabs). */
   pendingEntries(): readonly PendingPermissionEntry<P>[] {
-    return this.#pending.map(({ id, page, origin, permissions, app, scope }) => ({
-      id,
-      page,
-      origin,
-      permissions: [...permissions],
-      app,
-      canKeep: scope === '' && !isShare(permissions),
-    }))
+    return this.#pending.map((asked) => {
+      const { id, page, origin, permissions, app } = asked
+      const kept = canKeep(asked)
+      return { id, page, origin, permissions: [...permissions], app, canKeep: kept }
+    })
   }
 
   /** The question of the page in front of the person within a single window. */
@@ -246,14 +300,15 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   ): PermissionPrompt | null {
     const asked = this.#pending.find(({ page }) => ownsPage(page) && !this.#isBehind(page))
     if (!asked) return null
-    const { id, origin, permissions, app, scope, page } = asked
+    const { id, origin, permissions, app, page } = asked
     const agent = agentOf?.(page)
     return {
       id,
       origin,
       permissions,
       app,
-      canKeep: scope === '' && !isShare(permissions),
+      canKeep: canKeep(asked),
+      canChange: keepsAnswers(asked),
       ...(agent !== undefined ? { agentId: agent.id, agentName: agent.title } : {}),
     }
   }
@@ -302,8 +357,10 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     }
     if (!stillOwned()) return
     const rules = scope === '' ? this.#rules : this.#passing
+    // A card that offers no "Always here" keeps none, whatever is sent.
+    const given = answer === 'always' && !canKeep(asked) ? 'now' : answer
     for (const permission of permissions) {
-      const rule = { origin, permission, app, answer }
+      const rule = { origin, permission, app, answer: given }
       rules.set(keyOf(rule, scope), rule)
     }
     this.#save()
@@ -381,7 +438,11 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   #save(rules: readonly SiteRule[] = [...this.#rules.values()]): void {
     writeJson(
       this.#path,
-      rules.filter(({ answer }) => answer === 'always'),
+      // A no to the local network is kept too: sites that probe would ask again and again.
+      rules.filter(
+        ({ permission, answer }) =>
+          answer === 'always' || (permission === 'local-network' && answer === 'no'),
+      ),
     )
   }
 
@@ -415,7 +476,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     if (!this.#disposed) this.#onChange()
   }
 
-  #ask(asked: Asked, page: P, settle: (allowed: boolean) => void): void {
+  #ask(asked: Asked, page: P, settle: Settle): void {
     if (this.#disposed || this.#scopes.get(page.session) !== asked.scope) {
       settle(false)
       return
@@ -430,20 +491,25 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     const drop = (): void => {
       this.#settle((pending) => (pending.id === id ? false : undefined))
     }
-    page.once('did-navigate', drop)
-    page.once('destroyed', drop)
+    for (const gone of GONE) page.once(gone, drop)
+    // An error page took the place of the one that asked, with no `did-navigate`.
+    const failed: LoadFailed = (_event, errorCode, _description, _url, isMainFrame) => {
+      if (isMainFrame && errorCode !== ABORTED) drop()
+    }
+    page.on('did-fail-load', failed)
+    const also: Settle[] = []
     const finish = (allowed: boolean): void => {
       if (!page.isDestroyed()) {
-        page.off('did-navigate', drop)
-        page.off('destroyed', drop)
+        for (const gone of GONE) page.off(gone, drop)
+        page.off('did-fail-load', failed)
       }
-      settle(allowed)
+      for (const one of [settle, ...also]) one(allowed)
     }
     // Asked only for what is not known yet.
     const permissions = asked.permissions.filter(
       (permission) => this.#known({ ...asked, permissions: [permission] }) === undefined,
     )
-    this.#pending.push({ ...asked, permissions, id, page, settle: finish })
+    this.#pending.push({ ...asked, permissions, id, page, settle: finish, also })
     this.#onChange()
   }
 }

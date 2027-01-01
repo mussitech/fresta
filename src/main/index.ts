@@ -47,6 +47,13 @@ import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
 import { LegacyCopies } from './legacy-copies.ts'
+import {
+  isLoadedAhead,
+  isToLocalNetwork,
+  localNetworkVerdict,
+  OwnRequests,
+  RefusedReaches,
+} from './local-network.ts'
 import { installMenu } from './menu.ts'
 import { watchResponseHeaders } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
@@ -778,6 +785,43 @@ function startApp(): void {
     )
   }
 
+  const refused = new RefusedReaches()
+
+  /**
+   * What a request into this computer or its network does: go, be refused, or wait for the person.
+   * Only such requests come here, so that the others cost nothing more.
+   */
+  const reachOf = (
+    target: ProfileContext,
+    own: Session,
+    details: Electron.OnBeforeRequestListenerDetails,
+  ): boolean | { page: WebContents; site: string } => {
+    const page = details.webContents
+    const owner = page ? windowManager.byPageId(page.id) : null
+    const tabs = page && owner?.profile.id === target.id ? owner.tabs : undefined
+    const agent = page && tabs?.ownerOf(page.id)
+    const verdict = localNetworkVerdict(
+      {
+        url: details.url,
+        resourceType: details.resourceType,
+        initiatorOrigin: details.initiatorOrigin,
+        hasPage: page !== undefined,
+        frame: details.frame,
+        tabOrigin: page && tabs?.ownsPage(page) ? page.mainFrame.origin : undefined,
+        isAgentTab: agent !== undefined,
+      },
+      (site) => target.permissions.localNetworkAnswer(own, site),
+    )
+    if (verdict.action === 'pass') return true
+    if (verdict.action === 'ask' && page) return { page, site: verdict.site }
+    if (verdict.action === 'refuse' && agent !== undefined) {
+      const { site, isDenied } = verdict
+      const isOwnSession = !own.isPersistent()
+      refused.add(agent, { site, url: details.url, isDenied, isOwnSession })
+    }
+    return false
+  }
+
   const attachSession = (
     target: ProfileContext,
     own: Session,
@@ -790,77 +834,108 @@ function startApp(): void {
     target.permissions.watch(own)
     watchResponseHeaders(own, (url) => target.certificates.hadException(own, certOriginOf(url)))
     watchDownloadsSession(target, own, partition)
-    own.webRequest.onBeforeRequest(
-      { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
-      (details, callback) => {
-        let cancel = false
+    const ownRequests = new OwnRequests()
+    const urls = ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*']
+    own.webRequest.onBeforeRequest({ urls }, (details, callback) => {
+      let cancel = false
+      let question: { page: WebContents; site: string } | undefined
+      const answer = (allowed: boolean): void => {
+        callback(allowed ? {} : { cancel: true })
+      }
+      try {
+        const tabId = details.webContentsId
+        const owner = tabId !== undefined ? windowManager.byPageId(tabId) : null
+        const scoped = owner && owner.profile.id === target.id ? owner : null
+        const trackedPage = tabId !== undefined ? scoped?.tabs.contentsOf(tabId) : undefined
+        let pageUrl: string | undefined
         try {
-          const tabId = details.webContentsId
-          const owner = tabId !== undefined ? windowManager.byPageId(tabId) : null
-          const scoped = owner && owner.profile.id === target.id ? owner : null
-          const trackedPage = tabId !== undefined ? scoped?.tabs.contentsOf(tabId) : undefined
-          let pageUrl: string | undefined
-          try {
-            pageUrl = trackedPage && !trackedPage.isDestroyed() ? trackedPage.getURL() : undefined
-          } catch {
-            pageUrl = undefined
-          }
-          let topUrl: string | undefined
-          try {
-            topUrl = details.frame?.top?.url
-          } catch {
-            topUrl = undefined
-          }
-          const page = details.webContents
-          if (page) {
-            const { url, resourceType, id } = details
-            const author = authorSending(target, page.id, url, resourceType)
-            const initiator = details.initiatorOrigin
-            target.downloads.requested(url, resourceType, page, author, id, initiator)
-          }
-          const decision = decideBeforeRequest({
-            url: details.url,
-            resourceType: details.resourceType,
-            webContentsId: tabId,
-            topUrl,
-            pageUrl,
-            initiatorOrigin: details.initiatorOrigin,
-            referrer: details.referrer,
-            isAgentCertBlocked: (id, targetUrl) => {
-              const certOwner = windowManager.byPageId(id)
-              return certOwner !== null && certOwner.profile.id === target.id
-                ? certOwner.tabs.isAgentCertBlocked(id, targetUrl)
-                : false
-            },
-            adBlockEnabled: target.settings.adBlock,
-            adBlockAllowlist: isPrivate
-              ? target.privateAdBlock.allowlistOf(own)
-              : target.adBlockAllowlist,
-          })
-          if (decision.action === 'block-agent-cert') {
-            cancel = true
-            if (decision.stageMainFrame && tabId !== undefined) {
-              scoped?.tabs.blockAgentCertificate(tabId, details.url)
-            }
-          } else if (decision.action === 'block-ad') {
-            cancel = true
-            if (
-              decision.creditTabId !== null &&
-              trackedPage !== undefined &&
-              !trackedPage.isDestroyed()
-            ) {
-              target.adBlock.record(decision.creditTabId)
-            }
-          }
+          pageUrl = trackedPage && !trackedPage.isDestroyed() ? trackedPage.getURL() : undefined
         } catch {
-          // Never allow unexpected getter/handler errors to escape webRequest.onBeforeRequest.
-        } finally {
-          callback(cancel ? { cancel: true } : {})
+          pageUrl = undefined
         }
-      },
-    )
+        let topUrl: string | undefined
+        try {
+          topUrl = details.frame?.top?.url
+        } catch {
+          topUrl = undefined
+        }
+        const page = details.webContents
+        if (page) {
+          const { url, resourceType, id } = details
+          const author = authorSending(target, page.id, url, resourceType)
+          const initiator = details.initiatorOrigin
+          target.downloads.requested(url, resourceType, page, author, id, initiator)
+        }
+        const decision = decideBeforeRequest({
+          url: details.url,
+          resourceType: details.resourceType,
+          webContentsId: tabId,
+          topUrl,
+          pageUrl,
+          initiatorOrigin: details.initiatorOrigin,
+          referrer: details.referrer,
+          isAgentCertBlocked: (id, targetUrl) => {
+            const certOwner = windowManager.byPageId(id)
+            return certOwner !== null && certOwner.profile.id === target.id
+              ? certOwner.tabs.isAgentCertBlocked(id, targetUrl)
+              : false
+          },
+          adBlockEnabled: target.settings.adBlock,
+          adBlockAllowlist: isPrivate
+            ? target.privateAdBlock.allowlistOf(own)
+            : target.adBlockAllowlist,
+        })
+        if (decision.action === 'block-agent-cert') {
+          cancel = true
+          if (decision.stageMainFrame && tabId !== undefined) {
+            scoped?.tabs.blockAgentCertificate(tabId, details.url)
+          }
+        } else if (decision.action === 'block-ad') {
+          cancel = true
+          if (
+            decision.creditTabId !== null &&
+            trackedPage !== undefined &&
+            !trackedPage.isDestroyed()
+          ) {
+            target.adBlock.record(decision.creditTabId)
+          }
+        }
+        if (!cancel && details.webContents === undefined && details.initiatorOrigin === undefined) {
+          cancel = !ownRequests.step(details.id, details.url)
+        }
+        if (!cancel && isToLocalNetwork(details.url)) {
+          const reach = reachOf(target, own, details)
+          if (typeof reach === 'object') question = reach
+          else cancel = !reach
+        }
+      } catch {
+        // No error escapes the listener; into this computer or its network, an error refuses.
+        cancel ||= details.resourceType !== 'mainFrame' && isToLocalNetwork(details.url)
+      }
+      if (question) target.permissions.askLocalNetwork(question.page, question.site, answer)
+      else answer(!cancel)
+    })
+    // A page may load ahead of time what Chromium calls a page of the tab, and it is not one.
+    own.webRequest.onBeforeSendHeaders({ urls, types: ['mainFrame'] }, (details, callback) => {
+      let cancel: boolean
+      try {
+        const page = details.webContents
+        // The origin, not the address: a `blob:` page of a site outside is outside.
+        cancel =
+          page !== undefined &&
+          isLoadedAhead(
+            details.url,
+            details.requestHeaders,
+            details.initiatorOrigin ?? page.mainFrame.origin,
+          )
+      } catch {
+        cancel = isToLocalNetwork(details.url)
+      }
+      callback(cancel ? { cancel: true } : {})
+    })
     const ended = ({ id, webContentsId }: { id: number; webContentsId?: number }): void => {
       target.downloads.requestEnded(id, webContentsId)
+      ownRequests.ended(id)
     }
     own.webRequest.onCompleted(ended)
     own.webRequest.onErrorOccurred(ended)
@@ -1263,7 +1338,12 @@ function startApp(): void {
   )
   profile.attachTools(tools)
   appContext.bindAgentSocket(profile, {
-    call: (agent, tool, input) => tools.run(agent, tool, input),
+    call: async (agent, tool, input) => {
+      const result = await tools.run(agent, tool, input)
+      const note = refused.take(agent.id)
+      if (note === undefined) return result
+      return { ...result, content: [...result.content, { type: 'text', text: note }] }
+    },
     onArrive: (agent) => {
       tools.arrive(agent)
     },
@@ -1272,6 +1352,7 @@ function startApp(): void {
         tools.leave(agent)
       }
       profile.desk.forget(agent.id)
+      refused.take(agent.id)
       syncAppBadge()
       syncAttention()
     },
