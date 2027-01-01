@@ -1,6 +1,6 @@
 import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
-import { UNMARKED } from './unseen.ts'
+import { apart, quotedName, UNMARKED } from './unseen.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -437,6 +437,16 @@ export const twinOf = <Account extends { name: string }>(
   accounts: readonly Account[],
   name: string,
 ): Account | undefined => accounts.find((other) => readingOf(other.name) === readingOf(name))
+
+/** A nickname as the vault keeps it: 60 characters, with no blank left at the cut. */
+export const keptName = (name: string): string => name.trim().slice(0, 60).trim()
+
+/** Whether two nicknames are of one account: blanks around and letter case do not count. */
+export const sameName = (one: string, other: string): boolean =>
+  one.trim().toLowerCase() === other.trim().toLowerCase()
+
+/** An account name in a line of the agent's log. */
+export const inLog = (name: string): string => apart(quotedName(name, ''))
 
 /** Said to the agent that chose such a name. */
 export const readsAsAnother = (name: string, other: string): string =>

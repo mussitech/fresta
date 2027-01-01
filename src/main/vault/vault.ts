@@ -18,6 +18,8 @@ import {
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
+  keptName,
+  sameName,
 } from '../../shared/logins.ts'
 import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
 import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
@@ -523,7 +525,7 @@ export class Vault {
    */
   async save(form: LoginForm, byAgent = false, over?: Over, asked?: Asked): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
-    const name = form.name.trim().slice(0, 60)
+    const name = keptName(form.name)
     const code = form.code.trim()
     if (typed === null) throw new Error(texts().vault.notASite)
     if (name === '') throw new Error(texts().vault.noNickname)
@@ -536,7 +538,7 @@ export class Vault {
       let known = logins.find((login) => login.id === id)
       const wanted = known && !over ? this.#edited(form, known) : form
       const username = wanted.username.trim()
-      let nickname = wanted.name.trim().slice(0, 60)
+      let nickname = keptName(wanted.name)
       const isChanged = over !== undefined && !isStill(known, origin, over, form.password)
       if (isChanged && over.only === 'over') {
         throw new ChangedSinceSeenError(texts().vault.changedElsewhere)
@@ -552,10 +554,7 @@ export class Vault {
         throw new Error(texts().vault.gone)
       }
       const isTaken = logins.some(
-        (login) =>
-          login !== known &&
-          login.origin === origin &&
-          login.name.toLowerCase() === nickname.toLowerCase(),
+        (login) => login !== known && login.origin === origin && sameName(login.name, nickname),
       )
       if (isTaken) {
         throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
@@ -567,7 +566,7 @@ export class Vault {
       const isAgentsWord = (chosen: string | undefined, now: string): boolean =>
         chosen !== undefined && readingOf(chosen) === readingOf(now)
       // Only a nickname is kept cut short; a username is compared whole.
-      const chosenName = given?.name?.trim().slice(0, 60)
+      const chosenName = given?.name === undefined ? undefined : keptName(given.name)
       const hasAgentsName = isAgentsWord(chosenName, known ? nickname : name)
       // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
       // writes take turns, two names that read alike cannot both get in.

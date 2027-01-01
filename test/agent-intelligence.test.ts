@@ -5537,7 +5537,7 @@ const codeFields: [
     'not-a-code-field',
   ],
   ['six masked boxes', 'Enter the code we sent', {}, true, 'password', 6],
-  ['masked boxes of a new passcode', 'Create your passcode', {}, false, 'password', 6],
+  ['masked boxes of a new passcode', 'Sign in: set a new passcode', {}, false, 'password', 6],
 ]
 
 for (const [what, words, attrs, takes, type = 'text', boxes = 1] of codeFields) {

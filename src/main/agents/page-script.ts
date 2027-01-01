@@ -3787,6 +3787,8 @@ export function createPageTools(
   const SECURITY_CODE = /\b(security ?code|c[oó]digo de (seguran[cç]a|seguridad))\b/i
   const SIGNING_IN =
     /\b(sign(ing)? ?in|log(ging)? ?in|two[- ]?(factor|step)|2fa|authenticat\w+|verify (your|it'?s)|(sent|emailed|texted) (you|to|a|the)|check your (e-?mail|inbox|phone)|entrar|iniciar sesi[oó]n|enviamos)\b/i
+  const CHOOSING_PASSCODE =
+    /\b(create|choose|set|new|crie|criar|escolha|escolher|defina|definir|nov[oa]|crea|crear|elige|elegir|nuev[oa])\b[^.!?]{0,30}\bpasscode\b/i
   const PAYING =
     /\b(card|cart[aã]o|tarjeta|cvv|cvc|visa|mastercard|amex|payment|checkout|billing|pay|pagamento|pagar|place (your )?order|cart|back of)\b/i
 
@@ -3837,6 +3839,7 @@ export function createPageTools(
         !PASSWORD_WORD.test(words) &&
         !SENSITIVE_PIN_NAME.test(words) &&
         // "Create your passcode" asks for a secret to keep.
+        !CHOOSING_PASSCODE.test(words) &&
         (!/\bpasscode\b/i.test(words) || SIGNING_IN.test(words))
       if (!isCodeBoxes) return 'forbidden'
     }

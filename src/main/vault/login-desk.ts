@@ -21,6 +21,8 @@ import {
   signInSiteActions,
   siteOf,
   type SiteInfo,
+  keptName,
+  sameName,
 } from '../../shared/logins.ts'
 import type { AgentAccounts, Settings } from '../../shared/settings.ts'
 import { quotedName } from '../../shared/unseen.ts'
@@ -1010,12 +1012,9 @@ export class LoginDesk {
     const added = (): boolean =>
       // Saved, but not yet all that was asked for: not done.
       (record.saved === undefined || record.name !== undefined) &&
-      this.#vault
-        .list(form.origin)
-        .some((login) => login.name.toLowerCase() === savedName().toLowerCase())
+      this.#vault.list(form.origin).some((login) => sameName(login.name, savedName()))
     const told = (outcome: Outcome): Outcome | SavedAs =>
-      outcome === 'yes' &&
-      savedName().toLowerCase() !== wanted.name.trim().slice(0, 60).toLowerCase()
+      outcome === 'yes' && !sameName(savedName(), keptName(wanted.name))
         ? { savedAs: savedName() }
         : outcome
     if (added()) return told('yes')
@@ -1023,7 +1022,10 @@ export class LoginDesk {
     // As for one the agent creates, and before the person is asked. A card already up was checked.
     const isUp = this.#pending.some((pending) => pending.key === key)
     const twin = isUp ? undefined : twinOf(this.#vault.list(form.origin), form.name)
-    if (twin) throw new AgentError(readsAsAnother(form.name, twin.name))
+    if (twin) {
+      const other = readsAsAnother(form.name, twin.name)
+      throw new AgentError(`${other} To sign in with that one, call login with "${twin.name}".`)
+    }
     const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,
@@ -1668,7 +1670,7 @@ type Question = WithoutId<LoginPrompt>
 
 /** One card, and one "just this time", for each account an agent wants to create. */
 function newKey(agent: Agent, origin: string, name: string, username: string): string {
-  const account = JSON.stringify([name.trim().slice(0, 60).toLowerCase(), username.trim()])
+  const account = JSON.stringify([keptName(name).toLowerCase(), username.trim()])
   return `new ${agent.id} ${account} ${origin}`
 }
 

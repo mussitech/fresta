@@ -60,7 +60,8 @@ answers with a numbered list of the words around each code it found, with the co
 filled yet. The agent says which with `pick`, and `fill_code` types it in the code field, if the message,
 the tab and the field are still the same. It refuses the password and card fields it recognises. The list
 says when a part of the page was not read, or when it leaves codes out. When `fill_code` cannot find the
-code or does not know the field, the agent may type the code with `type_text`, as you asked for it. For an
+code or does not know the field, the agent may type the code with `type_text`, only if you asked for this
+code and the message is from the site that asks. For an
 SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,

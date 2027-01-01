@@ -1582,8 +1582,7 @@ export class AgentPage {
     const before = await this.#callFocusedFrame(focused.frame, 'actionContext')
     // Without a ref the text goes at the cursor, or over what is selected: the rest of a message, its
     // signature too, stays. All is selected only to clear, or where keys type a value over another.
-    const shouldSelect =
-      focused.selectBeforeKeys || (text === '' && focused.inputMode === 'insert')
+    const shouldSelect = focused.selectBeforeKeys || (text === '' && focused.inputMode === 'insert')
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
