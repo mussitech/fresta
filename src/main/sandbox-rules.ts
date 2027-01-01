@@ -50,6 +50,10 @@ const FEATURES_THAT_EXPOSE = [
   'NetworkServiceInProcess2',
   // macOS: the network process may then make links to files.
   'MacSandboxAllowNetworkSymlinkCreation',
+  // macOS: web content may then ask about other processes. Electron's patch, not in Chromium 156.
+  'MacSandboxAllowRendererPidinfo',
+  // The video of cameras is handled inside the browser process.
+  'RunVideoCaptureServiceInBrowserProcess',
 ]
 
 export interface SwitchReader {
