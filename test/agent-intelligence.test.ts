@@ -2143,7 +2143,22 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
   const linkFile = join(tmpDir, 'link.pdf')
   try {
     await writeFile(realFile, 'pdf-bytes')
-    await symlink(realFile, linkFile)
+    let createdSymlink = true
+    try {
+      await symlink(realFile, linkFile)
+    } catch (error: unknown) {
+      if (
+        process.platform === 'win32' &&
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'EPERM'
+      ) {
+        createdSymlink = false
+      } else {
+        throw error
+      }
+    }
 
     onMouseReleased = () => {
       // Wrong session (root) and wrong frameId on same session MUST be ignored
@@ -2165,11 +2180,18 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
     assert.equal(setFiles.params['backendNodeId'], 777)
 
     // Symlink fails lstat().isFile() right before DOM.setFileInputFiles
-    onMouseReleased = () => {
-      onMessage?.({}, 'Page.fileChooserOpened', { backendNodeId: 778, frameId: 'oopif' }, 's-oopif')
+    if (createdSymlink) {
+      onMouseReleased = () => {
+        onMessage?.(
+          {},
+          'Page.fileChooserOpened',
+          { backendNodeId: 778, frameId: 'oopif' },
+          's-oopif',
+        )
+      }
+      const symlinkUpload = page.do(() => page.upload(3, [linkFile], 'https://widget.test'))
+      await assert.rejects(() => tickUntil(symlinkUpload), /no longer a regular file/)
     }
-    const symlinkUpload = page.do(() => page.upload(3, [linkFile], 'https://widget.test'))
-    await assert.rejects(() => tickUntil(symlinkUpload), /no longer a regular file/)
   } finally {
     onMouseReleased = undefined
     await rm(tmpDir, { recursive: true, force: true })

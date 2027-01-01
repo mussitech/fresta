@@ -107,6 +107,25 @@ function makePage(own: FakeSession): FakePage {
   }
 }
 
+/** Creates a file symlink, returning false ONLY on Windows when SeCreateSymbolicLinkPrivilege is absent. */
+function trySymlinkFile(target: string, linkPath: string): boolean {
+  try {
+    symlinkSync(target, linkPath)
+    return true
+  } catch (error: unknown) {
+    if (
+      process.platform === 'win32' &&
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'EPERM'
+    ) {
+      return false
+    }
+    throw error
+  }
+}
+
 void test('partition naming, disjoint ownership, savedPartitionsForProfile, and isExtensionPartition isolate profiles', async (t) => {
   const userData = mkdtempSync(join(tmpdir(), 'fresta-prof-part-'))
   t.after(() => {
@@ -290,11 +309,12 @@ void test('atomic v1.0.3 migration preserves exact legacy files, ignores non-pro
   })
   const secretFile = join(outside, 'secret.txt')
   writeFileSync(secretFile, 'top-secret')
-  symlinkSync(secretFile, join(symRoot, 'accounts'))
-  writeFileSync(join(symRoot, 'settings.json'), JSON.stringify({ searchEngine: 'duckduckgo' }))
-  const symManager = new ProfileManager(symRoot, { now: () => 2000 })
-  assert.equal(existsSync(join(symManager.dataDirOf('default'), 'accounts')), false)
-  assert.equal(existsSync(join(symManager.dataDirOf('default'), 'settings.json')), true)
+  if (trySymlinkFile(secretFile, join(symRoot, 'accounts'))) {
+    writeFileSync(join(symRoot, 'settings.json'), JSON.stringify({ searchEngine: 'duckduckgo' }))
+    const symManager = new ProfileManager(symRoot, { now: () => 2000 })
+    assert.equal(existsSync(join(symManager.dataDirOf('default'), 'accounts')), false)
+    assert.equal(existsSync(join(symManager.dataDirOf('default'), 'settings.json')), true)
+  }
 
   // 3. Recovery from orphan `profiles/default/.migrated-v1` when `profiles.json` is missing.
   const recoverRoot = mkdtempSync(join(tmpdir(), 'fresta-prof-rec-'))
@@ -1252,14 +1272,15 @@ void test('profile avatar validates PNG/WebP magic bytes and size, writes atomic
   const secretPng = join(outside, 'secret.png')
   writeFileSync(secretPng, redPng)
   const defaultAvatarPath = join(rebooted.dataDirOf(DEFAULT_PROFILE_ID), PROFILE_AVATAR_FILE_NAME)
-  symlinkSync(secretPng, defaultAvatarPath)
-  const afterSymlink = new ProfileManager(root, { now: () => 6500 })
-  assert.equal(afterSymlink.get(DEFAULT_PROFILE_ID)?.avatar, undefined)
-  assert.throws(
-    () => afterSymlink.update(DEFAULT_PROFILE_ID, { avatar: SAMPLE_PNG_RED_URL }),
-    /symlink/i,
-  )
-  rmSync(defaultAvatarPath, { force: true })
+  if (trySymlinkFile(secretPng, defaultAvatarPath)) {
+    const afterSymlink = new ProfileManager(root, { now: () => 6500 })
+    assert.equal(afterSymlink.get(DEFAULT_PROFILE_ID)?.avatar, undefined)
+    assert.throws(
+      () => afterSymlink.update(DEFAULT_PROFILE_ID, { avatar: SAMPLE_PNG_RED_URL }),
+      /symlink/i,
+    )
+    rmSync(defaultAvatarPath, { force: true })
+  }
 
   writeFileSync(defaultAvatarPath, 'corrupt-not-png')
   const afterCorrupt = new ProfileManager(root, { now: () => 6600 })
@@ -1383,25 +1404,26 @@ void test('ProfileManager.update commits avatar and profiles.json atomically wit
   writeFileSync(secretPng, redPng)
 
   // 1. Symlink at avatar.png: set & remove both throw and leave profiles.json + memory untouched.
-  symlinkSync(secretPng, avatarPath)
-  const manifestBeforeSymlink = readFileSync(manifestPath, 'utf8')
-  assert.throws(
-    () =>
-      manager.update(work.id, { name: 'PartialSet', color: 'rose', avatar: SAMPLE_PNG_RED_URL }),
-    /symlink/i,
-  )
-  assert.equal(manager.get(work.id)?.name, 'Work')
-  assert.equal(manager.get(work.id)?.color, 'emerald')
-  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
+  if (trySymlinkFile(secretPng, avatarPath)) {
+    const manifestBeforeSymlink = readFileSync(manifestPath, 'utf8')
+    assert.throws(
+      () =>
+        manager.update(work.id, { name: 'PartialSet', color: 'rose', avatar: SAMPLE_PNG_RED_URL }),
+      /symlink/i,
+    )
+    assert.equal(manager.get(work.id)?.name, 'Work')
+    assert.equal(manager.get(work.id)?.color, 'emerald')
+    assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
 
-  assert.throws(
-    () => manager.update(work.id, { name: 'PartialRemove', color: 'amber', avatar: null }),
-    /symlink/i,
-  )
-  assert.equal(manager.get(work.id)?.name, 'Work')
-  assert.equal(manager.get(work.id)?.color, 'emerald')
-  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
-  rmSync(avatarPath, { force: true })
+    assert.throws(
+      () => manager.update(work.id, { name: 'PartialRemove', color: 'amber', avatar: null }),
+      /symlink/i,
+    )
+    assert.equal(manager.get(work.id)?.name, 'Work')
+    assert.equal(manager.get(work.id)?.color, 'emerald')
+    assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
+    rmSync(avatarPath, { force: true })
+  }
 
   // 2. Directory at avatar.png: set & remove both throw, leave profiles.json + memory untouched, and leave no .tmp.
   mkdirSync(avatarPath)
@@ -1426,23 +1448,28 @@ void test('ProfileManager.update commits avatar and profiles.json atomically wit
 
   // 3. Manifest persist failure after avatar write rolls back newly written avatar.png.
   const manifestTmp = `${manifestPath}.tmp`
-  symlinkSync(secretPng, manifestTmp)
+  const blockManifestTmp = (): RegExp => {
+    if (trySymlinkFile(secretPng, manifestTmp)) return /symlink/i
+    mkdirSync(manifestTmp)
+    return /EISDIR|EPERM|EACCES/i
+  }
+  const newPersistErr = blockManifestTmp()
   assert.throws(
     () =>
       manager.update(work.id, { name: 'RollbackNew', color: 'sky', avatar: SAMPLE_PNG_RED_URL }),
-    /symlink/i,
+    newPersistErr,
   )
   assert.equal(existsSync(avatarPath), false)
   assert.equal(manager.get(work.id)?.name, 'Work')
   assert.equal(manager.get(work.id)?.color, 'emerald')
   assert.equal(manager.get(work.id)?.avatar, undefined)
-  rmSync(manifestTmp, { force: true })
+  rmSync(manifestTmp, { recursive: true, force: true })
 
   // 4. Manifest persist failure after overwriting or removing an existing avatar restores exact prior bytes.
   assert.ok(manager.update(work.id, { avatar: SAMPLE_PNG_RED_URL }) !== null)
   assert.deepEqual(readFileSync(avatarPath), redPng)
 
-  symlinkSync(secretPng, manifestTmp)
+  const replacePersistErr = blockManifestTmp()
   assert.throws(
     () =>
       manager.update(work.id, {
@@ -1450,7 +1477,7 @@ void test('ProfileManager.update commits avatar and profiles.json atomically wit
         color: 'violet',
         avatar: SAMPLE_PNG_GREEN_URL,
       }),
-    /symlink/i,
+    replacePersistErr,
   )
   assert.deepEqual(readFileSync(avatarPath), redPng)
   assert.equal(manager.get(work.id)?.name, 'Work')
@@ -1459,11 +1486,11 @@ void test('ProfileManager.update commits avatar and profiles.json atomically wit
 
   assert.throws(
     () => manager.update(work.id, { name: 'RollbackRemove', color: 'coral', avatar: null }),
-    /symlink/i,
+    replacePersistErr,
   )
   assert.deepEqual(readFileSync(avatarPath), redPng)
   assert.equal(manager.get(work.id)?.name, 'Work')
   assert.equal(manager.get(work.id)?.color, 'emerald')
   assert.equal(manager.get(work.id)?.avatar, SAMPLE_PNG_RED_URL)
-  rmSync(manifestTmp, { force: true })
+  rmSync(manifestTmp, { recursive: true, force: true })
 })

@@ -330,7 +330,7 @@ function errorCodeOf(error: unknown): string | undefined {
 
 function isBusyError(error: unknown): boolean {
   const code = errorCodeOf(error)
-  if (code === 'EBUSY') return true
+  if (code === 'EBUSY' || (process.platform === 'win32' && code === 'EPERM')) return true
   return code === undefined && error instanceof Error && error.message === 'EBUSY'
 }
 
