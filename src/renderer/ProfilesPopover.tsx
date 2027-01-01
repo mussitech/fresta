@@ -17,6 +17,7 @@ import {
 import { ProfileColorPicker } from './ProfileColorPicker.tsx'
 import { useText } from './text.ts'
 import { useOverlayFit } from './useOverlayFit.ts'
+import { useMounted } from './useMounted.ts'
 
 function ProfilesPanel({
   profile,
@@ -32,7 +33,7 @@ function ProfilesPanel({
   const listRef = useRef<HTMLUListElement>(null)
   const newButtonRef = useRef<HTMLButtonElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const mountedRef = useRef(true)
+  const isMounted = useMounted()
   const submittingRef = useRef(false)
   const returnFocusToNewRef = useRef(false)
   const colorLabelId = useId()
@@ -46,13 +47,6 @@ function ProfilesPanel({
   creatingRef.current = creating
 
   useOverlayFit('profiles-size', cardRef)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   // After the form closes, or after it failed and the name can be typed in again.
   useEffect(() => {
@@ -166,17 +160,17 @@ function ProfilesPanel({
     setError(null)
     void run({ type: 'create-profile', name: trimmed, color })
       .then(() => {
-        if (!mountedRef.current) return
+        if (!isMounted.current) return
         setCreating(false)
         setName('')
       })
       .catch((err: unknown) => {
-        if (!mountedRef.current) return
+        if (!isMounted.current) return
         setError(profileErrorMessage(err, words.errorCreateFailed, words))
       })
       .finally(() => {
         submittingRef.current = false
-        if (mountedRef.current) setSubmitting(false)
+        if (isMounted.current) setSubmitting(false)
       })
   }
 

@@ -339,6 +339,9 @@
   background: var(--warning);
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--bg) 82%, transparent);
 }
+.group-name .label {
+  max-width: 160px;
+}
 .tab-group.waiting.alert-pulse {
   background: color-mix(in srgb, var(--warning) 16%, transparent);
   box-shadow:
@@ -371,6 +374,11 @@
   opacity: 0.65;
 }
 @media (prefers-reduced-motion: reduce) {
+  .tab-group.waiting.alert-pulse {
+    box-shadow:
+      inset 0 -2px var(--warning),
+      inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 74%, transparent);
+  }
   .tab.tab-torn-off,
   .tab-drop-indicator::before {
     animation: none;

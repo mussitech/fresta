@@ -279,7 +279,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .profiles-create-form,
   .profile-create-card,
   .profile-card {
     animation: none;

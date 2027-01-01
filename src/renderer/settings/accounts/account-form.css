@@ -98,3 +98,6 @@ button.chip {
     flex-wrap: wrap;
   }
 }
+.account-form .primary:disabled {
+  opacity: 0.45;
+}

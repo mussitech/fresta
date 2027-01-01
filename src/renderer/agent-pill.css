@@ -63,9 +63,6 @@
 .agents-button.paused .orbit-ring {
   stroke: var(--warning);
 }
-.group-name .label {
-  max-width: 160px;
-}
 .pill strong {
   max-width: 260px;
   padding-right: 4px;
