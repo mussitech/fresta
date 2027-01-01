@@ -18,6 +18,16 @@ void test('a feature that removes a wall is refused, however its entry is writte
   ])
 })
 
+void test('the camera service inside the browser, and other processes seen, are refused', () => {
+  const line = started({
+    'enable-features': 'MacSandboxAllowRendererPidinfo,RunVideoCaptureServiceInBrowserProcess',
+  })
+  assert.deepEqual(sandboxOffBy(line), [
+    'enable-features=MacSandboxAllowRendererPidinfo',
+    'enable-features=RunVideoCaptureServiceInBrowserProcess',
+  ])
+})
+
 void test('harmless features start normally', () => {
   const line = started({
     'enable-features': 'WaylandWindowDecorations,VaapiVideoDecoder:key/value',

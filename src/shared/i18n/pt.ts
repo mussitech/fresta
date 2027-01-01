@@ -549,9 +549,10 @@ export const pt: Texts = {
   },
   sandbox: {
     title: 'O Fresta não roda sem o sandbox',
-    text: 'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nTire a opção que o desliga, como --no-sandbox, de onde o Fresta é aberto.',
-    linux:
-      'O sandbox mantém as páginas da web longe do seu computador, e ele está desligado.\n\nUm atalho de menu criado por uma versão antiga do Fresta faz isso (--no-sandbox). Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire a opção, ou a variável ELECTRON_DISABLE_SANDBOX, que o desliga.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases',
+    text: (options: string) =>
+      `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nTire isso de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.`,
+    linux: (options: string) =>
+      `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nUm atalho de menu criado por uma versão antiga do Fresta acrescenta --no-sandbox. Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire o que está indicado acima de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases`,
   },
   personCheck: {
     reason: (account) => `mostrar a senha de ${account}`,

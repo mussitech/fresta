@@ -12,8 +12,10 @@ export const isSandboxOff = (): boolean => turnedOffBy().length > 0
 
 /** Says why, and ends. The settings stay unopened, so the language is the one of the system. */
 export function refuseToRun(): void {
+  // Names from our own lists, never the text of the command line.
+  const options = `--${turnedOffBy().join(', --')}`
   try {
-    writeSync(2, `Fresta does not run without its sandbox (--${turnedOffBy().join(', --')}).\n`)
+    writeSync(2, `Fresta does not run without its sandbox (${options}).\n`)
   } catch {
     // A closed or full stderr must not keep the browser running.
   }
@@ -25,7 +27,10 @@ export function refuseToRun(): void {
   // Before this, Linux only writes the message to the terminal.
   void app.whenReady().then(() => {
     const words = LANGUAGES[languageFrom(app.getLocale())].texts.sandbox
-    dialog.showErrorBox(words.title, process.platform === 'linux' ? words.linux : words.text)
+    dialog.showErrorBox(
+      words.title,
+      (process.platform === 'linux' ? words.linux : words.text)(options),
+    )
     app.exit(SANDBOX_REFUSED)
   })
 }

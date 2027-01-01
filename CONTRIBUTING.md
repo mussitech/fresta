@@ -57,8 +57,14 @@ major, before you merge it:
 2. Compare the Node.js inside that Electron with `.nvmrc`: agents run the connector with it.
 3. Read the comments in `src` that name the old major. Some mark a workaround that the new one may end.
 4. Check that `electron-chrome-extensions`, `electron-builder` and `electron-vite` support it.
-5. Run `npm run check`, `npm run package:dir` and `npm run test:e2e`, and let CI pass on the three systems.
-6. Try what the tests cannot see, on a packaged app with its own `--user-data-dir`: a saved account and
+5. Read the lists of switches and features in `src/main/sandbox-rules.ts` against the source of the new
+   Chromium (`sandbox/policy`, `content/public/common`, `content/browser`) and against the patches that
+   Electron puts on it (`patches/chromium`): names come and go. Look for new ones that take a wall away,
+   check what [SECURITY.md](SECURITY.md) says has no sandbox by default, and change the version named in
+   the comment at the top of the file.
+6. Run `npm run check`, `npm run package:dir` and `npm run test:e2e`, which also starts the app with its
+   sandbox off and expects a refusal. Let CI pass on the three systems.
+7. Try what the tests cannot see, on a packaged app with its own `--user-data-dir`: a saved account and
    its sign-in, a permission card, a download and screen sharing.
 
 ## Releases

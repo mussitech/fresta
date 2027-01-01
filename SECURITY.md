@@ -41,7 +41,7 @@ reproduce it. Only the latest release gets fixes.
   without opening your profile. The refused ones are listed in `src/main/sandbox-rules.ts`: they are what
   we found in this version of Chromium, not a promise about every option of it. Whoever controls how
   Fresta is started controls Fresta. What has no sandbox by default stays so: the network process on
-  Windows and Linux, and the audio process on Linux. Where Fresta says why in a window, Chromium can leave
+  Windows and Linux, the audio process on Linux, and the video capture process on all three. Where Fresta says why in a window, Chromium can leave
   its graphics cache and crash report folder in Fresta's data folder. The launcher of the AppImage adds
   `--no-sandbox` by itself where the system does not let programs make a sandbox, such as Ubuntu 23.10
   and later: use the `.deb` there. The connector that agents start loads no pages and is not affected.
