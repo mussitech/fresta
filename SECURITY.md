@@ -31,9 +31,8 @@ reproduce it. Only the latest release gets fixes.
 - **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
   password change, by the agent that asked. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
-  vault, with the date it was given, and you can take it back from an account of that site (Settings,
-  Accounts, edit), where the permission to create accounts there shows with every account of the site; a
-  site with no account left keeps it, with no screen to remove it from yet. Permissions from 1.1.0 stay
+  vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
+  permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
   **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
