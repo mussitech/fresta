@@ -6,7 +6,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,6 +16,7 @@ import {
   erasuresOf,
   KEPT_COPIES_NAME,
   LegacyCopies,
+  removeLogin,
   type LegacyCopiesOptions,
 } from '../src/main/legacy-copies.ts'
 import {
@@ -28,8 +28,6 @@ import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { BrowserCommand } from '../src/shared/types.ts'
 import { trySymlinkFile } from './symlink.ts'
 
-const HOUR = 60 * 60_000
-
 /** Content of the shape that the store of each file takes, told apart by `mark`. */
 function content(name: string, mark: string): string {
   if (name === 'tabs.json') {
@@ -40,19 +38,14 @@ function content(name: string, mark: string): string {
   return JSON.stringify(isRecord ? { mark } : [mark])
 }
 
-const put = (path: string, content: string, at = Date.now() - HOUR): void => {
-  writeFileSync(path, content)
-  utimesSync(path, new Date(at), new Date(at))
-}
-
 /** A v1.0.3 user data folder, with every legacy file. */
 function oldInstall(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'fresta-legacy-'))
   t.after(() => {
     rmSync(root, { recursive: true, force: true })
   })
-  for (const name of LEGACY_PROFILE_FILES) put(join(root, name), content(name, 'old'))
-  put(join(root, 'app.json'), '{}')
+  for (const name of LEGACY_PROFILE_FILES) writeFileSync(join(root, name), content(name, 'old'))
+  writeFileSync(join(root, 'app.json'), '{}')
   return root
 }
 
@@ -88,12 +81,12 @@ const erase = (copies: LegacyCopies, command: BrowserCommand['type'], url?: stri
 
 void test('the old copies go on the start after the migration, by what was copied', (t) => {
   const root = oldInstall(t)
-  put(join(root, 'history.json.tmp'), content('history.json', 'old'))
+  writeFileSync(join(root, 'history.json.tmp'), content('history.json', 'old'))
   start(root)
   assert.deepEqual(left(root), [...LEGACY_PROFILE_FILES])
   use(root)
-  // Written by v1.0.3 after going back to it, with a clock that is behind.
-  put(join(root, 'bookmarks.json'), '["newer"]', Date.now() - 24 * HOUR)
+  // Written by v1.0.3 after going back to it.
+  writeFileSync(join(root, 'bookmarks.json'), '["newer"]')
   start(root)
   assert.deepEqual(left(root), ['bookmarks.json'])
   assert.equal(existsSync(join(root, 'history.json.tmp')), false)
@@ -180,7 +173,7 @@ void test('an erase is not dropped before the vault opens, nor when it cannot be
   const root = oldInstall(t)
   start(root)
   use(root)
-  put(join(root, 'history.json'), '["newer"]')
+  writeFileSync(join(root, 'history.json'), '["newer"]')
   const early = boot(root)
   assert.deepEqual(erase(early, 'clear-data'), [])
   assert.equal(existsSync(join(root, 'history.json')), false)
@@ -208,8 +201,8 @@ void test('erasing history takes the past of unproven tabs, and names them while
     const root = oldInstall(t)
     start(root)
     use(root)
-    put(join(root, 'tabs.json'), JSON.stringify({ tabs: [tab] }))
-    put(join(root, 'history.json'), '["newer"]')
+    writeFileSync(join(root, 'tabs.json'), JSON.stringify({ tabs: [tab] }))
+    writeFileSync(join(root, 'history.json'), '["newer"]')
     const copies = boot(root)
     const tabs = (): unknown => JSON.parse(readFileSync(join(root, 'tabs.json'), 'utf8'))
 
@@ -242,11 +235,14 @@ void test('each removal reports its old file when it is not a proven copy', (t) 
     const root = oldInstall(t)
     start(root)
     use(root)
-    put(join(root, file), content(file, 'newer'))
+    writeFileSync(join(root, file), content(file, 'newer'))
     const copies = boot(root)
     assert.deepEqual(erase(copies, command), [file], command)
     // Once is enough.
     assert.deepEqual(erase(copies, command), [], command)
+    // Unless the person was not shown it.
+    copies.untell([file])
+    assert.deepEqual(erase(copies, command), [file], command)
     assert.equal(existsSync(join(root, file)), true, command)
   }
 })
@@ -268,4 +264,38 @@ void test('a file that cannot be removed is reported, and goes on a later start'
   assert.deepEqual(erase(copies, 'clear-history'), ['history.json', 'tabs.json'])
   start(root)
   assert.deepEqual(left(root), [])
+})
+
+void test('removing an account erases its old copy too', async (t) => {
+  const root = oldInstall(t)
+  start(root)
+  const copies = boot(root)
+  const named: string[] = []
+  const vault = { remove: () => Promise.resolve() }
+  writeFileSync(join(root, 'accounts'), 'newer')
+  await removeLogin(vault, 'id', (command) => {
+    named.push(...erase(copies, command))
+  })
+  assert.deepEqual(named, ['accounts'])
+})
+
+void test('tabs that cannot be read stay, and a visit is found whatever follows its #', (t) => {
+  const root = oldInstall(t)
+  start(root)
+  use(root)
+  const path = join(root, 'tabs.json')
+  writeFileSync(path, JSON.stringify({ tabs: [{ url: 'https://open.example/#one' }] }))
+  t.mock.method(console, 'error', () => undefined)
+  const locked = boot(root, {
+    readText: () => {
+      throw Object.assign(new Error('locked'), { code: 'EACCES' })
+    },
+  })
+  assert.deepEqual(erase(locked, 'clear-history'), ['tabs.json'])
+  assert.equal(existsSync(path), true)
+  const visit = erase(boot(root), 'remove-visit', 'https://open.example/#two')
+  assert.equal(visit.includes('tabs.json'), true)
+  writeFileSync(path, '{broken')
+  assert.deepEqual(erase(boot(root), 'clear-history'), [])
+  assert.equal(existsSync(path), false)
 })

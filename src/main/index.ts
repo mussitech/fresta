@@ -46,7 +46,7 @@ import { toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
-import { LegacyCopies, type Erasure } from './legacy-copies.ts'
+import { LegacyCopies } from './legacy-copies.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
@@ -309,9 +309,7 @@ function startApp(): void {
       dataDir: profileManager.dataDirOf(profileId),
       cipher: systemCipher,
       clipboard,
-      ...(profileId === DEFAULT_PROFILE_ID && {
-        onErase: (erasure: Erasure) => legacyCopies.erase(erasure),
-      }),
+      ...(profileId === DEFAULT_PROFILE_ID && { oldCopies: legacyCopies }),
       isOwner: (account, targetWindow) => {
         if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
         return isOwner(targetWindow, account)

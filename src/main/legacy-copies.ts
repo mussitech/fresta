@@ -106,10 +106,33 @@ const withoutPast =
     )
   }
 
+/** What is in the text; undefined when it is damaged. */
+const parsedOf = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/** The history takes addresses that differ only after `#` for the same visit. */
+const pageOf = (url: string): string | undefined => url.split('#')[0]
+
+/** Removing an account, apart from the window so that a test can run it. */
+export async function removeLogin(
+  vault: { remove(id: string): Promise<void> },
+  id: string,
+  erased: (command: 'remove-login') => void,
+): Promise<void> {
+  await vault.remove(id)
+  erased('remove-login')
+}
+
 export interface LegacyCopiesOptions {
   /** The migration ran in this start: the copies stay until the next one. */
   readonly migratedNow: boolean
   readonly removeFile?: (path: string) => void
+  readonly readText?: (path: string) => string
 }
 
 /**
@@ -122,6 +145,7 @@ export class LegacyCopies {
   readonly #profileDir: string
   readonly #migratedNow: boolean
   readonly #removeFile: (path: string) => void
+  readonly #readText: (path: string) => string
   readonly #kept: Set<string>
   /** Said once in a run: every removal of one item would say it again. */
   readonly #told = new Set<string>()
@@ -132,6 +156,7 @@ export class LegacyCopies {
     this.#profileDir = profileDir
     this.#migratedNow = options.migratedNow
     this.#removeFile = options.removeFile ?? rmSync
+    this.#readText = options.readText ?? ((path) => readFileSync(path, 'utf8'))
     this.#kept = this.#readKept()
     const known = this.#kept.size
     for (const name of LEGACY_PROFILE_FILES) {
@@ -169,6 +194,11 @@ export class LegacyCopies {
     return this.#untold(files.filter((file) => this.#isLeft(file)))
   }
 
+  /** The person was not shown these: they are named again the next time. */
+  untell(files: readonly string[]): void {
+    for (const file of files) this.#told.delete(file)
+  }
+
   /**
    * An old `tabs.json` that is not a proven copy may hold the tabs that were open after going back
    * to v1.0.3: those stay, and only where they had been is taken out of it.
@@ -184,18 +214,23 @@ export class LegacyCopies {
       this.#safely(file, () => {
         if (this.#old(file) === null) return
         const path = join(this.#userDataDir, file)
-        const session = file === 'tabs.json' ? readJson(path) : null
-        if (session !== null) {
+        // One that cannot be read throws here: it stays, and is reported as left.
+        const session = file === 'tabs.json' ? parsedOf(this.#readText(path)) : undefined
+        if (session !== undefined) {
           const strip = withoutPast(url)
           const text = JSON.stringify(session, (key, value: unknown) => {
             // Only what stays in the file gets here: with no address given, any tab counts.
-            if (url === undefined ? key === 'url' : value === url) isHolding.add(file)
+            const isErased =
+              url === undefined
+                ? key === 'url'
+                : typeof value === 'string' && pageOf(value) === pageOf(url)
+            if (isErased) isHolding.add(file)
             return strip(key, value)
           })
           writeFileAtomic(path, text)
           isRewritten.add(file)
         } else if (url === undefined) {
-          // Nothing reads it, and what is in it cannot be told apart.
+          // Damaged, or left by an interrupted write: what is in it cannot be told apart.
           this.#removeFile(path)
         }
       })

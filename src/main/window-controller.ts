@@ -1,10 +1,12 @@
 import { constants, open, type FileHandle } from 'node:fs/promises'
+import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import {
   app,
   BrowserWindow,
   dialog,
   session,
+  shell,
   type BrowserWindowConstructorOptions,
   type Event as ElectronEvent,
   type Input,
@@ -76,7 +78,7 @@ import {
   updatePlace,
 } from './cards.ts'
 import { isViewingDownloads as checkViewingDownloads } from './downloads.ts'
-import { erasuresOf } from './legacy-copies.ts'
+import { erasuresOf, removeLogin } from './legacy-copies.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { ExtensionManager, isEscapeInputEvent } from './extensions.ts'
 import { Finder } from './finder.ts'
@@ -1410,20 +1412,33 @@ export class WindowController {
 
   /** What the person erased also goes from the old files. They are told of what is still there. */
   #erased(command: BrowserCommand['type'], url?: string): void {
-    const left = erasuresOf(command, url).flatMap((erasure) => this.profile.erased(erasure))
-    if (left.length === 0) return
+    const { oldCopies } = this.profile
+    if (!oldCopies) return
+    const left = erasuresOf(command, url).flatMap((erasure) => oldCopies.erase(erasure))
+    const [first] = left
+    if (first === undefined) return
     if (HIDDEN || QUIET || this.window.isDestroyed()) {
+      oldCopies.untell(left)
       console.warn(`Old copies still in the user data folder: ${left.join(', ')}`)
       return
     }
-    const words = texts().privacy
+    const words = texts()
+    const folder = this.#appContext.userDataDir
     dialog
       .showMessageBox(this.window, {
         type: 'warning',
-        message: words.oldCopy,
-        detail: words.oldCopyText(left.join(', '), this.#appContext.userDataDir),
+        message: words.privacy.oldCopy,
+        detail: words.privacy.oldCopyText(left.join(', '), folder),
+        buttons: [words.common.close, words.downloads.showInFolder],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      .then(({ response }) => {
+        // Only shows where it is: the file is never opened or removed here.
+        if (response === 1) shell.showItemInFolder(join(folder, first))
       })
       .catch((error: unknown) => {
+        oldCopies.untell(left)
         console.error('The old copy could not be reported:', error)
       })
   }
@@ -2394,8 +2409,9 @@ export class WindowController {
         this.#host.publishProfile(this.profile.id)
         return
       case 'remove-login': {
-        await vault.remove(command.id)
-        this.#erased(command.type)
+        await removeLogin(vault, command.id, (type) => {
+          this.#erased(type)
+        })
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.closeAccount(command.id)
         }
