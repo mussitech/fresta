@@ -391,7 +391,7 @@ void test(
     await open('public.test', '/framed')
     await told('data-false', 2)
     assert.equal((await app.state()).prompt, null)
-    assert.deepEqual(arrived, [])
+    assert.equal(arrived.length, 0, arrived.join())
 
     // Nor with the yes of the page it is in.
     await open('public.test', '/framed-asking')

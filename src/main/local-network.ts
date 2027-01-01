@@ -68,7 +68,7 @@ function addressOfAsker(
   if (!one || !addressOfItsOwn.test(one.url)) return undefined
   // A frame that loads a page names the document it leaves, and anyone above may have sent it:
   // sure only when all the way up is of here.
-  for (let up: FrameLike | null = isNavigation ? one : null; up; up = up.parent) {
+  for (let up = isNavigation ? one : null; up; up = up.parent) {
     if (up.url.startsWith('about:srcdoc')) continue
     if (!addressOfItsOwn.test(up.url) || isOutside(up.url)) return undefined
   }

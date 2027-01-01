@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   isLoadedAhead,
+  type FrameLike,
   isToLocalNetwork,
   localNetworkVerdict,
   OwnRequests,
@@ -46,7 +47,7 @@ void test('the order of the decisions', () => {
     isAgentTab: false,
   }
   // The frames from the one that asks up to the tab.
-  const frames = (url: string, ...above: string[]): LocalNetworkRequest['frame'] => {
+  const frames = (url: string, ...above: string[]): FrameLike => {
     const [next, ...rest] = above
     return { url, parent: next === undefined ? null : frames(next, ...rest) }
   }
@@ -57,6 +58,7 @@ void test('the order of the decisions', () => {
   const local = 'http://localhost:3000/'
   const loading = { resourceType: 'subFrame' }
   const inData = 'data:text/html,x'
+  const page = 'https://a.example/x'
   const rows: [string, Partial<LocalNetworkRequest>, boolean | undefined, string][] = [
     ['a public site asks', {}, undefined, 'ask'],
     ['a page the tab goes to', { resourceType: 'mainFrame' }, undefined, 'pass'],
@@ -72,10 +74,10 @@ void test('the order of the decisions', () => {
     ['a frame of another site', { initiatorOrigin: 'https://ads.example' }, undefined, 'refuse'],
     ['a worker that tabs share', { hasPage: false, tabOrigin: undefined }, undefined, 'refuse'],
     ['a sandboxed srcdoc of a local page', noSite('about:srcdoc', local), false, 'pass'],
-    ['a sandboxed srcdoc of a public page', noSite('about:srcdoc', base.url), undefined, 'ask'],
+    ['a sandboxed srcdoc of a public page', noSite('about:srcdoc', page), undefined, 'ask'],
     ['srcdoc in srcdoc', noSite('about:srcdoc', 'about:srcdoc', local), false, 'pass'],
-    ['a sandboxed frame of a local address', noSite(local, base.url), false, 'pass'],
-    ['a data: frame of a public page', noSite(inData, base.url), true, 'refuse'],
+    ['a sandboxed frame of a local address', noSite(local, page), false, 'pass'],
+    ['a data: frame of a public page', noSite(inData, page), true, 'refuse'],
     ['a data: frame of a local page', noSite(inData, local), true, 'refuse'],
     ['a srcdoc in a data: frame', noSite('about:srcdoc', inData, local), true, 'refuse'],
     ['a blank frame of no site', noSite('about:blank', inData, local), true, 'refuse'],
@@ -83,7 +85,7 @@ void test('the order of the decisions', () => {
     ['a new frame of a local sandbox', { ...loading, ...noSite('', local) }, false, 'pass'],
     ['a new frame of a data: one', { ...loading, ...noSite('', inData, local) }, true, 'refuse'],
     // A frame that loads names the page it leaves, which is not who sends it.
-    ['a data: frame sends its own', { ...loading, ...noSite(base.url, inData) }, true, 'refuse'],
+    ['a data: frame sends its own', { ...loading, ...noSite(local, inData) }, true, 'refuse'],
     [
       'a frame goes back to the local tab',
       { ...loading, url: `${local}back`, tabOrigin: 'http://localhost:3000' },
