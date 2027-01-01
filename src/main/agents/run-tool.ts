@@ -1130,7 +1130,7 @@ export class ToolRunner {
       if (code === undefined) {
         if (why === 'words-not-there') {
           throw new AgentError(
-            `The words of \`near\` are not in the open message of tab ${source}, so nothing was filled. Give words that it shows beside the code. ${TYPE_IT}`,
+            `The words of \`near\` are not in the open message of tab ${source}, or anywhere outside its list of messages, so nothing was filled: open the message, or give words that it shows beside the code. ${TYPE_IT}`,
           )
         }
         if (why === 'only-in-list') {
