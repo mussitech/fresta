@@ -254,19 +254,23 @@ export class LoginDesk {
   #read({ prompt, about, asSeen, added }: Pending): LoginPrompt {
     if (prompt.kind === 'add') {
       const { origin, name } = prompt
-      const saved = othersOnHost({ id: '', origin }, this.#vault.list()).length
       // Not the one this card saved already, when the permission after it failed.
-      const others = this.#vault.list(origin).filter(({ id }) => id !== added?.saved?.id)
+      const isOther = ({ id }: LoginInfo): boolean => id !== added?.saved?.id
+      const saved = othersOnHost({ id: '', origin }, this.#vault.list().filter(isOther)).length
+      const others = this.#vault.list(origin).filter(isOther)
       const isNameTaken = twinOf(others, name) !== undefined
       return { ...prompt, saved, isNameTaken }
     }
     const login = about === undefined ? undefined : this.#vault.find(about)
     const names = prompt.kind === 'use' || prompt.kind === 'change' || prompt.kind === 'update'
     if (!names) return prompt
-    if (login) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    // Renamed since the card was made: what is typed becomes a copy, as when it was removed.
+    const isAsShown =
+      asSeen === undefined || (login?.name === asSeen.name && login.username === asSeen.username)
+    if (login && isAsShown) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
     const { name, username } = asSeen?.agentsWords ?? {}
     if (name === undefined && username === undefined) return prompt
-    // Removed: what is typed becomes a copy, labelled by the words the agent chose.
+    // A copy is labelled by the words the agent chose.
     const copy = { id: '', origin: prompt.origin, byAgent: false, namedByAgent: true }
     return { ...prompt, agentMark: agentMarkIn([...this.#vault.list(), copy])(copy) }
   }
