@@ -941,6 +941,7 @@ void test('E4: the upload rules of 1.1.0 move to the record, and stay until they
   assert.deepEqual(before.rules, [], 'not shown in two places')
   before.forgetAll()
   assert.deepEqual(before.uploadSites, [docs.origin], '"Clear data" does not drop them')
+  assert.deepEqual(open().uploadSites, [docs.origin], 'nor does what is saved then')
 
   const broken = new Vault(path, { ...cipher, problem: () => Promise.resolve('No keyring.') })
   await assert.rejects(broken.adoptUploadSites(before.uploadSites), /keyring/)

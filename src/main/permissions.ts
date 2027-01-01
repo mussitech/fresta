@@ -377,7 +377,8 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     return this.#disposed
   }
 
-  #save(rules: readonly SiteRule[] = this.rules): void {
+  /** All of them, also the ones about files that wait to be moved and that `rules` leaves out. */
+  #save(rules: readonly SiteRule[] = [...this.#rules.values()]): void {
     writeJson(
       this.#path,
       rules.filter(({ answer }) => answer === 'always'),
@@ -387,7 +388,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   /** Forgotten only once the file says so: what could not be saved is still there. */
   #drop(keys: readonly string[]): void {
     const gone = new Set(keys.map((key) => this.#rules.get(key)))
-    this.#save(this.rules.filter((rule) => !gone.has(rule)))
+    this.#save([...this.#rules.values()].filter((rule) => !gone.has(rule)))
     for (const key of keys) this.#rules.delete(key)
   }
 
