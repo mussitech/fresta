@@ -1111,7 +1111,7 @@ export class ProfileManager {
 
     if (defaultInfo?.isDirectory() && readdirSync(defaultDir).length > 0) {
       // Non-empty `profiles/default` already holds data: preserve it and record migration marker.
-      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, hashes: {} }))
+      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now }))
       this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
       this.#pendingDelete = []
       this.#persist(this.#profiles, this.#pendingDelete)

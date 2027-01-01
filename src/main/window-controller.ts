@@ -1411,7 +1411,11 @@ export class WindowController {
   /** What the person erased also goes from the old files. They are told of what is still there. */
   #erased(command: BrowserCommand['type'], url?: string): void {
     const left = erasuresOf(command, url).flatMap((erasure) => this.profile.erased(erasure))
-    if (left.length === 0 || HIDDEN || this.window.isDestroyed()) return
+    if (left.length === 0) return
+    if (HIDDEN || QUIET || this.window.isDestroyed()) {
+      console.warn(`Old copies still in the user data folder: ${left.join(', ')}`)
+      return
+    }
     const words = texts().privacy
     dialog
       .showMessageBox(this.window, {
@@ -2073,6 +2077,7 @@ export class WindowController {
       case 'remove-extension':
         if (!this.#extensions) return
         await this.#extensions.remove(command.id)
+        this.#erased(command.type)
         return
       case 'open-extension-options': {
         if (!this.#extensions) return
@@ -2196,7 +2201,9 @@ export class WindowController {
           if (this.profile.privateAdBlock.toggle(page.session, host) === null) return
           this.publish()
         } else {
+          const wasPaused = this.profile.adBlockAllowlist.has(host)
           if (!this.profile.toggleAdBlockHost(host)) return
+          if (wasPaused) this.#erased(command.type)
           this.#host.publishProfile(this.profile.id)
         }
         const agent = this.#agentOf(activeId)
@@ -2209,6 +2216,7 @@ export class WindowController {
       }
       case 'remove-ad-block-allow': {
         if (!this.profile.removeAdBlockHost(command.host)) return
+        this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
       }

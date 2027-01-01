@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, readFileSync, rmSync, statSync, type Stats } from 'node:fs'
+import { closeSync, fsyncSync, openSync, readFileSync, rmSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import type { BrowserCommand } from '../shared/types.ts'
 import { readJson } from './json-file.ts'
@@ -14,12 +14,20 @@ import {
 /** In the profile: the names whose old copy is never removed without the person asking. */
 export const KEPT_COPIES_NAME = '.legacy-kept'
 
-/** How long after `migratedAt` the migration of v1.1.0 can have created the profile folder. */
-const CREATED_WITHIN = 10_000
-/** File timestamps come from a coarser clock than `Date.now()`. */
-const CLOCK_SLACK = 100
-/** What the person cannot make again: only the same bytes prove that a copy can go. */
-const IRREPLACEABLE: readonly string[] = ['accounts', 'bookmarks.json']
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const isList = (value: unknown): boolean => Array.isArray(value)
+
+/** What each store takes from its file: any other content it replaces with an empty one. */
+const SHAPES: Readonly<Partial<Record<string, (content: unknown) => boolean>>> = {
+  'settings.json': isRecord,
+  'tabs.json': (value) => isRecord(value) && (isList(value['windows']) || isList(value['tabs'])),
+  'history.json': isList,
+  'bookmarks.json': (value) => isList(value) || (isRecord(value) && isList(value['items'])),
+  'downloads.json': isList,
+  'permissions.json': isList,
+  'extensions-state.json': isRecord,
+}
 
 /** What the person erased, in the terms of the old files. */
 export type Erasure =
@@ -35,7 +43,7 @@ export function erasuresOf(command: BrowserCommand['type'], url?: string): Erasu
   const remove = (file: string): Erasure => ({ kind: 'remove', file })
   switch (command) {
     case 'clear-data':
-      return [{ kind: 'clear', files: ['history.json', 'permissions.json', 'tabs.json'] }]
+      return [{ kind: 'clear', files: ['history.json', 'permissions.json'] }, { kind: 'past' }]
     case 'clear-history':
       return [{ kind: 'clear', files: ['history.json'] }, { kind: 'past' }]
     case 'remove-visit':
@@ -52,6 +60,11 @@ export function erasuresOf(command: BrowserCommand['type'], url?: string): Erasu
     case 'delete-bookmark-item':
     case 'toggle-bookmark':
       return [remove('bookmarks.json')]
+    case 'remove-extension':
+      return [remove('extensions-state.json')]
+    case 'remove-ad-block-allow':
+    case 'toggle-ad-block-site':
+      return [remove('settings.json')]
     default:
       return []
   }
@@ -127,10 +140,7 @@ export class LegacyCopies {
         if (hasOld && !this.#isSound(name)) this.#kept.add(name)
       })
     }
-    if (this.#kept.size === known) return
-    this.#safely(KEPT_COPIES_NAME, () => {
-      writeFileAtomic(join(profileDir, KEPT_COPIES_NAME), JSON.stringify([...this.#kept]))
-    })
+    if (this.#kept.size !== known) this.#recordKept()
   }
 
   /** Once the profile is running. The accounts wait for their vault: `sweepAccounts`. */
@@ -156,9 +166,7 @@ export class LegacyCopies {
     if (erasure.kind === 'past') return this.#forgetPast(erasure.url)
     const files = withLeftover(erasure.file)
     for (const file of files) this.#removeProven(erasure.file, file)
-    const left = files.filter((file) => this.#isLeft(file) && !this.#told.has(file))
-    for (const file of left) this.#told.add(file)
-    return left
+    return this.#untold(files.filter((file) => this.#isLeft(file)))
   }
 
   /**
@@ -167,15 +175,24 @@ export class LegacyCopies {
    */
   #forgetPast(url: string | undefined): string[] {
     const isRewritten = new Set<string>()
+    /** Rewritten, and still holding something of what was erased. */
+    const isHolding = new Set<string>()
     const files = withLeftover('tabs.json')
     for (const file of files) {
-      this.#removeProven('tabs.json', file)
+      // A proven copy that could not be removed stays as it is: a later start can still remove it.
+      if (this.#removeProven('tabs.json', file)) continue
       this.#safely(file, () => {
         if (this.#old(file) === null) return
         const path = join(this.#userDataDir, file)
         const session = file === 'tabs.json' ? readJson(path) : null
         if (session !== null) {
-          writeFileAtomic(path, JSON.stringify(session, withoutPast(url)))
+          const strip = withoutPast(url)
+          const text = JSON.stringify(session, (key, value: unknown) => {
+            // Only what stays in the file gets here: with no address given, any tab counts.
+            if (url === undefined ? key === 'url' : value === url) isHolding.add(file)
+            return strip(key, value)
+          })
+          writeFileAtomic(path, text)
           isRewritten.add(file)
         } else if (url === undefined) {
           // Nothing reads it, and what is in it cannot be told apart.
@@ -183,7 +200,17 @@ export class LegacyCopies {
         }
       })
     }
-    return files.filter((file) => !isRewritten.has(file) && this.#isLeft(file))
+    const left = files.filter(
+      (file) => this.#isLeft(file) && (!isRewritten.has(file) || isHolding.has(file)),
+    )
+    return url === undefined ? left : this.#untold(left)
+  }
+
+  /** Removing one item after another must not say the same each time. */
+  #untold(files: readonly string[]): string[] {
+    const untold = files.filter((file) => !this.#told.has(file))
+    for (const file of untold) this.#told.add(file)
+    return untold
   }
 
   #sweep(names: readonly string[]): void {
@@ -193,54 +220,57 @@ export class LegacyCopies {
     }
   }
 
-  #removeProven(name: string, file: string): void {
+  /** Answers whether it was proven to be a copy, even when it then could not be removed. */
+  #removeProven(name: string, file: string): boolean {
+    let isProven = false
     this.#safely(file, () => {
-      const old = this.#old(file)
-      if (old === null || !this.#isProven(name, file, old)) return
+      isProven = this.#old(file) !== null && this.#isProven(name, file)
+      if (!isProven) return
       // A power cut must not lose both.
       syncFile(join(this.#profileDir, name))
       tryFsyncDir(this.#profileDir)
       this.#removeFile(join(this.#userDataDir, file))
     })
+    return isProven
   }
 
   /** Whether the old file holds nothing that the profile did not get. */
-  #isProven(name: string, file: string, old: Stats): boolean {
+  #isProven(name: string, file: string): boolean {
     const own = join(this.#profileDir, name)
     if (this.#kept.has(name) || regularFile(own) === null) return false
     // app.json takes `language` and `updates` from this file, until it exists.
     if (name === 'settings.json' && readJson(join(this.#userDataDir, 'app.json')) === null) {
       return false
     }
-    const marker = readJson(join(this.#profileDir, MIGRATION_MARKER_NAME))
-    if (typeof marker !== 'object' || marker === null || !('migratedAt' in marker)) return false
-    const at = marker.migratedAt
-    if (typeof at !== 'number' || !Number.isFinite(at)) return false
     const bytes = readFileSync(join(this.#userDataDir, file))
-    if ('hashes' in marker) {
-      const { hashes } = marker
-      if (typeof hashes !== 'object' || hashes === null) return false
-      const hash = sha256(bytes)
-      return Object.entries(hashes).some(([key, value]) => key === name && value === hash)
-    }
-    // From here on, a marker of v1.1.0, which did not record what it copied.
     if (bytes.equals(readFileSync(own))) return true
-    if (IRREPLACEABLE.includes(name)) return false
-    const folder = statSync(this.#profileDir)
-    // Some systems give the time of the last change as the time of creation: then nothing is known.
-    if (folder.birthtimeMs <= 0 || folder.birthtimeMs >= folder.ctimeMs) return false
-    // v1.1.0 wrote the same marker when it kept a folder: only one born then was copied into.
-    const age = folder.birthtimeMs - at
-    return age >= -CLOCK_SLACK && age <= CREATED_WITHIN && old.mtimeMs <= at
+    // The profile's file changed since: only the record of what was copied tells. v1.1.0 made none.
+    const marker = readJson(join(this.#profileDir, MIGRATION_MARKER_NAME))
+    if (!isRecord(marker) || !isRecord(marker['hashes'])) return false
+    return marker['hashes'][name] === sha256(bytes)
   }
 
   /** Whether the profile's file is there to be loaded. The vault itself says that of the accounts. */
   #isSound(name: string): boolean {
     const own = join(this.#profileDir, name)
     if (regularFile(own) === null) return false
-    if (name === 'accounts') return true
-    const content = readJson(own)
-    return typeof content === 'object' && content !== null
+    return name === 'accounts' || SHAPES[name]?.(readJson(own)) === true
+  }
+
+  /**
+   * Writes down the copies to keep. When that fails, the record of what was copied goes instead,
+   * before any store replaces a file: a later start then removes only identical bytes.
+   */
+  #recordKept(): void {
+    try {
+      writeFileAtomic(join(this.#profileDir, KEPT_COPIES_NAME), JSON.stringify([...this.#kept]))
+    } catch (error: unknown) {
+      console.error(`Could not record the old copies to keep (${codeOf(error)})`)
+      this.#safely(MIGRATION_MARKER_NAME, () => {
+        rmSync(join(this.#profileDir, MIGRATION_MARKER_NAME), { force: true })
+        tryFsyncDir(this.#profileDir)
+      })
+    }
   }
 
   #readKept(): Set<string> {
@@ -264,9 +294,10 @@ export class LegacyCopies {
     return regularFile(join(this.#userDataDir, file))
   }
 
+  /** Anything by that name, a link too: it is not touched, but the person is told. */
   #isLeft(file: string): boolean {
     try {
-      return this.#old(file) !== null
+      return lstatOrNull(join(this.#userDataDir, file)) !== null
     } catch {
       return true
     }
