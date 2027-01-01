@@ -89,6 +89,35 @@ void test('editing keeps the secrets left empty, and a nickname is never taken t
   await assert.rejects(vault.save({ ...form, id, origin: 'https://other.test' }), /no longer/)
 })
 
+void test('an editor saves only what the person changed, and never over a change it did not show', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  /** What an editor opened now would show, and send back untouched. */
+  const open = (): LoginForm => {
+    const login = vault.find(id)
+    assert.ok(login)
+    const { origin, name, username, kind, revisions } = login
+    const details = { group: '', env: '', domains: [] }
+    const shown = { name, username, kind, password: 0, code: 0, ...details, ...revisions }
+    return { id, origin, name, username, kind, password: '', code: '', shown }
+  }
+  const first = open()
+  await vault.save({ ...open(), name: 'renamed' })
+  await vault.save({ ...first, password: 'typed later' })
+  assert.equal(vault.find(id)?.name, 'renamed')
+  assert.equal(vault.reveal(id).password, 'typed later')
+
+  const stale = open()
+  await vault.save({ ...open(), password: 'from the other window' })
+  await assert.rejects(vault.save({ ...stale, password: 'mine' }), /elsewhere/)
+  await assert.rejects(
+    vault.save({ ...first, name: 'mine', username: 'mine@shop.test' }),
+    /elsewhere/,
+  )
+  assert.equal(vault.reveal(id).password, 'from the other window')
+  assert.equal(vault.find(id)?.username, form.username)
+})
+
 void test('no write loses a password that may be the only copy', async () => {
   type Held = ReturnType<Vault['reveal']>
   type Write = (vault: Vault, id: string, before: Held) => Promise<unknown>

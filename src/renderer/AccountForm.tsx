@@ -1,5 +1,14 @@
 import { useState } from 'react'
-import { siteOf, type AgentPermission, type LoginForm, type SiteInfo } from '../shared/logins.ts'
+import {
+  siteOf,
+  conflictsOf,
+  type AccountField,
+  type AgentPermission,
+  type LoginForm,
+  type LoginInfo,
+  type ShownAccount,
+  type SiteInfo,
+} from '../shared/logins.ts'
 import type { AgentAccounts } from '../shared/settings.ts'
 import { ORBIT } from './icons.tsx'
 import { messageOf } from './message-of.ts'
@@ -16,8 +25,8 @@ interface Props {
   permissions: AgentPermission[]
   /** What Settings, Agents lets every agent do with accounts. */
   level: AgentAccounts
-  /** An agent created the account being edited. */
-  isByAgent: boolean
+  /** The account being edited, as it is now: another window or an agent may change it. */
+  saved: LoginInfo | undefined
   /** Whether an agent is waiting for this account. */
   isAsked: boolean
   onClose: () => void
@@ -103,26 +112,142 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
   )
 }
 
+/** What the person typed in a field, and the account as it was shown when they began. */
+interface Edit {
+  value: string
+  was: ShownAccount
+}
+
+interface Edits {
+  fields: ReadonlyMap<AccountField, Edit>
+  /** The site whose details were typed over. */
+  site: string | undefined
+}
+
+interface ChangedProps {
+  fields: AccountField[]
+  now: ShownAccount
+  onKeep: () => void
+  onUse: () => void
+}
+
+/** What was changed elsewhere and here too: both are kept until the person chooses. */
+function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
+  const { accountForm: words, common, siteForm } = useText()
+  const { changed } = words
+  const names: Record<AccountField, string> = {
+    name: common.nickname,
+    username: words.username,
+    kind: words.howItSignsIn,
+    password: common.password,
+    code: words.codeKey,
+    group: siteForm.group,
+    env: siteForm.environment,
+    domains: siteForm.domains,
+  }
+  const valueOf = (field: AccountField): string | null => {
+    if (field === 'password' || field === 'code') return null
+    if (field === 'kind') return now.kind === 'password' ? common.password : words.byEmail
+    return String(now[field])
+  }
+  return (
+    <div className="wide changed-elsewhere" role="alert">
+      <strong>{changed.title}</strong>
+      <ul>
+        {fields.map((field) => {
+          const value = valueOf(field)
+          return (
+            <li key={field}>
+              {names[field]}
+              {value !== null && <span>{value === '' ? changed.empty : changed.now(value)}</span>}
+            </li>
+          )
+        })}
+      </ul>
+      <small>{changed.hint}</small>
+      <div>
+        <button type="button" className="secondary compact" onClick={onUse}>
+          {changed.use}
+        </button>
+        <button type="button" className="secondary compact" onClick={onKeep}>
+          {changed.keep}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Adds an account, or edits the one whose id is in `start`. */
 export function AccountForm(props: Props) {
-  const { start, sites, permissions, isByAgent, level, isAsked, onClose } = props
+  const { start, sites, permissions, saved, level, isAsked, onClose } = props
   const { accountForm: words, common } = useText()
-  const [form, setForm] = useState(start)
-  const origin = siteOf(form.origin) ?? ''
+  const [address, setAddress] = useState(start.origin)
+  const [edits, setEdits] = useState<Edits>({ fields: new Map(), site: undefined })
+  const origin = siteOf(address) ?? ''
   const known = sites.find((site) => site.origin === origin || site.domains.includes(origin))
-  // What was typed is for one site: with the address of another, that one's details show instead.
-  const [typed, setTyped] = useState<{ site: string | undefined; text: SiteText } | null>(null)
-  const siteText = typed && typed.site === known?.origin ? typed.text : null
   const [allowAgent, setAllowAgent] = useState(false)
   const [error, setError] = useState('')
   const isEdit = start.id !== undefined
   const kept = isEdit ? words.keepSaved : ''
-  const field = (key: 'origin' | 'name' | 'username' | 'password' | 'code') => ({
+  // A field left alone shows the account as it is now.
+  const now: ShownAccount = {
+    name: saved?.name ?? start.name,
+    username: saved?.username ?? start.username,
+    kind: saved?.kind ?? start.kind,
+    password: saved?.revisions?.password ?? 0,
+    code: saved?.revisions?.code ?? 0,
+    group: known?.group ?? '',
+    env: known?.env ?? '',
+    domains: known?.domains ?? [],
+  }
+  // What was typed is for one site: with the address of another, that one's details show instead.
+  const isThisSite = edits.site === known?.origin
+  const typed = (field: AccountField): string | undefined => edits.fields.get(field)?.value
+  const typedOfSite = (field: 'group' | 'env' | 'domains'): string | undefined =>
+    isThisSite ? typed(field) : undefined
+  const siteText: SiteText = {
+    group: typedOfSite('group') ?? now.group,
+    env: typedOfSite('env') ?? now.env,
+    domains: typedOfSite('domains') ?? textOf(now).domains,
+  }
+  const isSiteTyped = (['group', 'env', 'domains'] as const).some(
+    (field) => typedOfSite(field) !== undefined,
+  )
+  const shown: ShownAccount = { ...now }
+  for (const [field, { was }] of edits.fields) Object.assign(shown, { [field]: was[field] })
+  const kind = typed('kind')
+  const form: LoginForm = {
+    ...(start.id !== undefined && { id: start.id }),
+    origin: address,
+    name: typed('name') ?? now.name,
+    username: typed('username') ?? now.username,
+    kind: kind === 'password' || kind === 'email' ? kind : now.kind,
+    password: typed('password') ?? '',
+    code: typed('code') ?? '',
+    ...(isSiteTyped && { site: detailsOf(siteText) }),
+    ...(isEdit && { shown }),
+  }
+  const conflicts = saved ? conflictsOf(form, shown, now) : []
+  const type = (field: AccountField, value: string, site?: string): void => {
+    setEdits((before) => {
+      const fields = new Map(before.fields)
+      const was = fields.get(field)?.was ?? now
+      // Back to what it showed is no change.
+      const isBack =
+        field === 'password' || field === 'code'
+          ? value === ''
+          : value === (field === 'domains' ? textOf(was).domains : was[field])
+      if (isBack) fields.delete(field)
+      else fields.set(field, { value, was })
+      return { fields, site: site ?? before.site }
+    })
+  }
+  const field = (key: 'name' | 'username' | 'password' | 'code') => ({
     value: form[key],
     spellCheck: false,
     autoComplete: 'off',
     onChange: (event: { target: { value: string } }) => {
-      setForm({ ...form, [key]: event.target.value })
+      type(key, event.target.value)
     },
   })
   return (
@@ -130,12 +255,10 @@ export function AccountForm(props: Props) {
       className="card account-form"
       onSubmit={(event) => {
         event.preventDefault()
+        if (conflicts.length > 0) return
+        setError('')
         window.browser
-          .run({
-            type: 'save-login',
-            form: siteText ? { ...form, site: detailsOf(siteText) } : form,
-            allowAgent: isAsked && allowAgent,
-          })
+          .run({ type: 'save-login', form, allowAgent: isAsked && allowAgent })
           .then(onClose, (failure: unknown) => {
             setError(messageOf(failure))
           })
@@ -144,7 +267,12 @@ export function AccountForm(props: Props) {
       <label>
         {common.site}
         <input
-          {...field('origin')}
+          value={address}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => {
+            setAddress(event.target.value)
+          }}
           placeholder="dev.example.com"
           disabled={isEdit}
           autoFocus={start.origin === ''}
@@ -169,7 +297,7 @@ export function AccountForm(props: Props) {
                 name="kind"
                 checked={form.kind === kind}
                 onChange={() => {
-                  setForm({ ...form, kind })
+                  type('kind', kind)
                 }}
               />
               {kind === 'password' ? common.password : words.byEmail}
@@ -208,14 +336,16 @@ export function AccountForm(props: Props) {
         <small>{words.siteHint}</small>
       </div>
       <SiteFields
-        value={siteText ?? textOf(known)}
+        value={siteText}
         sites={sites}
         onChange={(text) => {
-          setTyped({ site: known?.origin, text })
+          for (const key of ['group', 'env', 'domains'] as const) {
+            if (text[key] !== siteText[key]) type(key, text[key], known?.origin)
+          }
         }}
       />
       {start.id !== undefined && (
-        <Access permissions={permissions} level={level} isByAgent={isByAgent} />
+        <Access permissions={permissions} level={level} isByAgent={saved?.byAgent === true} />
       )}
       {isAsked && (
         <label className="check wide">
@@ -229,12 +359,37 @@ export function AccountForm(props: Props) {
           {words.allowAgents}
         </label>
       )}
+      {conflicts.length > 0 && (
+        <Changed
+          fields={conflicts}
+          now={now}
+          onKeep={() => {
+            setEdits((before) => {
+              const fields = new Map(before.fields)
+              for (const name of conflicts) {
+                const edit = fields.get(name)
+                if (edit) fields.set(name, { ...edit, was: now })
+              }
+              return { ...before, fields }
+            })
+          }}
+          onUse={() => {
+            setEdits((before) => {
+              const fields = new Map(before.fields)
+              for (const name of conflicts) fields.delete(name)
+              return { ...before, fields }
+            })
+          }}
+        />
+      )}
       <div className="actions wide">
         {error && <p role="alert">{error}</p>}
         <button type="button" className="secondary" onClick={onClose}>
           {common.cancel}
         </button>
-        <button className="primary">{words.save}</button>
+        <button className="primary" disabled={conflicts.length > 0}>
+          {words.save}
+        </button>
       </div>
     </form>
   )

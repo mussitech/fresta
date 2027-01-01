@@ -668,6 +668,14 @@ export const es: Texts = {
       general: 'Opción general',
       account: 'Solo esta cuenta',
     },
+    changed: {
+      title: 'Cambió en otro lugar mientras editabas',
+      hint: 'No se guardó nada. Lo que escribiste sigue aquí.',
+      now: (value) => `ahora “${value}”`,
+      empty: 'ahora vacío',
+      keep: 'Conservar lo mío',
+      use: 'Usar lo guardado',
+    },
     allowAgents:
       'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
     save: 'Guardar cuenta',
@@ -801,6 +809,7 @@ export const es: Texts = {
     noEmail: 'Completa el correo.',
     noPassword: 'Completa la contraseña.',
     notACodeKey: 'Esa no es una clave 2FA.',
+    changedElsewhere: 'La cuenta cambió en otro lugar mientras la editabas. No se guardó nada.',
     gone: 'Esa cuenta ya no existe.',
     taken: (name) => `Ya hay una cuenta llamada "${name}" en este sitio.`,
     notSaved: 'La cuenta no se guardó.',

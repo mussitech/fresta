@@ -5,6 +5,10 @@ import {
   nicknameOf,
   isFileAction,
   siteOf,
+  conflictsOf,
+  mergedForm,
+  type Revisions,
+  type ShownAccount,
   type AgentAction,
   type FileAction,
   type AgentPermission,
@@ -204,8 +208,26 @@ const withoutSetAside = (login: Login): Login => {
   return rest
 }
 
+/** How often each secret changed, counted from what was read. */
+function revisionsOf(
+  before: { login: Login; info: LoginInfo } | undefined,
+  login: Login,
+): Revisions {
+  const { password = 0, code = 0 } = before?.info.revisions ?? {}
+  if (!before) return { password, code }
+  const { login: old } = before
+  const isNewPassword = old.password !== login.password || old.next !== login.next
+  return {
+    password: password + (isNewPassword ? 1 : 0),
+    code: code + (old.code !== login.code ? 1 : 0),
+  }
+}
+
 /** Without any secret. */
-const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
+const infoOf = (
+  { id, origin, name, username, kind, ...login }: Login,
+  revisions: Revisions,
+): LoginInfo => ({
   id,
   origin,
   name,
@@ -216,6 +238,7 @@ const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInf
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
   ...(login.discarded && { setAside: login.discarded.length }),
+  ...((revisions.password > 0 || revisions.code > 0) && { revisions }),
 })
 
 /** One entry for each thing allowed, however many grants say it. */
@@ -383,6 +406,25 @@ export class Vault {
     return this.#accounts.get(id)?.info
   }
 
+  /** The account as an editor shows it. */
+  #shownNow({ id, origin, name, username, kind }: Login): ShownAccount {
+    const { password = 0, code = 0 } = this.#accounts.get(id)?.info.revisions ?? {}
+    const { group, env, domains } = this.siteFor(origin)
+    return { name, username, kind, password, code, group, env, domains }
+  }
+
+  /**
+   * Only what the person changed in the editor is written. Nothing is, when one of those was changed
+   * elsewhere meanwhile: they choose, seeing both.
+   */
+  #edited(form: LoginForm, known: Login): LoginForm {
+    const { shown } = form
+    if (!shown) return form
+    const now = this.#shownNow(known)
+    if (conflictsOf(form, shown, now).length > 0) throw new Error(texts().vault.changedElsewhere)
+    return mergedForm(form, shown, now)
+  }
+
   /**
    * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
    * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
@@ -390,18 +432,19 @@ export class Vault {
   async save(form: LoginForm, byAgent = false, over?: Seen): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
-    const username = form.username.trim()
     const code = form.code.trim()
     if (typed === null) throw new Error(texts().vault.notASite)
     if (name === '') throw new Error(texts().vault.noNickname)
     // A router, for one, asks only for a password.
-    if (username === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
+    if (form.username.trim() === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
     if (code !== '' && !parseCodeKey(code)) throw new Error(texts().vault.notACodeKey)
     let id = over?.id ?? form.id ?? randomUUID()
     await this.#change((logins) => {
       const origin = this.homeOf(typed)
       let known = logins.find((login) => login.id === id)
-      let nickname = name
+      const wanted = known && !over ? this.#edited(form, known) : form
+      const username = wanted.username.trim()
+      let nickname = wanted.name.trim().slice(0, 60)
       const isAsSeen =
         known?.origin === origin &&
         known.name === over?.name &&
@@ -424,9 +467,9 @@ export class Vault {
           login.name.toLowerCase() === nickname.toLowerCase(),
       )
       if (isTaken) throw new Error(texts().vault.taken(nickname))
-      const password = form.kind === 'email' ? '' : form.password || (known?.password ?? '')
-      if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
-      const isSame = form.password === '' && form.kind === 'password'
+      const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
+      if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
+      const isSame = wanted.password === '' && wanted.kind === 'password'
       // With another username, or a password typed by the person, it is no longer the agent's.
       const isAgents = byAgent || (isSame && known?.byAgent === true && known.username === username)
       // Whoever could use another account, or the one an agent made, must ask again for this one.
@@ -435,14 +478,14 @@ export class Vault {
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
       // One the vault already had, in any account, may have been made up and only copied from here.
       const held = logins.flatMap(passwordsIn)
-      const isNews = !byAgent && form.password !== '' && !held.includes(form.password)
+      const isNews = !byAgent && wanted.password !== '' && !held.includes(wanted.password)
       const typedByPerson = isNews ? digestOf(password) : known?.typedByPerson
       const login: Login = {
         id,
         origin,
         name: nickname,
         username,
-        kind: form.kind,
+        kind: wanted.kind,
         password,
         code: code || (known?.code ?? ''),
         grants,
@@ -454,8 +497,8 @@ export class Vault {
       const changed = known
         ? logins.map((other) => (other === known ? login : other))
         : [...logins, login]
-      if (!form.site) return { logins: changed }
-      return { logins: changed, sites: this.#sitesWith({ ...form.site, origin }, changed) }
+      if (!wanted.site) return { logins: changed }
+      return { logins: changed, sites: this.#sitesWith({ ...wanted.site, origin }, changed) }
     })
     const saved = this.find(id)
     if (!saved) throw new Error(texts().vault.notSaved)
@@ -854,7 +897,13 @@ export class Vault {
     this.#logins = logins
     this.#sites = sites
     this.#permissions = permissions
-    this.#accounts = new Map(logins.map((login) => [login.id, { login, info: infoOf(login) }]))
+    const before = this.#accounts
+    this.#accounts = new Map(
+      logins.map((login) => {
+        const revisions = revisionsOf(before.get(login.id), login)
+        return [login.id, { login, info: infoOf(login, revisions) }]
+      }),
+    )
     this.#listed = listedPermissions(logins, permissions)
   }
 

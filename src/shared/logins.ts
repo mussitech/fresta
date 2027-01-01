@@ -32,6 +32,13 @@ export interface LoginInfo {
   isRefused: boolean
   /** How many passwords are set aside for it; missing when there is none. */
   setAside?: number
+  /** How often its secrets changed since the browser started; missing when neither did. */
+  revisions?: Revisions
+}
+
+export interface Revisions {
+  password: number
+  code: number
 }
 
 export type AgentAction = 'sign-in' | 'create' | FileAction
@@ -95,6 +102,86 @@ export interface LoginForm {
   site?: SiteDetails
   /** The key a site shows when 2FA is set up: base32 or an otpauth:// address. */
   code: string
+  /** What the editor showed, so that only what the person changed is saved. */
+  shown?: ShownAccount
+}
+
+/** What an editor showed of an account. For a secret, its revision: never the secret. */
+export interface ShownAccount extends SiteDetails, Revisions {
+  name: string
+  username: string
+  kind: LoginKind
+}
+export type AccountField = keyof ShownAccount
+
+const FIELDS = [
+  'name',
+  'username',
+  'kind',
+  'password',
+  'code',
+  'group',
+  'env',
+  'domains',
+] as const satisfies readonly (keyof ShownAccount)[]
+
+/** What the person changed in the editor. An empty secret keeps the saved one. */
+function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, boolean> {
+  const { site } = form
+  const isOther = (field: keyof SiteDetails): boolean =>
+    site !== undefined && String(site[field]) !== String(shown[field])
+  return {
+    name: form.name.trim() !== shown.name,
+    username: form.username.trim() !== shown.username,
+    kind: form.kind !== shown.kind,
+    password: form.kind === 'password' && form.password !== '',
+    code: form.code.trim() !== '',
+    group: isOther('group'),
+    env: isOther('env'),
+    domains: isOther('domains'),
+  }
+}
+
+/** The fields the person changed that were changed elsewhere too, to something else. */
+export function conflictsOf(
+  form: LoginForm,
+  shown: ShownAccount,
+  now: ShownAccount,
+): AccountField[] {
+  const typed: Partial<ShownAccount> = {
+    name: form.name.trim(),
+    username: form.username.trim(),
+    kind: form.kind,
+    ...form.site,
+  }
+  const changed = changedBy(form, shown)
+  return FIELDS.flatMap((field) => {
+    const isChanged = changed[field]
+    const isElsewhere = String(now[field]) !== String(shown[field])
+    // A secret cannot be compared: any other change of it counts.
+    const isSame =
+      field !== 'password' && field !== 'code' && String(typed[field]) === String(now[field])
+    return isChanged && isElsewhere && !isSame ? [field] : []
+  })
+}
+
+/** What to write: what the person changed, over the account as it is now. */
+export function mergedForm(form: LoginForm, shown: ShownAccount, now: ShownAccount): LoginForm {
+  const changed = changedBy(form, shown)
+  const { site } = form
+  return {
+    ...form,
+    name: changed.name ? form.name : now.name,
+    username: changed.username ? form.username : now.username,
+    kind: changed.kind ? form.kind : now.kind,
+    ...(site && {
+      site: {
+        group: changed.group ? site.group : now.group,
+        env: changed.env ? site.env : now.env,
+        domains: changed.domains ? site.domains : now.domains,
+      },
+    }),
+  }
 }
 
 /** The field of a sign-in form that the person is in. */

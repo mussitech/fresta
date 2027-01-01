@@ -429,11 +429,11 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
       <>
         <Breadcrumb
           parent={common.accounts}
-          path={isNew ? [words.add] : [hostOf(form.origin), form.name]}
+          path={isNew ? [words.add] : [hostOf(form.origin), saved?.name ?? form.name]}
           onBack={close}
         />
         <header>
-          <h1>{isNew ? words.add : form.name}</h1>
+          <h1>{isNew ? words.add : (saved?.name ?? form.name)}</h1>
           <p>{words.addIntro}</p>
         </header>
         <AccountForm
@@ -441,7 +441,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
           start={form}
           sites={sites}
           permissions={saved ? permissionsToUse(permissions, saved) : []}
-          isByAgent={saved?.byAgent === true}
+          saved={saved}
           level={level}
           isAsked={draft !== null}
           onClose={close}
