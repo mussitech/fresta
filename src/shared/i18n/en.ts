@@ -159,7 +159,6 @@ export const en = {
     waiting: 'Waiting',
     connected: 'Connected',
     thinking: 'Thinking',
-    waitingForOk: 'Waiting for your OK',
     agentNeedsYou: (agent: string) => `${agent} needs you`,
   },
   panel: {
@@ -174,6 +173,7 @@ export const en = {
   },
   hud: {
     watch: 'Watch this agent',
+    answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
     yours: (agent: string) => `The page is yours for now. Click Continue when ${agent} can go on.`,
     collapse: 'Collapse agent bar',
@@ -224,45 +224,95 @@ export const en = {
       `${path} has a format this browser does not know, so it was not changed`,
   },
   settings: {
-    groups: { access: 'Access', library: 'Library', browser: 'Browser' },
-    browsing: 'Browsing',
+    library: 'Library',
+    browser: 'Browser',
     privacy: 'Privacy',
     about: 'About',
+    files: 'Files',
+    accountAccess: 'Account access',
+    permissions: 'Permissions given',
+    alerts: 'Alerts',
+    connect: 'Connect programs',
+    appearance: 'Language and appearance',
+    start: 'Start and search',
+    adBlocking: 'Ad blocking',
+    sitePermissions: 'Site permissions',
+    clearData: 'Clear data',
     breadcrumb: 'Breadcrumb',
   },
   agents: {
-    intro: 'They use this browser in the background, and open it when it is closed.',
+    intro: 'Agents use this browser in the background, and open it when it is closed.',
+    accountsIntro: 'What agents on this profile may do with accounts without asking.',
+    filesIntro: 'What agents on this profile may send and download without asking.',
+    alertsIntro: 'How Fresta calls you when an agent is waiting.',
     hereNow: 'Here now',
-    savedAccounts: 'Saved accounts',
-    access: { ask: 'Ask me first', 'sign-in': 'Sign in', create: 'Sign in and create' },
-    meaning: {
-      ask: 'An agent waits for your OK to sign in or create an account. Changing your password always asks.',
-      'sign-in':
-        'Any saved account, on any site, without asking. Creating one and changing your password still ask.',
-      create:
-        'Also creates accounts on any site without asking. Changing your password always asks.',
-    },
-    files: {
-      upload: {
-        name: 'Sending files',
-        level: { ask: 'Always ask', 'any-site': 'Send without asking' },
-        meaning: {
-          ask: 'An agent shows the files and waits for your yes.',
-          'any-site': 'A page can trick an agent and take files from this computer.',
+    may: {
+      accounts: 'Signing in and creating accounts',
+      account: {
+        ask: {
+          name: 'Always ask',
+          meaning: 'An agent waits for your yes to sign in or create an account.',
+        },
+        'sign-in': {
+          name: 'Sign in without asking',
+          meaning: 'With any saved account, on any site. Creating an account still asks.',
+        },
+        create: {
+          name: 'Sign in and create accounts without asking',
+          meaning: 'Includes creating new accounts on any site.',
         },
       },
-      download: {
-        name: 'Downloading files',
-        level: { ask: 'Always ask', 'any-site': 'Download without asking' },
-        meaning: {
-          ask: 'An agent waits for your yes to download.',
-          'any-site': 'From any site. Agents can read the file.',
+      accountsNote: 'Changing your password always asks.',
+      upload: 'Sending files',
+      uploadLevel: {
+        ask: { name: 'Always ask', meaning: 'An agent shows the files and waits for your yes.' },
+        'any-site': {
+          name: 'Send without asking',
+          meaning: 'A page can trick an agent and take files from this computer.',
         },
       },
+      download: 'Downloading files',
+      downloadLevel: {
+        ask: { name: 'Always ask', meaning: 'An agent waits for your yes to download.' },
+        'any-site': {
+          name: 'Download without asking',
+          meaning: 'From any site. Agents can read the file.',
+        },
+      },
+      downloadNote: 'Fresta never opens a file by itself.',
+      failed: 'Could not change what agents may do. Try again.',
     },
-    neverOpens: 'Fresta never opens a file by itself.',
-    given: 'Permissions you gave',
-    givenHint: 'Once removed, it asks again.',
+    record: {
+      hint: 'Remove one to take it back.',
+      emptyHint: 'Every “Always on this site” shows up here.',
+      none: 'No permissions yet',
+      noneHint: 'Agents ask first, and you decide.',
+      noneSaved: 'No permissions saved',
+      noneSavedHint: 'Because of your general choices, nobody needs to ask.',
+      unreadableHint: 'What you allowed for single sites cannot be shown or used.',
+      search: 'Search permissions',
+      searchHint: 'Search site, agent or project',
+      notFound: 'Nothing found',
+      notFoundHint: 'Try part of the site, agent or project.',
+      anyAccount: 'Sign in with any account of the site',
+      oneAccount: (account: string): string => `Sign in with the account “${account}”`,
+      create: 'Create accounts',
+      upload: 'Send files',
+      download: 'Download files',
+      allAgents: 'All agents',
+      inFolder: (agent: string, folder: string): string => `${agent} in ${folder}`,
+      undated: 'date not recorded',
+      covered: 'Already allowed for all',
+      coveredNote: 'Your general choices already allow the marked ones.',
+      remove: (permission: string, site: string): string => `Remove “${permission}” on ${site}`,
+      removed: 'Removed. Agents will ask again.',
+      removedFor: (agent: string): string => `Removed. ${agent} will ask again.`,
+      removedOnly: 'Removed.',
+      removedStill: 'Removed. Another permission still allows it.',
+      removedPartly: 'Removed. Part of it is still allowed.',
+      removedCovered: 'Removed. Your general choice still allows it.',
+      failed: 'Could not remove the permission. Try again.',
+    },
     attention: 'When an agent needs you',
     attentionModes: {
       quiet: 'Quiet',
@@ -341,10 +391,12 @@ export const en = {
     remove: 'Remove from list',
     byAgent: (agent: string) => `By ${agent}`,
     unknownSize: 'Unknown size',
+    notFoundHint: 'Try part of the file name or of the address.',
   },
   profiles: {
     intro:
-      'Keep work, personal, and client browsing separate. Each profile has its own tabs, accounts, bookmarks, history, and cookies.',
+      'Keep work, personal and client browsing apart, each with its own tabs, accounts and cookies.',
+    editIntro: 'Its name, color and photo.',
     defaultBadge: 'Default',
     defaultAgentsBadge: 'Default · Agents',
     isolatedBadge: 'Isolated',
@@ -409,6 +461,7 @@ export const en = {
   },
   browsing: {
     intro: 'What the browser opens with, and where searches go.',
+    appearanceIntro: 'The language of Fresta and what sits under the address bar.',
     language: 'Language',
     languageHint: 'Of the browser. Sites choose their own',
     systemLanguage: 'Same as the system',
@@ -473,7 +526,6 @@ export const en = {
     oldCopy: 'An older copy of this data is still on your computer',
     oldCopyText: (files: string, folder: string): string =>
       `Fresta kept or could not remove these files from a previous version: ${files}. They are in ${folder}. Delete them by hand if you no longer need them.`,
-    intro: 'What sites may use, and what they keep on this computer.',
     adBlock: 'Ad and tracker blocker',
     adBlockHint: 'Blocks common ad networks and trackers as pages load.',
     adBlockOn: 'On',
@@ -484,7 +536,10 @@ export const en = {
     adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
-      'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts and what you allowed agents to do stay.',
+      'Cookies, cache, history and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
+    clearIntro: 'Start over with what sites left on this computer.',
+    agentsLink: 'Agent permissions are in Agents.',
+    openAgents: 'Open Agents',
     clear: {
       idle: 'Clear data',
       confirm: 'Sign out everywhere?',
@@ -596,6 +651,18 @@ export const en = {
           return 'Your accounts are locked. Allow access to import passwords.'
       }
     },
+    setAside: {
+      changed: 'The list changed. Check it again before you clear.',
+      title: 'Passwords set aside',
+      hint: 'An agent or a sign-in put them aside. The site may be using one of them.',
+      row: (number: number): string => `Password set aside ${number}`,
+      clear: 'Clear these passwords',
+      sure: 'Clear the passwords set aside?',
+      sureText: 'If the site uses one of them, you lose your way in. This cannot be undone.',
+      confirm: 'Clear',
+      cleared: 'The passwords set aside were cleared.',
+      failed: 'Could not clear the passwords set aside. Try again.',
+    },
   },
   /** When the browser itself fails. */
   crash: {
@@ -637,18 +704,28 @@ export const en = {
     codeKeyHint:
       'The key a site shows as text next to the QR code. The browser makes the codes from it.',
     siteHint: 'Shared by all its accounts. Everything here is optional.',
-    agentAccess: 'Agent access',
-    someAllowed: 'These sign in without asking you.',
-    noneAllowed: 'Every agent has to ask you first.',
-    openToAll: 'Settings, Agents lets every agent sign in without asking.',
-    allAgents: 'All agents',
-    anyAccount: 'Any account of this site',
-    mayFiles: { upload: 'Send files', download: 'Download files' },
-    mayCreate: 'May create accounts on this site',
+    access: {
+      title: 'Who can use this account',
+      change: (screen: string) => `To change it, go to ${screen}.`,
+      changeBoth: (one: string, other: string): string =>
+        `It is allowed in two places. Change both: ${one} and ${other}.`,
+      none: 'No agent. They ask first.',
+      open: (screen: string) => `Open ${screen}`,
+      since: (date: string): string => `since ${date}`,
+      site: 'Site permission',
+      general: 'General choice',
+      account: 'This account only',
+    },
+    changed: {
+      title: 'Changed elsewhere while you were editing',
+      hint: 'Nothing was saved. What you typed is still here.',
+      now: (value: string): string => `now “${value}”`,
+      empty: 'now empty',
+      keep: 'Keep mine',
+      use: 'Use what is saved',
+    },
     allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',
-    revoke: (agent: string) => `Remove access of ${agent}`,
-    revokeHint: 'Remove this permission. Agents ask again unless something else still allows it',
   },
   siteForm: {
     address: 'Address',
@@ -679,6 +756,7 @@ export const en = {
   },
   permission: {
     question: (what: string) => `Let this site ${what}?`,
+    questionFrom: (site: string, what: string) => `Let ${site} ${what}?`,
     uses: {
       camera: 'use your camera',
       microphone: 'use your microphone',
@@ -713,7 +791,6 @@ export const en = {
     once: 'This time',
     systemBlocks: (name: string) =>
       `The system is not letting Fresta use this: ${name}. Turn it on in System Settings, Privacy & Security.`,
-    title: 'What each site may use',
     hint: 'Answers you gave. Without one, the site has to ask.',
     none: 'No site has asked for anything yet.',
     answers: {
@@ -722,52 +799,57 @@ export const en = {
       always: 'Always allowed',
     },
     forget: (name: string, site: string) => `Forget the answer about ${name} on ${site}`,
+    noneHint: 'A site asks when it needs the camera, your location or anything like it.',
   },
   ask: {
-    use: (agent: string) => `Let ${agent} sign in?`,
-    useWhy: (agent: string) =>
-      `The browser types the password; ${agent} never sees it. Once signed in, it can act as this account.`,
-    files: (agent: string, count: number) =>
-      count === 1 ? `Let ${agent} send a file?` : `Let ${agent} send files?`,
-    filesWhy:
-      'The site will have a copy. Allow it only if you expected this. “Always here” lets agents send any file to this site without asking.',
-    download: (agent: string, count: number) =>
-      count === 1 ? `Let ${agent} download a file?` : `Let ${agent} download files?`,
-    downloadWhy: (agent: string) =>
-      `${agent} will be able to read what you allow. “Always here” lets all your agents download any file from this site without asking.`,
-    add: (agent: string) => `${agent} needs an account`,
-    addWhy: (agent: string) =>
-      `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
-    new: (agent: string) => `Let ${agent} create an account?`,
-    newWhy: (agent: string) =>
-      `The browser makes up a strong password and saves it here. ${agent} never sees it.`,
-    change: (agent: string) => `Let ${agent} change this password?`,
-    changeWhy: (agent: string) =>
-      `The browser makes up the new one; ${agent} never sees it. The old one stays saved until the site takes the change.`,
-    alwaysHere: 'Always here',
-    useAlways: '“Always on this site” covers every agent and every account of this site.',
+    use: (agent: string, site: string) => `“${agent}” wants to sign in to ${site}`,
+    useWhy: 'This agent can act as this account, without seeing the password.',
+    useAlways: '“Always on this site” covers every account of this site and all your agents.',
+    files: (agent: string, count: number, site: string) =>
+      `“${agent}” wants to send ${count === 1 ? 'a file' : `${count} files`} to ${site}`,
+    filesWhy: 'The site keeps a copy.',
+    filesAlways: '“Always on this site” lets all your agents send any file here.',
+    download: (agent: string, count: number, site: string) =>
+      `“${agent}” wants to download ${count === 1 ? 'a file' : `${count} files`}${site && ` from ${site}`}`,
+    downloadWhy: (count: number) =>
+      `This agent will be able to read the ${count === 1 ? 'file' : 'files'}.`,
+    downloadAlways: '“Always on this site” lets all your agents download any file from here.',
+    add: (agent: string) => `“${agent}” needs an account`,
+    addWhy:
+      'It is saved in this browser. This agent can sign in with it this time, and never sees the password.',
+    new: (agent: string, site: string) => `“${agent}” wants to create an account on ${site}`,
     newAlways:
-      '“Always on this site” lets every agent create accounts here, and sign in to the accounts agents created here.',
+      '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',
+    newWhy: 'Fresta creates and keeps the password; this agent does not see it.',
+    change: (agent: string) => `Let “${agent}” change this password?`,
+    changeWhy:
+      'The browser makes up the new one; this agent never sees it. The old one stays saved until the site takes the change.',
+    site: 'Site',
+    alwaysHere: 'Always here',
     moreOptions: 'More options',
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',
     notEncrypted: 'This site is not encrypted: others on the network can read it.',
-    deny: 'Don’t allow',
+    failed: 'Could not save your answer. Try again.',
+    deny: 'No',
     always: 'Always on this site',
     yes: {
-      use: 'Just this time',
-      files: 'Send',
-      download: 'Just this time',
+      use: 'This time',
+      files: 'This time',
+      download: 'This time',
       add: 'Save',
-      new: 'Just this time',
+      new: 'This time',
       change: 'Change it',
     },
-    notifyUse: (account: string) => `Can it use the account "${account}"?`,
+    notifyUse: (account: string, site?: string) =>
+      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string) => `Can you add the account "${account}"?`,
+    notifyAdd: (account: string, site?: string) =>
+      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string) => `Can it change the password of "${account}"?`,
+    notifyChange: (account: string, site?: string) =>
+      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',
@@ -776,6 +858,8 @@ export const en = {
     noEmail: 'Fill in the email.',
     noPassword: 'Fill in the password.',
     notACodeKey: 'That is not a 2FA key.',
+    setAsideChanged: 'That list changed. Nothing was cleared.',
+    changedElsewhere: 'Changed elsewhere while you were editing. Nothing was saved.',
     gone: 'That account is no longer there.',
     taken: (name: string) => `There is already an account called "${name}" on this site.`,
     notSaved: 'The account was not saved.',

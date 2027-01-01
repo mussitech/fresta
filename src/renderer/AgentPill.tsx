@@ -38,7 +38,7 @@ interface Props {
 }
 
 const isWaitingAgent = (agent: AgentState): boolean =>
-  agent.needs !== null || agent.waitingPrompt === true
+  agent.needs !== null || agent.question !== undefined
 
 /**
  * Always in the toolbar. The orbit has everyone who is connected, and the faces are those

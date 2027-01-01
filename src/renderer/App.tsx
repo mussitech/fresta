@@ -7,7 +7,7 @@ import { playSoftChime } from './chime.ts'
 import { WARN } from './icons.tsx'
 import { NewTab } from './NewTab.tsx'
 import { PrivateTab } from './PrivateTab.tsx'
-import { SettingsScreen } from './SettingsScreen.tsx'
+import { SettingsScreen } from './settings/SettingsScreen.tsx'
 import { TabStrip } from './TabStrip.tsx'
 import { useFollowAgents } from './useFollowAgents.ts'
 import { toolbarHeightOf, type BrowserState, type CertificateProblem } from '../shared/types.ts'
@@ -216,7 +216,9 @@ export function App({ state }: { state: BrowserState }) {
           sites={state.sites}
           siteRules={state.siteRules}
           agentPermissions={state.agentPermissions}
+          accountsReadable={state.accountsReadable}
           section={settingsTab.section}
+          asked={settingsTab.asked}
           settings={state.settings}
           accountsOpen={state.accountsOpen}
           logins={state.logins}

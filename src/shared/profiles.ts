@@ -1,4 +1,5 @@
 import { TOOLBAR_HEIGHT } from './types.ts'
+import { replaceUnseen } from './unseen.ts'
 
 export const DEFAULT_PROFILE_ID = 'default'
 export const DEFAULT_PROFILE_NAME = 'Default'
@@ -97,10 +98,7 @@ const PROFILE_COLOR_SET: ReadonlySet<string> = new Set(PROFILE_COLORS)
 const CUSTOM_PROFILE_COLOR_HEX = /^#([0-9a-f]{6})$/
 const PROFILE_AVATAR_DATA_URL_PATTERN = /^data:image\/(?:png|webp);base64,[A-Za-z0-9+/]+={0,2}$/
 
-// Control characters (Unicode Cc: C0/DEL/C1) and invisible bidi/format characters stripped from labels.
-const LINE_BREAK_OR_TAB = /[\r\n\t]+/g
-const CONTROL_AND_FORMAT_CHARS =
-  /[\p{Cc}\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu
+const LINE_BREAK_OR_TAB = /[\r\n\t\u2028\u2029]+/g
 
 /** Whether `value` is one of the 8 built-in profile preset color tokens. */
 export function isPresetProfileColor(value: unknown): value is ProfilePresetColor {
@@ -198,12 +196,17 @@ export function isValidAccountId(value: unknown): value is string {
  * to `MAX_PROFILE_NAME_LEN`. Returns `null` when empty or not a string.
  */
 export function normalizeProfileName(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const cleaned = raw
-    .replace(LINE_BREAK_OR_TAB, ' ')
-    .replace(CONTROL_AND_FORMAT_CHARS, '')
+  return typeof raw === 'string' ? cleanName(raw, MAX_PROFILE_NAME_LEN) : null
+}
+
+/**
+ * A name that cannot hide or reorder what is read around it: one line, with nothing unseen or piled
+ * up, and `most` characters at most. Null when nothing is left.
+ */
+export function cleanName(raw: string, most: number): string | null {
+  const cleaned = replaceUnseen(raw.replace(LINE_BREAK_OR_TAB, ' '), () => '')
     .trim()
-    .slice(0, MAX_PROFILE_NAME_LEN)
+    .slice(0, most)
     .trim()
   return cleaned === '' ? null : cleaned
 }

@@ -8,8 +8,11 @@ import {
   isDownloadResumable,
   type DownloadItemInfo,
 } from '../shared/downloads.ts'
+import { visible } from '../shared/unseen.ts'
+import { FileName } from './FileName.tsx'
 import { CHECK, CLOSE, COPY, DOWNLOAD, FILE, FOLDER, PAUSE, PLAY } from './icons.tsx'
 import { useText } from './text.ts'
+import { focusAfterRemoving } from './settings/focus.ts'
 import { formatCompactTime, formatFullDateTime } from './time.ts'
 
 const COPIED_FOR = 2000
@@ -86,8 +89,8 @@ export function DownloadItemRow({ item, compact = false, isUnseen, onSeen }: Pro
       <div className="download-body">
         <div className="download-title">
           {unseen && <span className="download-unseen-dot" aria-hidden="true" />}
-          <strong className="label download-name" title={item.filename}>
-            {item.filename}
+          <strong className="label download-name" title={visible(item.filename)}>
+            <FileName name={item.filename} />
           </strong>
           {agentLabel !== null && (
             <span className="chip download-agent" title={agentLabel}>
@@ -99,7 +102,7 @@ export function DownloadItemRow({ item, compact = false, isUnseen, onSeen }: Pro
           <div
             className={percent === null ? 'download-bar indeterminate' : 'download-bar'}
             role="progressbar"
-            aria-label={item.filename}
+            aria-label={visible(item.filename)}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
@@ -258,9 +261,13 @@ export function DownloadItemRow({ item, compact = false, isUnseen, onSeen }: Pro
           <button
             type="button"
             className="icon small"
+            data-remove=""
             aria-label={words.remove}
             title={words.remove}
-            onClick={() => void run({ type: 'remove-download', id: item.id })}
+            onClick={(event) => {
+              focusAfterRemoving(event.currentTarget, 'li.download', '[data-remove]')
+              void run({ type: 'remove-download', id: item.id })
+            }}
           >
             {CLOSE}
           </button>

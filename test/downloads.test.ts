@@ -46,7 +46,8 @@ import {
 import { MARKED, markOf, marked } from './mark.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
-import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
+import { DEFAULT_SETTINGS, parseSettings } from '../src/shared/settings.ts'
+import { settingsSectionOf } from '../src/shared/settings-screens.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
 const person: Author = { by: 'person' }
@@ -280,8 +281,8 @@ void test('sanitizeDownloadUrl and fresta://downloads address', () => {
   assert.equal(sanitizeDownloadUrl('file:///etc/passwd'), '')
   assert.equal(sanitizeDownloadUrl('not a url'), '')
 
-  assert.equal(settingsSectionOf('fresta://downloads'), 'downloads')
-  assert.equal(settingsSectionOf('fresta://settings/downloads'), 'downloads')
+  assert.equal(settingsSectionOf('fresta://downloads'), 'library/downloads')
+  assert.equal(settingsSectionOf('fresta://settings/downloads'), 'library/downloads')
 })
 
 void test('freePath sanitizes filenames and avoids disk, symlink, and case-insensitive collisions', (t) => {

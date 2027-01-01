@@ -272,15 +272,15 @@ export function installMenu({
   const settings = command(menu.settings, 'CmdOrCtrl+,', { type: 'open-settings' })
   const history = command(common.history, mac ? 'Cmd+Y' : 'Ctrl+H', {
     type: 'open-settings',
-    section: 'history',
+    section: 'library/history',
   })
   const bookmarks = command(common.bookmarks, mac ? 'Alt+Cmd+B' : 'Ctrl+Shift+O', {
     type: 'open-settings',
-    section: 'bookmarks',
+    section: 'library/bookmarks',
   })
   const downloads = command(common.downloads, mac ? 'Alt+Cmd+L' : 'Ctrl+J', {
     type: 'open-settings',
-    section: 'downloads',
+    section: 'library/downloads',
   })
   const updates = {
     label: menu.checkUpdates,

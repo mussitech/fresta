@@ -29,7 +29,8 @@ import type {
   SeenPassword,
 } from './logins.ts'
 import type { ProfileColor, ProfileSummary } from './profiles.ts'
-import type { AgentAttentionMode, Settings, SettingsSection } from './settings.ts'
+import type { AgentAttentionMode, Settings } from './settings.ts'
+import type { SettingsSection } from './settings-screens.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
 export type {
@@ -120,6 +121,8 @@ export interface FindState {
 export interface SettingsTab {
   section: SettingsSection
   active: boolean
+  /** Times a screen was asked for, also the one already open: each time its group opens. */
+  asked: number
 }
 
 /** Notice shown when the computer clock differs noticeably from a site's clock during 2FA. */
@@ -180,6 +183,8 @@ export interface BrowserState extends TabsState {
   sites: SiteInfo[]
   /** False while the system has not let the browser read the accounts. */
   accountsOpen: boolean
+  /** False when the saved accounts are there and could not be read. */
+  accountsReadable: boolean
   loginPrompt: LoginPrompt | null
   /** An account an agent asked for, for the person to fill in. */
   loginDraft: LoginForm | null
@@ -398,7 +403,8 @@ export type BrowserCommand =
   | { type: 'dismiss-clock-warning' }
   | { type: 'pause-agent'; id: string; paused: boolean }
   | { type: 'resolve-agent'; id: string }
-  | { type: 'focus-waiting-agent'; agentId?: string }
+  /** From the card of an agent it only opens the panel; the toolbar pill also closes it. */
+  | { type: 'focus-waiting-agent'; agentId?: string; fromCard?: true }
   | { type: 'release-tabs'; agentId: string }
   | { type: 'answer-login'; id: number; answer: LoginAnswer }
   /** Shows the copy of a file of the card `id`, by its place on it. */
@@ -408,6 +414,8 @@ export type BrowserCommand =
   /** `address` moves the site, with its accounts, when it is another one. */
   | { type: 'save-site'; site: SiteInfo; address: string }
   | { type: 'remove-login'; id: string }
+  /** The person throws away the passwords set aside for one account, as listed at `revision`. */
+  | { type: 'clear-set-aside-passwords'; id: string; revision: number }
   /** `id` of an `AgentPermission`. */
   | { type: 'remove-agent-permission'; id: string }
   | { type: 'open-login'; id: string }
@@ -442,7 +450,8 @@ export type BookmarkUiAction =
 
 export interface BrowserApi {
   getState: () => Promise<BrowserState>
-  run: (command: BrowserCommand) => Promise<void>
+  /** Resolves with what a command says back: a `StillAllowed` for `remove-agent-permission`. */
+  run: (command: BrowserCommand) => Promise<unknown>
   /** A small picture of a tab, as a data URL; empty when there is nothing to show. */
   preview: (tabId: number) => Promise<string>
   /** The picture of the site in a tab, as a data URL. */

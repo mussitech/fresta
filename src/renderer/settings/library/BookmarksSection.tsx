@@ -5,11 +5,13 @@ import {
   type BookmarkFolder,
   type BookmarkItem,
   type BookmarkLink,
-} from '../shared/bookmarks.ts'
-import { plainAddress } from '../shared/visits.ts'
-import { BookmarkIcon } from './BookmarkIcon.tsx'
-import { BOOKMARK, CLOSE, FOLDER, FOLDER_PLUS, PENCIL, UP } from './icons.tsx'
-import { useText } from './text.ts'
+} from '../../../shared/bookmarks.ts'
+import { plainAddress } from '../../../shared/visits.ts'
+import { BookmarkIcon } from '../../BookmarkIcon.tsx'
+import { BOOKMARK, CLOSE, FOLDER, FOLDER_PLUS, PENCIL, UP } from '../../icons.tsx'
+import { useText } from '../../text.ts'
+import { Empty } from '../Empty.tsx'
+import { focusAfter, focusAfterRemoving, onScreen } from '../focus.ts'
 
 function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) {
   const { bookmarks: words, common } = useText()
@@ -50,8 +52,13 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
             rename(event.target.value)
           }}
           onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== 'Escape') return
+            // Or the Enter would press the button that takes the focus.
+            event.preventDefault()
+            const row = event.currentTarget.closest('li')
+            focusAfter(event.currentTarget, () => row?.querySelector<HTMLElement>('[data-rename]'))
             if (event.key === 'Enter') rename(event.currentTarget.value)
-            else if (event.key === 'Escape') cancelNaming()
+            else cancelNaming()
           }}
         />
       </li>
@@ -77,9 +84,10 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
           className="icon small"
           aria-label={words.moveToBar}
           title={words.moveToBar}
-          onClick={() =>
+          onClick={(event) => {
+            focusAfterRemoving(event.currentTarget, 'li.visit', '[data-remove]')
             void run({ type: 'move-bookmark-item', id: link.id, fromFolderId: folderId })
-          }
+          }}
         >
           {UP}
         </button>
@@ -87,6 +95,7 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
       <button
         type="button"
         className="icon small"
+        data-rename=""
         aria-label={words.renameNamed(title)}
         title={words.rename}
         onClick={() => {
@@ -99,15 +108,17 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
       <button
         type="button"
         className="icon small"
+        data-remove=""
         aria-label={common.removeNamed(title)}
         title={words.remove}
-        onClick={() =>
+        onClick={(event) => {
+          focusAfterRemoving(event.currentTarget, 'li.visit', '[data-remove]')
           void run({
             type: 'delete-bookmark-item',
             id: link.id,
             ...(folderId !== undefined ? { folderId } : {}),
           })
-        }
+        }}
       >
         {CLOSE}
       </button>
@@ -121,6 +132,7 @@ function FolderBlock({ folder }: { folder: BookmarkFolder }) {
   const [isRenaming, setRenaming] = useState(false)
   const doneRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const pencilRef = useRef<HTMLButtonElement>(null)
   const commitRename = (raw: string): void => {
     if (doneRef.current) return
     doneRef.current = true
@@ -154,8 +166,11 @@ function FolderBlock({ folder }: { folder: BookmarkFolder }) {
               commitRename(event.target.value)
             }}
             onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== 'Escape') return
+              event.preventDefault()
+              focusAfter(event.currentTarget, () => pencilRef.current)
               if (event.key === 'Enter') commitRename(event.currentTarget.value)
-              else if (event.key === 'Escape') cancelRename()
+              else cancelRename()
             }}
           />
         ) : (
@@ -165,6 +180,7 @@ function FolderBlock({ folder }: { folder: BookmarkFolder }) {
           </span>
         )}
         <button
+          ref={pencilRef}
           type="button"
           className="icon small"
           aria-label={words.renameNamed(folder.name)}
@@ -186,9 +202,13 @@ function FolderBlock({ folder }: { folder: BookmarkFolder }) {
         <button
           type="button"
           className="icon small"
+          data-remove-folder=""
           aria-label={common.removeNamed(folder.name)}
           title={words.removeFolder}
-          onClick={() => void run({ type: 'delete-bookmark-item', id: folder.id })}
+          onClick={(event) => {
+            focusAfterRemoving(event.currentTarget, '.bookmark-folder-card', '[data-remove-folder]')
+            void run({ type: 'delete-bookmark-item', id: folder.id })
+          }}
         >
           {CLOSE}
         </button>
@@ -235,6 +255,7 @@ export function BookmarksSection({ items }: { items: BookmarkItem[] }) {
         <button
           type="button"
           className="secondary import-button"
+          data-new-folder=""
           onClick={() => {
             doneRef.current = false
             setCreatingFolder(true)
@@ -258,19 +279,18 @@ export function BookmarksSection({ items }: { items: BookmarkItem[] }) {
                 commitNewFolder(event.target.value)
               }}
               onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== 'Escape') return
+                event.preventDefault()
+                focusAfter(event.currentTarget, () => onScreen('[data-new-folder]'))
                 if (event.key === 'Enter') commitNewFolder(event.currentTarget.value)
-                else if (event.key === 'Escape') cancelNewFolder()
+                else cancelNewFolder()
               }}
             />
           </div>
         </section>
       )}
       {items.length === 0 && !creatingFolder && (
-        <div className="card empty">
-          {BOOKMARK}
-          <h2>{words.empty}</h2>
-          <p>{words.emptyHint}</p>
-        </div>
+        <Empty icon={BOOKMARK} title={words.empty} hint={words.emptyHint} />
       )}
       {rootLinks.length > 0 && (
         <ul className="card">

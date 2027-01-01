@@ -28,7 +28,7 @@ function PopoverCard({
   const isEmpty = downloads.length === 0
 
   const showAll = (): void => {
-    void run({ type: 'open-settings', section: 'downloads' })
+    void run({ type: 'open-settings', section: 'library/downloads' })
   }
 
   return (

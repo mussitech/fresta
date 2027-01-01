@@ -1,20 +1,24 @@
 import { useState } from 'react'
-import { isDownloadInFlight, type DownloadsSummary } from '../shared/downloads.ts'
-import { DownloadItemRow } from './DownloadItemRow.tsx'
-import { DOWNLOAD } from './icons.tsx'
-import { SearchField } from './SearchField.tsx'
-import { useText } from './text.ts'
-import { useDownloads, useUnseenDownloads } from './useDownloads.ts'
+import { isDownloadInFlight, type DownloadsSummary } from '../../../shared/downloads.ts'
+import type { Settings } from '../../../shared/settings.ts'
+import { DownloadItemRow } from '../../DownloadItemRow.tsx'
+import { DOWNLOAD } from '../../icons.tsx'
+import { SearchField } from '../../SearchField.tsx'
+import { Segments } from '../../Segments.tsx'
+import { useText } from '../../text.ts'
+import { useDownloads, useUnseenDownloads } from '../../useDownloads.ts'
+import { Empty } from '../Empty.tsx'
 
 interface Props {
+  settings: Settings
   version: number
   summary: DownloadsSummary
   active?: boolean
 }
 
 /** Files saved by the person and their agents. `version` changes when the list updates. */
-export function DownloadsSection({ version, summary, active = true }: Props) {
-  const { downloads: words, history } = useText()
+export function DownloadsSection({ settings, version, summary, active = true }: Props) {
+  const { downloads: words, browsing, history } = useText()
   const downloads = useDownloads(version, active)
   const { isUnseen, markRowSeen } = useUnseenDownloads(downloads, active)
   const [query, setQuery] = useState('')
@@ -61,6 +65,26 @@ export function DownloadsSection({ version, summary, active = true }: Props) {
           {words.clearFinished}
         </button>
       </header>
+      <section className="card">
+        <div className="setting">
+          <span>
+            {browsing.askWhereToSave}
+            <small>{browsing.askWhereToSaveHint}</small>
+          </span>
+          <Segments<'off' | 'on'>
+            label={browsing.askWhereToSave}
+            name="ask-where-to-save"
+            options={[
+              { value: 'off', text: browsing.askWhereToSaveOff },
+              { value: 'on', text: browsing.askWhereToSaveOn },
+            ]}
+            value={settings.askWhereToSave ? 'on' : 'off'}
+            onPick={(value) => {
+              void window.browser.run({ type: 'set-ask-where-to-save', ask: value === 'on' })
+            }}
+          />
+        </div>
+      </section>
       <div className="downloads-filter">
         <SearchField
           value={query}
@@ -69,19 +93,8 @@ export function DownloadsSection({ version, summary, active = true }: Props) {
           onChange={setQuery}
         />
       </div>
-      {isEmpty && (
-        <div className="card empty">
-          {DOWNLOAD}
-          <h2>{words.empty}</h2>
-          <p>{words.emptyHint}</p>
-        </div>
-      )}
-      {isNotFound && (
-        <div className="card empty">
-          {DOWNLOAD}
-          <h2>{history.notFound}</h2>
-        </div>
-      )}
+      {isEmpty && <Empty icon={DOWNLOAD} title={words.empty} hint={words.emptyHint} />}
+      {isNotFound && <Empty icon={DOWNLOAD} title={history.notFound} hint={words.notFoundHint} />}
       {filtered !== null && filtered.length > 0 && (
         <ul className="card downloads-list">
           {filtered.map((item) => (

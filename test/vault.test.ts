@@ -9,7 +9,16 @@ import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
-import { SECRET_SHOWN_FOR, siteOf, type LoginForm, type LoginPrompt } from '../src/shared/logins.ts'
+import {
+  editedSignIn,
+  typedInto,
+  signInAccessOf,
+  SECRET_SHOWN_FOR,
+  siteOf,
+  type LoginForm,
+  type LoginPrompt,
+  type ShownAccount,
+} from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
 const cipher: Cipher = {
@@ -87,6 +96,35 @@ void test('editing keeps the secrets left empty, and a nickname is never taken t
   )
   assert.equal(vault.reveal(id).password, form.password)
   await assert.rejects(vault.save({ ...form, id, origin: 'https://other.test' }), /no longer/)
+})
+
+void test('an editor saves only what the person changed, and never over a change it did not show', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  /** What an editor opened now would show, and send back untouched. */
+  const open = (): LoginForm => {
+    const login = vault.find(id)
+    assert.ok(login)
+    const { origin, name, username, kind, revisions } = login
+    const details = { group: '', env: '', domains: [] }
+    const shown = { name, username, kind, password: 0, code: 0, ...details, ...revisions }
+    return { id, origin, name, username, kind, password: '', code: '', shown }
+  }
+  const first = open()
+  await vault.save({ ...open(), name: 'renamed' })
+  await vault.save({ ...first, password: 'typed later' })
+  assert.equal(vault.find(id)?.name, 'renamed')
+  assert.equal(vault.reveal(id).password, 'typed later')
+
+  const stale = open()
+  await vault.save({ ...open(), password: 'from the other window' })
+  await assert.rejects(vault.save({ ...stale, password: 'mine' }), /elsewhere/)
+  await assert.rejects(
+    vault.save({ ...first, name: 'mine', username: 'mine@shop.test' }),
+    /elsewhere/,
+  )
+  assert.equal(vault.reveal(id).password, 'from the other window')
+  assert.equal(vault.find(id)?.username, form.username)
 })
 
 void test('no write loses a password that may be the only copy', async () => {
@@ -174,11 +212,13 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['constructor', 'ready', 'isOpen', 'isReadable', 'homeOf', 'siteFor', 'sites', 'list'],
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
+    'askers',
   ]
-  // `remove` is the person deleting the account, passwords and all.
+  // `remove` is the person deleting the account, passwords and all; `clearSetAside`, the person
+  // throwing away those set aside. Both have a test of their own.
   assert.deepEqual(
     Object.getOwnPropertyNames(Vault.prototype).sort(),
-    [...Object.keys(writes), ...readers, 'remove'].sort(),
+    [...Object.keys(writes), ...readers, 'remove', 'clearSetAside'].sort(),
     'a new write belongs in the table',
   )
 
@@ -594,4 +634,140 @@ void test('a password is seen by its owner only, and leaves the clipboard', asyn
   copied = 'something of the person'
   await viewer.clear()
   assert.equal(copied, 'something of the person')
+})
+
+void test('clearing the passwords set aside takes those of one account and nothing else', async () => {
+  const path = newPath()
+  const vault = new Vault(path, cipher)
+  const one = await vault.save(form, true)
+  const two = await vault.save({ ...form, name: 'other' }, true)
+  for (const { id } of [one, two]) {
+    await vault.setNext(id, 'refused by the site')
+    await vault.settleNext(id, true)
+    await vault.setNext(id, 'waiting')
+  }
+  assert.equal(vault.find(one.id)?.setAside, 1)
+  await vault.clearSetAside(one.id, vault.find(one.id)?.setAsideRevision ?? 0)
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.equal(again.find(one.id)?.setAside, undefined)
+  const { password, next, discarded } = again.reveal(one.id)
+  assert.deepEqual([password, next, discarded], ['refused by the site', 'waiting', []])
+  assert.deepEqual(again.reveal(two.id).discarded, [form.password])
+  await assert.rejects(again.clearSetAside('no-such-account', 0), /no longer/)
+})
+
+/** What an editor opened now would show of an account, and send back untouched. */
+function opened(vault: Vault, id: string): LoginForm & { shown: ShownAccount } {
+  const login = vault.find(id)
+  assert.ok(login)
+  const { origin, name, username, kind, revisions } = login
+  const details = { group: '', env: '', domains: [] }
+  const shown = { name, username, kind, password: 0, code: 0, ...details, ...revisions }
+  return { id, origin, name, username, kind, password: '', code: '', shown }
+}
+
+void test('signing in by email never discards a password saved elsewhere meanwhile', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const stale = opened(vault, id)
+  await vault.save({ ...opened(vault, id), password: 'from the other window' })
+  await assert.rejects(vault.save({ ...stale, kind: 'email' }), /elsewhere/)
+  assert.equal(vault.reveal(id).password, 'from the other window')
+})
+
+void test('a typed password is not dropped because the account turned to email', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  await vault.save({ ...opened(vault, id), kind: 'email' })
+  // The editor keeps the password field of what was typed and sends that kind: see editedSignIn.
+  await vault.save({ ...opened(vault, id), password: 'typed by me' })
+  const { password, discarded } = vault.reveal(id)
+  assert.ok([password, ...discarded].includes('typed by me'))
+})
+
+void test('only the passwords the person was shown are cleared', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form, true)
+  await vault.setNext(id, 'first')
+  await vault.settleNext(id, false)
+  const shown = vault.find(id)?.setAsideRevision ?? 0
+  await vault.setNext(id, 'second')
+  await vault.settleNext(id, false)
+  await assert.rejects(vault.clearSetAside(id, shown), /changed/)
+  assert.deepEqual(vault.reveal(id).discarded, ['first', 'second'])
+  await vault.clearSetAside(id, vault.find(id)?.setAsideRevision ?? 0)
+  assert.deepEqual(vault.reveal(id).discarded, [])
+})
+
+void test('an editor keeps what the person acted on while the account changes under it', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const before = opened(vault, id)
+  const typed = new Map([['password', { value: 'typed by me', was: before.shown }]] as const)
+  const chosen = new Map([['kind', { value: 'email', was: before.shown }]] as const)
+  await vault.save({ ...before, password: 'from the other window' })
+  // Email chosen before the password changed elsewhere: that one was never seen.
+  const email = editedSignIn(chosen, opened(vault, id).shown)
+  await assert.rejects(vault.save({ ...before, ...email }), /elsewhere/)
+  await vault.save({ ...opened(vault, id), kind: 'email' })
+  // The typed password keeps its field, and is not lost with it.
+  const edited = editedSignIn(typed, opened(vault, id).shown)
+  assert.deepEqual([edited.kind, edited.password], ['password', 'typed by me'])
+  await assert.rejects(vault.save({ ...before, ...edited }), /elsewhere/)
+})
+
+void test('choosing email after the account turned to a password keeps the choice', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save({ ...form, kind: 'email', password: '' })
+  const before = opened(vault, id)
+  const kind = (account: ShownAccount): string => account.kind
+  const chosen = typedInto(new Map(), 'kind', 'password', before.shown, kind)
+  const typed = typedInto(chosen, 'password', 'typed by me', before.shown, () => '')
+  await vault.save({ ...opened(vault, id), kind: 'password', password: 'from the other window' })
+  const now = opened(vault, id).shown
+  // One click on Email: it is what the person now asks for, and what the radio shows.
+  const edits = typedInto(typed, 'kind', 'email', now, kind)
+  assert.equal(editedSignIn(edits, now).kind, 'email')
+  assert.equal(edits.get('password')?.value, 'typed by me', 'what was typed is not dropped')
+})
+
+void test('two editors that choose email do not conflict', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const stale = opened(vault, id)
+  await vault.save({ ...opened(vault, id), kind: 'email' })
+  await vault.save({ ...stale, kind: 'email' })
+  assert.equal(vault.find(id)?.kind, 'email')
+})
+
+void test('an account names every place that lets agents sign in to it', async () => {
+  const either = [false, true]
+  for (const isChosen of either) {
+    for (const byAgent of either) {
+      for (const [forSite, forCreate, own] of either.flatMap((one) =>
+        either.flatMap((two) => either.map((three) => [one, two, three] as const)),
+      )) {
+        const vault = new Vault(newPath(), cipher)
+        const { id } = await vault.save(form, byAgent)
+        if (forSite) await vault.allowSite(site, 'sign-in')
+        if (forCreate) await vault.allowSite(site, 'create')
+        if (own) await vault.allow(id, agent)
+        const level = isChosen ? 'sign-in' : 'ask'
+        const desk = deskOf(vault, () => level)
+        const login = vault.find(id)
+        assert.ok(login)
+        const { screens } = signInAccessOf(vault.permissions(), login, level)
+        const given = forSite || (forCreate && byAgent) || own
+        const what = JSON.stringify({ isChosen, byAgent, forSite, forCreate, own })
+        assert.deepEqual(
+          screens,
+          [...(isChosen ? ['agents/accounts'] : []), ...(given ? ['agents/permissions'] : [])],
+          what,
+        )
+        // The same rule as an agent at work.
+        assert.equal(desk.reserveTab(agent, login) !== null, screens.length > 0, what)
+      }
+    }
+  }
 })

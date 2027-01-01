@@ -405,7 +405,11 @@ void test('a site moved to another address keeps its permissions, and they outla
   assert.equal(vault.isSiteAllowed('https://store.test', 'sign-in'), true)
   assert.equal(vault.isSiteAllowed(site, 'sign-in'), false)
   await desk.remove(login.id)
-  assert.equal(vault.permissions().length, 1)
+  const [left] = vault.permissions()
+  assert.ok(left)
+  // Nothing of the site is saved any more, and the person can still take it back.
+  await desk.removePermission(left.id)
+  assert.deepEqual(vault.permissions(), [])
 })
 
 void test('D2: removing a permission works at once and ends what was for now', async (t) => {
@@ -446,7 +450,7 @@ void test('E2: an old grant keeps covering that account, program and folder only
     {
       origin: site,
       action: 'sign-in',
-      agent: 'Claude in ~/shop',
+      agent: { name: 'Claude', folder: '~/shop' },
       account: { id: 'old-1', name: 'admin' },
       at: null,
     },
@@ -1033,4 +1037,77 @@ void test('S6: a card takes ten files, and a yes that crosses a new one is for t
   assert.equal(await over, 'too-many')
   await answer(desk, 'no')
   assert.deepEqual([...new Set(await Promise.all([late, ...more]))], [false])
+})
+
+/** Removes the first permission listed that `pick` takes, and says what still allows it. */
+async function removed(
+  { vault, desk }: Setup,
+  pick: (permission: AgentPermission) => boolean,
+): Promise<unknown> {
+  const permission = vault.permissions().find(pick)
+  assert.ok(permission)
+  return desk.removePermission(permission.id)
+}
+
+const isSite = (action: string) => (permission: AgentPermission) =>
+  permission.action === action && permission.agent === null
+
+void test('a removal says what else still allows it', async (t) => {
+  const one = setup(t)
+  const login = await one.vault.save(form)
+  await one.vault.allowSite(site, 'sign-in')
+  assert.equal(await removed(one, isSite('sign-in')), 'no')
+  assert.ok(await asks(one.desk, claude, login))
+
+  await one.vault.allowSite(site, 'sign-in')
+  await one.vault.allow(login.id, claude)
+  assert.equal(await removed(one, isSite('sign-in')), 'part')
+  await one.vault.allowSite(site, 'sign-in')
+  assert.equal(await removed(one, ({ agent }) => agent !== null), 'permission')
+
+  one.level.value = 'sign-in'
+  await one.vault.allowSite(site, 'sign-in')
+  assert.equal(await removed(one, isSite('sign-in')), 'choice')
+})
+
+void test('creating accounts on a site also covers signing in to the ones agents made', async (t) => {
+  const one = setup(t)
+  const made = await one.vault.save(form, true)
+  await one.vault.allow(made.id, claude)
+  await one.vault.allowSite(site, 'create')
+  assert.equal(await removed(one, ({ agent }) => agent !== null), 'permission')
+  await one.vault.allowSite(site, 'sign-in')
+  assert.equal(await removed(one, isSite('sign-in')), 'part')
+})
+
+void test('removing an old sign-in keeps its creating, and names program and folder apart', async (t) => {
+  const { path } = setup(t)
+  const folder = '~/work in progress/shop'
+  const grant = { client: claude.client, folder, label: `Claude in ${folder}`, canAdd: true }
+  const login = { ...form, id: 'old-1', code: '', grants: [grant] }
+  writeFileSync(path, await cipher.encrypt(JSON.stringify({ version: 1, logins: [login] })))
+  const one = setup(t, path)
+  await one.vault.ready
+  assert.deepEqual(one.vault.permissions()[0]?.agent, { name: 'Claude', folder })
+  assert.equal(await removed(one, ({ action }) => action === 'sign-in'), 'no')
+  const again = setup(t, path)
+  await again.vault.ready
+  assert.equal(again.vault.isAllowed('old-1', { ...claude, folder }), false)
+  assert.equal(again.vault.mayAdd(site, { ...claude, folder }), true)
+  assert.equal(await removed(again, ({ action }) => action === 'create'), 'no')
+  assert.deepEqual(again.vault.permissions(), [])
+})
+
+void test('two programs and folders that read alike are two permissions, each removable', async (t) => {
+  const { path, vault } = setup(t)
+  const { id } = await vault.save(form)
+  await vault.allow(id, { client: 'one', name: 'a', folder: 'b in c' })
+  await vault.allow(id, { client: 'two', name: 'a in b', folder: 'c' })
+  // Ids are not kept in the file: what is saved is read again, and removed by the id of now.
+  const again = setup(t, path)
+  await again.vault.ready
+  const given = again.vault.permissions()
+  assert.equal(given.length, 2)
+  await again.desk.removePermission(given[0]?.id ?? '')
+  assert.deepEqual(again.vault.permissions(), given.slice(1))
 })

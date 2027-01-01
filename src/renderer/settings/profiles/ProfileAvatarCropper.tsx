@@ -3,12 +3,14 @@ import {
   isSafeProfileAvatarDataUrl,
   MAX_PROFILE_AVATAR_DIMENSION,
   type ProfileColor,
-} from '../shared/profiles.ts'
-import { CLOSE, MINUS, PLUS, UPLOAD } from './icons.tsx'
-import { profileColorStyle } from './ProfileAvatar.tsx'
-import { useText } from './text.ts'
+} from '../../../shared/profiles.ts'
+import { CLOSE, MINUS, PLUS, UPLOAD } from '../../icons.tsx'
+import { profileColorStyle } from '../../ProfileAvatar.tsx'
+import { useText } from '../../text.ts'
 
 interface Props {
+  /** Behind a browser tab: it waits there with its zoom and place. */
+  isHidden: boolean
   sourceUrl: string
   color: ProfileColor
   onChangePhoto: () => void
@@ -83,6 +85,7 @@ function zoomTransform(prev: CropTransform, targetZoom: number, size: NaturalSiz
 
 /** Modal circular crop organizer exporting a 160x160 PNG data URL for a profile avatar. */
 export function ProfileAvatarCropper({
+  isHidden,
   sourceUrl,
   color,
   onChangePhoto,
@@ -115,12 +118,13 @@ export function ProfileAvatarCropper({
 
   naturalRef.current = natural
 
+  // A modal nobody sees would still hold the rest still: it is shut while hidden, as it was left.
   useEffect(() => {
     const dialog = dialogRef.current
-    if (dialog && !dialog.open && typeof dialog.showModal === 'function') {
-      dialog.showModal()
-    }
-  }, [])
+    if (!dialog || typeof dialog.showModal !== 'function') return
+    if (isHidden) dialog.close()
+    else if (!dialog.open) dialog.showModal()
+  }, [isHidden])
 
   useEffect(() => {
     setNatural(null)

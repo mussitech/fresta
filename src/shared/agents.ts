@@ -1,3 +1,5 @@
+import { cleanName } from './profiles.ts'
+
 export interface AgentEntry {
   id: number
   kind: 'message' | 'action'
@@ -23,8 +25,8 @@ export interface AgentState {
   doing: string | null
   /** What the agent is waiting for the person to do, if anything. */
   needs: string | null
-  /** True while the agent is blocked on a consent or site permission prompt. */
-  waitingPrompt?: boolean
+  /** The sign-in or permission question it is blocked on, with its site, in the person's language. */
+  question?: string
   entries: AgentEntry[]
 }
 
@@ -43,13 +45,7 @@ const KNOWN: [RegExp, string][] = [
 /** A short name for the client that connected; a second one of the same kind gets a number. */
 export function nameAgent(client: string, taken: readonly string[]): string {
   const known = KNOWN.find(([pattern]) => pattern.test(client))?.[1]
-  const base =
-    known ??
-    (client
-      .replace(/[^\p{L}\p{N} ._-]/gu, '')
-      .trim()
-      .slice(0, 32) ||
-      'Agent')
+  const base = known ?? cleanName(client.replace(/[^\p{L}\p{N} ._-]/gu, ''), 32) ?? 'Agent'
   let name = base
   for (let count = 2; taken.includes(name); count++) name = `${base} ${count}`
   return name

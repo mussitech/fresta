@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { SiteInfo } from '../shared/logins.ts'
-import { messageOf } from './message-of.ts'
+import type { SiteInfo } from '../../../shared/logins.ts'
+import { messageOf } from '../../message-of.ts'
 import { detailsOf, SiteFields, textOf } from './SiteFields.tsx'
-import { useText } from './text.ts'
+import { useText } from '../../text.ts'
 
 interface Props {
   start: SiteInfo

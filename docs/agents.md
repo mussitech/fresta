@@ -5,8 +5,8 @@ talks to the browser on the same computer and opens it on the first call. No por
 
 ## Connect
 
-Press **Connect your agents** on a new tab, or choose them in Settings, **Agents**
-(`fresta://settings/agents`). For each program, Fresta:
+Press **Connect your agents** on a new tab, or choose them in Settings, **Agents**,
+**Connect programs** (`fresta://settings/agents/connect`). For each program, Fresta:
 
 1. adds the MCP server `fresta` to its settings, for your user;
 2. installs the skill `fresta`, where the program supports skills;
@@ -63,13 +63,13 @@ Each tool describes itself to the agent. The definitions are in
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
   its own: signing in or out there changes no other tab. It is gone when the browser closes.
-- An agent asks before it signs in with a saved account. **Just this time** is one sign-in, two-step and
+- An agent asks before it signs in with a saved account. **This time** is one sign-in, two-step and
   2FA included, by the agent that asked; one that does not finish can be tried again for five minutes.
   With `open_tab` and `as` it covers one tab and the sign-in in it.
   **Always on this site** is for every agent and project, and every account of that site, also ones saved
   later.
 - An agent can create an account, or change a password, without seeing one: the browser makes it up, fills
-  it in and saves it. It asks first: **Just this time** is one new account, which that agent may then sign
+  it in and saves it. It asks first: **This time** is one new account, which that agent may then sign
   in to; **Always on this site** lets every agent create accounts there and sign in to the ones agents
   created. Changing the password of an account you saved yourself is asked every time, and a yes lasts
   five minutes or until the site takes or refuses the new password. The old one stays until then, and only the agent
@@ -79,26 +79,31 @@ Each tool describes itself to the agent. The definitions are in
   not type or import: when another takes its place, or a change is not confirmed, it is put aside and shows
   with the saved one. One it cannot tell about, saved by an earlier version or typed when Fresta already
   had it, is treated the same. Your own password goes when you replace it yourself. An account keeps up to
-  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then remove the
-  account and save it again. A "no" to
-  creating an account holds for five minutes on
-  that site, whatever nickname comes next. Typing a password into an account an agent created makes it
-  yours, and ends the permissions given for that account.
-- Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
-  account (**Sign in**), or also creating accounts (**Sign in and create**). An agent that works with
-  nobody around needs one of the last two, or an "always" you already gave. Whoever had **Always allow**
-  in 1.1.0 is on **Sign in**.
+  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then clear the
+  ones put aside, under the account's edit form in Settings, **Accounts**. A "no" to creating an account
+  holds for five minutes on that site, whatever nickname comes next. Typing a password into an account an
+  agent created makes it yours, and ends the permissions given for that account.
+- A question card names the site on a line of its own. The names in it, of the agent, the session and the
+  account, are what programs and agents chose.
+- Settings, **Agents**, **Account access**, chooses what is not asked: nothing (**Always ask**), signing in with
+  any saved
+  account (**Sign in without asking**), or also creating accounts (**Sign in and create accounts without
+  asking**). An agent that works with nobody around needs one of the last two, or an "always" you already
+  gave. Whoever had **Always allow** in 1.1.0 is on **Sign in without asking**.
+- Every permission kept is listed in Settings, **Agents**, **Permissions given**, and removed there. After a
+  removal the list
+  says whether something else still allows it. The edit form of an account shows who can use it.
 - Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
-  for. What lets agents use an account is listed when you edit it, in Settings, **Accounts**, where you
-  can remove it. The permission to create accounts on a site shows with every account of that site.
+  for. One that also let a program create accounts on the site shows as two, removed one at a time.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file, you chose
-  **Always here** for that site, or Settings, **Agents**, says **Send without asking**. A missing file, a
+  **Always on this site** for that site, or Settings, **Agents**, **Files**, says **Send without asking**. A
+  missing file, a
   folder or a file with no read access is an error, with nothing asked.
 - Downloads go to `Downloads/Fresta` without a question. With **Downloading files** on **Always ask**,
   the file has no path until the person says yes: `wait_for_download` says it is still waiting, or that it
   was refused. Do not try another way to get a refused file.
-- What you allow with **Always here**, for sending or downloading, covers every agent and project on that
-  site, and is listed in Settings, **Agents**, where it can be removed.
+- What you allow with **Always on this site**, for sending or downloading, covers every agent and project on that
+  site, and is listed in Settings, **Agents**, **Permissions given**, where it can be removed.
 - Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
   tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
   recent `default` window, and moving a tab between windows preserves agent routing).
@@ -107,4 +112,4 @@ Each tool describes itself to the agent. The definitions are in
   control (refusing password, OTP, payment and blocked-frame fields).
 - When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
   follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
-  optional sound toggle) in Settings, **Agents**.
+  optional sound toggle) in Settings, **Agents**, **Alerts**.

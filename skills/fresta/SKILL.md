@@ -55,7 +55,7 @@ Use the `fresta` MCP tools. The browser opens by itself on the first call, conne
 ## Files
 
 - After clicking a download: `wait_for_download` returns and clears the next downloaded file path.
-- `upload_files` asks the person first, unless they chose **Always here** for that site or your own tabs
+- `upload_files` asks the person first, unless they chose **Always on this site** for that site or your own tabs
   downloaded the file.
 
 ## Test a site

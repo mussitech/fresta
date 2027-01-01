@@ -51,6 +51,7 @@ export function erasuresOf(command: BrowserCommand['type'], url?: string): Erasu
       return url === undefined ? [] : [remove('history.json'), { kind: 'past', url }]
     case 'remove-login':
     case 'remove-agent-permission':
+    case 'clear-set-aside-passwords':
       return [remove('accounts')]
     case 'remove-download':
     case 'clear-downloads':

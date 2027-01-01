@@ -1,0 +1,206 @@
+/* The side menu of the settings, and where it and the screen sit. */
+.settings {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.settings > main {
+  grid-area: 1 / 2 / -1;
+}
+.settings-menu {
+  grid-area: 1 / 1 / -1;
+  width: 244px;
+  border-right: 1px solid var(--border-subtle);
+  overflow: hidden auto;
+}
+.menu-toggle {
+  display: none;
+}
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 24px 12px;
+}
+.settings-menu .menu-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+.settings-menu .menu-row:hover:not([aria-current]) {
+  background: #ffffff08;
+  color: var(--text);
+}
+.settings-menu .menu-row[aria-current] {
+  background: var(--surface);
+  box-shadow:
+    inset 0 1px 0 #ffffff0f,
+    inset 0 0 0 1px var(--border-subtle);
+  color: var(--text);
+}
+.settings-menu .menu-head[aria-expanded='true'],
+.settings-menu .menu-head[data-holds] {
+  color: var(--text);
+}
+.settings-menu .menu-head[data-holds] .app-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.settings-menu .app-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-control);
+  background: #ffffff0b;
+}
+.settings-menu .app-icon .glyph {
+  width: 15px;
+  height: 15px;
+}
+.menu-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-menu .count {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ffffff0c;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  opacity: 1;
+}
+.settings-menu [aria-current] .count {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.menu-arrow {
+  display: grid;
+  flex: none;
+  color: var(--muted);
+  transition: rotate var(--motion-drawer) var(--ease-out);
+}
+.menu-arrow .glyph {
+  width: 14px;
+  height: 14px;
+}
+.menu-head[aria-expanded='true'] .menu-arrow {
+  rotate: 90deg;
+}
+/* Shut, what is inside leaves the Tab order and the screen reader. */
+.menu-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--motion-drawer) var(--ease-out),
+    visibility var(--motion-drawer);
+}
+.menu-fold.open > .menu-panel {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+.menu-panel > div {
+  display: grid;
+  gap: 1px;
+  min-height: 0;
+  overflow: hidden;
+  /* Under the group's icon, a line that holds its screens together. */
+  margin-left: 19px;
+  padding-left: 16px;
+  border-left: 1px solid var(--border-subtle);
+}
+.menu-fold.open > .menu-panel > div {
+  margin-block: 2px 8px;
+}
+.settings-menu .menu-panel .menu-row {
+  min-height: 32px;
+  padding-left: 10px;
+  font-size: 13px;
+  font-weight: 450;
+}
+.settings-menu :is(.menu-row, .menu-toggle):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+@container (width < 760px) {
+  .settings-menu {
+    width: 208px;
+  }
+  .menu-list {
+    padding: 20px 8px;
+  }
+}
+/* No room beside the screen: the menu is one row above it, and opens over it. */
+@container (width < 520px) {
+  .settings > main {
+    grid-area: 2 / 1 / -1 / -1;
+    padding: 20px 12px 112px;
+  }
+  .settings-menu {
+    position: relative;
+    z-index: 1;
+    grid-area: 1 / 1 / 2 / -1;
+    width: 100%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    overflow: visible;
+  }
+  .settings-menu .menu-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 8px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-toggle[aria-expanded='true'] .menu-arrow {
+    rotate: 180deg;
+  }
+  .menu-list {
+    display: none;
+  }
+  .settings-menu.shown .menu-list {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    display: flex;
+    max-height: calc(100vh - var(--toolbar-height) - 49px);
+    padding: 8px;
+    border-bottom: 1px solid var(--border-overlay);
+    background: var(--surface-overlay);
+    box-shadow: var(--shadow-overlay);
+    overflow-y: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-arrow,
+  .menu-panel {
+    transition: none;
+  }
+}

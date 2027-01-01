@@ -1,13 +1,18 @@
 import {
   isAgentPrompt,
+  isAllowedByChoice,
   isFileAction,
   nicknameOf,
+  type AgentPermission,
+  type StillAllowed,
+  type Choices,
   type AgentAction,
   type LoginAnswer,
   type LoginForm,
   type LoginInfo,
   type LoginKind,
   type LoginPrompt,
+  signInSiteActions,
   siteOf,
   type SiteInfo,
 } from '../../shared/logins.ts'
@@ -35,6 +40,11 @@ const NO_LASTS = 5 * 60_000
 const ONCE_LASTS = 5 * 60_000
 /** A download nobody allows in this long is cancelled. */
 const DOWNLOAD_WAIT = 5 * 60_000
+
+/** An agent the browser knows nothing of: what it may do, every agent may. */
+const NOBODY: Asker = { client: '', folder: '', name: '' }
+
+type Deed = { action: 'sign-in'; login: LoginInfo } | { action: 'create'; origin: string }
 
 /** One "just this time": one sign-in, one new account or one password change. */
 interface Once {
@@ -714,14 +724,17 @@ export class LoginDesk {
   /** The person said that agents need not ask to send files to this site. */
   maySend(origin: string): boolean {
     if (this.#isDisposed()) return false
-    return this.#files().agentUploads === 'any-site' || this.#vault.isSiteAllowed(origin, 'upload')
+    return (
+      isAllowedByChoice('upload', this.#choices()) || this.#vault.isSiteAllowed(origin, 'upload')
+    )
   }
 
   /** The person said that agents need not ask to download from this site. */
   mayDownload(origin: string): boolean {
     if (this.#isDisposed()) return false
     return (
-      this.#files().agentDownloads === 'any-site' || this.#vault.isSiteAllowed(origin, 'download')
+      isAllowedByChoice('download', this.#choices()) ||
+      this.#vault.isSiteAllowed(origin, 'download')
     )
   }
 
@@ -1141,19 +1154,53 @@ export class LoginDesk {
   }
 
   /** Also ends the "just this time" it covered, or the agent would go on with it. */
-  async removePermission(id: string): Promise<void> {
-    if (this.#isDisposed()) return
+  async removePermission(id: string): Promise<StillAllowed> {
+    if (this.#isDisposed()) return 'no'
     const removed = this.#vault.permissions().find((permission) => permission.id === id)
+    const askers = removed ? this.#vault.askers(removed.origin) : []
     await this.#vault.removePermission(id)
-    if (!removed) return
+    if (!removed) return 'no'
     const { origin, account, action } = removed
-    if (isFileAction(action)) {
-      this.#onChange()
-      return
+    if (!isFileAction(action)) {
+      const ids = account ? [account.id] : this.#vault.list(origin).map((login) => login.id)
+      this.#dropOnce((once) => once.origin === origin || ids.some((id) => once.account === id))
     }
-    const ids = account ? [account.id] : this.#vault.list(origin).map((login) => login.id)
-    this.#dropOnce((once) => once.origin === origin || ids.some((id) => once.account === id))
     this.#onChange()
+    return this.#stillAllowed(removed, askers)
+  }
+
+  /** What still allows what `removed` did, asked of the same rule as an agent at work. */
+  #stillAllowed(
+    { origin, action, agent, account }: AgentPermission,
+    askers: readonly Asker[],
+  ): StillAllowed {
+    const isChosen = isAllowedByChoice(action, this.#choices())
+    if (isChosen) return 'choice'
+    if (isFileAction(action)) return 'no'
+    const all = this.#vault.list(origin)
+    const own = account ? all.filter((login) => login.id === account.id) : all
+    const signIns = (logins: LoginInfo[]): Deed[] =>
+      logins.map((login) => ({ action: 'sign-in', login }))
+    // A permission for the site to create also signs in to what agents created.
+    const covered: Deed[] =
+      action === 'sign-in'
+        ? signIns(own)
+        : [
+            { action, origin },
+            ...signIns(agent === null ? all.filter(({ byAgent }) => byAgent) : []),
+          ]
+    const whom =
+      agent === null
+        ? [NOBODY, ...askers]
+        : askers.filter(({ name, folder }) => name === agent.name && folder === agent.folder)
+    const still = covered.map((deed) => whom.some((asker) => this.#may(asker, deed)))
+    if (!still.includes(true)) return 'no'
+    // One for the whole site also covered what is saved later.
+    return agent !== null && still.every(Boolean) ? 'permission' : 'part'
+  }
+
+  #choices(): Choices {
+    return { agentAccounts: this.#level(), ...this.#files() }
   }
 
   /** The person changed or removed the account: no agent has any claim left on it. */
@@ -1231,17 +1278,12 @@ export class LoginDesk {
   }
 
   /** The one place that says what an agent may do without being asked. */
-  #may(
-    agent: Agent,
-    deed: { action: 'sign-in'; login: LoginInfo } | { action: 'create'; origin: string },
-  ): boolean {
-    const level = this.#level()
+  #may(agent: Asker, deed: Deed): boolean {
+    const isChosen = isAllowedByChoice(deed.action, this.#choices())
     if (deed.action === 'create') {
       const { origin } = deed
       return (
-        level === 'create' ||
-        this.#vault.isSiteAllowed(origin, 'create') ||
-        this.#vault.mayAdd(origin, agent)
+        isChosen || this.#vault.isSiteAllowed(origin, 'create') || this.#vault.mayAdd(origin, agent)
       )
     }
     const login = this.#vault.find(deed.login.id)
@@ -1249,9 +1291,8 @@ export class LoginDesk {
     if (login?.origin !== deed.login.origin) return false
     const { id, origin, byAgent } = login
     return (
-      level !== 'ask' ||
-      this.#vault.isSiteAllowed(origin, 'sign-in') ||
-      (byAgent && this.#vault.isSiteAllowed(origin, 'create')) ||
+      isChosen ||
+      signInSiteActions(byAgent).some((action) => this.#vault.isSiteAllowed(origin, action)) ||
       this.#vault.isAllowed(id, agent)
     )
   }

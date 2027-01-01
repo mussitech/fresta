@@ -62,7 +62,7 @@ import {
   profilesPopoverBounds,
   resolveProfileColorCss,
 } from '../src/shared/profiles.ts'
-import { settingsSectionOf, VISIBLE_SETTINGS_SECTIONS } from '../src/shared/settings.ts'
+import { settingsSectionOf, visibleSettingsSections } from '../src/shared/settings-screens.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 import { trySymlinkFile } from './symlink.ts'
 
@@ -964,7 +964,7 @@ void test('profileInitials, profilesPopoverBounds, and fresta://profiles setting
   assert.equal(profileInitials('👩‍💻 Dev'), '👩‍💻')
   assert.equal(profileInitials('   '), '?')
 
-  assert.equal(VISIBLE_SETTINGS_SECTIONS.includes('profiles'), true)
+  assert.equal(visibleSettingsSections().includes('profiles'), true)
   assert.equal(settingsSectionOf('fresta://profiles'), 'profiles')
   assert.equal(settingsSectionOf('fresta://settings/profiles'), 'profiles')
 

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { plainAddress, type Visit, type VisitedBy } from '../shared/visits.ts'
-import { CLOSE, CLOCK } from './icons.tsx'
-import { Monogram } from './Monogram.tsx'
-import { SearchField } from './SearchField.tsx'
-import { Segments } from './Segments.tsx'
-import type { Texts } from '../shared/i18n/en.ts'
-import { TIME } from './time.ts'
-import { useText } from './text.ts'
+import { plainAddress, type Visit, type VisitedBy } from '../../../shared/visits.ts'
+import { CLOSE, CLOCK } from '../../icons.tsx'
+import { Monogram } from '../../Monogram.tsx'
+import { SearchField } from '../../SearchField.tsx'
+import { Segments } from '../../Segments.tsx'
+import type { Texts } from '../../../shared/i18n/en.ts'
+import { TIME } from '../../time.ts'
+import { useText } from '../../text.ts'
+import { Empty } from '../Empty.tsx'
+import { focusAfterRemoving } from '../focus.ts'
 
 const WHO: readonly VisitedBy[] = ['all', 'person', 'agents']
 
@@ -45,8 +47,12 @@ function Row({ visit }: { visit: Visit }) {
       <button
         className="icon small"
         aria-label={common.removeNamed(title || address)}
+        data-remove=""
         title={words.remove}
-        onClick={() => void run({ type: 'remove-visit', id })}
+        onClick={(event) => {
+          focusAfterRemoving(event.currentTarget, 'li.visit', '[data-remove]')
+          void run({ type: 'remove-visit', id })
+        }}
       >
         {CLOSE}
       </button>
@@ -109,11 +115,11 @@ export function HistorySection({ version }: { version: number }) {
         />
       </div>
       {visits?.length === 0 && (
-        <div className="card empty">
-          {CLOCK}
-          <h2>{text ? words.notFound : words.empty}</h2>
-          <p>{text ? words.notFoundHint : words.emptyHint}</p>
-        </div>
+        <Empty
+          icon={CLOCK}
+          title={text ? words.notFound : words.empty}
+          hint={text ? words.notFoundHint : words.emptyHint}
+        />
       )}
       {[...days].map(([day, list]) => (
         <section key={day} className="account-group">
