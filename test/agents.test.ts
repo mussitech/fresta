@@ -121,6 +121,7 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
 
 void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
   assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
+  assert.equal(visible('ad\uFFFCmin\u070F'), 'ad⟨U+FFFC⟩min⟨U+070F⟩')
   assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(4)}b`)
   assert.equal(cleanName(`ก${'\u0E49'.repeat(40)}`, 60), `ก${'\u0E49'.repeat(8)}`)
   for (const name of [

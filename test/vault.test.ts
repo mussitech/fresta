@@ -455,7 +455,7 @@ void test('an agent cannot ask for an account that reads as another of the site'
   const vault = new Vault(newPath(), cipher)
   await vault.save({ ...form, name: 'admin one' })
   const desk = deskOf(vault)
-  const twin = { ...form, name: 'ａdmin  one', password: '' }
+  const twin = { ...form, name: 'ａdmin\uFFFC  one\u070F', password: '' }
   await assert.rejects(desk.request(agent, twin, 5), /reads the same as "admin one"/)
   assert.equal(desk.prompt, null)
 })
