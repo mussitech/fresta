@@ -391,12 +391,11 @@ function startApp(): void {
    */
   const waitingAgentsOf = (target: ProfileContext): number => {
     const requests = requestsOf(waitingTargetsOf(target))
-    const prompting = new Set(target.desk.pendingAgentPrompts().map(({ agentId }) => agentId))
     return target.agents
       .all()
       .filter(
         ({ id, connected, needs }) =>
-          connected && (needs !== null || prompting.has(id) || requests.has(id)),
+          connected && (needs !== null || target.desk.isWaiting(id) || requests.has(id)),
       ).length
   }
 
