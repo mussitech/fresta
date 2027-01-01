@@ -604,10 +604,10 @@ export class Tabs {
         this.#errors.delete(id)
         this.#certErrors.delete(id)
         this.#stagedCerts.delete(id)
-        // An agent's tab is not sent to a site that is kept from it. Nor is what no server gave, such
-        // as a `blob:`, asked for again.
-        const isKept = this.#owners.has(id) && isOfSite
-        const next = isKept || !isWebUrl(url) ? 'about:blank' : url
+        // An agent's tab is not sent to a site that is kept from it. Nor is a `blob:` of the site
+        // asked for again: no server has it.
+        const isDropped = isOfSite && (this.#owners.has(id) || !isWebUrl(url))
+        const next = isDropped || url === '' ? 'about:blank' : url
         this.#head(id, next)
         this.#askAgain(page, next, (to) => {
           this.#load(page, to)
@@ -1353,9 +1353,9 @@ export class Tabs {
     }
     const onDidNavigate = (_event: Electron.Event, url: string, status: number): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
-      // Not a `blob:`, which the page left on the screen can make, nor the blank page on the way.
-      const isAskedBlank = url === 'about:blank' && this.#asleep.get(id)?.url === url
-      if (/^https?:/i.test(url) || isAskedBlank) this.#distrusted.delete(id)
+      // Not a `blob:` that the page left on the screen can make, nor the blank page on the way.
+      const isAsked = this.#asleep.get(id)?.url === url
+      if (isAsked || /^https?:/i.test(url)) this.#distrusted.delete(id)
       // An empty tab opens a blank page of its own, maybe after the person typed an address.
       if (url !== 'about:blank') {
         this.#spawnedFrom.delete(id)
