@@ -270,18 +270,54 @@ void test('no write loses a password that may be the only copy', async () => {
           const mayGo = new Set<string>()
           // The person's own, which they replace themselves.
           const isTheirs = state === 'typed by the person' && !name.startsWith('agent')
-          if (isTheirs && after.password !== before.next) mayGo.add(before.password)
+          // Only by saving another password, or signing in by email, do they give theirs up.
+          const isReplaced = method === 'save' && after.password !== before.password
+          if (isTheirs && isReplaced && after.password !== before.next) mayGo.add(before.password)
           if (method === 'withdrawNext') mayGo.add(before.next ?? '')
           const kept = held(after)
           const lost = held(before).filter((one) => !kept.includes(one) && !mayGo.has(one))
           if (lost.length > 0) failures.push(`${label}: lost ${lost.join(', ')}`)
           assert.equal(new Set(kept).size, kept.length, label)
+          // What was typed to take its place is held.
+          const typed: Record<string, string | undefined> = {
+            'typed: a new one': 'typed',
+            'typed: another username': 'typed',
+            'card: a new one': 'typed',
+            'typed: one set aside': before.discarded[0] ?? 'typed',
+            'typed: the one waiting': before.next ?? 'typed',
+          }
+          const written = method === 'save' ? typed[name] : undefined
+          if (written !== undefined) assert.ok(kept.includes(written), label)
           if (isTheirs && name === 'typed: a new one') assert.ok(!kept.includes('in use'), label)
         }
       }
     }
   }
   assert.deepEqual(failures, [])
+})
+
+void test('V1: a password the vault had in another account is not marked as typed', async () => {
+  const vault = new Vault(newPath(), cipher)
+  await vault.save({ ...form, password: 'made up' }, true)
+  // Copied from there by the person, by hand and from a file.
+  await vault.save({ ...form, name: 'two', username: 'bob', password: 'made up' })
+  await vault.importLogins([
+    { url: site, name: 'three', username: 'eve', password: 'made up', code: '' },
+  ])
+  for (const { id } of vault.list().filter((login) => !login.byAgent)) {
+    await vault.save({ ...form, id, name: id, username: 'ana', password: 'typed' })
+    assert.deepEqual(vault.reveal(id).discarded, ['made up'])
+  }
+})
+
+void test('V2: what says the person typed a password goes with it', async () => {
+  const path = newPath()
+  const vault = new Vault(path, cipher)
+  const { id } = await vault.save(form)
+  const marked = async () => (await cipher.decrypt(readFileSync(path))).includes('typedByPerson')
+  assert.equal(await marked(), true)
+  await vault.save({ ...form, id, kind: 'email', password: '' })
+  assert.equal(await marked(), false)
 })
 
 void test('agents stop while one place is free, and what is typed still fits', async () => {

@@ -157,6 +157,10 @@ const promoted = (login: Login, next: string): Login => ({
 const digestOf = (password: string): string =>
   createHash('sha256').update(password).digest('base64')
 
+/** Every password an account holds: the one in use, the one waiting and those set aside. */
+const passwordsIn = ({ password, next = '', discarded = [] }: Login): string[] =>
+  [password, next, ...discarded].filter((one) => one !== '')
+
 /** The person typed or imported the one in use, and so knows it. Unknown means no. */
 const isTypedByPerson = ({ password, typedByPerson }: Login): boolean =>
   typedByPerson === digestOf(password)
@@ -180,7 +184,12 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
   )
   const rest = { ...after }
   delete rest.discarded
-  return aside.length === 0 ? rest : { ...rest, discarded: aside }
+  const kept = aside.length === 0 ? rest : { ...rest, discarded: aside }
+  // What says who typed a password goes with that password.
+  if (!passwordsIn(kept).some((one) => digestOf(one) === kept.typedByPerson)) {
+    delete kept.typedByPerson
+  }
+  return kept
 }
 
 /**
@@ -417,8 +426,8 @@ export class Vault {
       const isTakenOver = known?.byAgent === true && !isAgents
       const grants = known?.username === username && !isTakenOver ? known.grants : []
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
-      // One the vault already had stays as it was: the person may have only copied it from here.
-      const held = [known?.password, known?.next, ...(known?.discarded ?? [])]
+      // One the vault already had, in any account, may have been made up and only copied from here.
+      const held = logins.flatMap(passwordsIn)
       const isNews = !byAgent && form.password !== '' && !held.includes(form.password)
       const typedByPerson = isNews ? digestOf(password) : known?.typedByPerson
       const login: Login = {
@@ -481,6 +490,7 @@ export class Vault {
         return candidate
       }
 
+      const held = new Set(logins.flatMap(passwordsIn))
       const imported: Login[] = []
       for (const row of rows) {
         const typed = originOfCsvUrl(row.url)
@@ -507,7 +517,7 @@ export class Vault {
           username,
           kind: 'password',
           password: row.password,
-          typedByPerson: digestOf(row.password),
+          ...(!held.has(row.password) && { typedByPerson: digestOf(row.password) }),
           code,
           grants: [],
         })
@@ -731,12 +741,7 @@ export class Vault {
   passwordsOf(origin: string): { passwords: string[]; origins: string[] } {
     const site = this.siteFor(origin)
     const own = this.#logins.filter((login) => login.origin === site.origin)
-    return {
-      passwords: own
-        .flatMap(({ password, next = '', discarded = [] }) => [password, next, ...discarded])
-        .filter((password) => password !== ''),
-      origins: [site.origin, ...site.domains],
-    }
+    return { passwords: own.flatMap(passwordsIn), origins: [site.origin, ...site.domains] }
   }
 
   /** The account with its secrets: only for filling a page in. */
