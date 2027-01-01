@@ -166,6 +166,8 @@ export interface LoginForm {
   id?: string
   /** The account this request of an agent already saved, while not all it asked for is done. */
   savedId?: string
+  /** Which of the forms agents asked for this is: each one starts clean. */
+  asked?: number
   origin: string
   name: string
   username: string
