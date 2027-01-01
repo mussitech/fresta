@@ -12,6 +12,7 @@ import { SaveCard } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
 import { insideQuotes } from '../shared/unseen.ts'
+import { isolated } from './isolated.tsx'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
@@ -20,21 +21,6 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   const slash = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
   if (slash < 0 || slash === filePath.length - 1) return { dir: '', name: filePath }
   return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
-}
-
-/** The text with each of these kept apart, so that none reorders what is around it. */
-function isolated(
-  text: string,
-  names: string[],
-  show: (name: string) => ReactNode = (name) => <bdi>{name}</bdi>,
-): ReactNode {
-  const escaped = names
-    .filter((name) => name !== '')
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  if (escaped.length === 0) return text
-  return text
-    .split(new RegExp(`(${escaped.join('|')})`))
-    .map((part, index) => (index % 2 === 1 ? <Fragment key={index}>{show(part)}</Fragment> : part))
 }
 
 /** The site, on a line of its own that no name can push away; it breaks only before its end. */
@@ -131,7 +117,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         <span className="ask-key">{listed ? FILE : KEY}</span>
         <div>
           <h1 id="ask">{isolated(title, [quoted, host])}</h1>
-          <p className="label">
+          <p className="ask-where">
             {'folder' in prompt
               ? isolated(ask.worksIn(prompt.folder), [prompt.folder], (folder) => (
                   <FileName name={folder} />

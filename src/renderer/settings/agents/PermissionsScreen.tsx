@@ -24,6 +24,7 @@ import {
 } from '../../icons.tsx'
 import { Empty } from '../Empty.tsx'
 import { focusAfterRemoving } from '../focus.ts'
+import { isolated } from '../../isolated.tsx'
 import { Monogram } from '../../Monogram.tsx'
 import { SearchField } from '../../SearchField.tsx'
 import { useText } from '../../text.ts'
@@ -38,15 +39,25 @@ const ICONS: Record<AgentAction, ReactNode> = {
   download: DOWNLOAD,
 }
 
-function labelOf({ action, account }: AgentPermission, { record }: Texts['agents']): string {
-  if (action === 'sign-in') return account ? record.oneAccount(account.name) : record.anyAccount
-  return record[action]
+/** What the row says was allowed, and the names in it that others chose. */
+function labelOf(
+  { action, account }: AgentPermission,
+  { record }: Texts['agents'],
+): { text: string; names: string[] } {
+  if (action !== 'sign-in') return { text: record[action], names: [] }
+  if (!account) return { text: record.anyAccount, names: [] }
+  return { text: record.oneAccount(account.name), names: [account.name] }
 }
 
-function whoOf({ agent }: AgentPermission, { record }: Texts['agents']): string {
-  if (agent === null) return record.allAgents
-  const { name, folder } = agent
-  return folder === '' ? name : record.inFolder(name, visible(folder))
+function whoOf(
+  { agent }: AgentPermission,
+  { record }: Texts['agents'],
+): { text: string; names: string[] } {
+  if (agent === null) return { text: record.allAgents, names: [] }
+  const name = agent.name
+  const folder = visible(agent.folder)
+  if (folder === '') return { text: name, names: [name] }
+  return { text: record.inFolder(name, folder), names: [name, folder] }
 }
 
 /** An http address is another site than the https one of the same name: it says so. */
@@ -110,7 +121,8 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   const [query, setQuery] = useState('')
   const [removed, setRemoved] = useState<Removed[]>([])
   const [failed, setFailed] = useState('')
-  const [said, setSaid] = useState('')
+  /** The removal read out last: what its row says now is what is said. */
+  const [saidOf, setSaidOf] = useState('')
   const remove = (button: HTMLElement, permission: AgentPermission, index: number): void => {
     const { id } = permission
     setFailed('')
@@ -125,7 +137,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
         setRemoved((known) =>
           known.map((one) => (one.permission.id === id ? { ...one, still } : one)),
         )
-        setSaid(removedText(permission, still, words))
+        setSaidOf(id)
       },
       () => {
         setRemoved((known) => known.filter((one) => one.permission.id !== id))
@@ -142,13 +154,16 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
     if (seen !== basisOf(permissions, settings, permission.id)) return record.removedOnly
     return removedText(permission, still, words)
   }
+  const lastSaid = removed.find(({ permission }) => permission.id === saidOf)
   const rows = rowsOf(permissions, removed).map((row, index) => ({ ...row, index }))
   const isSearched = rows.length >= SEARCHED_FROM
   const needle = isSearched ? query.trim().toLowerCase() : ''
   const shown = rows.filter(({ permission }) =>
-    [siteNameOf(permission.origin), labelOf(permission, words), whoOf(permission, words)].some(
-      (text) => text.toLowerCase().includes(needle),
-    ),
+    [
+      siteNameOf(permission.origin),
+      labelOf(permission, words).text,
+      whoOf(permission, words).text,
+    ].some((text) => text.toLowerCase().includes(needle)),
   )
   const sites = [...Map.groupBy(shown, ({ permission }) => permission.origin)]
   const isAllOpen =
@@ -164,7 +179,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
         <p>{isKnown && rows.length === 0 ? record.emptyHint : record.hint}</p>
       </header>
       <span className="sr-only" role="status" aria-live="polite">
-        {said}
+        {lastSaid && goneText(lastSaid)}
       </span>
       {!isOpen ? (
         <Empty icon={KEY} title={accounts.locked} hint={accounts.lockedHint} />
@@ -208,13 +223,14 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                 {own.map(({ permission, gone, index }) => {
                   const { id, action, at } = permission
                   const label = labelOf(permission, words)
+                  const who = whoOf(permission, words)
                   if (gone) {
                     return (
                       <li key={id} className="permission removed" data-id={id}>
                         <span className="permission-icon">{CHECK}</span>
                         <span className="grant">
                           <strong>{goneText(gone)}</strong>
-                          <small>{label}</small>
+                          <small>{isolated(label.text, label.names)}</small>
                         </span>
                       </li>
                     )
@@ -224,13 +240,13 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                       <span className="permission-icon">{ICONS[action]}</span>
                       <span className="grant">
                         <strong>
-                          {label}
+                          {isolated(label.text, label.names)}
                           {isCovered(permission) && (
                             <span className="chip-covered">{record.covered}</span>
                           )}
                         </strong>
                         <small>
-                          <bdi>{whoOf(permission, words)}</bdi> ·{' '}
+                          {isolated(who.text, who.names)} ·{' '}
                           {at === null ? (
                             <span className="undated">{record.undated}</span>
                           ) : (
@@ -246,8 +262,8 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                       <button
                         type="button"
                         className="icon remove"
-                        aria-label={record.remove(label, site)}
-                        title={record.remove(label, site)}
+                        aria-label={record.remove(label.text, site)}
+                        title={record.remove(label.text, site)}
                         onClick={(event) => {
                           remove(event.currentTarget, permission, index)
                         }}

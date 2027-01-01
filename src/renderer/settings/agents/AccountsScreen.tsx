@@ -15,7 +15,7 @@ export function AccountsScreen({ settings }: { settings: Settings }) {
         <h1>{titles.accountAccess}</h1>
         <p>{words.accountsIntro}</p>
       </header>
-      <section className="card">
+      <section className="card may">
         <Choices
           label={may.accounts}
           icon={KEY}

@@ -21,7 +21,7 @@ export function FilesScreen({ settings }: { settings: Settings }) {
         <h1>{titles.files}</h1>
         <p>{words.filesIntro}</p>
       </header>
-      <section className="card">
+      <section className="card may">
         <Choices
           label={may.upload}
           icon={UPLOAD}
