@@ -81,7 +81,7 @@ export function ProfilesSection({ currentProfile, profiles, isShown, isTabHidden
         aria-hidden="true"
         onChange={(event) => {
           const file = event.currentTarget.files?.[0]
-          if (file !== undefined) picker.takePicked(file)
+          if (file !== undefined) picker.takePicked(file, create.avatarTarget)
           event.currentTarget.value = ''
         }}
       />

@@ -98,9 +98,9 @@ export function useAvatarPicker(isShown: boolean, isBusy: () => boolean) {
     })
   }
 
-  /** What came from the system's file window, for the form that opened it. */
-  const takePicked = (file: File): void => {
-    if (targetRef.current) take(targetRef.current, file)
+  /** What came from the file input, for the form that opened it; `unasked` when none did. */
+  const takePicked = (file: File, unasked: AvatarTarget): void => {
+    take(targetRef.current ?? unasked, file)
   }
 
   return { inputRef, crop, sourceUrl, forget, drop, open, take, takePicked }
