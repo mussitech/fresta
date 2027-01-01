@@ -12,7 +12,9 @@ const KEPT = [
   String.raw`[\u200C\u200D](?<=${INDIC}${VIRAMA}.)`,
   String.raw`[\u200C\u200D](?<=${INDIC}.)(?=${VIRAMA})`,
   String.raw`\u200C(?<=${CURSIVE}\p{M}{0,8}.)(?=${CURSIVE})`,
-  String.raw`(?<=\p{Extended_Pictographic})\uFE0F`,
+  // The variant of an ideograph, as some family names are written, and a sign as text or as emoji.
+  String.raw`(?<=\p{Ideographic})[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]`,
+  String.raw`(?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?)[\uFE0E\uFE0F]`,
   String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
   String.raw`(?<=\u{1F3F4})[\u{E0030}-\u{E007A}]{2,6}\u{E007F}`,
 ]
@@ -48,7 +50,7 @@ const lengthOf = (run: string): number => run.match(/⟨[^⟩]+⟩|./gu)?.length
  * The voiced marks of Japanese and the double yod of Yiddish are themselves in their own script.
  */
 const LIKE_A_QUOTE =
-  /(?!['’])\p{Quotation_Mark}|(?<![\p{sc=Hira}\p{sc=Kana}])[\u3099\u309B\uFF9E]|(?<!\p{sc=Hebr})\u05F2(?!\p{sc=Hebr})|[`¨\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u1FCD\u1FCE\u1FDD\u1FDE\u2033\u2034\u2036\u2037\u2057\u226A\u226B\u275B-\u2760\u276E\u276F\u27EA\u27EB\u3003\u300A\u300B\u{1F676}-\u{1F678}]/gu
+  /(?!['’])\p{Quotation_Mark}|(?<![\p{sc=Hira}\p{sc=Kana}])[\u3099\u309B\uFF9E]|(?<![\u05D0-\u05EA]\p{M}*)\u05F2(?!\p{M}*[\u05D0-\u05EA])|[`¨\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u1FCD\u1FCE\u1FDD\u1FDE\u2033\u2034\u2036\u2037\u2057\u226A\u226B\u275B-\u2760\u276E\u276F\u27EA\u27EB\u3003\u300A\u300B\u{1F676}-\u{1F678}]/gu
 /** A mark with no letter under it stands by itself, and may be drawn as a quote. */
 const LOOSE_MARKS = /(?<![\p{L}\p{N}\p{M}\p{Emoji}\u200C\u200D])\p{M}+/gu
 /** What is drawn as an apostrophe. One is what it is; two read as a double quote. */
@@ -58,14 +60,24 @@ const PAIRED_APOSTROPHES = new RegExp(
   'gu',
 )
 
-/** A name as it may stand between the quotes of a sentence; empty when nothing of it is left. */
-export const insideQuotes = (name: string): string =>
-  replaceUnseen(name.slice(0, 1000), () => '')
-    .replace(LIKE_A_QUOTE, "'")
-    .replace(LOOSE_MARKS, '')
-    .replace(PAIRED_APOSTROPHES, "'")
-    .trim()
-
 /** A file or folder name as it may be shown: nothing in it passes for another name. */
 export const visible = (name: string): string =>
   replaceUnseen(name, codeOf).replace(LONG_BLANK, (run) => `⟨␣×${lengthOf(run)}⟩`)
+
+/** A name without what would pass for a quote; `loose` says what stands for a mark by itself. */
+const quoting = (name: string, loose: (marks: string) => string): string =>
+  replaceUnseen(name.slice(0, 1000), () => '')
+    .replace(LIKE_A_QUOTE, "'")
+    .replace(LOOSE_MARKS, loose)
+    .replace(PAIRED_APOSTROPHES, "'")
+    .trim()
+
+/** The name an agent gave itself, between the quotes of a sentence; empty when nothing is left. */
+export const insideQuotes = (name: string): string => quoting(name, () => '')
+
+/**
+ * An account name or username inside a sentence: what hides in it, a loose mark too, shows as its
+ * code, so that none passes for another. Only to be read: never saved, typed or compared.
+ */
+export const quotedName = (name: string, fallback: string): string =>
+  quoting(visible(name), (marks) => Array.from(marks, codeOf).join('')) || fallback
