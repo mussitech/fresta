@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener, type ServerResponse } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
+import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -258,8 +258,10 @@ async function downloads(profile: string): Promise<string> {
   return ''
 }
 
-/** A test that timed out does not go on asking. */
-/** Waits for `isSo`, and says what it was waiting for when that does not come. */
+/**
+ * Waits for `isSo`, and says what it was waiting for when that does not come. A test that timed out
+ * does not go on asking.
+ */
 async function until(
   signal: AbortSignal,
   what: string,
@@ -529,15 +531,13 @@ void test(
     const before = served
 
     await takeBack()
-    // Never secure on the way: it is a bad certificate until the warning is back.
-    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    let tab = await tabAt(profile, url)
-    while (tab?.security === 'bad-cert' && tab.certificateError === null) {
-      await sleep(50, undefined, { signal: deadline })
-      tab = await tabAt(profile, url)
-    }
-    assert.equal(tab?.security, 'bad-cert')
-    assert.ok(tab.certificateError, 'the page is still there')
+    // Never secure on the way to the warning.
+    await until(context.signal, 'the warning to be back', async () => {
+      const tab = await tabAt(profile, url)
+      assert.notEqual(tab?.security, 'secure')
+      return Boolean(tab?.certificateError)
+    })
+    assert.equal((await tabAt(profile, url))?.security, 'bad-cert')
     assert.equal(served, before)
     // Going on is the person's choice again.
     await pressWhenThere('.cert-proceed')
@@ -546,6 +546,17 @@ void test(
     )
   },
 )
+
+/** What `coming` gives, or an error that says what did not come. */
+async function within<T>(signal: AbortSignal, what: string, coming: Promise<T>): Promise<T> {
+  let come: { value: T } | undefined
+  const kept = coming.then((value) => {
+    come = { value }
+  })
+  await until(signal, what, () => Promise.race([kept.then(() => true), sleep(100, false)]))
+  assert.ok(come, what)
+  return come.value
+}
 
 /** The addresses of the pages that are open, pop-ups too. */
 async function openPages(profile: string): Promise<string[]> {
@@ -561,29 +572,12 @@ async function plainSite(profile: string): Promise<string> {
 }
 
 void test(
-  'a certificate taken back leaves no frame and no pop-up of the site open, also past a crashed tab',
+  'a certificate taken back leaves no frame, pop-up or blob of the site open',
   { timeout: 90_000 },
   async (context) => {
     let secure = ''
-    let routed = 0
-    let stalled = 0
     const { profile } = await drive(context, (request, response) => {
       response.setHeader('content-type', 'text/html')
-      // Never over: still loading when the exception is taken back.
-      if (request.url === '/slow') {
-        response.write(`<title>Slow</title>${' '.repeat(4096)}`)
-        return
-      }
-      // Its second answer never starts: what the tab loads again stays on the way.
-      if (request.url === '/stall') {
-        if (stalled++ === 0) response.write(`<title>Stall</title>${' '.repeat(4096)}`)
-        return
-      }
-      if (request.url === '/unsaid') {
-        routed++
-        response.end('<title>Unsaid</title><iframe src="data:text/html,"></iframe>')
-        return
-      }
       if (request.url !== '/host' && request.url !== '/other-host') {
         response.end(PAGE)
         return
@@ -605,23 +599,6 @@ void test(
     })
     const { accept, takeBack } = certificates(context, profile)
     const plain = await plainSite(profile)
-    // Opened first, so that it is gone over first. It has nothing to do with the site.
-    const crashed = `${plain}crashed`
-    await run(profile, { type: 'new-tab', url: crashed })
-    await until(
-      context.signal,
-      'the title Greeter at crashed',
-      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
-    )
-    // Nor has this one: what was typed in it stays.
-    const kept = `${plain}kept`
-    await run(profile, { type: 'new-tab', url: kept })
-    await until(
-      context.signal,
-      'the title Greeter at kept',
-      async () => (await tabAt(profile, kept))?.title === 'Greeter',
-    )
-    await touch(profile, kept, 'document.getElementById("n").value = "typed"')
     await accept(secure)
     await until(
       context.signal,
@@ -647,6 +624,97 @@ void test(
     await touch(profile, host, `window.open('${popup}', '_blank', 'width=300,height=300')`)
     await until(context.signal, 'the pop-up', async () =>
       (await openPages(profile)).includes(popup),
+    )
+    // A blob of the site is the site, and no server has it.
+    const blob = `${secure}blob`
+    await run(profile, { type: 'new-tab', url: blob })
+    await until(
+      context.signal,
+      'the tab of the blob',
+      async () => (await tabAt(profile, blob))?.title === 'Let in',
+    )
+    await touch(
+      profile,
+      blob,
+      'location = URL.createObjectURL(new Blob(["<title>Blobbed</title>"], { type: "text/html" }))',
+    )
+    await until(context.signal, 'the blob', async () =>
+      (await shownTabs(profile)).some((tab) => tab.title === 'Blobbed'),
+    )
+
+    await takeBack()
+    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
+    await until(deadline, 'the host to load again and its pop-up to close', async () => {
+      const tab = await tabAt(profile, host)
+      return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
+    })
+    await until(
+      deadline,
+      'the other host',
+      async () => (await tabAt(profile, other))?.title === 'Host',
+    )
+    await until(deadline, 'the blob to be gone', async () =>
+      (await shownTabs(profile)).every((tab) => !tab.url.startsWith('blob:')),
+    )
+  },
+)
+
+// None shows the site, but none can be told free of it either.
+void test(
+  'a certificate taken back asks again for what cannot be told free of it, and keeps what was typed',
+  { timeout: 90_000 },
+  async (context) => {
+    let routed = 0
+    let stalled = 0
+    const { profile } = await drive(context, (request, response) => {
+      response.setHeader('content-type', 'text/html')
+      // Never over: still loading when the exception is taken back.
+      if (request.url === '/slow') {
+        response.write(`<title>Slow</title>${' '.repeat(4096)}`)
+        return
+      }
+      // Its second answer never starts: what the tab loads again stays on the way.
+      if (request.url === '/stall') {
+        if (stalled++ === 0) response.write(`<title>Stall</title>${' '.repeat(4096)}`)
+        return
+      }
+      if (request.url === '/unsaid') {
+        routed++
+        response.end('<title>Unsaid</title><iframe src="data:text/html,"></iframe>')
+        return
+      }
+      response.end(PAGE)
+    })
+    const secure = await untrusted(context, profile, (_, response) => {
+      response
+        .setHeader('content-type', 'text/html')
+        .setHeader('cache-control', 'no-store')
+        .end('<title>Let in</title>')
+    })
+    const { accept, takeBack } = certificates(context, profile)
+    const plain = await plainSite(profile)
+    // Opened first, so that it is gone over first. It has nothing to do with the site.
+    const crashed = `${plain}crashed`
+    await run(profile, { type: 'new-tab', url: crashed })
+    await until(
+      context.signal,
+      'the title Greeter at crashed',
+      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
+    )
+    // Nor has this one: what was typed in it stays.
+    const kept = `${plain}kept`
+    await run(profile, { type: 'new-tab', url: kept })
+    await until(
+      context.signal,
+      'the title Greeter at kept',
+      async () => (await tabAt(profile, kept))?.title === 'Greeter',
+    )
+    await touch(profile, kept, 'document.getElementById("n").value = "typed"')
+    await accept(secure)
+    await until(
+      context.signal,
+      'the title Let in at secure',
+      async () => (await tabAt(profile, secure))?.title === 'Let in',
     )
     // Nor have these: a route that cannot be told free of it, and a page still loading.
     const route = `${plain}unsaid#/route`
@@ -677,22 +745,6 @@ void test(
     const opened = async (): Promise<number> =>
       (await openPages(profile)).filter((url) => popups.includes(url)).length
     await until(context.signal, 'the other pop-ups', async () => (await opened()) === 3)
-    // A blob of the site is the site, and no server has it.
-    const blob = `${secure}blob`
-    await run(profile, { type: 'new-tab', url: blob })
-    await until(
-      context.signal,
-      'the tab of the blob',
-      async () => (await tabAt(profile, blob))?.title === 'Let in',
-    )
-    await touch(
-      profile,
-      blob,
-      'location = URL.createObjectURL(new Blob(["<title>Blobbed</title>"], { type: "text/html" }))',
-    )
-    await until(context.signal, 'the blob', async () =>
-      (await shownTabs(profile)).some((tab) => tab.title === 'Blobbed'),
-    )
     const asked = routed
     await onPage(
       profile,
@@ -708,16 +760,7 @@ void test(
     )
 
     await takeBack()
-    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    await until(deadline, 'the host to load again and its pop-up to close', async () => {
-      const tab = await tabAt(profile, host)
-      return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
-    })
-    await until(
-      deadline,
-      'the other host',
-      async () => (await tabAt(profile, other))?.title === 'Host',
-    )
+    const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(30_000)])
     // What could not be read loaded again.
     await until(
       deadline,
@@ -737,9 +780,6 @@ void test(
     // Still loading is not a bad certificate, should the person stop it now.
     await until(deadline, 'the stalled tab to be asked again', () => Promise.resolve(stalled > 1))
     assert.equal((await tabAt(profile, stall))?.security, 'neutral')
-    await until(deadline, 'the blob to be gone', async () =>
-      (await shownTabs(profile)).every((tab) => !tab.url.startsWith('blob:')),
-    )
     await onPage(
       profile,
       async (evaluate) => {
@@ -780,13 +820,13 @@ void test(
       async () => (await tabAt(profile, from))?.title === 'Greeter',
     )
     await touch(profile, from, `location.href = '${secure}held'`)
-    const response = await held.promise
+    const response = await within(context.signal, 'the held request', held.promise)
 
     // The reload may close the request before it is answered.
     const answered = once(response, 'close')
     await takeBack()
     response.end('<title>Held</title>')
-    await answered
+    await within(context.signal, 'the held request to end', answered)
     const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
     await until(deadline, 'no tab to be loading', async () =>
       (await shownTabs(profile)).every((tab) => !tab.loading),
@@ -797,6 +837,120 @@ void test(
       [],
     )
     assert.ok(!(await openPages(profile)).includes(`${secure}held`))
+  },
+)
+
+/** An address in front of `site`, which can be made to leave new connections unanswered. */
+async function stallable(context: TestContext, site: string) {
+  let isStalled = false
+  const open = new Set<Socket>()
+  const front = createTcpServer((socket) => {
+    open.add(socket)
+    socket.on('error', () => undefined)
+    if (isStalled) return
+    const back = connect(Number(new URL(site).port), '127.0.0.1')
+    back.on('error', () => undefined)
+    socket.pipe(back).pipe(socket)
+    socket.on('close', () => back.destroy())
+    back.on('close', () => socket.destroy())
+  }).listen(0, '127.0.0.1')
+  await once(front, 'listening')
+  context.after(() => {
+    for (const socket of open) socket.destroy()
+    front.close()
+  })
+  return {
+    url: `https://127.0.0.1:${(front.address() as AddressInfo).port}/`,
+    stall: (): void => {
+      isStalled = true
+    },
+  }
+}
+
+// An answer that arrived before the exception was taken back is still on its way to the screen.
+void test(
+  'a certificate taken back ends a page that was about to open again over it',
+  { timeout: 90_000 },
+  async (context) => {
+    const { profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    let served = 0
+    const second = Promise.withResolvers<ServerResponse>()
+    const direct = await untrusted(context, profile, (request, response) => {
+      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+      if (request.url !== '/') response.writeHead(404).end()
+      else if (served++ === 0) response.end('<title>Forged</title>')
+      else second.resolve(response)
+    })
+    const { url, stall } = await stallable(context, direct)
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(url)
+    await until(context.signal, 'the forged page', async () => {
+      return (await tabAt(profile, url))?.title === 'Forged'
+    })
+    const busy = 20_000
+    await touch(
+      profile,
+      url,
+      `location.reload(); setTimeout(() => { const end = Date.now() + ${busy}; while (Date.now() < end); })`,
+    )
+    const blocked = Date.now()
+    const response = await within(context.signal, 'the second request', second.promise)
+    const sent = new Promise((done) => {
+      response.end('<title>Forged</title>', () => {
+        done(undefined)
+      })
+    })
+    await within(context.signal, 'the answer to be sent', sent)
+    await sleep(1000, undefined, { signal: context.signal })
+    stall()
+    await takeBack()
+    assert.ok(Date.now() - blocked < busy, 'taken back too late to prove anything')
+    // Past the time the page is busy, when what was on its way would open.
+    while (Date.now() - blocked < busy + 5000) {
+      const tab = await tabAt(profile, url)
+      assert.notEqual(tab?.security, 'secure', 'the forged page is shown as secure')
+      assert.notEqual(tab?.title, 'Forged', 'the forged page is still there')
+      await sleep(200, undefined, { signal: context.signal })
+    }
+  },
+)
+
+// Such a pop-up has no address yet, and nothing on it to lose.
+void test(
+  'a certificate taken back closes a pop-up that still waits for its first page',
+  { timeout: 90_000 },
+  async (context) => {
+    const { profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    const held = Promise.withResolvers<ServerResponse>()
+    const secure = await untrusted(context, profile, (request, response) => {
+      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+      if (request.url === '/held') held.resolve(response)
+      else response.end('<title>Let in</title>')
+    })
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(secure)
+    await until(context.signal, 'the page let in', async () => {
+      return (await tabAt(profile, secure))?.title === 'Let in'
+    })
+    const from = `${await plainSite(profile)}from`
+    await run(profile, { type: 'new-tab', url: from })
+    await until(context.signal, 'the opener', async () => {
+      return (await tabAt(profile, from))?.title === 'Greeter'
+    })
+    const count = async (): Promise<number> => (await pages(profile)).length
+    const before = await count()
+    await touch(profile, from, `window.open('${secure}held', '_blank', 'width=300,height=300')`)
+    const response = await within(context.signal, 'the first request of the pop-up', held.promise)
+    await until(context.signal, 'the pop-up', async () => (await count()) > before)
+    await takeBack()
+    response.end('<title>Held</title>')
+    await sleep(2000, undefined, { signal: context.signal })
+    // Settings, which `takeBack` closed, is no page of the count.
+    assert.equal(await count(), before, 'the pop-up is still open')
   },
 )
 
