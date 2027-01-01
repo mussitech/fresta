@@ -15,6 +15,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
 import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 
@@ -97,11 +98,18 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
   return { call, answer, refOf, profile, press: (selector: string) => press(profile, selector) }
 }
 
+// What the debugger of the browser says.
+const TARGETS = z.array(z.object({ type: z.string(), webSocketDebuggerUrl: z.string() }))
+const MESSAGE = z.tuple([z.object({ data: z.string() })])
+const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
+const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
+const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+
 /** The person's click, on the first page of the browser that has `selector`, its own screens too. */
 async function press(profile: string, selector: string): Promise<void> {
   const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
   const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
-  const targets = (await list.json()) as { type: string; webSocketDebuggerUrl: string }[]
+  const targets = TARGETS.parse(await list.json())
   for (const target of targets.filter(({ type }) => type === 'page')) {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await once(socket, 'open')
@@ -110,22 +118,38 @@ async function press(profile: string, selector: string): Promise<void> {
       const id = ++sent
       socket.send(JSON.stringify({ id, method, params }))
       for (;;) {
-        const [event] = (await once(socket, 'message')) as [MessageEvent<string>]
-        const message = JSON.parse(event.data) as { id?: number; result?: unknown }
+        const [event] = MESSAGE.parse(await once(socket, 'message'))
+        const message = REPLY.parse(JSON.parse(event.data))
         if (message.id === id) return message.result
       }
     }
+    const evaluate = async (expression: string): Promise<string | undefined> =>
+      EVALUATED.parse(
+        await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
+      ).result.value
+    const element = `document.querySelector(${JSON.stringify(selector)})`
     try {
-      const found = (await send('Runtime.evaluate', {
-        expression: `JSON.stringify(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect())`,
-        returnByValue: true,
-      })) as { result: { value?: string } }
-      if (found.result.value === undefined) continue
-      const box = JSON.parse(found.result.value) as Record<'x' | 'y' | 'width' | 'height', number>
+      // A page that has not drawn a frame yet drops what is pressed, without a word.
+      const found = await evaluate(`new Promise((done) => {
+        if (!${element}) return done(undefined)
+        setTimeout(() => done('not drawn'), 10000)
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          globalThis.pressed = new Promise((arrived) => {
+            ${element}.addEventListener('click', () => arrived('arrived'), { capture: true, once: true })
+            setTimeout(() => arrived('lost'), 10000)
+          })
+          done(JSON.stringify(${element}.getBoundingClientRect()))
+        }))
+      })`)
+      if (found === undefined) continue
+      assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
+      const box = BOX.parse(JSON.parse(found))
       const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       for (const type of ['mousePressed', 'mouseReleased']) {
         await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
       }
+      // The timer of a page not in front may be late: the click itself settles this.
+      assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
       return
     } finally {
       socket.close()
@@ -180,6 +204,46 @@ void test(
     await call('navigate', { to: 'reload' })
     await press('a[href="/file"]')
     await saved('e2e 2.csv')
+  },
+)
+
+// The tab is released, not used by the person: what it opens is still what the agent started.
+void test(
+  'a pop-up window of a pop-up downloads as who drove the tab, until the person clicks in it',
+  { timeout: 90_000 },
+  async (context) => {
+    const popUp = (to: string): string => `window.open('${to}', '_blank', 'width=300,height=300')`
+    const pages: Record<string, string> = {
+      '/': `<script>setTimeout(() => ${popUp('/outer')}, 3000)</script>`,
+      '/outer': `<script>${popUp('/inner')}</script>`,
+      '/inner':
+        '<a href="/file" download>Get file</a><script>document.querySelector("a").click()</script>',
+    }
+    const { call, press, profile } = await drive(
+      context,
+      (request, response) => {
+        if (request.url === '/file') {
+          response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
+          return
+        }
+        response.setHeader('content-type', 'text/html').end(pages[request.url ?? ''] ?? '')
+      },
+      { agentDownloads: 'ask' },
+    )
+    await call('release_tab')
+    const list = async (): Promise<string> => {
+      for (const name of await readdir(profile, { recursive: true })) {
+        if (name.endsWith('downloads.json')) return readFile(join(profile, name), 'utf8')
+      }
+      return ''
+    }
+    const first = join(profile, 'got', 'e2e.csv')
+    while (!existsSync(first) && !(await list()).includes('"cancelled"')) {
+      await sleep(50, undefined, { signal: context.signal })
+    }
+    assert.ok(!existsSync(first), 'it was saved as the download of the person')
+    await press('a[href="/file"]')
+    while (!existsSync(first)) await sleep(50, undefined, { signal: context.signal })
   },
 )
 
