@@ -497,8 +497,8 @@ test('a question names the site that asked and leads to its tab, in any window',
 test('a question about an account names its site, and a long host keeps its end', () => {
   const asked = { id: 1, origin: 'https://bank.example', agentId: 'agent-1', agent: 'Claude' }
   for (const prompt of [
-    { ...asked, kind: 'use', folder: '~/a', name: 'work', env: '' },
-    { ...asked, kind: 'change', folder: '~/a', name: 'work', env: '' },
+    { ...asked, kind: 'use', folder: '~/a', name: 'work', username: '', env: '' },
+    { ...asked, kind: 'change', folder: '~/a', name: 'work', username: '', env: '' },
     { ...asked, kind: 'add', name: 'work', username: 'me' },
   ] as const) {
     assert.match(bodyOfAgentPrompt(prompt), /bank\.example/)

@@ -15,6 +15,7 @@ import {
   signInAccessOf,
   SECRET_SHOWN_FOR,
   siteOf,
+  othersOnHost,
   type LoginForm,
   type LoginPrompt,
   type ShownAccount,
@@ -409,6 +410,36 @@ void test('files are asked for each time, until the person always allows them on
   )
 })
 
+void test('an agent cannot create an account that reads as another of the site', async () => {
+  const vault = new Vault(newPath(), cipher)
+  await vault.save({ ...form, name: 'admin one' })
+  // Full width letters and two spaces: another name to the vault, the same to the eye.
+  const twin = { ...form, name: 'ａdmin  one' }
+  await assert.rejects(vault.save(twin, true), /reads the same as "admin one"/)
+  await vault.save(twin)
+  assert.equal(vault.list(site).length, 2)
+})
+
+void test('what is asked says which account: its username, and its maker if that is all', async () => {
+  const vault = new Vault(newPath(), cipher)
+  await vault.save(form)
+  const made = await vault.save({ ...form, name: 'аdmin' }, true)
+  const desk = deskOf(vault)
+  const asked = desk.allow(agent, made, 1000)
+  const prompt = promptOf(desk)
+  assert.ok(prompt?.kind === 'use')
+  assert.deepEqual([prompt.username, prompt.madeByAgent], [form.username, true])
+  await desk.answer(prompt.id, { type: 'no' })
+  assert.equal(await asked, 'no')
+})
+
+void test('http and https of one host are neighbours, as the person reads them alike', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const one = await vault.save(form)
+  const other = await vault.save({ ...form, origin: 'http://shop.test' })
+  assert.deepEqual(othersOnHost(one, vault.list()), [other])
+})
+
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
   const vault = new Vault(newPath(), cipher)
   const login = await vault.save(form)
@@ -597,6 +628,20 @@ void test('passwords made up have every kind of character and the length asked f
     )
     assert.match(generatePassword({ length: 8, symbols: false }), /^[a-zA-Z\d]{8}$/)
   }
+})
+
+void test('the system is asked about a password by a name that hides nothing', async () => {
+  const vault = new Vault(newPath(), cipher)
+  await vault.ready
+  const { id } = await vault.save({ ...form, name: 'admin\u202E' })
+  let named = ''
+  const clipboard = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
+  const viewer = new PasswordViewer(vault, clipboard, (name) => {
+    named = name
+    return Promise.resolve(false)
+  })
+  await viewer.see(id)
+  assert.equal(named, 'admin⟨U+202E⟩')
 })
 
 void test('a password is seen by its owner only, and leaves the clipboard', async (t) => {

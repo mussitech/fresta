@@ -562,6 +562,7 @@ export const es: Texts = {
     notFoundHint: 'Prueba con un sitio, usuario, apodo o grupo.',
     emailCode: 'Código por correo',
     noUsername: 'Sin usuario',
+    madeByAgent: 'Creada por un agente',
     openHint: 'Abrir el sitio en una pestaña con la sesión propia de esta cuenta',
     passwordOf: (name) => `Contraseña de ${name}`,
     showPassword: 'Mostrar contraseña',
@@ -816,14 +817,14 @@ export const es: Texts = {
       change: 'Cambiarla',
     },
     notifyUse: (account, site) =>
-      `¿Puede usar la cuenta "${account}"${site === undefined ? '' : ` en ${site}`}?`,
+      `${site === undefined ? '' : `En ${site}: `}¿puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
     notifyAdd: (account, site) =>
-      `¿Puedes añadir la cuenta "${account}"${site === undefined ? '' : ` de ${site}`}?`,
+      `${site === undefined ? '' : `Para ${site}: `}¿puedes añadir la cuenta "${account}"?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
     notifyChange: (account, site) =>
-      `¿Puede cambiar la contraseña de "${account}"${site === undefined ? '' : ` en ${site}`}?`,
+      `${site === undefined ? '' : `En ${site}: `}¿puede cambiar la contraseña de "${account}"?`,
   },
   vault: {
     notASite: 'Esa no es la dirección de un sitio.',

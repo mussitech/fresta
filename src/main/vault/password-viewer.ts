@@ -1,4 +1,6 @@
 import { SECRET_SHOWN_FOR, type SeenPassword } from '../../shared/logins.ts'
+import { hostOf } from '../../shared/address.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 import type { Vault } from './vault.ts'
 
@@ -42,7 +44,8 @@ export class PasswordViewer<Target = unknown> {
     if (!login) throw new Error(texts().vault.gone)
     const isKnown = this.#confirmed.id === id && Date.now() < this.#confirmed.until
     if (!isKnown) {
-      if (!(await this.#isOwner(login.name, target))) return null
+      const name = quotedName(login.name, hostOf(login.origin))
+      if (!(await this.#isOwner(name, target))) return null
       if (this.#isDisposed()) return null
     }
     const { password, next, discarded } = this.#vault.reveal(id)

@@ -2,6 +2,7 @@ import {
   isAgentPrompt,
   isAllowedByChoice,
   isFileAction,
+  isToldByMaker,
   nicknameOf,
   type AgentPermission,
   type StillAllowed,
@@ -26,13 +27,13 @@ import {
   hostOf,
   makeTargets,
   ownerWindowOfTargets,
-  quotedName,
   type AnswerLoginOptions,
   type LoginOwnerResolver,
   type LoginPromptTarget,
   type PendingTargets,
 } from './prompt-targets.ts'
 import { MOST_ON_A_CARD } from './card-limit.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { freeName, type Asker, type Seen, type Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
@@ -389,7 +390,7 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        name: login.name,
+        ...this.#which(login),
         origin: login.origin,
         env,
       },
@@ -397,9 +398,19 @@ export class LoginDesk {
       answer: ({ type }) =>
         this.#grant(type, key, { agent: agent.id, account: login.id }, login.origin, 'sign-in'),
       notify: () => {
-        this.#notify(agent, texts().ask.notifyUse(quotedName(login.name, login.origin)), target)
+        this.#notify(
+          agent,
+          texts().ask.notifyUse(quotedName(login.name, hostOf(login.origin))),
+          target,
+        )
       },
     })
+  }
+
+  /** What tells the person which account a question is about. */
+  #which(login: LoginInfo): { name: string; username: string; madeByAgent: boolean } {
+    const { name, username } = login
+    return { name, username, madeByAgent: isToldByMaker(login, this.#vault.list()) }
   }
 
   /**
@@ -507,6 +518,7 @@ export class LoginDesk {
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     const { name, origin } = login
+    const which = this.#which(login)
     return this.#ask(key, allowed, waitMs, {
       agent,
       target,
@@ -516,7 +528,7 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        name,
+        ...which,
         origin,
         env,
       },
@@ -526,7 +538,7 @@ export class LoginDesk {
         return Promise.resolve()
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyChange(quotedName(name, origin)), target)
+        this.#notify(agent, texts().ask.notifyChange(quotedName(name, hostOf(origin))), target)
       },
     })
   }
@@ -965,7 +977,11 @@ export class LoginDesk {
         record.name = login.name
       },
       notify: () => {
-        this.#notify(agent, texts().ask.notifyAdd(quotedName(form.name, form.origin)), target)
+        this.#notify(
+          agent,
+          texts().ask.notifyAdd(quotedName(form.name, hostOf(form.origin))),
+          target,
+        )
       },
     })
     return told(outcome)

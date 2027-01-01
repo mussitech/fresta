@@ -7,6 +7,8 @@ import {
   siteOf,
   conflictsOf,
   mergedForm,
+  readsAsAnother,
+  twinOf,
   type Revisions,
   type ShownAccount,
   type AgentAction,
@@ -18,6 +20,7 @@ import {
 } from '../../shared/logins.ts'
 import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
 import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 
 /** Turns text into something only this computer's user can read back. */
@@ -391,7 +394,7 @@ export class Vault {
       const twin = logins.find(
         (login) => login.origin === site.origin && there.has(login.name.toLowerCase()),
       )
-      if (twin) throw new Error(texts().vault.taken(twin.name))
+      if (twin) throw new Error(texts().vault.taken(quotedName(twin.name, host)))
       const others = this.#sites.filter((other) => other.origin !== site.origin)
       const owner = others.find(({ domains }) => domains.includes(origin))
       if (owner) throw new Error(texts().vault.belongsTo(host, new URL(owner.origin).host))
@@ -506,7 +509,15 @@ export class Vault {
           login.origin === origin &&
           login.name.toLowerCase() === nickname.toLowerCase(),
       )
-      if (isTaken) throw new Error(texts().vault.taken(nickname))
+      if (isTaken) {
+        throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
+      }
+      // The person tells accounts apart by eye; what they save themselves is theirs to name.
+      if (byAgent && !known) {
+        const there = logins.filter((login) => login.origin === origin)
+        const twin = twinOf(there, nickname)
+        if (twin) throw new Error(readsAsAnother(nickname, twin.name))
+      }
       const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
       if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
       const isSame = wanted.password === '' && wanted.kind === 'password'

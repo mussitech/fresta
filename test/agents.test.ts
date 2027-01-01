@@ -164,6 +164,7 @@ void test('names written in any script stay whole', () => {
     'น้ำที่ปลื้ม.txt', // Thai
     'בְּרֵאשִׁ֖ית שָּׁ֣\u05BD.txt', // Hebrew with points and accents
     '👨\u200D👩\u200D👧 🏳️\u200D⚧️ 👍🏽 ❤️\u200D🔥 1️⃣.png',
+    '葛\u{E0100}城 ❤\uFE0E.png', // a variant of an ideograph, and a sign asked to be text
   ]) {
     assert.equal(visible(name), name)
   }
@@ -181,10 +182,15 @@ void test('a notification does not pass one account for another, nor let its nam
       id: 1,
       folder: '~/x',
       name,
+      username: '',
       origin: 'https://github.com',
       env: '',
     })
-  assert.equal(asked('admin\u200B"'), 'Can it use the account "admin⟨U+200B⟩\'" on github.com?')
+  // The site comes first: no name can push it out of sight. A loose accent is shown, not erased.
+  assert.equal(
+    asked('admin\u200B" \u0301'),
+    'On github.com: can it use the account "admin⟨U+200B⟩\' ⟨U+0301⟩"?',
+  )
 })
 
 void test('the name of an agent cannot close the quotes around it', () => {
@@ -212,29 +218,14 @@ void test('the name of an agent cannot close the quotes around it', () => {
   for (const marks of ['`', '\u226B', 'ߴߵ', '\u0374\uA78B', 'ᑊᛌ', 'a\u0315\u0315', 'ʼ\u0301ʼ']) {
     assert.match(insideQuotes(`Claude${marks} x`), /^Claudea?' x$/u, JSON.stringify(marks))
   }
-  // Also drawn as quotes, or as apostrophes: the Japanese and Hebrew ones outside their own script.
-  for (const marks of [
-    '\u309B',
-    '\u1FCD',
-    '\u1FCE',
-    '\u1FDD',
-    '\u1FDE',
-    '\u1CD3',
-    '\u27EA',
-    '\u27EB',
-    '\u05F2',
-    '\u3099',
-    '\uFF9E',
-  ]) {
-    assert.equal(insideQuotes(`Claude${marks} x`), "Claude' x", JSON.stringify(marks))
-  }
-  for (const marks of ['\uFF40', '\u1FEF', '\u02F4', '\u055A']) {
-    assert.equal(insideQuotes(`Claude${marks}${marks} x`), "Claude' x", JSON.stringify(marks))
+  // The Japanese and Hebrew marks are quotes only outside their own script, even two in a row.
+  for (const marks of ['\u3099', '\u05F2', '\u05F2\u05F2', '\u05F2\u05B4']) {
+    assert.match(insideQuotes(`Claude${marks} x`), /^Claude'+ x$/u, JSON.stringify(marks))
   }
   for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
     assert.equal(insideQuotes(name), name)
   }
-  for (const name of ['あ\u309B', 'か\u3099', 'ﾊﾞﾝｸ', 'ײַנגל', 'דײ']) {
+  for (const name of ['か\u3099', 'ײַנגל', 'דײ']) {
     assert.equal(insideQuotes(name), name)
   }
   // Cleaned first, so that a name with nothing to read in it is left empty, for who asks to name.

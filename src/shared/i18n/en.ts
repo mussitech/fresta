@@ -591,6 +591,7 @@ export const en = {
     notFoundHint: 'Try a site name, username, nickname, or group.',
     emailCode: 'Email code',
     noUsername: 'No username',
+    madeByAgent: 'Created by an agent',
     openHint: 'Open the site in a tab with this account’s own sign-in',
     passwordOf: (name: string) => `Password of ${name}`,
     showPassword: 'Show password',
@@ -841,14 +842,14 @@ export const en = {
       change: 'Change it',
     },
     notifyUse: (account: string, site?: string) =>
-      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+      `${site === undefined ? 'Can' : `On ${site}: can`} it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
     notifyAdd: (account: string, site?: string) =>
-      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
+      `${site === undefined ? 'Can' : `For ${site}: can`} you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
     notifyChange: (account: string, site?: string) =>
-      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
+      `${site === undefined ? 'Can' : `On ${site}: can`} it change the password of "${account}"?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',

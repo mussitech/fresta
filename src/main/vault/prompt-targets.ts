@@ -1,7 +1,7 @@
 /** Which window and tab each question about accounts belongs to, with nothing of the desk's state. */
 import type { AgentPrompt } from '../../shared/logins.ts'
 import { hostOf, siteLabel } from '../../shared/permissions.ts'
-import { insideQuotes, visible } from '../../shared/unseen.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 
 /** Window/tab ownership hint carried by a pending login prompt or draft. */
@@ -14,26 +14,23 @@ export interface LoginPromptTarget {
 
 export { hostOf }
 
-/** An account name between the quotes of a notification: what hides in it shows as its code. */
-export const quotedName = (name: string, origin: string): string =>
-  insideQuotes(visible(name)) || hostOf(origin)
-
 /** What is asked, naming its site: it is read away from the page that asked. */
 export function bodyOfAgentPrompt(prompt: AgentPrompt): string {
   const site = siteLabel(prompt.origin)
+  const named = (name: string): string => quotedName(name, hostOf(prompt.origin))
   switch (prompt.kind) {
     case 'use':
-      return texts().ask.notifyUse(quotedName(prompt.name, prompt.origin), site)
+      return texts().ask.notifyUse(named(prompt.name), site)
     case 'files':
       return texts().ask.notifyFiles(site)
     case 'download':
       return texts().ask.notifyDownload(site)
     case 'add':
-      return texts().ask.notifyAdd(quotedName(prompt.name, prompt.origin), site)
+      return texts().ask.notifyAdd(named(prompt.name), site)
     case 'new':
       return texts().ask.notifyNew(site)
     case 'change':
-      return texts().ask.notifyChange(quotedName(prompt.name, prompt.origin), site)
+      return texts().ask.notifyChange(named(prompt.name), site)
   }
 }
 

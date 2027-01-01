@@ -1,4 +1,4 @@
-import { brandNameOf, isLocalHost } from './address.ts'
+import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
 
 /** How a site lets this account in. */
@@ -327,13 +327,20 @@ interface AskedLogin {
   id: number
   origin: string
 }
+/** The saved account a question is about, as the person tells it from others. */
+interface AskedAbout {
+  name: string
+  username: string
+  /** Set when only who made it tells it from another. */
+  madeByAgent?: boolean
+}
 /** What an agent asks for, and waits for. */
 export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
-    | { kind: 'use'; folder: string; name: string; env: string }
+    | ({ kind: 'use'; folder: string; env: string } & AskedAbout)
     | { kind: 'files'; paths: string[] }
     | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
-    | { kind: 'change'; folder: string; name: string; env: string }
+    | ({ kind: 'change'; folder: string; env: string } & AskedAbout)
     | { kind: 'add'; name: string; username: string }
   )
 /** What the browser offers after the person signed in by hand. */
@@ -355,6 +362,37 @@ export type LoginAnswer =
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
   | { type: 'fill'; username: string; password: string; allowAgents: boolean }
+
+/** How a name reads at a glance, whatever its letter forms, case and spaces are. */
+const readingOf = (text: string): string =>
+  text.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLowerCase()
+
+/** The one of these accounts that a new one with this name would pass for. */
+export const twinOf = <Account extends { name: string }>(
+  accounts: readonly Account[],
+  name: string,
+): Account | undefined => accounts.find((other) => readingOf(other.name) === readingOf(name))
+
+/** Said to the agent that chose such a name. */
+export const readsAsAnother = (name: string, other: string): string =>
+  `"${name}" reads the same as "${other}", already saved for this site. Choose another nickname: one that differs in more than spaces, letter case or letter forms.`
+
+/** The other accounts of the host: http and https of one read alike to the person. */
+export const othersOnHost = <Account extends Pick<LoginInfo, 'id' | 'origin'>>(
+  login: Pick<LoginInfo, 'id' | 'origin'>,
+  accounts: readonly Account[],
+): Account[] =>
+  accounts.filter((other) => other.id !== login.id && hostOf(other.origin) === hostOf(login.origin))
+
+/** Whether only who made it tells this account from another: an agent did, with a username in use. */
+export const isToldByMaker = (
+  login: Pick<LoginInfo, 'id' | 'origin' | 'username' | 'byAgent'>,
+  accounts: readonly Pick<LoginInfo, 'id' | 'origin' | 'username'>[],
+): boolean =>
+  login.byAgent &&
+  othersOnHost(login, accounts).some(
+    (other) => readingOf(other.username) === readingOf(login.username),
+  )
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>
