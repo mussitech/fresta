@@ -187,6 +187,15 @@ function TabDropIndicator({ index, column }: { index: number; column?: number | 
   )
 }
 
+/** The next tab takes the focus; at the end, the one before. */
+function focusBeside(inTab: HTMLElement): void {
+  const own = inTab.closest('[data-tab-id]')
+  const tabs = [...(inTab.closest('nav')?.querySelectorAll('[data-tab-id]') ?? [])]
+  const at = tabs.findIndex((tab) => tab === own)
+  const beside = tabs[at + 1] ?? tabs[at - 1]
+  beside?.querySelector<HTMLElement>('.tab-title')?.focus()
+}
+
 function Tab({
   tab,
   active,
@@ -286,6 +295,8 @@ function Tab({
           }}
           onClick={(event) => {
             event.stopPropagation()
+            // Closed from the keyboard, the focus goes to the tab beside it, not to nowhere.
+            if (event.detail === 0) focusBeside(event.currentTarget)
             void run({ type: 'close-tab', id: tab.id })
           }}
         >

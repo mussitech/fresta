@@ -9,14 +9,16 @@ interface ImportNoticeProps {
 
 /** Inline feedback after a CSV import, reminding the person to delete the plaintext file. */
 export function ImportNotice({ result, onDismiss }: ImportNoticeProps) {
-  const { accounts: words, common } = useText()
+  const { accounts: words, common, vault } = useText()
   const isError = result.error !== undefined
   const isEmpty = !isError && result.added === 0 && result.skipped === 0 && result.failed === 0
   const tone = isError ? 'error' : !isEmpty && result.added > 0 ? 'success' : 'neutral'
   const icon = isError ? WARN : !isEmpty && result.added > 0 ? CHECK : INFO
   const summary =
     result.error !== undefined
-      ? words.importError(result.error)
+      ? result.error === 'no-keyring'
+        ? vault.noKeyring
+        : words.importError(result.error)
       : isEmpty
         ? words.importEmpty
         : words.importDone(result.added, result.skipped, result.failed)

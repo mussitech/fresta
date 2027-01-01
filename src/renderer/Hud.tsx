@@ -14,10 +14,11 @@ import {
   hudLine,
   type HudLine,
 } from '../shared/hud.ts'
-import { hostOf, siteLabel } from '../shared/permissions.ts'
+import { siteLabel } from '../shared/permissions.ts'
+import { hostOf } from '../shared/address.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
-import { colorOf, statusOf, titleOf } from './agent-status.ts'
+import { colorOf, goToAsked, statusOf, titleOf } from './agent-status.ts'
 import { MINUS } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import { SiteIcon } from './SiteIcon.tsx'
@@ -319,15 +320,11 @@ function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }
           type="button"
           className="hud-who"
           title={`${titleOf(agent)} · ${isWaiting ? words.answer : tab ? words.watch : words.openPanel}`}
-          onClick={() =>
-            void run(
-              isWaiting
-                ? { type: 'focus-waiting-agent', agentId: agent.id, fromCard: true }
-                : tab
-                  ? { type: 'select-tab', id: tab.id }
-                  : { type: 'toggle-panel' },
-            )
-          }
+          onClick={() => {
+            // With no tab to watch it opens the panel, and never closes it.
+            if (tab && !isWaiting) void run({ type: 'select-tab', id: tab.id })
+            else goToAsked(agent.id)
+          }}
         >
           <span className={isLive ? 'beacon live' : 'beacon'} />
           <strong className="label">{titleOf(agent)}</strong>
@@ -413,12 +410,12 @@ function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }
           <button
             type="button"
             className="primary compact hud-action"
-            aria-label={[`${words.goToTab}: ${elsewhere.title}`, site].filter(Boolean).join(' · ')}
-            onClick={() =>
-              void run({ type: 'focus-waiting-agent', agentId: agent.id, fromCard: true })
-            }
+            aria-label={[`${common.goToTab}: ${elsewhere.title}`, site].filter(Boolean).join(' · ')}
+            onClick={() => {
+              goToAsked(agent.id)
+            }}
           >
-            {words.goToTab}
+            {common.goToTab}
           </button>
         </div>
       )}

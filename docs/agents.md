@@ -128,6 +128,6 @@ not out of what it can read.
   text too. Without `ref` it types into the currently focused control at the cursor, or over what is
   selected, and keeps the rest, except in a `spinbutton` input, which is replaced whole (refusing password,
   OTP, payment and blocked-frame fields). `""` clears.
-- When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
-  follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
-  optional sound toggle) in Settings, **Agents**, **Alerts**.
+- On any question from an agent (`ask_human`, a site permission, an account, a file to send or a
+  download), Fresta follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to
+  front**, with an optional sound toggle) in Settings, **Agents**, **Alerts**.

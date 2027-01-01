@@ -4,6 +4,7 @@ import type { Texts } from './en.ts'
 export const pt: Texts = {
   locale: 'pt-BR',
   common: {
+    goToTab: 'Ir para a aba',
     privateTab: 'Aba anônima',
     account: 'Conta',
     accounts: 'Contas',
@@ -126,7 +127,6 @@ export const pt: Texts = {
   },
   panel: {
     openTab: 'Abrir esta aba',
-    goToTab: 'Abrir aba',
     release: 'Liberar',
     releaseHint: 'As abas passam a ser suas e o agente não pode mais usá-las',
     pauseAll: 'Pausar todos',
@@ -135,7 +135,6 @@ export const pt: Texts = {
     hint: 'Peça a um deles para abrir uma página e acompanhe aqui, ao vivo.',
   },
   hud: {
-    goToTab: 'Ir para a aba',
     watch: 'Acompanhar este agente',
     answer: 'Ir ao que ele precisa, ou abrir o painel se já está à frente',
     openPanel: 'Abrir o painel de agentes',
@@ -226,7 +225,7 @@ export const pt: Texts = {
           meaning: 'Inclui criar contas novas em qualquer site.',
         },
       },
-      accountsNote: 'Trocar sua senha sempre pergunta.',
+      accountsNote: 'Trocar a senha de uma conta que você mesmo salvou sempre pergunta.',
       upload: 'Enviar arquivos',
       uploadLevel: {
         ask: {
@@ -277,7 +276,6 @@ export const pt: Texts = {
       removedStill: 'Removida. Outra permissão ainda libera isso.',
       removedPartly: 'Removida. Parte disso continua liberada.',
       removedCovered: 'Removida. Sua escolha geral continua liberando.',
-      failed: 'Não foi possível remover a permissão. Tente de novo.',
     },
     attention: 'Quando um agente precisar de você',
     attentionModes: {
@@ -506,7 +504,7 @@ export const pt: Texts = {
     adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
-      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
+      'Cookies, cache, histórico, permissões dos sites e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
     clearIntro: 'Recomece do zero com o que os sites deixaram neste computador.',
     agentsLink: 'Permissões dos agentes ficam em Agentes.',
     openAgents: 'Abrir Agentes',
@@ -533,11 +531,11 @@ export const pt: Texts = {
       notFoundHint: 'Tente parte do site ou do que foi decidido.',
       removed: 'Removida. O site vai perguntar de novo.',
       removedInUse:
-        'Removido. O site vai pedir de novo. Uma página já aberta pode continuar usando até ser recarregada.',
+        'Removida. O site vai perguntar de novo. Uma página já aberta pode continuar usando até ser recarregada.',
       removedAds:
-        'Removido. Anúncios e rastreadores são bloqueados no próximo carregamento de uma página daqui.',
-      removedAdsOff: 'Removido. Com o bloqueador ligado, ele também bloqueia aqui.',
-      removedCertificate: 'Removido. O site vai avisar você de novo.',
+        'Removida. Anúncios e rastreadores são bloqueados no próximo carregamento de uma página daqui.',
+      removedAdsOff: 'Removida. Com o bloqueador ligado, ele também bloqueia aqui.',
+      removedCertificate: 'Removida. O site vai avisar você de novo.',
       failed: (what) => `Não foi possível remover “${what}”. Tente de novo.`,
     },
     clear: {
@@ -638,9 +636,13 @@ export const pt: Texts = {
       return `${parts.join(', ')}.`
     },
     importEmpty: 'Nenhuma conta foi encontrada neste arquivo.',
+    exposed:
+      'Quem tiver o arquivo de contas consegue ler estas senhas: ele foi salvo sem um chaveiro funcionando.',
+    exposedWhatToDo:
+      'Destranque o chaveiro, ou instale o GNOME Keyring ou o KWallet; depois feche o Fresta e abra de novo, e ele protege o arquivo. Se outras pessoas puderam ler este disco ou um backup dele, troque estas senhas.',
     importDeleteWarning:
       'Este arquivo CSV contém suas senhas em texto puro. Apague-o do seu computador agora.',
-    importError: (code: ImportPasswordsError): string => {
+    importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
       switch (code) {
         case 'too-large':
           return 'Este arquivo é grande demais para importar (limite: 10 MB).'
@@ -662,7 +664,6 @@ export const pt: Texts = {
       sureText: 'Se o site usa uma delas, você perde o acesso por aqui. Não dá para desfazer.',
       confirm: 'Apagar',
       cleared: 'As senhas separadas foram apagadas.',
-      failed: 'Não foi possível apagar as senhas separadas. Tente de novo.',
     },
   },
   crash: {
@@ -679,7 +680,7 @@ export const pt: Texts = {
     text: (options: string) =>
       `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nTire isso de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.`,
     linux: (options: string) =>
-      `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nUm atalho de menu criado por uma versão antiga do Fresta acrescenta --no-sandbox. Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire o que está indicado acima de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases`,
+      `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nNo Ubuntu ou Debian, use o .deb: github.com/mussitech/fresta/releases\n\nUm atalho de menu criado por uma versão antiga do Fresta acrescenta --no-sandbox. Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire o que está indicado acima de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.`,
   },
   personCheck: {
     account: (name, username, site) => `“${name}”${username && ` (“${username}”)`} em ${site}`,
@@ -745,6 +746,7 @@ export const pt: Texts = {
     manage: 'Gerenciar contas',
   },
   save: {
+    notKept: 'Esta senha não foi salva: depois de abrir o Fresta de novo, entre no site outra vez.',
     account: 'Salvar esta conta?',
     update: 'Salvar a nova senha?',
     why: 'Fica neste computador. Os agentes só veem o apelido.',
@@ -840,7 +842,6 @@ export const pt: Texts = {
     worksIn: (folder) => `Trabalha em ${folder}`,
     waiting: 'Está esperando sua resposta',
     notEncrypted: 'Este site não é criptografado: outras pessoas na rede podem ler os dados.',
-    failed: 'Não foi possível guardar sua resposta. Tente de novo.',
     deny: 'Não',
     always: 'Sempre neste site',
     yes: {
@@ -877,7 +878,10 @@ export const pt: Texts = {
     belongsTo: (host, owner) => `${host} já pertence a ${owner}.`,
     unreadable: 'Não foi possível abrir as contas salvas.',
     noSafePlace: 'Este computador não tem um lugar seguro para senhas.',
-    noKeyring: 'Instale um chaveiro (GNOME Keyring ou KWallet) para guardar senhas com segurança.',
+    noKeyring:
+      'O chaveiro do sistema está trancado ou não existe, então esta alteração não pode ser salva. Destranque o chaveiro, ou instale o GNOME Keyring ou o KWallet; depois feche o Fresta e abra de novo.',
+    keyringClosed:
+      'Suas contas salvas estão protegidas pelo chaveiro do sistema, que está trancado ou não está rodando. Destranque o chaveiro, depois feche o Fresta e abra de novo. O arquivo não foi alterado.',
   },
   steps: {
     open_tab: 'Abrindo uma página',

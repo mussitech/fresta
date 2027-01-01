@@ -217,12 +217,18 @@ void test('no write loses a password that may be the only copy', async () => {
     'isAsSeen',
     'askers',
     'agentsWords',
+    'isKeyringClosed',
+    'checkCanSave',
+    'isExposed',
+    'knownProblem',
+    'checkKnown',
   ]
   // `remove` is the person deleting the account, passwords and all; `clearSetAside`, the person
-  // throwing away those set aside. Both have a test of their own.
+  // throwing away those set aside. Both have a test of their own. So has `reseal`, which writes the
+  // same text again, in keyring.test.ts.
   assert.deepEqual(
     Object.getOwnPropertyNames(Vault.prototype).sort(),
-    [...Object.keys(writes), ...readers, 'remove', 'clearSetAside'].sort(),
+    [...Object.keys(writes), ...readers, 'remove', 'clearSetAside', 'reseal'].sort(),
     'a new write belongs in the table',
   )
 

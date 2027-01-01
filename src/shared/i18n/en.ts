@@ -43,6 +43,7 @@ export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
   common: {
+    goToTab: 'Go to tab',
     privateTab: 'Private tab',
     account: 'Account',
     accounts: 'Accounts',
@@ -165,7 +166,6 @@ export const en = {
   },
   panel: {
     openTab: 'Open this tab',
-    goToTab: 'Open tab',
     release: 'Release',
     releaseHint: 'Its tabs become yours and the agent cannot use them any more',
     pauseAll: 'Pause all',
@@ -174,7 +174,6 @@ export const en = {
     hint: 'Ask one of them to open a page, and follow it here, live.',
   },
   hud: {
-    goToTab: 'Go to tab',
     watch: 'Watch this agent',
     answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
@@ -265,7 +264,7 @@ export const en = {
           meaning: 'Includes creating new accounts on any site.',
         },
       },
-      accountsNote: 'Changing your password always asks.',
+      accountsNote: 'Changing the password of an account you saved yourself always asks.',
       upload: 'Sending files',
       uploadLevel: {
         ask: { name: 'Always ask', meaning: 'An agent shows the files and waits for your yes.' },
@@ -313,7 +312,6 @@ export const en = {
       removedStill: 'Removed. Another permission still allows it.',
       removedPartly: 'Removed. Part of it is still allowed.',
       removedCovered: 'Removed. Your general choice still allows it.',
-      failed: 'Could not remove the permission. Try again.',
     },
     attention: 'When an agent needs you',
     attentionModes: {
@@ -537,7 +535,7 @@ export const en = {
     adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
-      'Cookies, cache, history and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
+      'Cookies, cache, history, site permissions and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
     clearIntro: 'Start over with what sites left on this computer.',
     agentsLink: 'Agent permissions are in Agents.',
     openAgents: 'Open Agents',
@@ -669,9 +667,13 @@ export const en = {
       return `${parts.join(', ')}.`
     },
     importEmpty: 'No accounts were found in this file.',
+    exposed:
+      'Anyone who has the accounts file can read these passwords: it was saved without a working keyring.',
+    exposedWhatToDo:
+      'Unlock your keyring, or install GNOME Keyring or KWallet, then quit Fresta and open it again: it then locks the file. If others could have read this disk or a backup of it, change these passwords.',
     importDeleteWarning:
       'This CSV file has your passwords in plain text. Delete it from your computer now.',
-    importError: (code: ImportPasswordsError): string => {
+    importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
       switch (code) {
         case 'too-large':
           return 'This file is too large to import (limit: 10 MB).'
@@ -693,7 +695,6 @@ export const en = {
       sureText: 'If the site uses one of them, you lose your way in. This cannot be undone.',
       confirm: 'Clear',
       cleared: 'The passwords set aside were cleared.',
-      failed: 'Could not clear the passwords set aside. Try again.',
     },
   },
   /** When the browser itself fails. */
@@ -712,7 +713,7 @@ export const en = {
     text: (options: string) =>
       `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nRemove that from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.`,
     linux: (options: string) =>
-      `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nA menu entry made by an older version of Fresta adds --no-sandbox. Remove that entry, open the Fresta file itself and add it to the menu again.\n\nWith no such entry, remove what is named above from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.\n\nIf it still does not open, on Ubuntu or Debian use the .deb: github.com/mussitech/fresta/releases`,
+      `The sandbox keeps web pages away from your computer, and it is turned off by: ${options}\n\nOn Ubuntu or Debian, use the .deb: github.com/mussitech/fresta/releases\n\nA menu entry made by an older version of Fresta adds --no-sandbox. Remove that entry, open the Fresta file itself and add it to the menu again.\n\nWith no such entry, remove what is named above from how Fresta is started. --no-sandbox can also come from the variable ELECTRON_DISABLE_SANDBOX.`,
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
@@ -780,6 +781,7 @@ export const en = {
     manage: 'Manage accounts',
   },
   save: {
+    notKept: 'This password was not saved: after you open Fresta again, sign in to the site again.',
     account: 'Save this account?',
     update: 'Save the new password?',
     why: 'It stays on this computer. Agents see only the nickname.',
@@ -874,7 +876,6 @@ export const en = {
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',
     notEncrypted: 'This site is not encrypted: others on the network can read it.',
-    failed: 'Could not save your answer. Try again.',
     deny: 'No',
     always: 'Always on this site',
     yes: {
@@ -914,7 +915,10 @@ export const en = {
     belongsTo: (host: string, owner: string) => `${host} already belongs to ${owner}.`,
     unreadable: 'The saved accounts could not be opened.',
     noSafePlace: 'This computer has no safe place for passwords.',
-    noKeyring: 'Install a keyring (GNOME Keyring or KWallet) to keep passwords safely.',
+    noKeyring:
+      'Your system keyring is locked or missing, so this change cannot be saved. Unlock it, or install GNOME Keyring or KWallet, then quit Fresta and open it again.',
+    keyringClosed:
+      'Your saved accounts are locked with the system keyring, which is locked or not running. Unlock it, then quit Fresta and open it again. The file was not changed.',
   },
   /** What an agent is doing, while each tool runs. */
   steps,

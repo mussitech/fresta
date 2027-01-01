@@ -17,3 +17,11 @@ export function statusOf(agent: AgentState, tabs: number, { status }: Texts): st
   if (!agent.connected) return status.finished
   return agent.doing ?? (tabs > 0 ? status.waiting : status.connected)
 }
+
+/**
+ * To the tab that asks, in whatever window it is; with none to go to, the panel opens. The floating
+ * card and the side panel both go this way.
+ */
+export function goToAsked(agentId: string): void {
+  void window.browser.run({ type: 'focus-waiting-agent', agentId, fromCard: true })
+}

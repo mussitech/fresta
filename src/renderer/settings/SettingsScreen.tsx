@@ -39,6 +39,8 @@ interface Props {
   settings: Settings
   accountsOpen: boolean
   accountsReadable: boolean
+  accountsNeedKeyring: boolean
+  accountsExposed: boolean
   logins: LoginInfo[]
   sites: SiteInfo[]
   siteRules: SiteRule[]
@@ -76,6 +78,7 @@ export function SettingsScreen(props: Props) {
         settings={settings}
         isOpen={props.accountsOpen}
         isReadable={props.accountsReadable}
+        needsKeyring={props.accountsNeedKeyring}
       />
     ),
     'agents/alerts': () => <AlertsScreen settings={settings} />,
@@ -83,6 +86,9 @@ export function SettingsScreen(props: Props) {
     accounts: () => (
       <Accounts
         isOpen={props.accountsOpen}
+        isReadable={props.accountsReadable}
+        needsKeyring={props.accountsNeedKeyring}
+        isExposed={props.accountsExposed}
         logins={logins}
         sites={props.sites}
         draft={props.draft}

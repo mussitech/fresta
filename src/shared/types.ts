@@ -193,6 +193,10 @@ export interface BrowserState extends TabsState {
   accountsOpen: boolean
   /** False when the saved accounts are there and could not be read. */
   accountsReadable: boolean
+  /** They cannot be read only because the system keyring is closed. */
+  accountsNeedKeyring: boolean
+  /** Anyone who has their file can read them: it was written without a keyring. */
+  accountsExposed: boolean
   loginPrompt: LoginPrompt | null
   /** An account an agent asked for, for the person to fill in. */
   loginDraft: LoginForm | null
@@ -443,7 +447,8 @@ export type BrowserCommand =
   | { type: 'open-profiles'; x?: number; y?: number; width?: number; height?: number }
   | { type: 'close-profiles'; restoreFocus?: boolean }
 
-export type ImportPasswordsError = 'too-large' | 'unreadable' | 'no-columns' | 'vault-locked'
+export type ImportPasswordsError =
+  'too-large' | 'unreadable' | 'no-columns' | 'vault-locked' | 'no-keyring'
 
 /** Outcome of importing accounts from a CSV file; contains counts and error codes only, never secrets. */
 export interface ImportPasswordsResult {

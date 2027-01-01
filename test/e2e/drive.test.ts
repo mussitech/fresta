@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdtemp, readdir, readFile } from 'node:fs/promises'
 import { type RequestListener, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
@@ -19,6 +19,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
+import { childrenOf } from '../../src/main/core-dumps.ts'
 import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 import { MARKED, markOf } from '../mark.ts'
 import { program, resources, startBrowser } from './harness.ts'
@@ -1035,6 +1036,33 @@ void test(
   },
 )
 
+void test(
+  'no process of the browser leaves a core dump',
+  { skip: process.platform !== 'linux' && 'only on Linux' },
+  async (context) => {
+    // As on a system that keeps them: the browser and the connector are born with this limit.
+    spawnSync('prlimit', ['--pid', String(process.pid), '--core=unlimited:'])
+    assert.match(readFileSync('/proc/self/limits', 'utf8'), /^Max core file size +unlimited /m)
+    await drive(context, (_, response) => {
+      response.end(PAGE)
+    })
+    const pids = childrenOf(process.pid)
+    for (const pid of pids) pids.push(...childrenOf(pid))
+    const kept = pids.filter((pid) => {
+      const limit = spawnSync(
+        'prlimit',
+        ['--pid', String(pid), '--core', '--noheadings', '--output', 'SOFT'],
+        { encoding: 'utf8' },
+      )
+      // One that ended meanwhile is not there to crash.
+      return limit.status === 0 && limit.stdout.trim() !== '1'
+    })
+    // The connector, the browser, its zygotes, the GPU and the page, at least.
+    assert.ok(pids.length > 4, `only ${pids.length} processes`)
+    assert.deepEqual(kept, [])
+  },
+)
+
 // Hosted machines have no Windows Hello, so the answer must be that it cannot ask.
 test(
   'the program that asks Windows Hello runs',
@@ -1082,5 +1110,44 @@ void test(
       return done === 2
     })
     await marked(mine)
+  },
+)
+
+void test(
+  'the person answers an agent from the side panel, on the tab that asks',
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, profile, origin, press } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    await call('open_tab', { url: `${origin}/last` })
+    const [asking, last] = [...(await call('list_tabs')).matchAll(/^Tab (\d+)/gm)].map((found) =>
+      Number(found[1]),
+    )
+    assert.ok(asking !== undefined && last !== undefined)
+    const isOnScreen = async (tab: number): Promise<boolean> =>
+      onPage(
+        profile,
+        async (evaluate) =>
+          (await evaluate('window.browser?.getState().then((state) => String(state.activeId))')) ===
+          String(tab),
+        isScreen,
+      )
+    await run(profile, { type: 'select-tab', id: last })
+    await run(profile, { type: 'toggle-panel' })
+    const answered = call('ask_human', { request: 'Solve the captcha', tab: asking })
+    await waitFor(context.signal, 'the request in the panel', async () =>
+      onPage(
+        profile,
+        async (evaluate) =>
+          (await evaluate(`String(!!document.querySelector('.needs .secondary'))`)) === 'true',
+        isScreen,
+      ),
+    )
+    assert.ok(await isOnScreen(last))
+    await press('.needs .secondary')
+    await waitFor(context.signal, 'the tab that asks', () => isOnScreen(asking))
+    await press('.needs .primary')
+    await answered
   },
 )

@@ -9,7 +9,8 @@ import { PLUS, SLIDERS } from '../../icons.tsx'
 import { Monogram } from '../../Monogram.tsx'
 import { useText } from '../../text.ts'
 import { Account } from './Account.tsx'
-import { EMPTY, hostOf } from './login-form.ts'
+import { hostOf } from '../../../shared/address.ts'
+import { EMPTY } from './login-form.ts'
 
 interface SiteProps {
   site: SiteInfo

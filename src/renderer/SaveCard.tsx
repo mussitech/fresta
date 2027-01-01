@@ -9,11 +9,25 @@ import { Monogram } from './Monogram.tsx'
 import { useText } from './text.ts'
 import { useReady } from './use-ready.ts'
 
+/** What the person typed in the card. */
+export interface SaveDraft {
+  username: string
+  name: string
+}
+
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
-export function SaveCard({ prompt }: { prompt: SavePrompt }) {
+export function SaveCard({
+  prompt,
+  draft,
+  onDraft,
+}: {
+  prompt: SavePrompt
+  draft: SaveDraft | undefined
+  onDraft: (draft: SaveDraft) => void
+}) {
   const { accountForm, accounts, ask, common, save } = useText()
-  const [username, setUsername] = useState(prompt.username)
-  const [name, setName] = useState('')
+  const [username, setUsername] = useState(draft?.username ?? prompt.username)
+  const [name, setName] = useState(draft?.name ?? '')
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
@@ -106,6 +120,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
                 autoComplete="off"
                 onChange={(event) => {
                   setUsername(event.target.value)
+                  onDraft({ username: event.target.value, name })
                 }}
               />
               {/* As typed in the page, by the person or by an agent before them. */}
@@ -120,6 +135,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
                 autoComplete="off"
                 onChange={(event) => {
                   setName(event.target.value)
+                  onDraft({ username, name: event.target.value })
                 }}
               />
             </label>
