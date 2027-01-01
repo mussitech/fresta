@@ -1,7 +1,14 @@
+/* The choice goes under the search box before the box is too narrow for its words. */
 .history-filter {
-  display: grid;
-  grid-template-columns: 1fr 280px;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
+}
+.history-filter > .settings-search {
+  flex: 1000 1 240px;
+}
+.history-filter > .segments {
+  flex: 1 0 280px;
 }
 .visit {
   display: flex;
@@ -57,9 +64,4 @@
 .visit:hover > .icon,
 .visit > .icon:focus-visible {
   opacity: 1;
-}
-@container (width < 760px) {
-  .history-filter {
-    grid-template-columns: 1fr;
-  }
 }
