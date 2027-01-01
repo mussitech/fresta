@@ -38,7 +38,7 @@ import {
   type FocusTargetOptions,
 } from './agent-attention.ts'
 import { socketPathFor } from './agents/address.ts'
-import type { Agent } from './agents/agents.ts'
+import { authorOf, type Author } from './download-starts.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
@@ -744,15 +744,12 @@ function startApp(): void {
     active.showMenu()
   }
 
-  const profileAgentOf = (target: ProfileContext, pageId: number): Agent | undefined => {
-    const owner = windowManager.byPageId(pageId)
-    if (!owner || owner.profile.id !== target.id) return undefined
-    // Not the owner of the tab: what the person does in it is theirs.
-    return target.agents.get(target.tools?.driverOf(pageId) ?? null)
-  }
+  // Who last drove it, not the owner of the tab: what the person does in it is theirs.
+  const profileAuthorOf = (target: ProfileContext, pageId: number): Author =>
+    authorOf(target.tools?.driverOf(pageId), (id) => target.agents.get(id))
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {
-    target.downloads.watch(own, (pageId) => profileAgentOf(target, pageId), partition)
+    target.downloads.watch(own, (pageId) => profileAuthorOf(target, pageId), partition)
   }
 
   const attachSession = (
@@ -790,8 +787,8 @@ function startApp(): void {
           }
           const page = details.webContents
           if (page) {
-            const agent = profileAgentOf(target, page.id)
-            target.downloads.requested(details.url, details.resourceType, page, agent)
+            const author = profileAuthorOf(target, page.id)
+            target.downloads.requested(details.url, details.resourceType, page, author)
           }
           const decision = decideBeforeRequest({
             url: details.url,

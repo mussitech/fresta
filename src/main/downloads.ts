@@ -20,7 +20,7 @@ import {
 } from '../shared/downloads.ts'
 import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
-import { DownloadStarts, type ByAgent, type Start } from './download-starts.ts'
+import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
@@ -292,22 +292,13 @@ export class Downloads {
     for (const name of namesIn(deps.heldFolder)) this.#discard(join(deps.heldFolder, name))
   }
 
-  /** A page sent a request, which may turn into a download: `agent` drives its tab, if one does. */
-  requested(
-    url: string,
-    resourceType: string,
-    page: DownloadPage,
-    agent: DownloadAgent | undefined,
-  ): void {
-    if (!this.#disposed) this.#starts.requested(url, resourceType, page, agent)
+  /** A page sent a request, which may turn into a download: `author` drives its tab then. */
+  requested(url: string, resourceType: string, page: DownloadPage, author: Author): void {
+    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author)
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
-  watch(
-    session: DownloadSession,
-    agentOf: (pageId: number) => DownloadAgent | undefined,
-    partition?: string,
-  ): void {
+  watch(session: DownloadSession, authorOf: (pageId: number) => Author, partition?: string): void {
     if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
@@ -316,7 +307,7 @@ export class Downloads {
         ? partition
         : null
     session.on('will-download', (_event, item, page) => {
-      this.#handleDownload(item, page, agentOf, session, isPrivate, persistedPartition)
+      this.#handleDownload(item, page, authorOf, session, isPrivate, persistedPartition)
     })
   }
 
@@ -489,8 +480,7 @@ export class Downloads {
     const original = this.#sessionOf(id)
     const target = entry.private ? original : (original ?? sessionFor(entry.partition))
     if (!target) return false
-    const getter = this.#getters.get(id)
-    this.#starts.retried(url, getter?.agent.connected ? getter : undefined, entry.origin)
+    this.#starts.retried(url, this.#getters.get(id), entry.origin)
     target.downloadURL(url)
     if (this.#clearUnseen(entry)) {
       this.#scheduleSave()
@@ -615,7 +605,7 @@ export class Downloads {
   #handleDownload(
     item: LiveDownload,
     page: DownloadPage | null | undefined,
-    agentOf: (pageId: number) => DownloadAgent | undefined,
+    authorOf: (pageId: number) => Author,
     session: DownloadSession,
     isPrivate: boolean,
     partition: string | null,
@@ -635,7 +625,7 @@ export class Downloads {
       ),
     )
     const initiator = item.getInitiatorOrigin()
-    const start = this.#starts.startOf([...chain, url], initiator, livePage, agentOf)
+    const start = this.#starts.startOf([...chain, url], initiator, livePage, authorOf)
     const agent = start.by === 'agent' ? start.agent : undefined
     // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =

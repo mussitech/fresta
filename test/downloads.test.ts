@@ -16,6 +16,7 @@ import os, { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
+import { authorOf, type Author } from '../src/main/download-starts.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
 import {
   Downloads,
@@ -43,6 +44,7 @@ import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
 import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
 import { TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
+const person: Author = { by: 'person' }
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 
 class FakeDownload implements LiveDownload {
@@ -327,8 +329,8 @@ void test('persists 0o600, marks stale active interrupted, and recovers damaged 
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession()
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => undefined)
-  downloads.watch(session, () => undefined)
+  downloads.watch(session, () => person)
+  downloads.watch(session, () => person)
   assert.equal(session.listenerCount, 1)
 
   const active = new FakeDownload({
@@ -403,7 +405,7 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
   })
   const session = new FakeSession()
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => undefined)
+  downloads.watch(session, () => person)
 
   for (let i = 1; i <= 205; i++) {
     const file = new FakeDownload({
@@ -580,7 +582,7 @@ void test('agent downloads preserve auto-save, dedup, logging, and addDownload',
   }
   const session = new FakeSession()
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
-  downloads.watch(session, (pageId) => (pageId === 7 ? agent : undefined))
+  downloads.watch(session, (pageId) => authorOf(pageId === 7 ? agent.id : undefined, () => agent))
 
   const one = new FakeDownload({ filename: 'export.csv', url: 'https://app.test/1.csv' })
   const two = new FakeDownload({ filename: 'export.csv', url: 'https://app.test/2.csv' })
@@ -614,9 +616,9 @@ void test('session-aware retry isolates private tabs and routes account partitio
   const accountSession = new FakeSession(true)
   const privateSession = new FakeSession(false)
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(defaultSession, () => undefined, 'persist:default')
-  downloads.watch(accountSession, () => undefined, 'persist:account-work')
-  downloads.watch(privateSession, () => undefined, 'apart-private-123')
+  downloads.watch(defaultSession, () => person, 'persist:default')
+  downloads.watch(accountSession, () => person, 'persist:account-work')
+  downloads.watch(privateSession, () => person, 'apart-private-123')
 
   const privateItem = new FakeDownload({
     filename: 'secret.pdf',
@@ -696,7 +698,7 @@ void test('resumable interrupted downloads stay in-flight on clearFinished and r
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession(true)
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
-  downloads.watch(session, () => undefined, 'persist:default')
+  downloads.watch(session, () => person, 'persist:default')
 
   const finished = new FakeDownload({ filename: 'done.txt', url: 'https://files.test/done.txt' })
   session.emit(finished, null)
@@ -754,7 +756,7 @@ void test('flush persists receivedBytes updates even after save timer already wr
   const { deps } = makeDeps(join(folder, 'agent'))
   const session = new FakeSession(true)
   const downloads = new Downloads(storePath, () => undefined, deps)
-  downloads.watch(session, () => undefined, 'persist:default')
+  downloads.watch(session, () => person, 'persist:default')
 
   const item = new FakeDownload({
     filename: 'archive.tar',
@@ -807,7 +809,11 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
     addDownload: () => undefined,
   }
   const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
-  downloads.watch(session, (pageId) => (pageId === 99 ? agent : undefined), 'persist:default')
+  downloads.watch(
+    session,
+    (pageId) => authorOf(pageId === 99 ? agent.id : undefined, () => agent),
+    'persist:default',
+  )
 
   const humanPage: DownloadPage = {
     id: 12,
@@ -895,7 +901,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
       blockedStarted.push(pageId)
     },
   })
-  blockedDownloads.watch(blockedSession, () => undefined, 'persist:default')
+  blockedDownloads.watch(blockedSession, () => person, 'persist:default')
   const fallbackItem = new FakeDownload({
     filename: 'fallback.dmg',
     url: 'https://releases.test/fallback.dmg',
@@ -930,7 +936,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   })
   blockedAgentDownloads.watch(
     blockedAgentSession,
-    (pageId) => (pageId === 99 ? blockedAgent : undefined),
+    (pageId) => authorOf(pageId === 99 ? blockedAgent.id : undefined, () => blockedAgent),
     'persist:default',
   )
   const failedAgentItem = new FakeDownload({
@@ -968,7 +974,7 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
     },
     deps,
   )
-  syncDownloads.watch(syncSession, () => undefined, 'persist:default')
+  syncDownloads.watch(syncSession, () => person, 'persist:default')
   const syncFirst = new FakeDownload({
     filename: 'slot.bin',
     url: 'https://releases.test/slot.bin',
@@ -1107,7 +1113,7 @@ void test('tracks unseen downloads, monotonic latestCompletedAt, and respects is
     },
     deps,
   )
-  downloads.watch(session, () => undefined, 'persist:default')
+  downloads.watch(session, () => person, 'persist:default')
 
   assert.equal(downloads.summary().unseen, 0)
   assert.equal(downloads.summary().latestCompletedAt, null)
@@ -1390,7 +1396,7 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
   }
   const downloads = open()
   const session = new FakeSession()
-  downloads.watch(session, (id) => (id === 7 ? agent : undefined))
+  downloads.watch(session, (id) => authorOf(id === 7 ? agent.id : undefined, () => agent))
   const start = (from: DownloadPage | null | undefined = page): FakeDownload => {
     const item = new FakeDownload({ filename: 'a.csv', url: 'https://files.test/a.csv' })
     session.emit(item, from)
@@ -1541,7 +1547,9 @@ function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
     isDestroyed: () => closed,
     getURL: () => 'https://a.test/',
   }
-  profile.downloads.watch(session, (id) => (id === page.id ? agent : undefined))
+  profile.downloads.watch(session, (id) =>
+    authorOf(id === page.id ? agent.id : undefined, () => agent),
+  )
   /** As Electron: with no page and no site that started it, it is a Retry. */
   const start = (
     from: DownloadPage | null = page,
@@ -1604,9 +1612,9 @@ void test('B2: a retry with its tab closed asks in the window in front', async (
 
 void test('B3: who sent the request started it, whatever is left when the file comes', async (t) => {
   const { profile, agent, page, start, close, names, mine } = browsing(t)
-  const person: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
-  profile.downloads.requested('https://files.test/mine.csv', 'other', person, undefined)
-  profile.downloads.requested('https://files.test/a.csv', 'other', page, agent)
+  const theirs: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
+  profile.downloads.requested('https://files.test/mine.csv', 'other', theirs, person)
+  profile.downloads.requested('https://files.test/a.csv', 'other', page, { by: 'agent', agent })
   close()
   const closed = (url = 'https://files.test/a.csv') => start(null, url, 'https://a.test')
   assert.equal(closed('https://files.test/mine.csv').savePath, mine())
@@ -1630,8 +1638,8 @@ void test('B4: a retry that never started does not leave its agent to a later do
   start()
   await answer('no')
   retry()
-  const person: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
-  profile.downloads.requested('https://files.test/a.csv', 'other', person, undefined)
+  const theirs: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
+  profile.downloads.requested('https://files.test/a.csv', 'other', theirs, person)
   assert.equal(start(null, 'https://files.test/a.csv', 'https://a.test').savePath, mine())
   assert.equal(profile.desk.prompt, null, 'no card for the agent')
 })
@@ -1749,8 +1757,8 @@ function closedPage(): { page: DownloadPage; close: () => void } {
 void test('R1: a tab that closed is not read when another download arrives', (t) => {
   const { profile, agent, page, start, names } = browsing(t)
   const other = closedPage()
-  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', page, agent)
-  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', other.page, undefined)
+  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', page, { by: 'agent', agent })
+  profile.downloads.requested('https://files.test/a.csv', 'mainFrame', other.page, person)
   other.close()
   start()
   assert.equal(names().length, 1)
@@ -1771,7 +1779,10 @@ void test('S3: an object is a download too, and what follows # is not another fi
   const { profile, agent, start, names } = browsing(t)
   // Nobody drives this page by now: only its request tells the agent.
   const other: DownloadPage = { id: 9, isDestroyed: () => false, getURL: () => '' }
-  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, agent)
+  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, {
+    by: 'agent',
+    agent,
+  })
   start(other)
   assert.equal(names().length, 1)
 })
@@ -1782,7 +1793,10 @@ void test('S7: a Retry the person left unused is not given to what a closed agen
   mine.finish('interrupted')
   retry()
   const gone = closedPage()
-  profile.downloads.requested('https://files.test/a.csv', 'other', gone.page, agent)
+  profile.downloads.requested('https://files.test/a.csv', 'other', gone.page, {
+    by: 'agent',
+    agent,
+  })
   gone.close()
   start(null, 'https://files.test/a.csv', 'https://a.test')
   await new Promise(setImmediate)
@@ -1814,6 +1828,7 @@ void test('S8: only a file from a site of the internet goes back without a quest
     'http://my-machine/a.csv',
     'http://my-machine.localdomain/a.csv',
     'http://nas.home/a.csv',
+    'http://nas.local../a.csv',
     'http://203.0.113.7:8000/a.csv',
     'data:text/plain,private',
     'blob:http://127.0.0.1:8000/1',
