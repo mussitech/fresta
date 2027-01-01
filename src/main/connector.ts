@@ -11,6 +11,7 @@ import { homepage, version } from '../../package.json'
 import { onMessages } from '../shared/lines.ts'
 import {
   INSTRUCTIONS,
+  SANDBOX_REFUSED,
   TOOLS,
   type FromBrowser,
   type ToBrowser,
@@ -82,7 +83,8 @@ async function join(path: string): Promise<Socket> {
   return connection
 }
 
-function startBrowser(): void {
+/** Starts the browser. What it returns says why, once that start has ended in an error. */
+function startBrowser(): () => string | null {
   const env = { ...process.env }
   delete env['ELECTRON_RUN_AS_NODE']
   const args = ['--started-by-agent', ...browserArgs]
@@ -103,24 +105,38 @@ function startBrowser(): void {
           stdio: 'ignore',
         })
       : spawn(process.execPath, args, { env, stdio: 'ignore', detached: true })
-  child.on('error', () => {
-    // The caller reports that the browser did not answer.
+  let failed: string | null = null
+  child.on('error', (error) => {
+    failed = `The browser could not be started: ${error.message}`
+  })
+  // Status 0 is a browser that handed over to the one already open. On macOS this is `open`,
+  // which does not tell how the browser ended.
+  child.on('exit', (status) => {
+    if (status === 0) return
+    failed =
+      status === SANDBOX_REFUSED
+        ? 'Fresta does not run without its sandbox: remove the option that turns it off, such as --no-sandbox, or the variable ELECTRON_DISABLE_SANDBOX, from how it is started.'
+        : 'The browser ended with an error as soon as it started.'
   })
   child.unref()
+  return () => failed
 }
 
 async function reachBrowser(path: string): Promise<Socket> {
   try {
     return await join(path)
   } catch {
-    startBrowser()
+    // Closed: started below.
   }
+  const startFailure = startBrowser()
   const deadline = Date.now() + START_TIMEOUT
   for (;;) {
     await sleep(250)
     try {
       return await join(path)
     } catch (error) {
+      const reason = startFailure()
+      if (reason !== null) throw new Error(reason, { cause: error })
       if (Date.now() > deadline) throw error
     }
   }

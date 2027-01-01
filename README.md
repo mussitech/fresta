@@ -55,10 +55,22 @@ browser, and your agents work beside you in their own tabs, without an extension
 
 ## Install
 
-Download the installer for macOS, Windows or Linux from the
-[releases](https://github.com/mussitech/fresta/releases), then follow the short
-[installation guide](docs/install.md): the installers are not signed by Apple or Microsoft, so the
-first start needs one more click.
+On macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mussitech/fresta/main/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/mussitech/fresta/main/install.ps1 | iex
+```
+
+You can [read the script before you run it](docs/install.md#install-with-a-script), or download the
+installer from the [releases](https://github.com/mussitech/fresta/releases) and follow the
+[installation guide](docs/install.md). The installers are not signed by Apple or Microsoft, so the first
+start needs one more click.
 
 ## Connect your agents
 

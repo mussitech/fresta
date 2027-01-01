@@ -62,6 +62,17 @@ reproduce it. Only the latest release gets fixes.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
+- **Fresta does not run without its sandbox.** It refuses `--no-sandbox` (also set by
+  `ELECTRON_DISABLE_SANDBOX`) and the other switches, and Chromium features in `--enable-features` or
+  `--disable-features`, that turn off a sandbox or one of its protections, move work out of its process
+  into the browser's, or run another program in place of one of Fresta's processes. It says why and ends
+  without opening your profile. The refused ones are listed in `src/main/sandbox-rules.ts`: they are what
+  we found in this version of Chromium, not a promise about every option of it. Whoever controls how
+  Fresta is started controls Fresta. What has no sandbox by default stays so: the network process on
+  Windows and Linux, and the audio process on Linux. Where Fresta says why in a window, Chromium can leave
+  its graphics cache and crash report folder in Fresta's data folder. The launcher of the AppImage adds
+  `--no-sandbox` by itself where the system does not let programs make a sandbox, such as Ubuntu 23.10
+  and later: use the `.deb` there. The connector that agents start loads no pages and is not affected.
 - **Profiles stay isolated from one another.** Each profile keeps its own vault, cookies and session
   partitions (`persist:default` and `persist:account-*` for the default profile; `persist:profile-<id>` and
   `persist:p-<id>-account-*` for others), permissions, history, bookmarks, downloads and settings. The

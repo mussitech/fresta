@@ -576,6 +576,12 @@ export const es: Texts = {
     close: 'Cerrar',
     whatHappened: '¿Qué estabas haciendo cuando ocurrió?',
   },
+  sandbox: {
+    title: 'Fresta no funciona sin su sandbox',
+    text: 'El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado.\n\nQuita la opción que lo desactiva, como --no-sandbox, de donde se abre Fresta.',
+    linux:
+      'El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado.\n\nUn acceso del menú creado por una versión anterior de Fresta lo hace (--no-sandbox). Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita la opción, o la variable ELECTRON_DISABLE_SANDBOX, que lo desactiva.\n\nSi aun así no se abre, en Ubuntu o Debian usa el .deb: github.com/mussitech/fresta/releases',
+  },
   personCheck: {
     reason: (account) => `mostrar la contraseña de ${account}`,
     question: (account) => `¿Mostrar la contraseña de ${account}?`,
