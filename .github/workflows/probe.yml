@@ -6,9 +6,9 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  hold:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -17,23 +17,71 @@ jobs:
       - run: npm ci
       - run: npm run package:dir
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: The machine
+      - run: |
+          dpkg -S /usr/lib/systemd/systemd-coredump /usr/lib/sysctl.d/50-coredump.conf || true
+          dpkg-query -W -f='${Package} ${Version} depends: ${Depends} recommends: ${Recommends}\n' apport systemd-coredump || true
+          apt-cache rdepends --installed systemd-coredump || true
+          cat /etc/systemd/coredump.conf /etc/systemd/coredump.conf.d/* | grep -v '^#' || true
+      - run: |
+          xvfb-run --auto-servernum node --test --test-name-pattern='PROBE hold' test/e2e/drive.test.ts
+      - if: always()
         run: |
-          uname -rm; nproc; free -m; ulimit -c; ulimit -Hc
-          sysctl kernel.core_pattern kernel.core_pipe_limit kernel.yama.ptrace_scope
-          systemctl status apport --no-pager | head -5 || true
-          cat /etc/default/apport || true
-      - name: As the runner is
-        continue-on-error: true
+          coredumpctl info --no-pager | grep -vE 'Command Line|Environ' | head -40 || true
+  person:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run package:dir
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: |
+          xvfb-run --auto-servernum node --test --test-name-pattern='PROBE person' test/e2e/drive.test.ts
+      - if: always()
         run: |
-          for i in 1 2; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' --test-name-pattern='PROBE small' test/e2e/drive.test.ts || true; done
-      - name: What the handler left
-        if: always()
+          ulimit -Sc 0; xvfb-run --auto-servernum node --test --test-name-pattern='PROBE limit0' test/e2e/drive.test.ts
+  limit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run package:dir
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - env: { PROBE_LIMIT: '1' }
         run: |
-          sudo ls -la /var/crash /var/lib/systemd/coredump || true
-          sudo tail -40 /var/log/apport.log || true
-      - name: With no handler
-        continue-on-error: true
+          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done
+  sysctl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run package:dir
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo sysctl -w kernel.core_pattern=core
+      - run: |
+          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done
+  kill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run package:dir
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - env: { PROBE_KILL: '1' }
         run: |
-          sudo sysctl -w kernel.core_pattern=core
-          for i in 1 2; do echo "=== ROUND nohandler $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' --test-name-pattern='PROBE small' test/e2e/drive.test.ts || true; done
+          for i in 1 2 3 4 5 6; do echo "=== ROUND $i"; xvfb-run --auto-servernum node --test --test-name-pattern='past a crashed tab' test/e2e/drive.test.ts || exit 1; done

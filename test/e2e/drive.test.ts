@@ -62,9 +62,11 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
   )
   // Only now, so that the agent has already looked for a browser that was closed. The feature is
   // one that people set, and does not touch the sandbox: it starts as ever.
+  const isLimited = process.env['PROBE_LIMIT'] === '1'
   const browser = spawn(
-    program,
+    isLimited ? 'prlimit' : program,
     [
+      ...(isLimited ? ['--core=1:1', program] : []),
       '--enable-features=WaylandWindowDecorations',
       '--hidden',
       '--use-mock-keychain',
@@ -701,7 +703,12 @@ void test(
         const pid = await pidOf(profile, crashed)
         context.after(watch(pid))
         say(`full: sending Page.crash to pid ${pid}`)
-        void send('Page.crash', {}).catch(() => undefined)
+        if (process.env['PROBE_KILL'] === '1') {
+          void send('Page.navigate', { url: 'chrome://kill' }).then(
+            (said) => { say(`kill answered ${JSON.stringify(said)}`) },
+            (error: unknown) => { say(`kill not answered: ${String(error)}`) },
+          )
+        } else void send('Page.crash', {}).catch(() => undefined)
         await until(context.signal, 'the crash to be said', async () =>
           Boolean((await tabAt(profile, crashed))?.error),
         )
@@ -974,8 +981,8 @@ function watch(pid: number): () => void {
     clearInterval(timer)
   }
 }
-for (const how of ['Page.crash', 'SIGKILL', 'SIGSEGV'] as const) {
-  void test(`PROBE small ${how}`, { timeout: 150_000 }, async (context) => {
+for (const what of ['hold', 'person', 'limit0'] as const) {
+  void test(`PROBE ${what}`, { timeout: 500_000 }, async (context) => {
     const { profile } = await drive(context, (_, response) => {
       response.setHeader('content-type', 'text/html').end(PAGE)
     })
@@ -987,42 +994,59 @@ for (const how of ['Page.crash', 'SIGKILL', 'SIGSEGV'] as const) {
       async () => (await tabAt(profile, crashed))?.title === 'Greeter',
     )
     const pid = await pidOf(profile, crashed)
-    const stop = watch(pid)
+    const limits = spawnSync('grep', ['core', `/proc/${pid}/limits`], { encoding: 'utf8' }).stdout
+    say(`${what}: ${limits.trim()}`)
+    context.after(watch(pid))
     const began = performance.now()
-    const ended = async (): Promise<void> => {
-      while (performance.now() - began < 100_000) {
-        const error = (await tabAt(profile, crashed))?.error
-        if (error) {
-          say(`RESULT small ${how}: error after ${Math.round(performance.now() - began)}ms: ${error}`)
-          return
-        }
-        await sleep(100)
-      }
-      say(`RESULT small ${how}: no error in 100 s`)
-      assert.fail('no error')
+    const since = (): string => `+${((performance.now() - began) / 1000).toFixed(1)}s`
+    await onPage(
+      profile,
+      async (_, send) => {
+        void send('Page.crash', {}).catch(() => undefined)
+        return sleep(300, true)
+      },
+      (url) => url === crashed,
+    )
+    const io = (): void => {
+      const { stdout } = spawnSync(
+        'sudo',
+        ['-n', 'sh', '-c', 'for p in $(pgrep -x systemd-coredum); do grep -E "rchar|wchar" /proc/$p/io | tr "\\n" " "; done'],
+        { encoding: 'utf8' },
+      )
+      say(`${what} ${since()} handler io: ${stdout}`)
     }
-    try {
-      if (how === 'Page.crash') {
-        await onPage(
-          profile,
-          async (_, send) => {
-            say(`sending Page.crash to pid ${pid}`)
-            void send('Page.crash', {}).then(
-              () => { say('Page.crash answered') },
-              (error: unknown) => { say(`Page.crash not answered: ${String(error)}`) },
-            )
-            await ended()
-            return true
-          },
-          (url) => url === crashed,
-        )
-      } else {
-        say(`${how} to pid ${pid}`)
-        process.kill(pid, how)
-        await ended()
+    const waitFor = async (ms: number): Promise<boolean> => {
+      const end = performance.now() + ms
+      let next = 0
+      while (performance.now() < end) {
+        const tabs = await shownTabs(profile)
+        if (tabs.some((tab) => tab.error)) {
+          say(`RESULT ${what} ${since()}: ${JSON.stringify(tabs.map((tab) => [tab.url, tab.title, tab.loading, tab.error]))}`)
+          return true
+        }
+        if (performance.now() > next) {
+          io()
+          next = performance.now() + 20_000
+        }
+        await sleep(200)
       }
-    } finally {
-      stop()
+      const tabs = await shownTabs(profile)
+      say(`RESULT ${what} ${since()} no error: ${JSON.stringify(tabs.map((tab) => [tab.url, tab.title, tab.loading, tab.error]))}`)
+      return false
+    }
+    if (what === 'hold') await waitFor(420_000)
+    if (what === 'limit0') await waitFor(20_000)
+    if (what === 'person') {
+      await waitFor(5_000)
+      say(`person ${since()} reloads`)
+      await run(profile, { type: 'reload' })
+      await waitFor(10_000)
+      say(`person ${since()} goes to another page of the site`)
+      await run(profile, { type: 'navigate', input: `${crashed}-next` })
+      await waitFor(10_000)
+      say(`person ${since()} goes to another site`)
+      await run(profile, { type: 'navigate', input: `${crashed.replace('127.0.0.1', 'localhost')}-other` })
+      await waitFor(10_000)
     }
   })
 }
