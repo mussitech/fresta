@@ -459,7 +459,15 @@ test('a question names the site that asked and leads to its tab, in any window',
   ]
   const ask = (id: number, url: string): void => {
     holder.ask?.(
-      { id, session, isDestroyed: () => false, send: () => undefined, once: () => 0, off: () => 0 },
+      {
+        id,
+        session,
+        isDestroyed: () => false,
+        send: () => undefined,
+        once: () => 0,
+        on: () => 0,
+        off: () => 0,
+      },
       'geolocation',
       () => undefined,
       { requestingUrl: url },

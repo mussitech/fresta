@@ -104,6 +104,7 @@ function makePage(own: FakeSession): FakePage {
     isDestroyed: () => false,
     send: () => undefined,
     once: () => undefined,
+    on: () => undefined,
     off: () => undefined,
   }
 }

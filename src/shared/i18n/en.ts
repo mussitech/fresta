@@ -802,9 +802,11 @@ export const en = {
       'clipboard-read': 'read what you copied',
       openExternal: 'open another app',
       'display-capture': 'see your screen',
+      'local-network': 'reach devices on your network',
     },
     call: 'use your camera and microphone',
     names: {
+      'local-network': 'Local network',
       camera: 'Camera',
       microphone: 'Microphone',
       geolocation: 'Location',
@@ -815,6 +817,8 @@ export const en = {
       'display-capture': 'Screen',
     },
     why: 'You can change this later in Settings, Privacy.',
+    reaches: (site: string) => `${site} wants to reach devices on your network`,
+    reachesWhy: 'This includes this computer, your router and other devices on it.',
     share: {
       what: 'What to show',
       kinds: { tab: 'Tab', window: 'Window', screen: 'Whole screen' },
@@ -835,6 +839,7 @@ export const en = {
       now: 'Allowed until Fresta closes',
       always: 'Always allowed',
     },
+    alwaysBlocked: 'Always blocked',
     forget: (name: string, site: string) => `Forget the answer about ${name} on ${site}`,
     noneHint: 'What you allow or block on a site shows up here.',
   },
