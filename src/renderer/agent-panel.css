@@ -62,9 +62,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-/* A name that does not fit beside the buttons keeps its room, and both take the next line. */
-.agent header {
+  /* A name that does not fit beside the buttons keeps its room, and both take the next line. */
   flex-wrap: wrap;
   justify-content: flex-end;
 }
