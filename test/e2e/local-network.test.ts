@@ -286,5 +286,8 @@ void test(
     await nothing()
     await call('open_tab', { url: outside })
     await until(context.signal, 'what the person allowed', all)
+    await agent.close()
+    await app.stop()
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 })
   },
 )
