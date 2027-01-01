@@ -4,15 +4,18 @@
  *
  * A request has the author who drove its page when it was sent, an agent or the person, and who drives
  * it later changes nothing. Tabs and pop-up windows are pages alike. A redirect does not ask again:
- * one request id has one author. A download takes one request, which speaks for no other. Of several
- * that fit, an agent's comes first, then an unknown one.
+ * one request id has one author. A download takes one request, which speaks for no other.
+ *
+ * Of several requests that fit, the newest gives the author; but the person's may still be waiting for
+ * its file, so it comes before a newer one of an agent's.
  *
  * A download of a live page is of the first of these that can tell:
  *
- * 1. Its own request, when it was asked for as a download and not as a page.
- * 2. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
- * 3. Any other request of its page and address.
- * 4. Unknown, when such a request may have been dropped.
+ * 1. Unknown, when a request of that tab was dropped to keep the list short and none of the person's
+ *    from the starter the download names is left.
+ * 2. A request from that starter: the person's, or else one asked for as a download and not as a page.
+ * 3. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
+ * 4. Any other request of its page and address.
  * 5. Whoever drives the page as it arrives: no request is seen for `blob:`, `data:`, or what a service
  *    worker answers.
  *
@@ -20,11 +23,10 @@
  *
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
  *   got the file, if it is still connected when the file comes; else the person.
- * - No page otherwise: a page that is gone. A link or a script of it goes on without it, so such a
- *   request comes first. A navigation or a frame gets here only when the page closed as the download
- *   began. Of several, an agent's comes first, then an unknown one.
+ * - No page otherwise: a page that is gone, and its requests of that address, as above.
  * - None of these: unknown. It is never taken as the person's where agents must ask. So is what an
- *   agent that is no longer known drove, and a request that was dropped to keep the list short.
+ *   agent that is no longer known drove, and, where none of the person's fits, what a closed tab with
+ *   a dropped request may have sent.
  * - A request that ended and did not become a download is forgotten soon after.
  *
  * Only the id of a page is kept: a destroyed one is never read.
@@ -34,11 +36,11 @@ import type { DownloadAgent, DownloadPage } from './downloads.ts'
 
 /** Requests that can turn into a download: a page that goes there, a frame, an object, a link. */
 const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame', 'object', 'other'])
-// shortcut: the last ones only; an older request whose tab closed is unknown. Key by request if
-// Electron ever tells which one a download comes from.
+// shortcut: the last ones of each tab only; past that, what is not the person's is unknown. Key by
+// request if Electron ever tells which one a download comes from.
 const MOST_KEPT = 500
-/** A download begins before its request ends, or just after: a small file is there at once. */
-const ENDED_LASTS = 5000
+/** A download begins before its request ends, or a few milliseconds after. */
+const ENDED_LASTS = 1000
 /**
  * What Electron calls the request of a download: of a link or a script that downloads, or the Download
  * of a viewer. It goes on after the page is gone.
@@ -158,7 +160,7 @@ export interface Asking {
   hasUserGesture: boolean
 }
 
-/** Who a download of a live page is from, when none of its requests was seen. */
+/** What says who a download of a live page is from, beside its requests. */
 export interface PageAuthors {
   /** The agent whose move of the page this download may answer. */
   ofMove: (pageId: number, url: string, asking: Asking) => Author | undefined
@@ -188,7 +190,7 @@ interface Request {
 const isOld = ({ endedAt }: Pick<Request, 'endedAt'>): boolean =>
   endedAt !== undefined && Date.now() - endedAt > ENDED_LASTS
 
-/** A page with requests there was no room left to remember. */
+/** A page with requests there was no room left to remember, of the person's or not. */
 interface Overflow {
   tab: Tab
   /** Those not over yet. */
@@ -211,10 +213,10 @@ const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
 const byRetry = ({ from, origin }: Retry): Start =>
   from?.agent.connected ? { by: 'agent', ...from, isRetry: true, origin } : { by: 'person' }
 
-const firstToAnswer = (requests: readonly Request[]): Request | undefined =>
-  requests.find(({ author }) => author.by === 'agent') ??
-  requests.find(({ author }) => author.by === 'unknown') ??
-  requests[0]
+const isPersons = ({ author }: Request): boolean => author.by === 'person'
+
+const answering = (requests: readonly Request[]): Request | undefined =>
+  requests.findLast(isPersons) ?? requests.at(-1)
 
 const take = <Item>(items: Item[], item: Item): Item => {
   items.splice(items.indexOf(item), 1)
@@ -225,9 +227,7 @@ export class DownloadStarts {
   #requests: Request[] = []
   /** One for each press, in order. */
   #retries: Retry[] = []
-  /** Requests of agents dropped to keep the list short, which may still turn into a download. */
-  #lost: Request[] = []
-  /** What is not seen from these pages is unknown, until the requests forgotten are long over. */
+  /** What is not the person's from these pages is unknown, until what was dropped is long over. */
   readonly #overflowed = new Map<number, Overflow>()
 
   requested(
@@ -240,23 +240,24 @@ export class DownloadStarts {
   ): void {
     const url = bare(sanitizeDownloadUrl(address))
     if (url === '' || !MAY_BE_DOWNLOADED.has(resourceType)) return
+    this.#forgetOld()
     // A redirect: the author of the first address stays.
     if (id !== undefined && this.#knows(id)) return
     const isDownload = resourceType === AS_DOWNLOAD
     this.#requests.push({ id, url, page: tabOf(page), author, isDownload, initiator })
-    if (this.#requests.length > MOST_KEPT) this.#drop()
+    this.#trim(page.id)
   }
 
   #knows(id: number): boolean {
     return (
-      [...this.#requests, ...this.#lost].some((one) => one.id === id) ||
+      this.#requests.some((one) => one.id === id) ||
       [...this.#overflowed.values()].some(({ pending }) => pending.has(id))
     )
   }
 
   ended(id: number, pageId: number | undefined): void {
     const endedAt = Date.now()
-    for (const request of [...this.#requests, ...this.#lost]) {
+    for (const request of this.#requests) {
       // A request that ends after its tab closed does not say which page it was.
       if (request.id === id && (pageId === undefined || request.page.id === pageId)) {
         request.endedAt ??= endedAt
@@ -270,26 +271,21 @@ export class DownloadStarts {
 
   #forgetOld(): void {
     this.#requests = this.#requests.filter((one) => !isOld(one))
-    this.#lost = this.#lost.filter((one) => !isOld(one))
     for (const [pageId, overflow] of this.#overflowed) {
       if (overflow.pending.size === 0 && isOld(overflow)) this.#overflowed.delete(pageId)
     }
   }
 
-  #drop(): void {
-    this.#forgetOld()
-    if (this.#requests.length <= MOST_KEPT) return
-    const dropped = this.#requests.shift()
-    if (!dropped || dropped.author.by === 'person') return
-    if (this.#lost.length < MOST_KEPT) this.#lost.push(dropped)
-    else this.#overflow(dropped)
-  }
-
-  #overflow({ id, page, endedAt }: Request): void {
-    const overflow = this.#overflowed.get(page.id) ?? { tab: page, pending: new Set(), endedAt: 0 }
+  /** The limit is of each tab, so no other one can push a request of this one out. */
+  #trim(pageId: number): void {
+    const ofPage = this.#requests.filter((one) => one.page.id === pageId)
+    const [oldest] = ofPage
+    if (!oldest || ofPage.length <= MOST_KEPT) return
+    const { id, page, endedAt } = take(this.#requests, oldest)
+    const overflow = this.#overflowed.get(pageId) ?? { tab: page, pending: new Set(), endedAt: 0 }
     if (endedAt === undefined) overflow.pending.add(id)
     else overflow.endedAt = Math.max(overflow.endedAt, endedAt)
-    this.#overflowed.set(page.id, overflow)
+    this.#overflowed.set(pageId, overflow)
   }
 
   retried(url: string, from: ByAgent | undefined, origin: string): void {
@@ -313,14 +309,17 @@ export class DownloadStarts {
     if (page) {
       const tab = tabOf(page)
       const seen = this.#requests.filter((one) => one.url === first && one.page.id === tab.id)
-      // 1. Before the move: what the person saves in a tab an agent sent there is theirs. A page can
+      const named = seen.filter((one) => one.initiator === initiator)
+      // 1. The dropped one may have been the person's, or have spoken for this file.
+      if (this.#overflowed.has(tab.id) && !named.some(isPersons)) return { by: 'unknown' }
+      // 2. Before the move: what the person asks in a tab an agent sent there is theirs. A page can
       // send a decoy, so it is from the starter the download names, if any; and a named one is not
       // taken for what the agent asked while that is still on its way.
-      const own = firstToAnswer(seen.filter((one) => one.isDownload && one.initiator === initiator))
+      const own = named.findLast(isPersons) ?? named.findLast((one) => one.isDownload)
       if (own && (initiator === '' || !authors.awaits(tab.id, first))) {
         return byRequest(take(this.#requests, own))
       }
-      // 2. Before the other requests: one of the same address must not speak for what the agent asked.
+      // 3. Before the other requests: one of the same address must not speak for what the agent asked.
       const moved = authors.ofMove(tab.id, first, { initiator, hasUserGesture })
       if (moved) {
         // Its request, if one was seen, is used up with it.
@@ -328,12 +327,10 @@ export class DownloadStarts {
         if (answered) take(this.#requests, answered)
         return byRequest({ author: moved, page: tab })
       }
-      // 3. Spent, also beside a decoy of it: kept, it would take the person's next file from there.
-      const request = firstToAnswer(seen)
+      // 4. Spent, also beside a decoy of it: kept, it would take the person's next file from there.
+      const request = answering(seen)
       if (request) return byRequest(take(this.#requests, request))
-      // 4 and 5.
-      const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
-      if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
+      // 5.
       return byRequest({ author: authors.now(tab.id), page: tab })
     }
     if (initiator === '') {
@@ -342,13 +339,10 @@ export class DownloadStarts {
       if (retry) return byRetry(take(this.#retries, retry))
     }
     const gone = this.#requests.filter((one) => one.url === first && one.page.isDestroyed())
-    const outliving = gone.filter((one) => one.isDownload)
-    const request = firstToAnswer(outliving.length > 0 ? outliving : gone)
+    const request = answering(gone)
     // The dropped one may be an agent's, whatever is left of the others.
-    const mayBeLost =
-      this.#lost.some((one) => one.url === first) ||
-      [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
-    if (request?.author.by !== 'agent' && mayBeLost) return { by: 'unknown' }
+    const mayBeLost = [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
+    if (request?.author.by !== 'person' && mayBeLost) return { by: 'unknown' }
     return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
   }
 }

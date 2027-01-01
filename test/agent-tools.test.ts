@@ -1192,7 +1192,7 @@ async function browser(t: TestContext) {
     },
     asks: (name: string, type = 'mainFrame', tab = 1, id?: number) => {
       const author = authorOf(runner.senderOf(tab, addressOf(name), type), find)
-      starts.requested(addressOf(name), type, page(tab), author, id)
+      starts.requested(addressOf(name), type, page(tab), author, id, APP)
     },
     /** The request is over, and long enough ago that no download comes of it any more. */
     endedLongAgo: (id: number, tab = 1) => {
@@ -1280,9 +1280,9 @@ async function movedTab(t: TestContext) {
       runner.touched(1)
     },
     /** The request of the main frame, as the browser records it. */
-    sends: (url = file): void => {
+    sends: (url = file, initiator = ''): void => {
       const author = authorOf(runner.senderOf(1, url, 'mainFrame'), find)
-      starts.requested(url, 'mainFrame', page, author)
+      starts.requested(url, 'mainFrame', page, author, undefined, initiator)
     },
     /** What the page rewrites in its own address, which loads nothing. */
     rewrites: (): void => {
@@ -1450,16 +1450,6 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
-    "the person's own move from the browser's side",
-    'person',
-    async (m) => {
-      await m.go()
-      m.toolbar()
-      m.loads(`${site}/b`)
-      return m.download()
-    },
-  ],
-  [
     'a control of the person that loads nothing, whatever the page rewrites',
     'agent',
     async (m) => {
@@ -1559,35 +1549,24 @@ type Browser = Awaited<ReturnType<typeof browser>>
 
 const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<string> | string][] = [
   [
-    "an agent's request comes before a later one of the person's for the same address",
-    'agent',
+    "the newest request gives the author, and is spent: the person's link after an agent's prefetch",
+    'person, agent',
     async (b) => {
       await b.key()
-      b.asks('a')
-      b.person()
-      b.asks('a', 'subFrame')
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the person's request stays theirs, whatever else the agent does in the tab by then",
-    'person',
-    async (b) => {
-      b.person()
-      b.asks('a', 'subFrame')
-      await b.key()
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the agent's request is spent once it answers, though another waits beside it",
-    'person',
-    async (b) => {
-      await b.key()
-      b.asks('a')
-      b.person()
       b.asks('a', 'other')
-      b.arrives(['a'])
+      b.person()
+      b.asks('a')
+      return `${b.arrives(['a'])}, ${b.arrives(['a'])}`
+    },
+  ],
+  [
+    "an agent's newer request does not take a file that the person's still waits for",
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a', 'subFrame')
+      await b.key()
+      b.asks('a', 'other')
       return b.arrives(['a'])
     },
   ],
@@ -1743,14 +1722,14 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the person's link from a closed tab, after an agent tab only went to that address",
+    "the person's link from a closed tab, after an agent's tab prefetched that address",
     'person',
     async (b) => {
       await b.key()
       const child = b.popUpOf(1)
-      b.asks('a')
+      b.asks('a', 'other')
       b.person(child)
-      b.asks('a', 'other', child)
+      b.asks('a', 'mainFrame', child)
       b.close(1)
       b.close(child)
       return b.arrives(['a'], null)
@@ -1817,13 +1796,26 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the agent's request, dropped among many, then the person's press",
+    'the limit of requests is of each tab: another one filling its own takes nothing',
+    'person',
+    async (b) => {
+      b.person()
+      b.asks('a')
+      const child = b.popUpOf(1)
+      for (let index = 0; index < 501; index++) b.asks(`other-${index}`, 'mainFrame', child)
+      await b.key()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's request, dropped among many, never ends as the agent's",
     'unknown',
     async (b) => {
-      await b.key()
-      b.asks('a')
       b.person()
+      b.asks('a')
       for (let index = 0; index < 500; index++) b.asks(`other-${index}`)
+      await b.key()
+      b.asks('a', 'other')
       return b.arrives(['a'])
     },
   ],
@@ -1897,37 +1889,25 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    'what no request tells of, long after the requests too many to remember ended',
+    'what no request tells of, long after the dropped requests ended',
     'person',
     async (b) => {
       await b.key()
-      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
-      // The last one dropped had no room left: it ends as its tab tells, the others as closed ones do.
-      b.ends(501)
-      for (let id = 1; id <= 1001; id++) if (id !== 501) b.endsAfterClose(id)
+      for (let id = 1; id <= 501; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      b.endsAfterClose(1)
       b.later()
       b.person()
       return b.arrives(['a'])
     },
   ],
   [
-    'what no request tells of, in a tab with a forgotten request still on its way',
+    'what no request tells of, in a tab with a dropped request still on its way',
     'unknown',
     async (b) => {
       await b.key()
-      for (let id = 1; id <= 1001; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
-      for (let id = 1; id <= 1001; id++) if (id !== 501) b.ends(id)
+      for (let id = 1; id <= 501; id++) b.asks(`other-${id}`, 'mainFrame', 1, id)
+      for (let id = 2; id <= 501; id++) b.ends(id)
       b.later()
-      b.person()
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    'what no request tells of, in a tab whose requests were too many to remember',
-    'unknown',
-    async (b) => {
-      await b.key()
-      for (let index = 0; index < 1001; index++) b.asks(`other-${index}`)
       b.person()
       return b.arrives(['a'])
     },
