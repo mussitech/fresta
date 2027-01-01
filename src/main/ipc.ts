@@ -5,7 +5,7 @@ import type { SeenPassword } from '../shared/logins.ts'
 import type { ShareSource } from '../shared/permissions.ts'
 import type {
   AgentApp,
-  BrowserCommand,
+  UiCommand,
   BrowserState,
   ExtensionInfo,
   ImportPasswordsResult,
@@ -54,7 +54,7 @@ export interface IpcInvokeMap {
   'see-password': [id: string]
   'copy-password': [id: string]
   'import-passwords': []
-  run: [command: BrowserCommand]
+  run: [command: UiCommand]
 }
 
 export type IpcInvokeChannel = keyof IpcInvokeMap
@@ -154,7 +154,7 @@ export interface IpcHost<
   seePassword: (sender: Sender, id: string) => Promise<SeenPassword | null>
   copyPassword: (sender: Sender, id: string) => Promise<boolean>
   importPasswords: (sender: Sender) => Promise<ImportPasswordsResult | null>
-  run: (sender: Sender, command: BrowserCommand) => Promise<unknown>
+  run: (sender: Sender, command: UiCommand) => Promise<unknown>
   handlePagePermission: (sender: Sender, origin: string, name: unknown) => PermissionState | null
   handlePageLogin: (
     sender: Sender,
@@ -296,7 +296,7 @@ export function registerIpc<
       assertFromUi(host, event)
       return host.importPasswords(event.sender)
     })
-    handle('run', (event: IpcInvokeEventLike<Sender>, command: BrowserCommand) => {
+    handle('run', (event: IpcInvokeEventLike<Sender>, command: UiCommand) => {
       assertFromUi(host, event)
       return host.run(event.sender, command)
     })

@@ -453,10 +453,16 @@ export type BookmarkUiAction =
   | { type: 'rename-folder'; id: string }
   | { type: 'rename-link'; id: string; folderId?: string }
 
+/** What the browser's own screens send: a command, or what only they know. */
+export type UiCommand =
+  | BrowserCommand
+  /** Where the middle of each tab is on screen, for a tab dragged from another window. */
+  | { type: 'tab-strip-layout'; centers: [id: number, x: number][] }
+
 export interface BrowserApi {
   getState: () => Promise<BrowserState>
   /** Resolves with what a command says back: a `StillAllowed` for `remove-agent-permission`. */
-  run: (command: BrowserCommand) => Promise<unknown>
+  run: (command: UiCommand) => Promise<unknown>
   /** A small picture of a tab, as a data URL; empty when there is nothing to show. */
   preview: (tabId: number) => Promise<string>
   /** The picture of the site in a tab, as a data URL. */
