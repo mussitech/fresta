@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import { Permissions } from '../src/main/permissions.ts'
+import { LoginDesk, type FileLevels } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import {
   permissionsToUse,
@@ -55,6 +56,7 @@ interface Setup {
   vault: Vault
   desk: LoginDesk
   level: { value: AgentAccounts }
+  files: { -readonly [Key in keyof FileLevels]: FileLevels[Key] }
 }
 
 function setup(t: TestContext, path?: string): Setup {
@@ -68,17 +70,18 @@ function setup(t: TestContext, path?: string): Setup {
   }
   const vault = new Vault(own, cipher)
   const level: Setup['level'] = { value: 'ask' }
+  const files: Setup['files'] = { agentUploads: 'ask', agentDownloads: 'any-site' }
   const desk = new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
     () => level.value,
-    { takesFiles: () => false, takeFiles: () => undefined },
+    () => files,
   )
   t.after(() => {
     desk.dispose()
   })
-  return { path: own, vault, desk, level }
+  return { path: own, vault, desk, level, files }
 }
 
 /** Answers the question on screen. */
@@ -870,4 +873,164 @@ void test('an account the person saved for another site is not a question closed
   await answer(desk, 'now')
   await desk.save({ ...form, origin: 'https://other.test' }, false, { windowId: 0 })
   assert.equal(await asked, 'elsewhere')
+})
+
+const docs = { origin: 'https://docs.test', paths: ['/a'] }
+
+void test('B1 B3 D3 D4: uploads ask until the level or the site says otherwise', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW })
+  const { vault, desk, files } = setup(t)
+  await vault.save({ ...form, origin: docs.origin })
+  await vault.saveSite({ origin: docs.origin, group: '', env: '', domains: ['https://a.test'] })
+  assert.equal(await desk.allowFiles(claude, docs, 0), 'waiting')
+  assert.deepEqual(desk.prompt?.kind === 'files' && desk.prompt.paths, ['/a'])
+  await answer(desk, 'always')
+  assert.equal(await desk.allowFiles(codex, { ...docs, paths: ['/b'] }, 0), 'yes')
+  assert.equal(desk.maySend('https://a.test'), false, 'files are for that address only')
+  assert.deepEqual(vault.permissions().map(withoutId), [
+    { origin: docs.origin, action: 'upload', agent: null, account: null, at: NOW },
+  ])
+
+  const other = desk.allowFiles(claude, { ...docs, origin: 'https://b.test' }, 1000)
+  files.agentUploads = 'any-site'
+  desk.settle()
+  assert.equal(await other, 'yes')
+  files.agentUploads = 'ask'
+  assert.equal(desk.maySend('https://b.test'), false, 'lowering asks at the next use')
+  assert.equal(desk.maySend(docs.origin), true, 'the site permission stays')
+
+  const [permission] = vault.permissions()
+  assert.ok(permission)
+  await desk.removePermission(permission.id)
+  assert.equal(desk.maySend(docs.origin), false)
+})
+
+void test('B2 D5: "just this time" is one send of those files by that agent', async (t) => {
+  const { desk } = setup(t)
+  const send = { ...docs, stamps: ['one'] }
+  const first = desk.allowFiles(claude, send, 1000)
+  const twin = desk.allowFiles(claude, send, 1000)
+  const other = desk.allowFiles(codex, send, 0)
+  await answer(desk, 'now')
+  assert.deepEqual([await first, await twin], ['yes', 'waiting'])
+  assert.equal(await other, 'waiting')
+  await answer(desk, 'no')
+  assert.equal(await desk.allowFiles(claude, send, 0), 'waiting', 'spent')
+  // Answered after the call returned: the retry has it, unless the file is another by then.
+  await answer(desk, 'now')
+  assert.equal(await desk.allowFiles(claude, { ...docs, stamps: ['two'] }, 0), 'waiting')
+  assert.equal(await desk.allowFiles(claude, send, 0), 'yes')
+})
+
+void test('E4: the upload rules of 1.1.0 move to the record, and stay until they are there', async (t) => {
+  const { path, vault } = setup(t)
+  const rules = `${path}.rules`
+  const rule = { origin: docs.origin, permission: 'files', app: '', answer: 'always' }
+  writeFileSync(rules, JSON.stringify([rule]))
+  const open = (): Permissions =>
+    new Permissions(
+      rules,
+      () => false,
+      () => undefined,
+    )
+  const before = open()
+  assert.deepEqual(before.rules, [], 'not shown in two places')
+  before.forgetAll()
+  assert.deepEqual(before.uploadSites, [docs.origin], '"Clear data" does not drop them')
+
+  const broken = new Vault(path, { ...cipher, problem: () => Promise.resolve('No keyring.') })
+  await assert.rejects(broken.adoptUploadSites(before.uploadSites), /keyring/)
+  assert.equal(broken.isSiteAllowed(docs.origin, 'upload'), false)
+
+  await vault.adoptUploadSites(before.uploadSites)
+  // A stop here, before the rules are dropped, moves them again.
+  await vault.adoptUploadSites(before.uploadSites)
+  before.forgetUploadSites(before.uploadSites)
+  assert.deepEqual(open().uploadSites, [])
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.deepEqual(again.permissions().map(withoutId), [
+    { origin: docs.origin, action: 'upload', agent: null, account: null, at: null },
+  ])
+})
+
+void test('E6: a file level that is there and unknown asks', () => {
+  const read = (value: unknown) => {
+    const settings = parseProfileSettings({ agentUploads: value, agentDownloads: value })
+    return [settings.agentUploads, settings.agentDownloads]
+  }
+  assert.deepEqual(read(undefined), ['ask', 'any-site'])
+  for (const damaged of ['all', 7, null]) assert.deepEqual(read(damaged), ['ask', 'ask'])
+})
+
+const download = { origin: docs.origin, name: 'a.csv', isRetry: false }
+
+void test('C1 C3 C5 D5: one card per site lists the downloads, and answers them', async (t) => {
+  const { vault, desk, files } = setup(t)
+  files.agentDownloads = 'any-site'
+  assert.equal(desk.allowDownload(claude, download), true)
+  files.agentDownloads = 'ask'
+  const first = desk.allowDownload(claude, download)
+  const second = desk.allowDownload(claude, { ...download, name: 'b.csv' })
+  const other = desk.allowDownload(codex, download)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['a.csv', 'b.csv'])
+  await answer(desk, 'now')
+  assert.deepEqual([await first, await second], [true, true])
+  const next = desk.allowDownload(claude, download)
+  assert.notEqual(next, true, 'just this time')
+  assert.equal(desk.pendingAgentPrompts().length, 2)
+  await answer(desk, 'always')
+  assert.deepEqual([await other, await next], [true, true])
+  assert.equal(desk.prompt, null)
+  assert.equal(desk.allowDownload(claude, download), true)
+  assert.equal(vault.permissions()[0]?.action, 'download')
+})
+
+void test('C4: no answer in time, a no, or its tab closed, and it is not downloaded', async (t) => {
+  const { desk, files } = setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
+  files.agentDownloads = 'ask'
+  const closed = desk.allowDownload(claude, download, { tabId: 3 })
+  desk.dropForTab(3)
+  assert.equal(await closed, false)
+  const late = desk.allowDownload(claude, download)
+  t.mock.timers.tick(LATER)
+  assert.equal(await late, false)
+  assert.equal(desk.prompt, null)
+  const refused = desk.allowDownload(claude, download)
+  await answer(desk, 'no')
+  assert.equal(await refused, false)
+})
+
+void test('C2 C3: each file has the whole time to be answered, and leaves with its tab', async (t) => {
+  const { desk, files } = setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
+  files.agentDownloads = 'ask'
+  const almost = 5 * 60_000 - 10_000
+  const first = desk.allowDownload(claude, download, { tabId: 3 })
+  t.mock.timers.tick(almost)
+  const second = desk.allowDownload(claude, { ...download, name: 'b.csv' }, { tabId: 4 })
+  t.mock.timers.tick(almost)
+  desk.dropForTab(3)
+  assert.equal(await first, false)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['b.csv'])
+  await answer(desk, 'now')
+  assert.equal(await second, true)
+})
+
+void test('S6: a card takes ten files, and a yes that crosses a new one is for those shown', async (t) => {
+  const { desk, files } = setup(t)
+  files.agentDownloads = 'ask'
+  const first = desk.allowDownload(claude, download)
+  const seen = desk.prompt?.id ?? 0
+  const late = desk.allowDownload(claude, { ...download, name: 'late.csv' })
+  assert.equal(await desk.answer(seen, { type: 'now' }), true)
+  assert.equal(await first, true)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['late.csv'])
+  const more = Array.from({ length: 8 }, () => desk.allowDownload(claude, download))
+  const over = desk.allowDownload(claude, download)
+  assert.notEqual(over, true)
+  assert.equal(await over, 'too-many')
+  await answer(desk, 'no')
+  assert.deepEqual([...new Set(await Promise.all([late, ...more]))], [false])
 })

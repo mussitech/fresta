@@ -242,6 +242,27 @@ export const en = {
       create:
         'Also creates accounts on any site without asking. Changing your password always asks.',
     },
+    files: {
+      upload: {
+        name: 'Sending files',
+        level: { ask: 'Always ask', 'any-site': 'Send without asking' },
+        meaning: {
+          ask: 'An agent shows the files and waits for your yes.',
+          'any-site': 'A page can trick an agent and take files from this computer.',
+        },
+      },
+      download: {
+        name: 'Downloading files',
+        level: { ask: 'Always ask', 'any-site': 'Download without asking' },
+        meaning: {
+          ask: 'An agent waits for your yes to download.',
+          'any-site': 'From any site. Agents can read the file.',
+        },
+      },
+    },
+    neverOpens: 'Fresta never opens a file by itself.',
+    given: 'Permissions you gave',
+    givenHint: 'Once removed, it asks again.',
     attention: 'When an agent needs you',
     attentionModes: {
       quiet: 'Quiet',
@@ -463,7 +484,7 @@ export const en = {
     adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
-      'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts stay.',
+      'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts and what you allowed agents to do stay.',
     clear: {
       idle: 'Clear data',
       confirm: 'Sign out everywhere?',
@@ -622,6 +643,7 @@ export const en = {
     openToAll: 'Settings, Agents lets every agent sign in without asking.',
     allAgents: 'All agents',
     anyAccount: 'Any account of this site',
+    mayFiles: { upload: 'Send files', download: 'Download files' },
     mayCreate: 'May create accounts on this site',
     allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',
@@ -709,6 +731,10 @@ export const en = {
       count === 1 ? `Let ${agent} send a file?` : `Let ${agent} send files?`,
     filesWhy:
       'The site will have a copy. Allow it only if you expected this. “Always here” lets agents send any file to this site without asking.',
+    download: (agent: string, count: number) =>
+      count === 1 ? `Let ${agent} download a file?` : `Let ${agent} download files?`,
+    downloadWhy: (agent: string) =>
+      `${agent} will be able to read what you allow. “Always here” lets all your agents download any file from this site without asking.`,
     add: (agent: string) => `${agent} needs an account`,
     addWhy: (agent: string) =>
       `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
@@ -731,12 +757,14 @@ export const en = {
     yes: {
       use: 'Just this time',
       files: 'Send',
+      download: 'Just this time',
       add: 'Save',
       new: 'Just this time',
       change: 'Change it',
     },
     notifyUse: (account: string) => `Can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
+    notifyDownload: (host: string) => `Can it download a file from ${host}?`,
     notifyAdd: (account: string) => `Can you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
     notifyChange: (account: string) => `Can it change the password of "${account}"?`,

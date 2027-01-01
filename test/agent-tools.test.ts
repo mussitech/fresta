@@ -1,13 +1,28 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { registerHooks } from 'node:module'
+import childProcess, { execFileSync } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import fsPromises from 'node:fs/promises'
+import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
+import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
+import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
@@ -123,10 +138,14 @@ function setup(t: TestContext, { damaged = false } = {}) {
     },
     () => undefined,
     () => level.value,
-    { takesFiles: () => false, takeFiles: () => undefined },
+    () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
   )
   const here = (): string => new URL(web.url).origin
-  t.mock.method(AgentPage.prototype, 'do', <T>(step: () => Promise<T>): Promise<T> => step())
+  const stepped = t.mock.method(
+    AgentPage.prototype,
+    'do',
+    <T>(step: () => Promise<T>): Promise<T> => step(),
+  )
   t.mock.method(AgentPage.prototype, 'navigate', () => Promise.resolve())
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
     Promise.resolve({ secret: [here()], other: [] }),
@@ -139,7 +158,17 @@ function setup(t: TestContext, { damaged = false } = {}) {
   )
   t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
   const { tabs, popUp } = fakeTabs(web)
-  const runner = new ToolRunner(tabs, { vault, desk }, () => undefined)
+  const shownFiles: string[] = []
+  const runner = new ToolRunner(
+    tabs,
+    {
+      vault,
+      desk,
+      approvedFolder: join(dir, 'approved'),
+      showFile: (path) => void shownFiles.push(path),
+    },
+    () => undefined,
+  )
   const newAgent = (id: string, client: string): InstanceType<typeof Agent> =>
     new Agent({ id, name: client, folder: '~/shop', color: '#5aa9ff', client }, () => undefined)
   const agent = newAgent('agent-1', 'claude-code')
@@ -156,7 +185,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
   const call = async (
     tool: string,
     input: object,
-    answer: Exclude<LoginAnswer['type'], 'save' | 'fill'> = 'no',
+    answer: Exclude<LoginAnswer['type'], 'save' | 'fill'> | 'later' = 'no',
     by = agent,
   ): Promise<{ text: string; isError: boolean; asked: string[] }> => {
     const questions: string[] = []
@@ -165,7 +194,9 @@ function setup(t: TestContext, { damaged = false } = {}) {
       if (seen.has(prompt.id)) return
       seen.add(prompt.id)
       questions.push(prompt.kind)
-      queueMicrotask(() => void desk.answer(prompt.id, { type: answer }))
+      if (answer !== 'later') {
+        queueMicrotask(() => void desk.answer(prompt.id, { type: answer }))
+      }
     }
     const { content, isError = false } = await runner.run(by, tool, input)
     const text = content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
@@ -176,7 +207,22 @@ function setup(t: TestContext, { damaged = false } = {}) {
     const result = await call(tool, input)
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
-  return { vault, desk, level, call, done, web, popUp, agent, other }
+  const approved = join(dir, 'approved')
+  return {
+    vault,
+    desk,
+    level,
+    call,
+    done,
+    web,
+    popUp,
+    agent,
+    other,
+    runner,
+    approved,
+    shownFiles,
+    stepped,
+  }
 }
 
 void test('what the person saved over an account an agent created is out of its reach', async (t) => {
@@ -477,4 +523,715 @@ void test('another username after a refused account gets a new password by itsel
   const now = vault.reveal(made.id)
   assert.deepEqual([now.username, now.discarded], ['c@shop.test', [password]])
   assert.notEqual(now.password, password)
+})
+
+function folder(t: TestContext): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fresta-send-')))
+  t.after(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  return dir
+}
+
+void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a copy', async (t) => {
+  const { call, desk, agent } = setup(t)
+  const dir = folder(t)
+  const [theirs, downloaded] = [join(dir, 'cv.pdf'), join(dir, 'export.csv')]
+  writeFileSync(theirs, 'approved')
+  writeFileSync(downloaded, 'its own')
+  // Recorded by another name of the folder, as a link or a Windows short name is.
+  symlinkSync(dir, join(dir, 'alias'), 'junction')
+  agent.addDownload(join(dir, 'alias', 'export.csv'), true)
+  const frame = 'https://frame.test'
+  const given: string[][] = []
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(frame))
+  t.mock.method(AgentPage.prototype, 'upload', (_ref: number, files: string[]) => {
+    given.push(files)
+    return Promise.resolve('Attach')
+  })
+  await call('open_tab', { url: site })
+  let shown: unknown
+  t.mock.method(desk, 'allowFiles', (_agent: unknown, asked: unknown) => {
+    shown = asked
+    return Promise.resolve('yes')
+  })
+  await call('upload_files', { ref: 1, paths: [downloaded, theirs] })
+  assert.ok(typeof shown === 'object' && shown !== null && 'origin' in shown && 'paths' in shown)
+  // Asked in its one true form: on Windows the folder for temporary files has a short name.
+  assert.deepEqual([shown.origin, shown.paths], [frame, [realpathSync.native(theirs)]])
+  const [[first, second] = []] = given
+  assert.ok(first !== undefined && first !== downloaded, 'its own download goes as a copy too')
+  assert.ok(second !== undefined && second !== theirs)
+  writeFileSync(downloaded, 'swapped after the page got it')
+  assert.equal(readFileSync(first, 'utf8'), 'its own')
+  writeFileSync(theirs, 'swapped after the yes')
+  assert.equal(readFileSync(second, 'utf8'), 'approved')
+})
+
+void test('B6: a file swapped or turned into a link after the question is not sent', async (t) => {
+  const dir = folder(t)
+  const approved = new ApprovedFiles(join(dir, 'copies'))
+  const secret = join(dir, 'secret')
+  writeFileSync(secret, 'secret')
+  const first = join(dir, 'first')
+  writeFileSync(first, 'fine')
+  const approve = async (path: string) => ({
+    path: await fileToSend(path),
+    stamp: await contentStamp(path),
+  })
+  // New dates, as opening a file to look at it gives it on macOS, are no new content.
+  writeFileSync(secret, 'secret')
+  const looked = await approve(secret)
+  utimesSync(secret, new Date(0), new Date(0))
+  const [copy = ''] = await approved.copy([looked])
+  assert.equal(readFileSync(copy, 'utf8'), 'secret')
+  approved.clear()
+  for (const swap of [
+    (path: string) => {
+      writeFileSync(path, 'SHOWN')
+    },
+    (path: string) => {
+      rmSync(path)
+      symlinkSync(secret, path)
+    },
+  ]) {
+    const path = join(dir, 'shown')
+    rmSync(path, { force: true })
+    writeFileSync(path, 'shown')
+    const files = [await approve(first), await approve(path)]
+    swap(path)
+    await assert.rejects(approved.copy(files), /changed, so it was not sent/)
+    assert.deepEqual(readdirSync(join(dir, 'copies')), [], 'no part of a copy stays')
+  }
+})
+
+void test('A1: a download written over after it arrived is asked about', async (t) => {
+  const { call, agent } = setup(t)
+  const path = join(folder(t), 'export.csv')
+  writeFileSync(path, 'its own')
+  agent.addDownload(path, true)
+  await call('wait_for_download', {})
+  writeFileSync(path, 'private')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+  assert.deepEqual([result.isError, result.asked], [true, ['files']], result.text)
+})
+
+void test('A2: a relative path is refused before any question', async (t) => {
+  const { call } = setup(t)
+  await call('open_tab', { url: site })
+  // It is there from the folder this test runs in, which is not the one of the agent.
+  const result = await call('upload_files', { ref: 1, paths: ['package.json'] })
+  assert.deepEqual([result.isError, result.asked], [true, []])
+  assert.match(result.text, /not an absolute path/)
+})
+
+void test('B8: a missing file, a folder or no access is said before any question', async (t) => {
+  const { call } = setup(t)
+  const dir = folder(t)
+  mkdirSync(join(dir, 'sub'))
+  writeFileSync(join(dir, 'locked'), 'x', { mode: 0o000 })
+  await call('open_tab', { url: site })
+  const cases = [
+    ['nothing', /does not exist/],
+    ['sub', /folder cannot be sent/],
+    // The superuser, and Windows, read it all the same.
+    ...(process.getuid?.() ? [['locked', /no access/] as const] : []),
+  ] as const
+  for (const [name, why] of cases) {
+    const result = await call('upload_files', { ref: 1, paths: [join(dir, name)] })
+    assert.deepEqual([result.isError, result.asked], [true, []], name)
+    assert.match(result.text, why)
+  }
+})
+
+void test('C7: a tab is the agent doing until the person uses it, pop-ups included', async (t) => {
+  const { done, popUp, runner } = setup(t)
+  await done('open_tab', { url: site })
+  assert.equal(runner.driverOf(1), 'agent-1')
+  await done('release_tab', { tab: 1 })
+  assert.equal(runner.driverOf(1), 'agent-1', 'given away, but nobody has used it yet')
+  runner.touched(1)
+  assert.equal(runner.driverOf(1), undefined)
+  assert.equal(runner.driverOf(popUp(1)), undefined, 'a pop-up of what the person did')
+  assert.equal(runner.driverOf(99), undefined)
+})
+
+void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
+  const { done, popUp, runner } = setup(t)
+  await done('open_tab', { url: site })
+  const child = popUp(1)
+  runner.opened(child, 1)
+  runner.touched(1)
+  assert.equal(runner.driverOf(child), 'agent-1')
+})
+
+void test('S2: the card shows the private copy that is sent, and a no removes it', async (t) => {
+  const { call, desk, approved, shownFiles } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const given: string[] = []
+  t.mock.method(AgentPage.prototype, 'upload', (_ref: number, [copy = '']: string[]) => {
+    given.push(readFileSync(copy, 'utf8'))
+    return Promise.resolve('Attach')
+  })
+  await call('open_tab', { url: site })
+  const seen: string[] = []
+  const marks: string[] = []
+  const copies: number[] = []
+  let type: 'now' | 'no' = 'now'
+  t.mock.method(desk, 'allowFiles', async (...asked: Parameters<LoginDesk['allowFiles']>) => {
+    // Swapped while the question is up, to be looked at, and swapped back before the yes.
+    writeFileSync(path, 'innocent')
+    const answered = LoginDesk.prototype.allowFiles.apply(desk, asked)
+    const id = desk.prompt?.id ?? 0
+    desk.showFile(id, 0)
+    const copy = shownFiles.at(-1) ?? ''
+    seen.push(readFileSync(copy, 'utf8'))
+    marks.push(markOf(copy))
+    copies.push(readdirSync(approved).length)
+    writeFileSync(path, 'private')
+    await desk.answer(id, { type })
+    return answered
+  })
+  writeFileSync(path, 'private')
+  await call('upload_files', { ref: 1, paths: [path] })
+  assert.deepEqual([seen, given, copies], [['private'], ['private'], [1]])
+  assert.match(marks[0] ?? '', MARKED)
+  const kept = readdirSync(approved)
+  type = 'no'
+  writeFileSync(path, 'another')
+  await call('upload_files', { ref: 1, paths: [path] })
+  // The removal goes on by itself: waited for, never forever.
+  const until = performance.now() + 5000
+  while (readdirSync(approved).length > kept.length) {
+    assert.ok(performance.now() < until, 'the refused copies stayed')
+    await new Promise(setImmediate)
+  }
+  // The "no" still stands: nothing is copied to be told so again.
+  t.mock.method(ApprovedFiles.prototype, 'copy', () => assert.fail('copied after a no'))
+  writeFileSync(path, 'another')
+  assert.match((await call('upload_files', { ref: 1, paths: [path] })).text, /did not allow/)
+  assert.equal(given.length, 1)
+})
+
+const MARKED =
+  process.platform === 'darwin' ? /;Fresta;/ : process.platform === 'win32' ? /ZoneId=3/ : /^$/
+
+/** What the system was told of where the file came from. */
+function markOf(path: string): string {
+  if (process.platform === 'win32') return readFileSync(`${path}:Zone.Identifier`, 'utf8')
+  if (process.platform !== 'darwin') return ''
+  return execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { encoding: 'utf8' })
+}
+
+void test('n3: no copy stays when the page does not take the file', async (t) => {
+  const { call, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  t.mock.method(AgentPage.prototype, 'upload', () => Promise.reject(new Error('page gone')))
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+  assert.deepEqual([result.isError, result.asked], [true, ['files']], result.text)
+  assert.deepEqual(readdirSync(approved), [])
+})
+
+void test('S5: the page is the agent doing again right before each input', async () => {
+  const done: string[] = []
+  const page = new AgentPage(
+    {
+      debugger: {
+        on: () => undefined,
+        attach: () => undefined,
+        isAttached: () => true,
+        sendCommand: (method) => {
+          if (method.startsWith('Input.')) done.push('input')
+          return Promise.resolve({})
+        },
+      },
+      loadURL: () => Promise.resolve(),
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+    },
+    { title: 'Claude', color: '#5aa9ff', paused: false, doing: null },
+    () => false,
+    {},
+    () => void done.push('agent'),
+  )
+  await page.do(async () => {
+    // The step waited, and the person used the tab meanwhile.
+    done.push('person')
+    await page.press('Tab')
+  })
+  assert.deepEqual(done.slice(done.indexOf('person'), done.indexOf('input') + 1), [
+    'person',
+    'agent',
+    'input',
+  ])
+})
+
+void test('bringing an element into view is acting, with no input sent', async () => {
+  const did: string[] = []
+  const page = new AgentPage(
+    {
+      debugger: {
+        on: () => undefined,
+        attach: () => undefined,
+        isAttached: () => true,
+        sendCommand: (method, params) => {
+          if (method.startsWith('Input.')) did.push('input')
+          if (method === 'Page.getFrameTree') {
+            const frame = { id: 'm', securityOrigin: site }
+            return Promise.resolve({ frameTree: { frame } })
+          }
+          if (method === 'Page.createIsolatedWorld') {
+            return Promise.resolve({ executionContextId: 1 })
+          }
+          const script = JSON.stringify(params)
+          const line = { text: '[1] select "Country"', refs: [1] }
+          const value = script.includes('.readFrame(')
+            ? { text: line.text, lines: [line], refCount: 1, frames: [] }
+            : script.includes('.locate(')
+              ? {
+                  x: 1,
+                  y: 1,
+                  rect: { left: 0, top: 0, width: 2, height: 2 },
+                  label: 'Country',
+                  kind: 'select',
+                  coveredBy: null,
+                  toggle: null,
+                }
+              : 0
+          return Promise.resolve({ result: { value } })
+        },
+      },
+      loadURL: () => Promise.resolve(),
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+    },
+    { title: 'Claude', color: '#5aa9ff', paused: false, doing: null },
+    () => false,
+    {},
+    () => void did.push('agent'),
+  )
+  await page.do(() => page.read())
+  assert.deepEqual(did, [])
+  await assert.rejects(
+    page.do(() => page.click(1)),
+    /select_option/,
+  )
+  assert.deepEqual(did, ['agent'])
+})
+
+void test('two calls of one question do not share the copies', async (t) => {
+  const { call, desk } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const removed = Promise.withResolvers<boolean>()
+  const discard: unknown = Reflect.get(ApprovedFiles.prototype, 'discard')
+  t.mock.method(
+    ApprovedFiles.prototype,
+    'discard',
+    async function (this: ApprovedFiles, copies: readonly string[]) {
+      assert.ok(typeof discard === 'function')
+      await Reflect.apply(discard, this, [copies])
+      removed.resolve(true)
+    },
+  )
+  const got: string[] = []
+  let uploads = 0
+  t.mock.method(AgentPage.prototype, 'upload', async (_ref: number, [copy = '']: string[]) => {
+    if (uploads++ === 0) throw new Error('page gone')
+    // The copies of the call that failed are gone by now.
+    await removed.promise
+    got.push(readFileSync(copy, 'utf8'))
+    return 'Attach'
+  })
+  await call('open_tab', { url: site })
+  let calls = 0
+  const both = Promise.withResolvers<boolean>()
+  t.mock.method(desk, 'allowFiles', async () => {
+    if (++calls === 2) both.resolve(true)
+    await both.promise
+    return 'yes' as const
+  })
+  await Promise.all([1, 2].map(() => call('upload_files', { ref: 1, paths: [path] })))
+  assert.deepEqual(got, ['mine'])
+})
+
+void test('a copy the disk cannot mark is not sent, and the error names no private folder', async (t) => {
+  const { call, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const fail = (): never => {
+    throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
+  }
+  // Replaced whole: a mock keeps the promise form of the real one.
+  const { execFile } = childProcess
+  Reflect.set(childProcess, 'execFile', fail)
+  t.mock.method(fsPromises, 'writeFile', fail)
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    Reflect.set(childProcess, 'execFile', execFile)
+    syncBuiltinESMExports()
+  })
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+  if (process.platform === 'linux') return
+  assert.equal(result.isError, true)
+  assert.match(result.text, /"cv.pdf" was not sent/)
+  assert.equal(result.text.includes(approved), false, result.text)
+})
+
+void test('copies whose yes no call collects are removed when the yes ends', async (t) => {
+  const { call, desk, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  // The person answers only after the call gave up waiting.
+  t.mock.method(desk, 'allowFiles', (...asked: Parameters<LoginDesk['allowFiles']>) => {
+    const [agent, files, , target, card] = asked
+    const waiting = LoginDesk.prototype.allowFiles.call(desk, agent, files, 0, target, card)
+    t.mock.timers.tick(0)
+    return waiting
+  })
+  const uploading = call('upload_files', { ref: 1, paths: [path] }, 'later')
+  const upload: { isOver: boolean } = { isOver: false }
+  void uploading.finally(() => (upload.isOver = true))
+  while (!upload.isOver) {
+    await new Promise(setImmediate)
+    t.mock.timers.tick(1)
+  }
+  assert.match((await uploading).text, /not answered yet/)
+  assert.equal(await desk.answer(desk.prompt?.id ?? 0, { type: 'now' }), true)
+  await new Promise(setImmediate)
+  assert.equal(readdirSync(approved).length, 1)
+  t.mock.timers.tick(5 * 60_000)
+  const until = performance.now() + 5000
+  while (readdirSync(approved).length > 0) {
+    assert.ok(performance.now() < until, 'the copies stayed')
+    await new Promise(setImmediate)
+  }
+})
+
+const APP = 'https://a.test'
+const addressOf = (name: string): string => `${APP}/${name}`
+
+/** One tab an agent opened, the requests its pages send, and the downloads that come of them. */
+async function browser(t: TestContext) {
+  const { done, popUp, runner, agent, stepped } = setup(t)
+  // The real steps and keys: they are what says who drives a tab.
+  t.mock.timers.reset()
+  stepped.mock.restore()
+  t.mock.method(AgentPage.prototype, 'read', () => Promise.resolve(''))
+  await done('open_tab', { url: site })
+  const starts = new DownloadStarts()
+  const closed = new Set<number>()
+  const page = (id: number): DownloadPage => ({
+    id,
+    isDestroyed: () => closed.has(id),
+    getURL: () => APP,
+  })
+  let isForgotten = false
+  const authorNow = (id: number) =>
+    authorOf(runner.driverOf(id), () => (isForgotten ? undefined : agent))
+  return {
+    agent,
+    starts,
+    person: (tab = 1) => {
+      runner.touched(tab)
+    },
+    key: () => done('press_key', { key: 'Tab' }),
+    reads: async () => {
+      await done('read_page', {})
+      await done('page_problems', {})
+      await done('wait_for_text', { text: 'never there', gone: true })
+    },
+    release: () => done('release_tab', {}),
+    /** It leaves, and the browser forgets it, as once its goodbye was shown. */
+    forgotten: () => {
+      runner.leave(agent)
+      agent.disconnect()
+      isForgotten = true
+    },
+    popUpOf: (opener: number): number => {
+      const child = popUp(opener)
+      runner.opened(child, opener)
+      return child
+    },
+    asks: (name: string, type = 'mainFrame', tab = 1) => {
+      starts.requested(addressOf(name), type, page(tab), authorNow(tab))
+    },
+    close: (tab = 1) => {
+      closed.add(tab)
+    },
+    /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
+    arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
+      const from = tab === null ? undefined : page(tab)
+      const start = starts.startOf(names.map(addressOf), initiator, from, authorNow)
+      return start.by === 'agent' && start.isRetry ? 'agent, by Retry' : start.by
+    },
+    retry: (name: string, isOfAgent = false) => {
+      const from = isOfAgent ? { agent, page: undefined } : undefined
+      starts.retried(addressOf(name), from, APP)
+    },
+  }
+}
+
+type Browser = Awaited<ReturnType<typeof browser>>
+
+const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<string> | string][] = [
+  [
+    "the person's press",
+    'person',
+    async (b) => {
+      await b.key()
+      b.person()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the agent's input",
+    'agent',
+    async (b) => {
+      b.person()
+      await b.key()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the agent's input, and it left before the file came",
+    'agent',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.agent.disconnect()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's press, then the agent only reading",
+    'person',
+    async (b) => {
+      await b.key()
+      b.person()
+      await b.reads()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "a page by itself, in an agent's tab nobody used",
+    'agent',
+    (b) => {
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    'a tab the agent only read and released',
+    'agent',
+    async (b) => {
+      await b.reads()
+      await b.release()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "a pop-up of the person's press",
+    'person',
+    (b) => {
+      b.person()
+      const child = b.popUpOf(1)
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    "a pop-up of the agent's, the person in its opener meanwhile",
+    'agent',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.person()
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    "a redirect of the agent's, the person pressing before the next address",
+    'agent',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.person()
+      b.asks('b')
+      return b.arrives(['a', 'b'])
+    },
+  ],
+  [
+    'what no request tells of, such as a blob: comes from who drives the page',
+    'agent',
+    async (b) => {
+      await b.key()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "Retry of the person's",
+    'person',
+    (b) => {
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "Retry of the agent's file",
+    'agent, by Retry',
+    (b) => {
+      b.retry('a', true)
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    'Retry after an agent was redirected there, left, and its tab closed',
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.asks('b')
+      b.arrives(['a', 'b'])
+      b.agent.disconnect()
+      b.close()
+      b.retry('b')
+      return b.arrives(['b'], null, '')
+    },
+  ],
+  [
+    'Retry of an address an agent opened, with no download, in a tab since closed',
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.close()
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "Retry while a closed agent tab's link still waits for the same address",
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'other')
+      b.close()
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "the person's link from a closed tab, after an agent tab only went to that address",
+    'person',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.asks('a')
+      b.person(child)
+      b.asks('a', 'other', child)
+      b.close(1)
+      b.close(child)
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "a navigation of the person's, its tab closed as the download began",
+    'person',
+    (b) => {
+      b.person()
+      b.asks('a')
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    'a tab its agent released, after it left and was forgotten',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    'a pop-up of such a tab',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      const child = b.popUpOf(1)
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    'what no request tells of, in such a tab',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's press in such a tab",
+    'person',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      b.person()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "Retry of the agent's file, the agent gone before it came",
+    'person',
+    (b) => {
+      b.retry('a', true)
+      b.agent.disconnect()
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "the agent's request, dropped among many, then the person's press",
+    'unknown',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.person()
+      for (let index = 0; index < 500; index++) b.asks(`other-${index}`)
+      return b.arrives(['a'])
+    },
+  ],
+  ['a Retry nobody pressed', 'unknown', (b) => b.arrives(['a'], null, '')],
+]
+
+void test('who started a download', async (t) => {
+  for (const [who, author, story] of AUTHORS) {
+    await t.test(who, async (row) => {
+      assert.equal(await story(await browser(row)), author)
+    })
+  }
 })

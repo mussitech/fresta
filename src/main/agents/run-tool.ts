@@ -1,4 +1,4 @@
-import { realpath, stat, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
@@ -8,6 +8,7 @@ import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
 import type { ClockWarning, TabState } from '../../shared/types.ts'
+import { MOST_ON_A_CARD } from '../vault/card-limit.ts'
 import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
@@ -15,6 +16,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
+import { ApprovedFiles, contentStamp, fileToSend, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -112,13 +114,6 @@ function showSignIn(result: SettledSignIn, { name }: LoginInfo): string {
   }
 }
 
-/** The file itself, wherever a link with that name leads. */
-async function fileAt(path: string): Promise<string> {
-  const real = isAbsolute(path) ? await realpath(path).catch(() => null) : null
-  if (real !== null && (await stat(real)).isFile()) return real
-  throw new AgentError(`"${path}" is not the absolute path of a file.`)
-}
-
 async function savePicture(path: string, png: Buffer): Promise<void> {
   try {
     await writeFile(path, png, { flag: 'wx' })
@@ -155,11 +150,17 @@ export class ToolRunner {
   readonly #leaving = new Map<string, NodeJS.Timeout>()
   /** Tabs the person is using, until they give control back. */
   readonly #taken = new Set<number>()
+  /** Who last drove each tab: an agent, or null once the person used it after that. */
+  readonly #drivers = new Map<number, string | null>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
   readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
+  readonly #approved: ApprovedFiles
+  readonly #showFile: (path: string) => void
+  /** The copies of each upload still being asked about, by question. */
+  readonly #asked = new Map<string, Promise<string[]>>()
   readonly #newPasswords: NewPasswords
   #disposed = false
 
@@ -168,11 +169,17 @@ export class ToolRunner {
     {
       vault,
       desk,
+      approvedFolder,
+      showFile = () => undefined,
       onClockSkew = () => undefined,
       isAdBlockEnabled = () => true,
     }: {
       vault: Vault
       desk: LoginDesk
+      /** Where the copies of the files the person let agents send are kept. */
+      approvedFolder: string
+      /** Shows the person one of those copies, without opening it. */
+      showFile?: (path: string) => void
       onClockSkew?: (warning: ClockWarning | null) => void
       isAdBlockEnabled?: () => boolean
     },
@@ -181,6 +188,8 @@ export class ToolRunner {
     this.#tabs = tabs
     this.#vault = vault
     this.#desk = desk
+    this.#approved = new ApprovedFiles(approvedFolder)
+    this.#showFile = showFile
     this.#onClockSkew = onClockSkew
     this.#isAdBlockEnabled = isAdBlockEnabled
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
@@ -243,10 +252,48 @@ export class ToolRunner {
     this.#leaving.set(agent.id, timer)
   }
 
+  /** The person clicked, typed or moved the tab somewhere: what comes of it is theirs. */
+  touched(tab: number): void {
+    this.#drive(tab, null)
+  }
+
+  /** A tab opened by another: what it does comes from who drove that one when it opened. */
+  opened(tab: number, opener: number): void {
+    if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
+  }
+
+  /** A pop-up window is gone: it is no tab, so nothing else says so. */
+  closed(popup: number): void {
+    this.#drivers.delete(popup)
+  }
+
+  #drive(tab: number, agent: string | null): void {
+    if (!this.#drivers.has(tab)) {
+      this.#tabs.contentsOf(tab)?.once('destroyed', () => {
+        this.#drivers.delete(tab)
+      })
+    }
+    this.#drivers.set(tab, agent)
+  }
+
+  /**
+   * The agent that what a tab does now comes from, which may not be one that still has it: a tab given
+   * to the person stays the agent's doing until the person uses it. A pop-up gets its opener's.
+   */
+  driverOf(tab: number): string | undefined {
+    const last = this.#drivers.get(tab)
+    if (last !== undefined) return last ?? undefined
+    const opener = this.#tabs.openerOf(tab)
+    return opener === undefined ? this.#tabs.ownerOf(tab) : this.driverOf(opener)
+  }
+
   /** The tab stops being the agent's, for good. */
   release(id: number): void {
     if (this.#disposed) return
     this.#rest(id)
+    // It stays the agent's doing until the person uses it, also where the agent only read it.
+    const driver = this.driverOf(id)
+    if (driver !== undefined) this.#drive(id, driver)
     this.#tabs.release(id)
   }
 
@@ -259,7 +306,10 @@ export class ToolRunner {
     this.#lastTab.clear()
     this.#kept.clear()
     this.#taken.clear()
+    this.#drivers.clear()
     this.#given.clear()
+    this.#asked.clear()
+    this.#approved.clear()
   }
 
   #isDisposed(): boolean {
@@ -531,27 +581,94 @@ export class ToolRunner {
     return again
   }
 
-  /** What the agent downloaded can go back out; for any other file the person decides. */
-  async #maySend(agent: Agent, origin: string, files: string[], tabId?: number): Promise<void> {
-    const paths = files.filter((file) => !agent.hasDownloaded(file))
-    if (paths.length === 0) return
-    if (HIDDEN && !this.#desk.maySend(origin)) {
+  /**
+   * The paths to hand to the page, and which of them are copies. With the question off for the site,
+   * the files themselves. Else only copies: of what the agent downloaded, while it is as it arrived,
+   * and of any other file the one the person is asked about.
+   */
+  async #toSend(
+    agent: Agent,
+    origin: string,
+    paths: string[],
+    tabId: number | undefined,
+  ): Promise<{ sent: string[]; copies: string[] }> {
+    if (this.#desk.maySend(origin)) return { sent: paths, copies: [] }
+    const files = await Promise.all(
+      paths.map(async (path) => ({ path, stamp: await contentStamp(path) })),
+    )
+    const own = await Promise.all(
+      files.map(async ({ path, stamp }) => stamp === (await agent.downloadStamp(path))),
+    )
+    const others = files.filter((_, index) => !own[index])
+    const approved = others.length > 0 ? await this.#ask(agent, origin, others, tabId) : []
+    const downloaded = await this.#approved
+      .copy(files.filter((_, index) => own[index]))
+      .catch(async (error: unknown) => {
+        await this.#approved.discard(approved)
+        throw error
+      })
+    // In the order they were given.
+    const copies = files.flatMap((_, index) => (own[index] ? downloaded : approved).splice(0, 1))
+    return { sent: copies, copies }
+  }
+
+  /** The copies the person said yes to; throws on anything else. */
+  async #ask(
+    agent: Agent,
+    origin: string,
+    files: SentFile[],
+    tabId: number | undefined,
+  ): Promise<string[]> {
+    if (HIDDEN) {
       throw new AgentError(
-        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded can be sent.',
+        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded from a public site, and that did not change since, can be sent.',
       )
+    }
+    const refused = 'The person did not allow you to send that.'
+    const question = {
+      origin,
+      paths: files.map(({ path }) => path),
+      stamps: files.map(({ stamp }) => stamp),
+    }
+    // Before copying: a no that still stands asks nothing.
+    if (this.#desk.hasRefusedFiles(agent, question)) throw new AgentError(refused)
+    const key = JSON.stringify([agent.id, question])
+    const made = this.#asked.get(key) ?? this.#approved.copy(files, { isShown: true })
+    this.#asked.set(key, made)
+    const copies = await made.catch((error: unknown) => {
+      this.#asked.delete(key)
+      throw error
+    })
+    // Copies a yes took are the page's: only those still waiting go.
+    const discard = (): void => {
+      if (this.#asked.get(key) !== made) return
+      this.#asked.delete(key)
+      void this.#approved.discard(copies)
     }
     const outcome = await this.#desk.allowFiles(
       agent,
-      { origin, paths },
+      question,
       HUMAN_WAIT,
       this.#targetOf(tabId),
+      {
+        show: (index) => {
+          const copy = copies[index]
+          if (copy !== undefined) this.#showFile(copy)
+        },
+        discard,
+      },
     )
-    if (outcome === 'yes') return
-    if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
+    if (outcome === 'yes') {
+      // Another call of the same question took these, and may remove them: this one gets its own.
+      if (this.#asked.get(key) !== made) return this.#approved.copy(files, { isShown: true })
+      this.#asked.delete(key)
+      return [...copies]
+    }
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
-    throw new AgentError(CLOSED)
+    discard()
+    throw new AgentError(outcome === 'no' ? refused : CLOSED)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -571,10 +688,16 @@ export class ToolRunner {
     const contents = this.#tabs.contentsOf(id)
     if (!contents) throw new AgentError(`Tab ${id} is closed.`)
     const isHostAllowed = (host: string): boolean => this.#tabs.isAdBlockHostAllowed(id, host)
-    const page = new AgentPage(contents, agent, () => this.#tabs.isOnScreen(id), {
-      adBlockEnabled: this.#isAdBlockEnabled,
-      isHostAllowed,
-    })
+    const page = new AgentPage(
+      contents,
+      agent,
+      () => this.#tabs.isOnScreen(id),
+      { adBlockEnabled: this.#isAdBlockEnabled, isHostAllowed },
+      // Said again each time: a step may wait, and the person use the tab meanwhile.
+      () => {
+        this.#drive(id, agent.id)
+      },
+    )
     this.#pages.set(id, page)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
@@ -582,6 +705,13 @@ export class ToolRunner {
       this.#taken.delete(id)
     })
     return page
+  }
+
+  /** Puts up the certificate screen instead of going there, which acts on the tab too. */
+  #isBlocked(agent: Agent, id: number, url: string): boolean {
+    const isBlocked = this.#tabs.blockAgentCertificate(id, url)
+    if (isBlocked) this.#drive(id, agent.id)
+    return isBlocked
   }
 
   /** Runs one step on a tab and answers with what it did and where the page is now. */
@@ -600,6 +730,9 @@ export class ToolRunner {
     return [
       told,
       ...page.takeNotes(),
+      ...(this.#desk.awaitsDownload(agent.id)
+        ? ['A download waits for the person to allow it: call wait_for_download.']
+        : []),
       ...(isReminded ? this.#newPasswords.remindOf(agent) : []),
       ...opened.map((tab) => `The page opened a new tab: ${this.#describe(tab)}`),
       this.#describe(id),
@@ -658,7 +791,7 @@ export class ToolRunner {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
         const { host } = new URL(target)
-        if (!this.#tabs.blockAgentCertificate(id, target)) {
+        if (!this.#isBlocked(agent, id, target)) {
           await page.navigate(target)
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
@@ -804,27 +937,25 @@ export class ToolRunner {
           if (!possible) throw new AgentError(`There is no page to go ${to} to.`)
           const step = to === 'back' ? -1 : 1
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
-          if (!target || !this.#tabs.blockAgentCertificate(id, target.url)) {
-            page.clearRefs()
-            if (to === 'back') history?.goBack()
-            else history?.goForward()
-            await page.settle()
+          if (!target || !this.#isBlocked(agent, id, target.url)) {
+            await page.move(() => {
+              if (to === 'back') history?.goBack()
+              else history?.goForward()
+            })
           }
           const { wentBack, wentForward } = texts().log
           return { told: `Went ${to}`, shown: to === 'back' ? wentBack : wentForward }
         }
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
-          if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
-            page.clearRefs()
-            this.#tabs.contentsOf(id)?.reload?.()
-            await page.settle()
+          if (currentUrl === '' || !this.#isBlocked(agent, id, currentUrl)) {
+            await page.move(() => this.#tabs.contentsOf(id)?.reload?.())
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
         const { host } = new URL(url)
-        if (!this.#tabs.blockAgentCertificate(id, url)) {
+        if (!this.#isBlocked(agent, id, url)) {
           await page.navigate(url)
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
@@ -909,15 +1040,18 @@ export class ToolRunner {
       }),
     upload_files: (agent, { ref, paths, tab }) =>
       this.#act(agent, tab, async (page, id) => {
-        const files = await Promise.all(paths.map(fileAt))
+        const files = await Promise.all(paths.map(fileToSend))
         const origin = await page.originOf(ref)
         if (!isWebOrigin(origin)) {
           throw new AgentError(
             'That field is in a frame that does not say which site it is, so no files go there.',
           )
         }
-        await this.#maySend(agent, origin, files, id)
-        const label = await page.upload(ref, files, origin)
+        const { sent, copies } = await this.#toSend(agent, origin, files, id)
+        const label = await page.upload(ref, sent, origin).catch(async (error: unknown) => {
+          await this.#approved.discard(copies)
+          throw error
+        })
         return {
           told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,
           shown: texts().log.gaveFiles(paths.length, label),
@@ -965,9 +1099,26 @@ export class ToolRunner {
       }),
     wait_for_download: async (agent, { seconds }) => {
       if (!(await agent.until(() => agent.hasDownload, seconds * 1000))) {
-        throw new AgentError(`No download finished within ${seconds}s.`)
+        throw new AgentError(
+          this.#desk.awaitsDownload(agent.id)
+            ? 'The download waits for the person to allow it. Call wait_for_download again.'
+            : `No download finished within ${seconds}s.`,
+        )
       }
-      return `Downloaded to ${agent.takeDownload() ?? ''}`
+      const refused = agent.takeRefused()
+      if (refused !== undefined) {
+        const why = {
+          failed: 'the download failed. You may try again.',
+          'not-allowed':
+            'the person did not allow it, cancelled it or did not answer. Do not try again unless they ask.',
+          'too-many': `${MOST_ON_A_CARD} files of that site were already asked about at once. Wait for the answer, then download the rest again.`,
+        }[refused.why]
+        throw new AgentError(`"${refused.name}" was not downloaded: ${why}`)
+      }
+      const path = agent.takeDownload() ?? ''
+      // The path is told only once what arrived there is on record.
+      await agent.downloadStamp(path)
+      return `Downloaded to ${path}`
     },
     page_problems: async (agent, { tab }) => {
       const page = this.#pageOf(agent, this.#tabOf(agent, tab))

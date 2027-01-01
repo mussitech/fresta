@@ -1,5 +1,16 @@
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { parse } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import {
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
+import { copyFile, rm } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
+import { join, parse } from 'node:path'
 import {
   isDownloadActive,
   sanitizeDownloadUrl,
@@ -7,9 +18,13 @@ import {
   type DownloadsSummary,
   type DownloadState,
 } from '../shared/downloads.ts'
+import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
+import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
+import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
+import type { Asker } from './vault/vault.ts'
 
 const MOST = 200
 const SAVE_AFTER = 1000
@@ -43,6 +58,8 @@ export interface LiveDownload {
   getTotalBytes: () => number
   getMimeType: () => string
   getInitiatorOrigin: () => string
+  /** The addresses it went through, the first one first. */
+  getURLChain?: () => string[]
   isPaused: () => boolean
   canResume: () => boolean
   pause: () => void
@@ -59,10 +76,32 @@ export interface DownloadSession {
   downloadURL: (url: string) => void
 }
 
-export interface DownloadAgent {
+/** Why an agent does not get a file. */
+export type NotDownloaded = 'not-allowed' | 'failed' | 'too-many'
+
+/** The answer to come: yes, no, or not even asked, with too many waiting already. */
+export type Verdict = Promise<boolean | 'too-many'>
+
+export interface DownloadAgent extends Asker {
+  readonly id: string
   readonly title: string
+  /** False once it left. */
+  readonly connected: boolean
   log: (kind: 'action', text: string) => void
-  addDownload: (path: string) => void
+  addDownload: (path: string, isFromTheInternet: boolean) => void
+  refuseDownload: (name: string, why: NotDownloaded) => void
+}
+
+/** A file an agent is about to get, or one that nothing tells who started. */
+export interface AskedDownload {
+  agent: DownloadAgent | undefined
+  /** The site that started it; empty when nothing tells. */
+  origin: string
+  name: string
+  /** The tab it came from, while that is open. */
+  tabId: number | undefined
+  /** The person asked for it again. */
+  isRetry: boolean
 }
 
 export interface DownloadsViewWindow {
@@ -94,6 +133,13 @@ export interface DownloadDeps {
   agentFolder: () => string
   userDownloadsFolder: () => string
   askWhereToSave: () => boolean
+  /**
+   * True when it may be handed out now; else whether the person allows it, once they answer. `signal`
+   * aborts when the download ends: its question goes with it.
+   */
+  mayDownload: (download: AskedDownload, signal: AbortSignal) => true | Verdict
+  /** Where a file stays, out of the agent's way, until the person allows it. */
+  heldFolder: string
   isViewingDownloads?: () => boolean
   onHumanDownloadStart?: (pageId: number) => void
   /** Restricts persisted download retry partitions to those owned by the current profile. */
@@ -194,6 +240,21 @@ function parseDownloads(
   return items
 }
 
+function namesIn(folder: string): string[] {
+  try {
+    return readdirSync(folder)
+  } catch (error: unknown) {
+    if (codeOf(error) !== 'ENOENT') console.error('Held downloads were not read:', codeOf(error))
+    return []
+  }
+}
+
+type Finish = (
+  state: 'completed' | 'cancelled' | 'interrupted',
+  finalPath: string,
+  why?: NotDownloaded,
+) => void
+
 /** Tracks downloads of both the person and agents, newest first. */
 export class Downloads {
   readonly #path: string
@@ -206,6 +267,11 @@ export class Downloads {
   readonly #endedSessions = new WeakSet<DownloadSession>()
   readonly #reserved = new Set<string>()
   readonly #watched = new WeakSet<DownloadSession>()
+  /** What ends each download that waits for the yes of the person, question and file. */
+  readonly #held = new Map<number, () => void>()
+  /** The agent that got each download. */
+  readonly #getters = new Map<number, ByAgent>()
+  readonly #starts = new DownloadStarts()
   #saveTimer: NodeJS.Timeout | undefined
   #progressTimer: NodeJS.Timeout | undefined
   #dirty = false
@@ -221,14 +287,18 @@ export class Downloads {
     this.#deps = deps
     this.#items = parseDownloads(readJson(path), (partition) => this.#isAllowedPartition(partition))
     this.#nextId = this.#items.reduce((most, item) => Math.max(most, item.id), 0) + 1
+    // Nothing of what was waiting when the browser closed, or stopped, is left. One by one: removing
+    // may go on while a new one is held.
+    for (const name of namesIn(deps.heldFolder)) this.#discard(join(deps.heldFolder, name))
+  }
+
+  /** A page sent a request, which may turn into a download: `author` drives its tab then. */
+  requested(url: string, resourceType: string, page: DownloadPage, author: Author): void {
+    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author)
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
-  watch(
-    session: DownloadSession,
-    agentOf: (pageId: number) => DownloadAgent | undefined,
-    partition?: string,
-  ): void {
+  watch(session: DownloadSession, authorOf: (pageId: number) => Author, partition?: string): void {
     if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
@@ -237,7 +307,7 @@ export class Downloads {
         ? partition
         : null
     session.on('will-download', (_event, item, page) => {
-      this.#handleDownload(item, page, agentOf, session, isPrivate, persistedPartition)
+      this.#handleDownload(item, page, authorOf, session, isPrivate, persistedPartition)
     })
   }
 
@@ -342,9 +412,7 @@ export class Downloads {
 
   cancel(id: number): void {
     if (this.#disposed) return
-    const live = this.#live.get(id)
-    if (!live) return
-    live.cancel()
+    this.#stop(id)
   }
 
   markAllSeen(): void {
@@ -412,6 +480,7 @@ export class Downloads {
     const original = this.#sessionOf(id)
     const target = entry.private ? original : (original ?? sessionFor(entry.partition))
     if (!target) return false
+    this.#starts.retried(url, this.#getters.get(id), entry.origin)
     target.downloadURL(url)
     if (this.#clearUnseen(entry)) {
       this.#scheduleSave()
@@ -425,12 +494,7 @@ export class Downloads {
     const index = this.#items.findIndex((item) => item.id === id)
     if (index === -1) return
     this.#items.splice(index, 1)
-    this.#sessions.delete(id)
-    const live = this.#live.get(id)
-    if (live) {
-      this.#live.delete(id)
-      live.cancel()
-    }
+    this.#forget(id)
     this.#scheduleSave()
     this.#notifyImmediate()
   }
@@ -441,7 +505,7 @@ export class Downloads {
     if (kept.length === this.#items.length) return
     const keptIds = new Set(kept.map((item) => item.id))
     for (const item of this.#items) {
-      if (!keptIds.has(item.id)) this.#sessions.delete(item.id)
+      if (!keptIds.has(item.id)) this.#forget(item.id)
     }
     this.#items = kept
     this.#dirty = true
@@ -460,6 +524,11 @@ export class Downloads {
 
   dispose(): void {
     if (this.#disposed) return
+    for (const item of this.#items) {
+      if (!this.#held.has(item.id)) continue
+      item.state = 'cancelled'
+      this.#dirty = true
+    }
     try {
       this.flush()
     } finally {
@@ -472,10 +541,29 @@ export class Downloads {
         clearTimeout(this.#progressTimer)
         this.#progressTimer = undefined
       }
+      // Each removes its own folder: the whole one may hold what a profile opened again is saving.
+      for (const end of [...this.#held.values()]) end()
+      this.#getters.clear()
+      this.#starts.clear()
       this.#live.clear()
       this.#sessions.clear()
       this.#reserved.clear()
     }
+  }
+
+  /** Cancels it, and what waited for it. */
+  #stop(id: number): void {
+    const end = this.#held.get(id)
+    if (end) end()
+    else this.#live.get(id)?.cancel()
+  }
+
+  /** It left the list: nothing of it stays. */
+  #forget(id: number): void {
+    this.#stop(id)
+    this.#live.delete(id)
+    this.#sessions.delete(id)
+    this.#getters.delete(id)
   }
 
   #isDisposed(): boolean {
@@ -517,24 +605,51 @@ export class Downloads {
   #handleDownload(
     item: LiveDownload,
     page: DownloadPage | null | undefined,
-    agentOf: (pageId: number) => DownloadAgent | undefined,
+    authorOf: (pageId: number) => Author,
     session: DownloadSession,
     isPrivate: boolean,
     partition: string | null,
   ): void {
     if (this.#disposed) return
-    const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : null
-    const agent = livePage ? agentOf(livePage.id) : undefined
+    const livePage = page !== null && page !== undefined && !page.isDestroyed() ? page : undefined
+    // Read now: later it may be gone.
+    const livePageId = livePage?.id
     const url = sanitizeDownloadUrl(item.getURL())
+    const addresses = item.getURLChain?.() ?? []
+    const chain = addresses.map(sanitizeDownloadUrl)
+    const ownAddresses = Object.values(networkInterfaces()).flatMap((list) => list ?? [])
+    const isFromWeb = [...addresses, item.getURL()].every((address) =>
+      isFromTheInternet(
+        address,
+        ownAddresses.map((one) => one.address),
+      ),
+    )
+    const initiator = item.getInitiatorOrigin()
+    const start = this.#starts.startOf([...chain, url], initiator, livePage, authorOf)
+    const agent = start.by === 'agent' ? start.agent : undefined
+    // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =
-      originOf(item.getInitiatorOrigin()) ||
-      originOf(url) ||
-      (livePage ? originOf(livePage.getURL()) : '')
+      start.by === 'agent' && start.origin !== undefined
+        ? start.origin
+        : initiator === 'null'
+          ? ''
+          : originOf(initiator) || originOf(url) || (livePage ? originOf(livePage.getURL()) : '')
     const mimeType = item.getMimeType()
+    const held = new AbortController()
+    const verdict = this.#mayHandOut(start, origin, item.getFilename(), held.signal)
+    const heldFolder = verdict === true ? null : join(this.#deps.heldFolder, randomUUID())
 
     let reservedPath: string | null = null
     let agentSaveFailed = false
-    if (agent || !this.#deps.askWhereToSave()) {
+    if (heldFolder !== null) {
+      try {
+        mkdirSync(heldFolder, { recursive: true, mode: 0o700 })
+        item.setSavePath(freePath(heldFolder, item.getFilename(), new Set()))
+      } catch (error: unknown) {
+        agentSaveFailed = true
+        console.error('Could not hold a download:', codeOf(error))
+      }
+    } else if (agent || !this.#deps.askWhereToSave()) {
       let candidate: string | null = null
       try {
         const folder = agent ? this.#deps.agentFolder() : this.#deps.userDownloadsFolder()
@@ -547,15 +662,12 @@ export class Downloads {
         if (candidate !== null) this.#reserved.delete(candidate)
         reservedPath = null
         if (agent) agentSaveFailed = true
-        const code =
-          typeof error === 'object' && error !== null && 'code' in error
-            ? String(error.code)
-            : 'unknown'
-        console.error('Could not prepare download path:', code)
+        console.error('Could not prepare download path:', codeOf(error))
       }
     }
 
-    const initialPath = reservedPath ?? item.getSavePath()
+    // Where a held file is stays unsaid: nothing opens, shows or hands it out before the yes.
+    const initialPath = heldFolder === null ? (reservedPath ?? item.getSavePath()) : ''
     const filename =
       (initialPath !== '' ? parse(initialPath).base : '') || item.getFilename() || 'download'
     const id = this.#nextId++
@@ -581,17 +693,18 @@ export class Downloads {
     if (!this.#endedSessions.has(session)) {
       this.#sessions.set(id, new WeakRef(session))
     }
+    if (start.by === 'agent') this.#getters.set(id, { agent: start.agent, page: start.page })
 
     let notifiedHumanStart = false
     const notifyHumanStart = (): void => {
-      if (notifiedHumanStart || agent || livePage === null) return
+      if (notifiedHumanStart || agent || livePageId === undefined) return
       notifiedHumanStart = true
-      this.#deps.onHumanDownloadStart?.(livePage.id)
+      this.#deps.onHumanDownloadStart?.(livePageId)
     }
 
     item.on('updated', (_event, state) => {
       if (this.#disposed) return
-      const nextPath = item.getSavePath()
+      const nextPath = heldFolder === null ? item.getSavePath() : ''
       if (nextPath !== '') notifyHumanStart()
       if (!this.#items.includes(entry)) return
       const nextReceived = item.getReceivedBytes()
@@ -616,11 +729,12 @@ export class Downloads {
       else this.#notifyThrottled()
     })
 
-    item.once('done', (_event, state) => {
-      if (this.#disposed) return
+    let isFinished = false
+    const finish: Finish = (state, finalPath, why = 'failed') => {
+      if (this.#disposed || isFinished) return
+      isFinished = true
       if (reservedPath !== null) this.#reserved.delete(reservedPath)
       this.#live.delete(id)
-      const finalPath = item.getSavePath() || reservedPath || entry.savePath
       if (this.#items.includes(entry)) {
         if (finalPath !== '') {
           entry.savePath = finalPath
@@ -659,13 +773,24 @@ export class Downloads {
           } catch {
             // The file may have moved or vanished after existsSync; fall back to finalPath.
           }
-          agent.addDownload(resolved)
+          agent.addDownload(resolved, isFromWeb)
         } else {
           agent.log('action', texts().log.downloadFailed(item.getFilename()))
+          agent.refuseDownload(item.getFilename(), why)
         }
       }
       notifyHumanStart()
-    })
+    }
+
+    if (heldFolder !== null && verdict !== true) {
+      this.#hold(id, item, heldFolder, verdict, held, finish)
+    } else {
+      item.once('done', (_event, state) => {
+        // Cancelled, and not by a folder it could not be saved in: the person did it.
+        const why = state === 'cancelled' && !agentSaveFailed ? 'not-allowed' : 'failed'
+        finish(state, item.getSavePath() || reservedPath || entry.savePath, why)
+      })
+    }
 
     this.#trim()
     if (agentSaveFailed) {
@@ -684,6 +809,114 @@ export class Downloads {
     }
   }
 
+  /** True, or the answer to come, on whether who started it may have the file. */
+  #mayHandOut(start: Start, origin: string, name: string, signal: AbortSignal): true | Verdict {
+    if (start.by === 'person') return true
+    const byAgent = start.by === 'agent' ? start : undefined
+    const page = byAgent?.page
+    const tabId = page && !page.isDestroyed() ? page.id : undefined
+    const isRetry = byAgent?.isRetry ?? false
+    return this.#deps.mayDownload({ agent: byAgent?.agent, origin, name, tabId, isRetry }, signal)
+  }
+
+  /**
+   * Hands the file over only once it has arrived and the person allowed it. However it ends first, its
+   * question and its file end with it.
+   */
+  #hold(
+    id: number,
+    item: LiveDownload,
+    folder: string,
+    verdict: Verdict,
+    question: AbortController,
+    finish: Finish,
+  ): void {
+    let isAllowed = false
+    let hasArrived = false
+    const drop = (state: 'cancelled' | 'interrupted', why: NotDownloaded): void => {
+      if (!this.#held.delete(id)) return
+      question.abort()
+      finish(state, '', why)
+      item.cancel()
+      this.#discard(folder)
+    }
+    let isMoving = false
+    const handOver = async (): Promise<void> => {
+      if (!isAllowed || !hasArrived || isMoving || this.#disposed || !this.#held.has(id)) return
+      isMoving = true
+      let path = ''
+      try {
+        path = await this.#moveToAgent(item.getSavePath())
+      } catch (error: unknown) {
+        console.error('Could not hand a download over:', codeOf(error))
+      }
+      // Cancelled, removed or closed while it was on its way: nothing of it stays.
+      if (!this.#held.delete(id)) {
+        if (path !== '') this.#discard(path)
+        return
+      }
+      finish(path === '' ? 'interrupted' : 'completed', path)
+      this.#discard(folder)
+    }
+    this.#held.set(id, () => {
+      drop('cancelled', 'not-allowed')
+    })
+    item.once('done', (_event, state) => {
+      if (state !== 'completed') {
+        drop(state, 'failed')
+        return
+      }
+      hasArrived = true
+      void handOver()
+    })
+    verdict
+      .then((yes) => {
+        if (yes !== true) {
+          drop('cancelled', yes === 'too-many' ? yes : 'not-allowed')
+          return
+        }
+        isAllowed = true
+        return handOver()
+      })
+      .catch((error: unknown) => {
+        console.error('A held download was not settled:', codeOf(error))
+      })
+  }
+
+  async #moveToAgent(held: string): Promise<string> {
+    const folder = this.#deps.agentFolder()
+    mkdirSync(folder, { recursive: true })
+    const path = freePath(folder, parse(held).base, this.#reserved)
+    try {
+      renameSync(held, path)
+    } catch (error: unknown) {
+      if (codeOf(error) !== 'EXDEV') throw error
+      // Another disk: copied while the browser goes on, its name taken meanwhile.
+      // shortcut: closing in the middle of the copy leaves a part of the file, which the agent was
+      // not told of; copy under another name and rename if that ever matters.
+      this.#reserved.add(path)
+      try {
+        await copyFile(held, path, constants.COPYFILE_EXCL)
+      } finally {
+        this.#reserved.delete(path)
+      }
+    }
+    return path
+  }
+
+  #discard(path: string): void {
+    const options = { recursive: true, force: true }
+    const report = (error: unknown): void => {
+      console.error('A held download was not removed:', codeOf(error))
+    }
+    try {
+      rmSync(path, options)
+    } catch {
+      // Windows keeps a file open for a moment after its download is cancelled.
+      rm(path, { ...options, maxRetries: 10, retryDelay: 100 }).catch(report)
+    }
+  }
+
   #trim(): void {
     while (this.#items.length > MOST) {
       let drop = -1
@@ -696,13 +929,7 @@ export class Downloads {
       }
       if (drop === -1) drop = this.#items.length - 1
       const [removed] = this.#items.splice(drop, 1)
-      if (!removed) continue
-      this.#sessions.delete(removed.id)
-      const live = this.#live.get(removed.id)
-      if (live) {
-        this.#live.delete(removed.id)
-        live.cancel()
-      }
+      if (removed) this.#forget(removed.id)
     }
   }
 

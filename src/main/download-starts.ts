@@ -1,0 +1,169 @@
+/**
+ * Who started each download. The one rule: it is fixed when the download starts, and never depends on
+ * the page, the tab or the agent still being there when the file arrives.
+ *
+ * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
+ *   windows are pages alike.
+ * - No request seen (`blob:`, `data:`): whoever drives the live page the file comes from.
+ * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
+ *   got the file, if it is still connected when the file comes; else the person.
+ * - No page, but a site that started it: a page that is gone. A link or a script of it goes on without
+ *   it, so such a request comes first. A navigation or a frame gets here only when the page closed as
+ *   the download began. Of several, an agent's comes first, then an unknown one.
+ * - None of these: unknown. It is never taken as the person's where agents must ask. So is what an
+ *   agent that is no longer known drove, and a request that was dropped to keep the list short.
+ *
+ * Only the id of a page is kept: a destroyed one is never read.
+ */
+import { sanitizeDownloadUrl } from '../shared/downloads.ts'
+import type { DownloadAgent, DownloadPage } from './downloads.ts'
+
+/** Requests that can turn into a download: a page that goes there, a frame, an object, a link. */
+const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame', 'object', 'other'])
+// shortcut: the last ones only; an older request whose tab closed is unknown. Key by request if
+// Electron ever tells which one a download comes from.
+const MOST_KEPT = 500
+/** What Electron calls a download a page asks for by itself: it goes on after the page is gone. */
+const OUTLIVES_ITS_PAGE = 'other'
+
+/** A page as it is remembered: by its id, read while it was there. */
+export interface Tab {
+  readonly id: number
+  isDestroyed: () => boolean
+}
+
+const tabOf = (page: DownloadPage): Tab => ({
+  id: page.id,
+  isDestroyed: () => page.isDestroyed(),
+})
+
+/** Who drives a page, or sent a request. */
+export type Author = { by: 'person' } | { by: 'agent'; agent: DownloadAgent } | { by: 'unknown' }
+
+/**
+ * `driver` is the agent that last drove a page, or none: the person. One that `find` no longer knows
+ * was still an agent, so it is unknown and never the person.
+ */
+export function authorOf(
+  driver: string | undefined,
+  find: (id: string) => DownloadAgent | undefined,
+): Author {
+  if (driver === undefined) return { by: 'person' }
+  const agent = find(driver)
+  return agent ? { by: 'agent', agent } : { by: 'unknown' }
+}
+
+/** An agent and the tab it started the download in, or none: the person. */
+export interface ByAgent {
+  readonly agent: DownloadAgent
+  readonly page: Tab | undefined
+}
+
+export type Start =
+  | { by: 'person' }
+  | { by: 'unknown' }
+  | ({ by: 'agent'; isRetry: boolean; origin?: string } & ByAgent)
+
+interface Request {
+  url: string
+  page: Tab
+  author: Author
+  outlivesPage: boolean
+}
+
+interface Retry {
+  url: string
+  from: ByAgent | undefined
+  /** The site of the first time: a retry has none of its own. */
+  origin: string
+}
+
+/** What follows `#` does not ask for another file. */
+const bare = (url: string): string => url.split('#', 1)[0] ?? ''
+
+const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
+  author.by === 'agent' ? { by: 'agent', agent: author.agent, page, isRetry: false } : author
+
+/** Asked when the file comes: by then the agent may have left, and the press is the person's. */
+const byRetry = ({ from, origin }: Retry): Start =>
+  from?.agent.connected ? { by: 'agent', ...from, isRetry: true, origin } : { by: 'person' }
+
+const firstToAnswer = (requests: readonly Request[]): Request | undefined =>
+  requests.find(({ author }) => author.by === 'agent') ??
+  requests.find(({ author }) => author.by === 'unknown') ??
+  requests[0]
+
+const take = <Item>(items: Item[], item: Item): Item => {
+  items.splice(items.indexOf(item), 1)
+  return item
+}
+
+export class DownloadStarts {
+  #requests: Request[] = []
+  /** One for each press, in order. */
+  #retries: Retry[] = []
+  /**
+   * The pages, by address, whose request of an agent was dropped to keep the list short.
+   * shortcut: grows while the profile is open; drop a page's when it closes if that ever weighs.
+   */
+  readonly #lost = new Map<string, Set<number>>()
+
+  requested(address: string, resourceType: string, page: DownloadPage, author: Author): void {
+    const url = bare(sanitizeDownloadUrl(address))
+    if (url === '' || !MAY_BE_DOWNLOADED.has(resourceType)) return
+    const outlivesPage = resourceType === OUTLIVES_ITS_PAGE
+    this.#requests.push({ url, page: tabOf(page), author, outlivesPage })
+    if (this.#requests.length > MOST_KEPT) this.#drop()
+  }
+
+  #drop(): void {
+    const dropped = this.#requests.shift()
+    if (!dropped || dropped.author.by === 'person') return
+    const pages = this.#lost.get(dropped.url) ?? new Set<number>()
+    this.#lost.set(dropped.url, pages.add(dropped.page.id))
+  }
+
+  retried(url: string, from: ByAgent | undefined, origin: string): void {
+    this.#retries.push({ url: bare(url), from, origin })
+    if (this.#retries.length > MOST_KEPT) this.#retries.shift()
+  }
+
+  /**
+   * `chain` is the addresses of the download, the first one first; `initiator` the origin of what
+   * started it, empty for the browser itself. `page` is the live page it comes from, and `authorNow`
+   * says who drives that now.
+   */
+  startOf(
+    chain: readonly string[],
+    initiator: string,
+    page: DownloadPage | undefined,
+    authorNow: (pageId: number) => Author,
+  ): Start {
+    const addresses = chain.map(bare)
+    const [first = ''] = addresses
+    if (page) {
+      const tab = tabOf(page)
+      const request = this.#requests.findLast((one) => one.url === first && one.page.id === tab.id)
+      if (request) return byRequest(take(this.#requests, request))
+      if (this.#lost.get(first)?.has(tab.id)) return { by: 'unknown' }
+      return byRequest({ author: authorNow(tab.id), page: tab })
+    }
+    if (initiator === '') {
+      // The last press: one before it that never started does not speak for it.
+      const retry = this.#retries.findLast(({ url }) => addresses.includes(url))
+      return retry ? byRetry(take(this.#retries, retry)) : { by: 'unknown' }
+    }
+    const gone = this.#requests.filter((one) => one.url === first && one.page.isDestroyed())
+    const outliving = gone.filter((one) => one.outlivesPage)
+    const request = firstToAnswer(outliving.length > 0 ? outliving : gone)
+    // The dropped one may be an agent's, whatever is left of the others.
+    if (request?.author.by !== 'agent' && this.#lost.has(first)) return { by: 'unknown' }
+    return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
+  }
+
+  clear(): void {
+    this.#requests = []
+    this.#retries = []
+    this.#lost.clear()
+  }
+}

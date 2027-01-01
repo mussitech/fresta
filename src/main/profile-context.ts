@@ -17,7 +17,13 @@ import { Agents } from './agents/agents.ts'
 import type { ToolRunner } from './agents/run-tool.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
-import { Downloads, type DownloadDeps, type DownloadSession } from './downloads.ts'
+import {
+  Downloads,
+  type DownloadDeps,
+  type AskedDownload,
+  type DownloadSession,
+  type Verdict,
+} from './downloads.ts'
 import { History } from './history.ts'
 import type { LegacyCopies } from './legacy-copies.ts'
 import {
@@ -169,6 +175,8 @@ export interface ProfileContextHost<
   onHumanDownloadStart: (pageId: number) => void
   callPerson: (agent: { title: string }, request: string, tabId?: number) => void
   isPersonTyping: (pageId: number) => boolean
+  /** False for a hidden browser, where no question can be answered. */
+  canAsk: () => boolean
   onTypedLogin: (login: TypedLogin, pageId: number) => void
   onPrivateSessionEnd: (session: Sess) => void
 }
@@ -185,7 +193,7 @@ export interface ProfileContextOptions<
   readonly isOwner: (account: string, target?: PromptTarget) => Promise<boolean>
   readonly downloadDeps: Omit<
     DownloadDeps,
-    'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart'
+    'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart' | 'mayDownload' | 'heldFolder'
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
@@ -247,6 +255,7 @@ export class ProfileContext<
       onHumanDownloadStart: options.host?.onHumanDownloadStart ?? (() => undefined),
       callPerson: options.host?.callPerson ?? (() => undefined),
       isPersonTyping: options.host?.isPersonTyping ?? (() => false),
+      canAsk: options.host?.canAsk ?? (() => true),
       onTypedLogin: options.host?.onTypedLogin ?? (() => undefined),
       onPrivateSessionEnd: options.host?.onPrivateSessionEnd ?? (() => undefined),
     }
@@ -267,6 +276,8 @@ export class ProfileContext<
     this.bookmarks = new Bookmarks(join(options.dataDir, 'bookmarks.json'), notify)
     this.downloads = new Downloads(join(options.dataDir, 'downloads.json'), notify, {
       ...options.downloadDeps,
+      heldFolder: join(options.dataDir, 'held-downloads'),
+      mayDownload: (download, signal) => this.#mayDownload(download, signal),
       askWhereToSave: () => this.#settings.askWhereToSave,
       isViewingDownloads: () => this.#host.isViewingDownloads(),
       onHumanDownloadStart: (pageId) => {
@@ -292,14 +303,41 @@ export class ProfileContext<
         this.#host.callPerson(agent, request, target?.tabId)
       },
       () => this.#settings.agentAccounts,
-      this.permissions,
+      () => this.#settings,
     )
+    this.#moveUploadRules().catch((error: unknown) => {
+      // They stay where they were and count for nothing: agents ask.
+      console.error('The upload permissions were not moved:', error)
+    })
     this.typedLogins = new TypedLogins(
       (pageId) => this.#host.isPersonTyping(pageId),
       (login, pageId) => {
         this.#host.onTypedLogin(login, pageId)
       },
     )
+  }
+
+  /**
+   * Moves the upload rules of 1.1.0 to the vault. They are removed only once the vault holds them, so
+   * a stop in between repeats the move.
+   */
+  async #moveUploadRules(): Promise<void> {
+    const origins = this.permissions.uploadSites
+    if (origins.length === 0) return
+    await this.vault.adoptUploadSites(origins)
+    this.permissions.forgetUploadSites(origins)
+  }
+
+  #mayDownload(
+    { agent, origin, name, tabId, isRetry }: AskedDownload,
+    signal: AbortSignal,
+  ): true | Verdict {
+    if (this.desk.mayDownload(origin)) return true
+    // No agent to name on a card, or nobody to answer one: it is refused.
+    if (!agent || !this.#host.canAsk()) return Promise.resolve(false)
+    // Without an open tab, the card shows in the window in front.
+    const target = tabId === undefined ? undefined : { tabId }
+    return this.desk.allowDownload(agent, { origin, name, isRetry }, target, signal)
   }
 
   get disposed(): boolean {
@@ -431,6 +469,8 @@ export class ProfileContext<
       next.startWith !== this.#settings.startWith ||
       next.homePage !== this.#settings.homePage ||
       next.agentAccounts !== this.#settings.agentAccounts ||
+      next.agentUploads !== this.#settings.agentUploads ||
+      next.agentDownloads !== this.#settings.agentDownloads ||
       next.adBlock !== this.#settings.adBlock
     if (!changed) return this.settings
     writeProfileSettings(this.settingsPath, next)

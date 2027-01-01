@@ -401,6 +401,8 @@ export type BrowserCommand =
   | { type: 'focus-waiting-agent'; agentId?: string }
   | { type: 'release-tabs'; agentId: string }
   | { type: 'answer-login'; id: number; answer: LoginAnswer }
+  /** Shows the copy of a file of the card `id`, by its place on it. */
+  | { type: 'show-asked-file'; id: number; index: number }
   | { type: 'save-login'; form: LoginForm; allowAgent: boolean }
   | { type: 'drop-login-draft' }
   /** `address` moves the site, with its accounts, when it is another one. */

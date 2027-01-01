@@ -3,12 +3,15 @@ import type { AgentState } from '../shared/agents.ts'
 import {
   AGENT_ACCOUNT_LEVELS,
   AGENT_ATTENTION_MODES,
+  AGENT_FILE_LEVELS,
   type AgentAttentionMode,
   type Settings,
 } from '../shared/settings.ts'
+import { isFileAction, type AgentPermission } from '../shared/logins.ts'
+import { Grants } from './AccountForm.tsx'
 import { AgentRow } from './AgentRow.tsx'
 import { ConnectAgents } from './ConnectAgents.tsx'
-import { BELL, KEY, VOLUME, VOLUME_OFF } from './icons.tsx'
+import { BELL, DOWNLOAD, FILE, KEY, VOLUME, VOLUME_OFF } from './icons.tsx'
 import { Segments } from './Segments.tsx'
 import { useText } from './text.ts'
 
@@ -104,7 +107,71 @@ function Access({ settings }: { settings: Settings }) {
   )
 }
 
-export function AgentsSection({ agents, settings }: { agents: AgentState[]; settings: Settings }) {
+/** Whether agents ask before files leave or arrive, and the sites where they no longer do. */
+function Files({ settings, permissions }: Pick<Props, 'settings' | 'permissions'>) {
+  const { agents: words } = useText()
+  const hintId = useId()
+  const given = permissions.filter(({ action }) => isFileAction(action))
+  const rows = [
+    { kind: 'upload', key: 'agentUploads', icon: FILE },
+    { kind: 'download', key: 'agentDownloads', icon: DOWNLOAD },
+  ] as const
+  return (
+    <section className="card">
+      {rows.map(({ kind, key, icon }) => (
+        <div key={kind} className="setting setting-attention">
+          <span className="app-icon">{icon}</span>
+          <span>
+            {words.files[kind].name}
+            <small id={`${hintId}-${kind}`}>{words.files[kind].meaning[settings[key]]}</small>
+          </span>
+          <Segments
+            label={words.files[kind].name}
+            describedBy={`${hintId}-${kind}`}
+            name={`agent-${kind}s`}
+            options={AGENT_FILE_LEVELS.map((value) => ({
+              value,
+              text: words.files[kind].level[value],
+            }))}
+            value={settings[key]}
+            onPick={(value) => {
+              void window.browser.run({
+                type: 'save-settings',
+                settings: { ...settings, [key]: value },
+              })
+            }}
+          />
+        </div>
+      ))}
+      <div className="setting">
+        <span>
+          <small>{words.neverOpens}</small>
+        </span>
+      </div>
+      {given.length > 0 && (
+        <>
+          <div className="setting">
+            <span>
+              {words.given}
+              <small>{words.givenHint}</small>
+            </span>
+          </div>
+          <div className="site-rules">
+            <Grants permissions={given} />
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+interface Props {
+  agents: AgentState[]
+  settings: Settings
+  permissions: AgentPermission[]
+}
+
+export function AgentsSection({ agents, settings, permissions }: Props) {
   const { agents: words, common } = useText()
   const connected = agents.filter((agent) => agent.connected)
   return (
@@ -122,6 +189,7 @@ export function AgentsSection({ agents, settings }: { agents: AgentState[]; sett
       )}
       <Attention settings={settings} />
       <Access settings={settings} />
+      <Files settings={settings} permissions={permissions} />
       <ConnectAgents />
     </>
   )

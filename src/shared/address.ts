@@ -76,6 +76,41 @@ export function isLocalHost(host: string): boolean {
   return /^[^\s./:?#@[\]]+(\.[^\s./:?#@[\]]+)*\.localhost$/.test(normalized)
 }
 
+/**
+ * Whether `url` is a file of a site of the internet: not of this computer or its network, nor made
+ * up in a page (`data:`, or a `blob:` of such a page). `own` are the addresses of the interfaces of
+ * this computer, which may be public ones.
+ * shortcut: by the name only; a public name, or the address of a router, that leads to this computer
+ * passes. Check the address that answered if Electron tells it for downloads.
+ */
+export function isFromTheInternet(url: string, own: readonly string[] = []): boolean {
+  const address = url.startsWith('blob:') ? url.slice('blob:'.length) : url
+  if (!isWebUrl(address)) return false
+  // Parsing writes every way of saying an IP address in the usual one.
+  const host = new URL(address).hostname.replace(/\.+$/, '')
+  if (own.some((one) => hostnameOfAddress(one) === host)) return false
+  // Of IPv6, only the addresses given out to the internet.
+  if (host.startsWith('[')) return /^\[[23]/.test(host)
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(
+      host,
+    )
+  }
+  // A name with no dot is one of the local network, as are these endings.
+  return (
+    host.includes('.') &&
+    !isLocalHost(host) &&
+    !/\.(local|localdomain|internal|lan|home|home\.arpa)$/.test(host)
+  )
+}
+
+/** An IP address as a URL writes it; without the zone of an IPv6 one. */
+function hostnameOfAddress(address: string): string {
+  const bare = address.split('%', 1)[0] ?? ''
+  const url = `http://${bare.includes(':') ? `[${bare}]` : bare}`
+  return URL.canParse(url) ? new URL(url).hostname : ''
+}
+
 /** Whether `origin` is a valid http(s) web origin (never opaque `'null'`, `file:`, `data:`, etc.). */
 export function isWebOrigin(origin: string): boolean {
   return /^https?:\/\//i.test(origin) && URL.canParse(origin)

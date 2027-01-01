@@ -39,9 +39,48 @@ reproduce it. Only the latest release gets fixes.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.
-- **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
-  file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
-  file, until you take that back in Settings, **Privacy**.
+- **Files leave only with your OK**, unless you turn the question off. An agent can send back what its
+  own tabs downloaded from a public site, while the file holds what arrived. For any other file you are
+  asked, with each file and the receiving site (the site of the frame that takes the files). That
+  includes a file from this computer or your network (`localhost`, a private IP address or one of this
+  computer's, a name with no dot or ending in `.local`, `.localdomain`, `.internal`, `.lan`, `.home` or
+  `.home.arpa`), from a `data:` address, or made up by such a page: an agent could serve itself any
+  file. **Just this time** is for one send of those files. Fresta makes one private copy of each for the
+  question: **Show in folder** on the card shows it, marked on macOS and Windows as a downloaded file,
+  and it is what is sent, whatever happens to the file meanwhile. **Always here** lets every agent and
+  project send any file to that site. Settings, **Agents**, can also turn the question off for all
+  sites; then a page that tricks an agent can take any file you can read. Without the question, the file
+  goes from where it is, with no copy.
+  Not covered: a public name, a tunnel, your router's public address that leads back to this computer
+  or your network, or the global IPv6 address of another device of your network counts as a public site; what is written to a download before its hash is first taken,
+  while it is being saved or right after, passes as what arrived; and the private copies are files of
+  your user, which your other programs can write. Copies are deleted on a no or when the card goes
+  without a yes, or five minutes after a yes that no call used; the ones sent, when the profile closes
+  (after a crash, when it opens again). Where the disk cannot mark a copy, nothing is sent.
+- **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
+  file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
+  agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
+  while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
+  saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
+  started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
+  agent that acted in it (input, scrolling, files, a choice or a navigation; reading or waiting is not
+  acting), or your
+  click, key or toolbar. It stays so if the tab closes or changes hands before the file comes, and then
+  the card shows in the window in front. What you download is not asked about. In a tab an agent is
+  driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
+  and one of yours both still wait for the same address, Fresta takes the agent and asks. A download
+  that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
+  you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
+  Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
+  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
+  covers it. This is a question before the agent gets the file, not a sandbox: a program running as your
+  user can read your files without Fresta.
+- **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
+  downloaded.
+- **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
+  you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
+  Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
+  and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.

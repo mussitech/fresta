@@ -3,8 +3,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
   nicknameOf,
+  isFileAction,
   siteOf,
   type AgentAction,
+  type FileAction,
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
@@ -44,7 +46,8 @@ interface Grant {
 interface SiteGrant {
   origin: string
   action: AgentAction
-  at: number
+  /** Missing in the upload rules from before 1.1.1, which kept no date. */
+  at?: number
 }
 
 interface Login extends LoginForm {
@@ -154,6 +157,10 @@ const promoted = (login: Login, next: string): Login => ({
 const digestOf = (password: string): string =>
   createHash('sha256').update(password).digest('base64')
 
+/** Every password an account holds: the one in use, the one waiting and those set aside. */
+const passwordsIn = ({ password, next = '', discarded = [] }: Login): string[] =>
+  [password, next, ...discarded].filter((one) => one !== '')
+
 /** The person typed or imported the one in use, and so knows it. Unknown means no. */
 const isTypedByPerson = ({ password, typedByPerson }: Login): boolean =>
   typedByPerson === digestOf(password)
@@ -177,7 +184,12 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
   )
   const rest = { ...after }
   delete rest.discarded
-  return aside.length === 0 ? rest : { ...rest, discarded: aside }
+  const kept = aside.length === 0 ? rest : { ...rest, discarded: aside }
+  // What says who typed a password goes with that password.
+  if (!passwordsIn(kept).some((one) => digestOf(one) === kept.typedByPerson)) {
+    delete kept.typedByPerson
+  }
+  return kept
 }
 
 /**
@@ -207,7 +219,7 @@ function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission
     const id = permissionId(origin, action, agent, account?.id ?? null)
     listed.set(id, { id, ...entry })
   }
-  for (const { origin, action, at } of sites) {
+  for (const { origin, action, at = null } of sites) {
     add({ origin, action, agent: null, account: null, at })
   }
   for (const { id, origin, name, grants } of logins) {
@@ -222,11 +234,17 @@ function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission
 /** Anything damaged is left out: it then asks again. */
 function siteGrantsOf(value: unknown): SiteGrant[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((entry: unknown) => {
+  return value.flatMap((entry: unknown): SiteGrant[] => {
     if (typeof entry !== 'object' || entry === null) return []
     const { origin, action, at }: { origin?: unknown; action?: unknown; at?: unknown } = entry
-    if (typeof origin !== 'string' || typeof at !== 'number') return []
-    return action === 'sign-in' || action === 'create' ? [{ origin, action, at }] : []
+    if (typeof origin !== 'string') return []
+    if (typeof at === 'number') {
+      const isKnown =
+        action === 'sign-in' || action === 'create' || action === 'upload' || action === 'download'
+      return isKnown ? [{ origin, action, at }] : []
+    }
+    // Only an upload rule from before dates were kept comes without one.
+    return at === undefined && action === 'upload' ? [{ origin, action }] : []
   })
 }
 
@@ -315,10 +333,13 @@ export class Vault {
       })
       // The site permissions go with it; of two for the same thing, the older stays. Onto an address
       // with accounts of its own they do not: nobody said "always" for those.
+      // What was said about files was said about that address: it stays there.
+      const moves = (grant: SiteGrant): boolean =>
+        grant.origin === site.origin && !isFileAction(grant.action)
       const permissions = this.#permissions
-        .filter((grant) => there.size === 0 || grant.origin !== site.origin)
-        .map((grant) => (grant.origin === site.origin ? { ...grant, origin } : grant))
-        .sort((one, other) => one.at - other.at)
+        .filter((grant) => there.size === 0 || !moves(grant))
+        .map((grant) => (moves(grant) ? { ...grant, origin } : grant))
+        .sort((one, other) => (one.at ?? 0) - (other.at ?? 0))
         .filter(
           (grant, index, all) =>
             all.findIndex(
@@ -405,8 +426,8 @@ export class Vault {
       const isTakenOver = known?.byAgent === true && !isAgents
       const grants = known?.username === username && !isTakenOver ? known.grants : []
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
-      // One the vault already had stays as it was: the person may have only copied it from here.
-      const held = [known?.password, known?.next, ...(known?.discarded ?? [])]
+      // One the vault already had, in any account, may have been made up and only copied from here.
+      const held = logins.flatMap(passwordsIn)
       const isNews = !byAgent && form.password !== '' && !held.includes(form.password)
       const typedByPerson = isNews ? digestOf(password) : known?.typedByPerson
       const login: Login = {
@@ -469,6 +490,7 @@ export class Vault {
         return candidate
       }
 
+      const held = new Set(logins.flatMap(passwordsIn))
       const imported: Login[] = []
       for (const row of rows) {
         const typed = originOfCsvUrl(row.url)
@@ -495,7 +517,7 @@ export class Vault {
           username,
           kind: 'password',
           password: row.password,
-          typedByPerson: digestOf(row.password),
+          ...(!held.has(row.password) && { typedByPerson: digestOf(row.password) }),
           code,
           grants: [],
         })
@@ -647,15 +669,33 @@ export class Vault {
   /** "Always on this site". The date of one already given stays. */
   allowSite(origin: string, action: AgentAction): Promise<void> {
     return this.#change((logins) => {
-      const home = this.homeOf(origin)
-      if (this.isSiteAllowed(home, action)) return { logins }
+      if (this.isSiteAllowed(origin, action)) return { logins }
+      const home = this.#grantedTo(origin, action)
       const grant = { origin: home, action, at: Date.now() }
       return { logins, permissions: [...this.#permissions, grant] }
     })
   }
 
+  /** Takes in the "always send files here" that 1.1.0 kept apart, in one write. */
+  adoptUploadSites(origins: string[]): Promise<void> {
+    return this.#change((logins) => {
+      const action: FileAction = 'upload'
+      const added = origins
+        .filter((origin) => !this.isSiteAllowed(origin, action))
+        .map((origin) => ({ origin, action }))
+      return added.length === 0
+        ? { logins }
+        : { logins, permissions: [...this.#permissions, ...added] }
+    })
+  }
+
+  /** Files are allowed to the very address; accounts also serve the associated domains. */
+  #grantedTo(origin: string, action: AgentAction): string {
+    return isFileAction(action) ? origin : this.homeOf(origin)
+  }
+
   isSiteAllowed(origin: string, action: AgentAction): boolean {
-    const home = this.homeOf(origin)
+    const home = this.#grantedTo(origin, action)
     return this.#permissions.some((grant) => grant.origin === home && grant.action === action)
   }
 
@@ -701,12 +741,7 @@ export class Vault {
   passwordsOf(origin: string): { passwords: string[]; origins: string[] } {
     const site = this.siteFor(origin)
     const own = this.#logins.filter((login) => login.origin === site.origin)
-    return {
-      passwords: own
-        .flatMap(({ password, next = '', discarded = [] }) => [password, next, ...discarded])
-        .filter((password) => password !== ''),
-      origins: [site.origin, ...site.domains],
-    }
+    return { passwords: own.flatMap(passwordsIn), origins: [site.origin, ...site.domains] }
   }
 
   /** The account with its secrets: only for filling a page in. */

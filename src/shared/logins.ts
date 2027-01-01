@@ -32,7 +32,12 @@ export interface LoginInfo {
   isRefused: boolean
 }
 
-export type AgentAction = 'sign-in' | 'create'
+export type AgentAction = 'sign-in' | 'create' | FileAction
+export type FileAction = 'upload' | 'download'
+
+/** About files of this computer, not about accounts. */
+export const isFileAction = (action: AgentAction): action is FileAction =>
+  action === 'upload' || action === 'download'
 
 /** Something the person said agents may go on doing. It never holds a username or a secret. */
 export interface AgentPermission {
@@ -54,8 +59,10 @@ export function permissionsToUse(
   login: Pick<LoginInfo, 'id' | 'origin'>,
 ): AgentPermission[] {
   return permissions.filter(
-    ({ origin, account }) =>
-      origin === login.origin && (account === null || account.id === login.id),
+    ({ origin, action, account }) =>
+      !isFileAction(action) &&
+      origin === login.origin &&
+      (account === null || account.id === login.id),
   )
 }
 
@@ -112,6 +119,7 @@ interface AskedLogin {
 export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
     | { kind: 'use'; folder: string; name: string; env: string }
     | { kind: 'files'; paths: string[] }
+    | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
     | { kind: 'change'; folder: string; name: string; env: string }
     | { kind: 'add'; name: string; username: string }

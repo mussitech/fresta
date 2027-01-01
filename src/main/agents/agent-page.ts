@@ -292,6 +292,7 @@ function frameChainOf(frame: Frame): Frame[] {
 export class AgentPage {
   readonly #page: AgentWebContents
   readonly #driver: Driver
+  readonly #onAct: () => void
   readonly #isWatched: () => boolean
   readonly #frames: PageFrames
   #refs = new Map<number, RefEntry>()
@@ -314,7 +315,13 @@ export class AgentPage {
     driver: Driver,
     isWatched: () => boolean,
     policy: FramePolicyConfig = {},
+    /**
+     * Called right before the agent does something to the page that it may answer: input, files, a
+     * navigation, a choice. Never for reading it: what follows is then not the agent's doing.
+     */
+    onAct: () => void = () => undefined,
   ) {
+    this.#onAct = onAct
     this.#page = page
     this.#letPersonAnswer()
     this.#driver = driver
@@ -335,11 +342,6 @@ export class AgentPage {
   /** Whether input reaching the page now comes from the agent and not from the person. */
   get acting(): boolean {
     return this.#acting > 0
-  }
-
-  /** Clears active ref bindings (e.g. after history navigation or reload). */
-  clearRefs(): void {
-    this.#refs.clear()
   }
 
   /** Runs one step at a time, and adds what happened on the page to its answer. */
@@ -370,10 +372,19 @@ export class AgentPage {
     return run
   }
 
+  /** Goes back or forward, or reloads. */
+  async move(step: () => void): Promise<void> {
+    this.#refs.clear()
+    this.#onAct()
+    step()
+    await this.settle()
+  }
+
   async navigate(url: string): Promise<void> {
     this.#refs.clear()
     this.#cursorShown = false
     this.#frames.clearWorlds()
+    this.#onAct()
     void this.#page.loadURL(url).catch(() => {
       // The tab records why; `summary` reports it.
     })
@@ -1401,6 +1412,7 @@ export class AgentPage {
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+      this.#onAct()
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
         throw new AgentError(
@@ -1493,6 +1505,8 @@ export class AgentPage {
       })
       await this.#glide(list)
     }
+    this.#mustDrive()
+    this.#onAct()
     const label = await this.#frames.call(resolved.frame, 'choose', resolved.entry.localRef, option)
     if (label === null) throw new AgentError(`No list [${ref}] with the option "${option}".`)
     await this.settle()
@@ -1810,6 +1824,8 @@ export class AgentPage {
 
   /** One step for the agent, which sees nothing until it ends. */
   signIn(credentials: Credentials): Promise<SignIn> {
+    // It writes into the page before its first input.
+    this.#onAct()
     return signIn(this.#hands(), credentials)
   }
 
@@ -1819,6 +1835,7 @@ export class AgentPage {
   }
 
   fillNewPassword(password: NewPassword): Promise<boolean | null> {
+    this.#onAct()
     return fillNewPassword(this.#hands(), password)
   }
 
@@ -1940,6 +1957,8 @@ export class AgentPage {
     } = {},
   ): Promise<{ target: Target; resolved: ResolvedRef }> {
     const resolved = await this.#resolveRef(ref)
+    // Bringing it into view scrolls the page with no input, and the page may answer.
+    if (scroll !== false) this.#onAct()
 
     if (!resolved.frame.parent) {
       if (scroll === true && this.#isWatched()) await this.#scrollTo(resolved)
@@ -2186,6 +2205,7 @@ export class AgentPage {
   ): Promise<Result> {
     const isInput = method.startsWith('Input.')
     if (isInput) this.#acting++
+    if (isInput || method === 'DOM.setFileInputFiles') this.#onAct()
     let timer: NodeJS.Timeout | undefined
     const tooLate = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {

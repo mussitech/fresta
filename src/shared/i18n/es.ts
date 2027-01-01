@@ -205,6 +205,27 @@ export const es: Texts = {
       create:
         'También crea cuentas en cualquier sitio sin preguntar. Cambiar tu contraseña siempre pregunta.',
     },
+    files: {
+      upload: {
+        name: 'Enviar archivos',
+        level: { ask: 'Preguntar siempre', 'any-site': 'Enviar sin preguntar' },
+        meaning: {
+          ask: 'Un agente muestra los archivos y espera tu sí.',
+          'any-site': 'Una página puede engañar a un agente y llevarse archivos de este equipo.',
+        },
+      },
+      download: {
+        name: 'Descargar archivos',
+        level: { ask: 'Preguntar siempre', 'any-site': 'Descargar sin preguntar' },
+        meaning: {
+          ask: 'Un agente espera tu sí para descargar.',
+          'any-site': 'De cualquier sitio. Los agentes pueden leer el archivo.',
+        },
+      },
+    },
+    neverOpens: 'Fresta nunca abre un archivo por sí solo.',
+    given: 'Permisos que diste',
+    givenHint: 'Si lo quitas, vuelve a preguntar.',
     attention: 'Cuando un agente te necesite',
     attentionModes: {
       quiet: 'Silencioso',
@@ -431,7 +452,7 @@ export const es: Texts = {
     adBlockRemove: (host) => `Reanudar bloqueo en ${host}`,
     data: 'Datos de navegación',
     dataHint:
-      'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas se quedan.',
+      'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas y lo que permitiste a los agentes se quedan.',
     clear: {
       idle: 'Borrar datos',
       confirm: '¿Cerrar todas las sesiones?',
@@ -589,6 +610,7 @@ export const es: Texts = {
     openToAll: 'En Ajustes, Agentes, todo agente puede entrar sin preguntar.',
     allAgents: 'Todos los agentes',
     anyAccount: 'Cualquier cuenta de este sitio',
+    mayFiles: { upload: 'Enviar archivos', download: 'Descargar archivos' },
     mayCreate: 'Puede crear cuentas en este sitio',
     allowAgents:
       'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
@@ -679,6 +701,12 @@ export const es: Texts = {
       count === 1 ? `¿Dejar que ${agent} envíe un archivo?` : `¿Dejar que ${agent} envíe archivos?`,
     filesWhy:
       'El sitio tendrá una copia. Permítelo solo si lo esperabas. “Siempre aquí” deja que los agentes envíen cualquier archivo a este sitio sin preguntar.',
+    download: (agent, count) =>
+      count === 1
+        ? `¿Dejar que ${agent} descargue un archivo?`
+        : `¿Dejar que ${agent} descargue archivos?`,
+    downloadWhy: (agent) =>
+      `${agent} podrá leer lo que permitas. “Siempre aquí” deja que todos tus agentes descarguen cualquier archivo de este sitio sin preguntar.`,
     add: (agent) => `${agent} necesita una cuenta`,
     addWhy: (agent) =>
       `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
@@ -701,12 +729,14 @@ export const es: Texts = {
     yes: {
       use: 'Solo esta vez',
       files: 'Enviar',
+      download: 'Solo esta vez',
       add: 'Guardar',
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
     notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
+    notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
     notifyAdd: (account) => `¿Puedes añadir la cuenta "${account}"?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
     notifyChange: (account) => `¿Puede cambiar la contraseña de "${account}"?`,

@@ -1120,6 +1120,8 @@ void test('Downloads.dispose and History.dispose stay disposed even if flush thr
   const downloads = new Downloads(downloadsPath, () => undefined, {
     agentFolder: () => join(dir, 'dl-agent'),
     userDownloadsFolder: () => join(dir, 'dl-user'),
+    mayDownload: () => true,
+    heldFolder: join(dir, 'dl-held'),
     askWhereToSave: () => true,
     openPath: () => Promise.resolve(''),
     showItemInFolder: () => undefined,
@@ -1134,7 +1136,7 @@ void test('Downloads.dispose and History.dispose stay disposed even if flush thr
     isPersistent: () => true,
     downloadURL: () => undefined,
   }
-  downloads.watch(dlSession, () => undefined)
+  downloads.watch(dlSession, () => ({ by: 'person' }))
   const item: LiveDownload = {
     on: () => undefined,
     once: () => undefined,

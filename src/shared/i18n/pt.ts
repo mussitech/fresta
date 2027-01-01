@@ -204,6 +204,27 @@ export const pt: Texts = {
       create:
         'Também cria contas em qualquer site sem perguntar. Trocar sua senha sempre pergunta.',
     },
+    files: {
+      upload: {
+        name: 'Enviar arquivos',
+        level: { ask: 'Sempre perguntar', 'any-site': 'Enviar sem perguntar' },
+        meaning: {
+          ask: 'Um agente mostra os arquivos e espera seu sim.',
+          'any-site': 'Uma página pode enganar um agente e levar arquivos deste computador.',
+        },
+      },
+      download: {
+        name: 'Baixar arquivos',
+        level: { ask: 'Sempre perguntar', 'any-site': 'Baixar sem perguntar' },
+        meaning: {
+          ask: 'Um agente espera seu sim para baixar.',
+          'any-site': 'De qualquer site. Os agentes podem ler o arquivo.',
+        },
+      },
+    },
+    neverOpens: 'O Fresta nunca abre um arquivo sozinho.',
+    given: 'Permissões que você deu',
+    givenHint: 'Se remover, volta a perguntar.',
     attention: 'Quando um agente precisar de você',
     attentionModes: {
       quiet: 'Silencioso',
@@ -431,7 +452,7 @@ export const pt: Texts = {
     adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
-      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas ficam.',
+      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas e o que você permitiu aos agentes ficam.',
     clear: {
       idle: 'Limpar dados',
       confirm: 'Sair de todos os sites?',
@@ -587,6 +608,7 @@ export const pt: Texts = {
     openToAll: 'Em Ajustes, Agentes, todo agente pode entrar sem perguntar.',
     allAgents: 'Todos os agentes',
     anyAccount: 'Qualquer conta deste site',
+    mayFiles: { upload: 'Enviar arquivos', download: 'Baixar arquivos' },
     mayCreate: 'Pode criar contas neste site',
     allowAgents: 'Todos os agentes podem entrar neste site sem perguntar, com qualquer conta dele',
     save: 'Salvar conta',
@@ -675,6 +697,10 @@ export const pt: Texts = {
       count === 1 ? `Deixar ${agent} enviar um arquivo?` : `Deixar ${agent} enviar arquivos?`,
     filesWhy:
       'O site vai ficar com uma cópia. Permita só se você esperava por isso. “Sempre aqui” deixa os agentes enviarem qualquer arquivo a este site sem perguntar.',
+    download: (agent, count) =>
+      count === 1 ? `Deixar ${agent} baixar um arquivo?` : `Deixar ${agent} baixar arquivos?`,
+    downloadWhy: (agent) =>
+      `${agent} poderá ler o que você permitir. “Sempre aqui” deixa todos os seus agentes baixarem qualquer arquivo deste site sem perguntar.`,
     add: (agent) => `${agent} precisa de uma conta`,
     addWhy: (agent) =>
       `Fica salva neste navegador. ${agent} pode entrar com ela desta vez, e nunca vê a senha.`,
@@ -696,12 +722,14 @@ export const pt: Texts = {
     yes: {
       use: 'Só desta vez',
       files: 'Enviar',
+      download: 'Só desta vez',
       add: 'Salvar',
       new: 'Só desta vez',
       change: 'Trocar',
     },
     notifyUse: (account) => `Pode usar a conta "${account}"?`,
     notifyFiles: (host) => `Pode enviar um arquivo para ${host}?`,
+    notifyDownload: (host) => `Pode baixar um arquivo de ${host}?`,
     notifyAdd: (account) => `Você pode adicionar a conta "${account}"?`,
     notifyNew: (host) => `Pode criar uma conta em ${host}?`,
     notifyChange: (account) => `Pode trocar a senha de "${account}"?`,

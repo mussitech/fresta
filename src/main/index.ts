@@ -38,7 +38,7 @@ import {
   type FocusTargetOptions,
 } from './agent-attention.ts'
 import { socketPathFor } from './agents/address.ts'
-import type { Agent } from './agents/agents.ts'
+import { authorOf, type Author } from './download-starts.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
@@ -117,6 +117,7 @@ function bindProfileHost(
     callPerson: () => {
       deps.syncAttention()
     },
+    canAsk: () => !HIDDEN,
     isPersonTyping: (pageId) => {
       const owner = windowManager.byPageId(pageId)
       if (!owner || owner.profile.id !== profile.id) return false
@@ -743,14 +744,12 @@ function startApp(): void {
     active.showMenu()
   }
 
-  const profileAgentOf = (target: ProfileContext, pageId: number): Agent | undefined => {
-    const owner = windowManager.byPageId(pageId)
-    if (!owner || owner.profile.id !== target.id) return undefined
-    return target.agents.get(owner.tabs.ownerOf(pageId) ?? null)
-  }
+  // Who last drove it, not the owner of the tab: what the person does in it is theirs.
+  const profileAuthorOf = (target: ProfileContext, pageId: number): Author =>
+    authorOf(target.tools?.driverOf(pageId), (id) => target.agents.get(id))
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {
-    target.downloads.watch(own, (pageId) => profileAgentOf(target, pageId), partition)
+    target.downloads.watch(own, (pageId) => profileAuthorOf(target, pageId), partition)
   }
 
   const attachSession = (
@@ -785,6 +784,11 @@ function startApp(): void {
             topUrl = details.frame?.top?.url
           } catch {
             topUrl = undefined
+          }
+          const page = details.webContents
+          if (page) {
+            const author = profileAuthorOf(target, page.id)
+            target.downloads.requested(details.url, details.resourceType, page, author)
           }
           const decision = decideBeforeRequest({
             url: details.url,
@@ -1203,6 +1207,10 @@ function startApp(): void {
     {
       vault: profile.vault,
       desk: profile.desk,
+      approvedFolder: join(profile.dataDir, 'approved-files'),
+      showFile: (path) => {
+        shell.showItemInFolder(path)
+      },
       onClockSkew: (warning) => {
         for (const win of windowManager.windowsForProfile(profile.id)) {
           win.setClockWarning(warning)

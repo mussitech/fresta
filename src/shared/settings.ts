@@ -21,6 +21,10 @@ export type StartWith = 'tabs' | 'home'
 export const AGENT_ACCOUNT_LEVELS = ['ask', 'sign-in', 'create'] as const
 export type AgentAccounts = (typeof AGENT_ACCOUNT_LEVELS)[number]
 
+/** Whether agents ask before a site gets files from this computer, and before they download one. */
+export const AGENT_FILE_LEVELS = ['ask', 'any-site'] as const
+export type AgentFiles = (typeof AGENT_FILE_LEVELS)[number]
+
 /** Whether the browser looks for new versions by itself. */
 export type UpdateCheck = 'auto' | 'manual'
 
@@ -41,6 +45,8 @@ export interface Settings {
   /** Opened at start when there are no tabs to bring back; empty for a blank tab. */
   homePage: string
   agentAccounts: AgentAccounts
+  agentUploads: AgentFiles
+  agentDownloads: AgentFiles
   updates: UpdateCheck
   /** How Fresta calls for attention when an agent needs the person. */
   agentAttention: AgentAttentionMode
@@ -162,6 +168,8 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   startWith: 'tabs',
   homePage: '',
   agentAccounts: 'ask',
+  agentUploads: 'ask',
+  agentDownloads: 'any-site',
   adBlock: true,
   adBlockAllow: [],
   hudCorner: 'bottom-right',
@@ -187,6 +195,10 @@ export const isAgentAttentionMode = (value: unknown): value is AgentAttentionMod
 /** 'allow' is what 1.1.0 stored, and its screen only spoke of signing in. Anything unknown asks. */
 const agentAccountsOf = (value: unknown): AgentAccounts =>
   value === 'allow' ? 'sign-in' : (AGENT_ACCOUNT_LEVELS.find((level) => level === value) ?? 'ask')
+
+/** Nothing stored keeps what there was; a value that is there and unknown asks. */
+const agentFilesOf = (value: unknown, fallback: AgentFiles): AgentFiles =>
+  value === undefined ? fallback : (AGENT_FILE_LEVELS.find((level) => level === value) ?? 'ask')
 
 /** Reads global app settings from an untrusted value, falling back field by field. */
 export function parseAppSettings(
@@ -221,6 +233,8 @@ export function parseProfileSettings(
     startWith?: unknown
     homePage?: unknown
     agentAccounts?: unknown
+    agentUploads?: unknown
+    agentDownloads?: unknown
     adBlock?: unknown
     adBlockAllow?: unknown
     hudCorner?: unknown
@@ -235,6 +249,8 @@ export function parseProfileSettings(
     homePage: typeof raw.homePage === 'string' ? raw.homePage.trim() : fallback.homePage,
     agentAccounts:
       raw.agentAccounts === undefined ? fallback.agentAccounts : agentAccountsOf(raw.agentAccounts),
+    agentUploads: agentFilesOf(raw.agentUploads, fallback.agentUploads),
+    agentDownloads: agentFilesOf(raw.agentDownloads, fallback.agentDownloads),
     adBlock: typeof raw.adBlock === 'boolean' ? raw.adBlock : fallback.adBlock,
     adBlockAllow: Array.isArray(raw.adBlockAllow)
       ? parseAdBlockAllow(raw.adBlockAllow)

@@ -42,6 +42,7 @@ import {
   type ProfileRecord,
   type ProfileSummary,
 } from '../shared/profiles.ts'
+import { codeOf } from './error-code.ts'
 
 export const PROFILES_FILE_NAME = 'profiles.json'
 export const PROFILES_DIR_NAME = 'profiles'
@@ -317,22 +318,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function errorCodeOf(error: unknown): string | undefined {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    typeof error.code === 'string'
-  ) {
-    return error.code
-  }
-  return undefined
-}
-
 function isBusyError(error: unknown): boolean {
-  const code = errorCodeOf(error)
+  const code = codeOf(error)
   if (code === 'EBUSY' || (process.platform === 'win32' && code === 'EPERM')) return true
-  return code === undefined && error instanceof Error && error.message === 'EBUSY'
+  return code === 'unknown' && error instanceof Error && error.message === 'EBUSY'
 }
 
 /**
@@ -343,7 +332,7 @@ export function lstatOrNull(targetPath: string): Stats | null {
   try {
     return lstatSync(targetPath)
   } catch (error: unknown) {
-    const code = errorCodeOf(error)
+    const code = codeOf(error)
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
     throw error
   }
@@ -676,7 +665,7 @@ export async function savedPartitionsForProfile(
     try {
       entries = await readdir(partitionsRoot)
     } catch (error: unknown) {
-      if (errorCodeOf(error) !== 'ENOENT') throw error
+      if (codeOf(error) !== 'ENOENT') throw error
       entries = []
     }
     for (const name of entries) {
@@ -826,7 +815,7 @@ export class ProfileManager {
       try {
         existingProfileEntries = readdirSync(this.profilesRoot)
       } catch (error: unknown) {
-        if (errorCodeOf(error) !== 'ENOENT') throw error
+        if (codeOf(error) !== 'ENOENT') throw error
         existingProfileEntries = []
       }
       for (const entry of existingProfileEntries) {
@@ -844,7 +833,7 @@ export class ProfileManager {
       try {
         existingPartitionEntries = readdirSync(this.partitionsRoot)
       } catch (error: unknown) {
-        if (errorCodeOf(error) !== 'ENOENT') throw error
+        if (codeOf(error) !== 'ENOENT') throw error
         existingPartitionEntries = []
       }
       for (const entry of existingPartitionEntries) {
@@ -1150,7 +1139,7 @@ export class ProfileManager {
       fd = openSync(this.manifestPath, constants.O_RDONLY | NOFOLLOW_FLAG)
       rawText = readFileSync(fd, 'utf8')
     } catch (error: unknown) {
-      if (errorCodeOf(error) === 'ENOENT') return { status: 'missing' }
+      if (codeOf(error) === 'ENOENT') return { status: 'missing' }
       throw error
     } finally {
       if (fd !== null) closeSync(fd)

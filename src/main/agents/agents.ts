@@ -1,7 +1,10 @@
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
+import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
+import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
 const KEPT_ENTRIES = 100
@@ -10,6 +13,19 @@ const QUIET_AFTER = 20_000
 const GREETING = 5_000
 /** Time to read the last message of an agent that left. */
 const FAREWELL = 8_000
+
+/**
+ * The one form a file is recorded and looked up in: links followed and, on Windows, short names
+ * (`RUNNER~1`) written in full, as `realpath` gives the paths that agents send.
+ */
+function canonical(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    // Gone meanwhile: nothing at that path is sent as a download.
+    return path
+  }
+}
 
 export class Agent {
   readonly id: string
@@ -21,7 +37,10 @@ export class Agent {
   readonly #onChange: () => void
   readonly #entries: AgentEntry[] = []
   readonly #downloads: string[] = []
-  readonly #downloaded = new Set<string>()
+  /** The downloads it does not get, still to be told. */
+  #refused: { name: string; why: NotDownloaded }[] = []
+  /** What each download held when it arrived; nothing when it could not be read. */
+  readonly #downloaded = new Map<string, Promise<string | undefined>>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
   #paused = false
@@ -153,19 +172,38 @@ export class Agent {
     this.#changed()
   }
 
-  addDownload(path: string): void {
+  refuseDownload(name: string, why: NotDownloaded): void {
+    this.#refused.push({ name, why })
+    this.#changed()
+  }
+
+  takeRefused(): { name: string; why: NotDownloaded } | undefined {
+    return this.#refused.shift()
+  }
+
+  /**
+   * Only what a site of the internet sent may go back without a question: a file served from this
+   * computer or its network, or made up in a page, may be a private one that the agent put there.
+   */
+  addDownload(path: string, isFromTheInternet: boolean): void {
     this.#downloads.push(path)
-    this.#downloaded.add(path)
+    const file = canonical(path)
+    if (isFromTheInternet) {
+      this.#downloaded.set(
+        file,
+        contentStamp(file).catch(() => undefined),
+      )
+    } else this.#downloaded.delete(file)
     this.#changed()
   }
 
   get hasDownload(): boolean {
-    return this.#downloads.length > 0
+    return this.#downloads.length > 0 || this.#refused.length > 0
   }
 
-  /** Whether the file came from one of its own tabs. */
-  hasDownloaded(path: string): boolean {
-    return this.#downloaded.has(path)
+  /** The content one of its own tabs downloaded to that path; nothing for any other file. */
+  downloadStamp(path: string): Promise<string | undefined> {
+    return this.#downloaded.get(canonical(path)) ?? Promise.resolve(undefined)
   }
 
   takeDownload(): string | undefined {
