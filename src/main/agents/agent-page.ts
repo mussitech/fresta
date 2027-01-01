@@ -344,11 +344,6 @@ export class AgentPage {
     return this.#acting > 0
   }
 
-  /** Clears active ref bindings (e.g. after history navigation or reload). */
-  clearRefs(): void {
-    this.#refs.clear()
-  }
-
   /** Runs one step at a time, and adds what happened on the page to its answer. */
   do<Result>(step: () => Promise<Result>): Promise<Result> {
     return this.#enqueue(async () => {
@@ -1417,6 +1412,7 @@ export class AgentPage {
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
+      this.#onAct()
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
         throw new AgentError(
@@ -1961,6 +1957,8 @@ export class AgentPage {
     } = {},
   ): Promise<{ target: Target; resolved: ResolvedRef }> {
     const resolved = await this.#resolveRef(ref)
+    // Bringing it into view scrolls the page with no input, and the page may answer.
+    if (scroll !== false) this.#onAct()
 
     if (!resolved.frame.parent) {
       if (scroll === true && this.#isWatched()) await this.#scrollTo(resolved)

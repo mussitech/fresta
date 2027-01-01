@@ -1,6 +1,6 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -12,7 +12,8 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { registerHooks } from 'node:module'
+import fsPromises from 'node:fs/promises'
+import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -20,7 +21,7 @@ import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
-import { DownloadStarts } from '../src/main/download-starts.ts'
+import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
@@ -611,7 +612,7 @@ void test('A1: a download written over after it arrived is asked about', async (
   writeFileSync(path, 'private')
   t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
   await call('open_tab', { url: site })
-  const result = await call('upload_files', { ref: 1, paths: [path] })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
   assert.deepEqual([result.isError, result.asked], [true, ['files']], result.text)
 })
 
@@ -770,6 +771,154 @@ void test('S5: the page is the agent doing again right before each input', async
   ])
 })
 
+void test('bringing an element into view is acting, with no input sent', async () => {
+  const did: string[] = []
+  const page = new AgentPage(
+    {
+      debugger: {
+        on: () => undefined,
+        attach: () => undefined,
+        isAttached: () => true,
+        sendCommand: (method, params) => {
+          if (method.startsWith('Input.')) did.push('input')
+          if (method === 'Page.getFrameTree') {
+            const frame = { id: 'm', securityOrigin: site }
+            return Promise.resolve({ frameTree: { frame } })
+          }
+          if (method === 'Page.createIsolatedWorld') {
+            return Promise.resolve({ executionContextId: 1 })
+          }
+          const script = JSON.stringify(params)
+          const line = { text: '[1] select "Country"', refs: [1] }
+          const value = script.includes('.readFrame(')
+            ? { text: line.text, lines: [line], refCount: 1, frames: [] }
+            : script.includes('.locate(')
+              ? {
+                  x: 1,
+                  y: 1,
+                  rect: { left: 0, top: 0, width: 2, height: 2 },
+                  label: 'Country',
+                  kind: 'select',
+                  coveredBy: null,
+                  toggle: null,
+                }
+              : 0
+          return Promise.resolve({ result: { value } })
+        },
+      },
+      loadURL: () => Promise.resolve(),
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+    },
+    { title: 'Claude', color: '#5aa9ff', paused: false, doing: null },
+    () => false,
+    {},
+    () => void did.push('agent'),
+  )
+  await page.do(() => page.read())
+  assert.deepEqual(did, [])
+  await assert.rejects(
+    page.do(() => page.click(1)),
+    /select_option/,
+  )
+  assert.deepEqual(did, ['agent'])
+})
+
+void test('two calls of one question do not share the copies', async (t) => {
+  const { call, desk } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const removed = Promise.withResolvers<boolean>()
+  const discard: unknown = Reflect.get(ApprovedFiles.prototype, 'discard')
+  t.mock.method(
+    ApprovedFiles.prototype,
+    'discard',
+    async function (this: ApprovedFiles, copies: readonly string[]) {
+      assert.ok(typeof discard === 'function')
+      await Reflect.apply(discard, this, [copies])
+      removed.resolve(true)
+    },
+  )
+  const got: string[] = []
+  let uploads = 0
+  t.mock.method(AgentPage.prototype, 'upload', async (_ref: number, [copy = '']: string[]) => {
+    if (uploads++ === 0) throw new Error('page gone')
+    // The copies of the call that failed are gone by now.
+    await removed.promise
+    got.push(readFileSync(copy, 'utf8'))
+    return 'Attach'
+  })
+  await call('open_tab', { url: site })
+  let calls = 0
+  const both = Promise.withResolvers<boolean>()
+  t.mock.method(desk, 'allowFiles', async () => {
+    if (++calls === 2) both.resolve(true)
+    await both.promise
+    return 'yes' as const
+  })
+  await Promise.all([1, 2].map(() => call('upload_files', { ref: 1, paths: [path] })))
+  assert.deepEqual(got, ['mine'])
+})
+
+void test('a copy the disk cannot mark is not sent, and the error names no private folder', async (t) => {
+  const { call, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const fail = (): never => {
+    throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
+  }
+  // Replaced whole: a mock keeps the promise form of the real one.
+  const { execFile } = childProcess
+  Reflect.set(childProcess, 'execFile', fail)
+  t.mock.method(fsPromises, 'writeFile', fail)
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    Reflect.set(childProcess, 'execFile', execFile)
+    syncBuiltinESMExports()
+  })
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+  if (process.platform === 'linux') return
+  assert.equal(result.isError, true)
+  assert.match(result.text, /"cv.pdf" was not sent/)
+  assert.equal(result.text.includes(approved), false, result.text)
+})
+
+void test('copies whose yes no call collects are removed when the yes ends', async (t) => {
+  const { call, desk, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  // The person answers only after the call gave up waiting.
+  t.mock.method(desk, 'allowFiles', (...asked: Parameters<LoginDesk['allowFiles']>) => {
+    const [agent, files, , target, card] = asked
+    const waiting = LoginDesk.prototype.allowFiles.call(desk, agent, files, 0, target, card)
+    t.mock.timers.tick(0)
+    return waiting
+  })
+  const uploading = call('upload_files', { ref: 1, paths: [path] })
+  const upload: { isOver: boolean } = { isOver: false }
+  void uploading.finally(() => (upload.isOver = true))
+  while (!upload.isOver) {
+    await new Promise(setImmediate)
+    t.mock.timers.tick(1)
+  }
+  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
+  await new Promise(setImmediate)
+  assert.equal(readdirSync(approved).length, 1)
+  t.mock.timers.tick(5 * 60_000)
+  const until = performance.now() + 5000
+  while (readdirSync(approved).length > 0) {
+    assert.ok(performance.now() < until, 'the copies stayed')
+    await new Promise(setImmediate)
+  }
+})
+
 const APP = 'https://a.test'
 const addressOf = (name: string): string => `${APP}/${name}`
 
@@ -788,7 +937,9 @@ async function browser(t: TestContext) {
     isDestroyed: () => closed.has(id),
     getURL: () => APP,
   })
-  const driver = (id: number) => (runner.driverOf(id) === agent.id ? agent : undefined)
+  let isForgotten = false
+  const authorNow = (id: number) =>
+    authorOf(runner.driverOf(id), () => (isForgotten ? undefined : agent))
   return {
     agent,
     starts,
@@ -799,15 +950,22 @@ async function browser(t: TestContext) {
     reads: async () => {
       await done('read_page', {})
       await done('page_problems', {})
+      await done('wait_for_text', { text: 'never there', gone: true })
     },
     release: () => done('release_tab', {}),
+    /** It leaves, and the browser forgets it, as once its goodbye was shown. */
+    forgotten: () => {
+      runner.leave(agent)
+      agent.disconnect()
+      isForgotten = true
+    },
     popUpOf: (opener: number): number => {
       const child = popUp(opener)
       runner.opened(child, opener)
       return child
     },
     asks: (name: string, type = 'mainFrame', tab = 1) => {
-      starts.requested(addressOf(name), type, page(tab), driver(tab))
+      starts.requested(addressOf(name), type, page(tab), authorNow(tab))
     },
     close: (tab = 1) => {
       closed.add(tab)
@@ -815,7 +973,7 @@ async function browser(t: TestContext) {
     /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
     arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
       const from = tab === null ? undefined : page(tab)
-      const start = starts.startOf(names.map(addressOf), initiator, from, driver)
+      const start = starts.startOf(names.map(addressOf), initiator, from, authorNow)
       return start.by === 'agent' && start.isRetry ? 'agent, by Retry' : start.by
     },
     retry: (name: string, isOfAgent = false) => {
@@ -839,16 +997,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the person's link, the tab closed before the file came",
-    'person',
-    (b) => {
-      b.person()
-      b.asks('a', 'other')
-      b.close()
-      return b.arrives(['a'], null)
-    },
-  ],
-  [
     "the agent's input",
     'agent',
     async (b) => {
@@ -856,16 +1004,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       await b.key()
       b.asks('a')
       return b.arrives(['a'])
-    },
-  ],
-  [
-    "the agent's link, the tab closed before the file came",
-    'agent',
-    async (b) => {
-      await b.key()
-      b.asks('a', 'other')
-      b.close()
-      return b.arrives(['a'], null)
     },
   ],
   [
@@ -1000,15 +1138,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    'Retry pressed after one of an agent file that never started',
-    'person',
-    (b) => {
-      b.retry('a', true)
-      b.retry('a')
-      return b.arrives(['a'], null, '')
-    },
-  ],
-  [
     "the person's link from a closed tab, after an agent tab only went to that address",
     'person',
     async (b) => {
@@ -1022,7 +1151,77 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       return b.arrives(['a'], null)
     },
   ],
-  ['a closed tab nothing was seen of', 'unknown', (b) => b.arrives(['a'], null)],
+  [
+    "a navigation of the person's, its tab closed as the download began",
+    'person',
+    (b) => {
+      b.person()
+      b.asks('a')
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    'a tab its agent released, after it left and was forgotten',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    'a pop-up of such a tab',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      const child = b.popUpOf(1)
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    'what no request tells of, in such a tab',
+    'unknown',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's press in such a tab",
+    'person',
+    async (b) => {
+      await b.release()
+      b.forgotten()
+      b.person()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "Retry of the agent's file, the agent gone before it came",
+    'person',
+    (b) => {
+      b.retry('a', true)
+      b.agent.disconnect()
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "the agent's request, dropped among many, then the person's press",
+    'unknown',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.person()
+      for (let index = 0; index < 500; index++) b.asks(`other-${index}`)
+      return b.arrives(['a'])
+    },
+  ],
   ['a Retry nobody pressed', 'unknown', (b) => b.arrives(['a'], null, '')],
 ]
 

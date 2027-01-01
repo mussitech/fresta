@@ -659,6 +659,8 @@ export class ToolRunner {
       },
     )
     if (outcome === 'yes') {
+      // Another call of the same question took these, and may remove them: this one gets its own.
+      if (this.#asked.get(key) !== made) return this.#approved.copy(files, { isShown: true })
       this.#asked.delete(key)
       return [...copies]
     }
@@ -705,6 +707,13 @@ export class ToolRunner {
     return page
   }
 
+  /** Puts up the certificate screen instead of going there, which acts on the tab too. */
+  #isBlocked(agent: Agent, id: number, url: string): boolean {
+    const isBlocked = this.#tabs.blockAgentCertificate(id, url)
+    if (isBlocked) this.#drive(id, agent.id)
+    return isBlocked
+  }
+
   /** Runs one step on a tab and answers with what it did and where the page is now. */
   async #act(
     agent: Agent,
@@ -715,7 +724,6 @@ export class ToolRunner {
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
-    this.#drive(id, agent.id)
     const { told, shown } = await page.do(() => step(page, id))
     agent.log('action', shown)
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
@@ -783,7 +791,7 @@ export class ToolRunner {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
         const { host } = new URL(target)
-        if (!this.#tabs.blockAgentCertificate(id, target)) {
+        if (!this.#isBlocked(agent, id, target)) {
           await page.navigate(target)
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
@@ -929,7 +937,7 @@ export class ToolRunner {
           if (!possible) throw new AgentError(`There is no page to go ${to} to.`)
           const step = to === 'back' ? -1 : 1
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
-          if (!target || !this.#tabs.blockAgentCertificate(id, target.url)) {
+          if (!target || !this.#isBlocked(agent, id, target.url)) {
             await page.move(() => {
               if (to === 'back') history?.goBack()
               else history?.goForward()
@@ -940,14 +948,14 @@ export class ToolRunner {
         }
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
-          if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
+          if (currentUrl === '' || !this.#isBlocked(agent, id, currentUrl)) {
             await page.move(() => this.#tabs.contentsOf(id)?.reload?.())
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
         const { host } = new URL(url)
-        if (!this.#tabs.blockAgentCertificate(id, url)) {
+        if (!this.#isBlocked(agent, id, url)) {
           await page.navigate(url)
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
