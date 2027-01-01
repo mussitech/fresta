@@ -8,7 +8,7 @@
  *
  * Of several requests that fit, the newest gives the author; but the person's may still be waiting for
  * its file, so it comes before a newer one of an agent's. Which file a request brings is not told: once
- * the person's is taken, the agent's that fit are the person's too.
+ * the person's is taken, the agent's that fit are the person's too, and wait for its request as well.
  *
  * A download of a live page is of the first of these that can tell:
  *
@@ -177,15 +177,19 @@ export type Start =
   | ({ by: 'agent'; isRetry: boolean; origin?: string } & ByAgent)
 
 interface Request {
-  /** Electron's, which says when it ends. */
-  id: number | undefined
+  /**
+   * Electron's ids of the requests not over yet that this one may stand for: its own, and those of the
+   * person's taken before it.
+   */
+  pending: Set<number | undefined>
   url: string
   page: Tab
   author: Author
   isDownload: boolean
   /** The origin of the page that sent it, empty for the browser itself. */
   initiator: string
-  endedAt?: number
+  /** When the last of `pending` ended. */
+  endedAt?: number | undefined
 }
 
 const isOld = ({ endedAt }: Pick<Request, 'endedAt'>): boolean =>
@@ -221,7 +225,13 @@ const answering = (requests: readonly Request[]): Request | undefined =>
 
 /** The file of the person may be the one still to come of `fitting`. */
 const shareWithPerson = (taken: Request, fitting: readonly Request[]): void => {
-  if (isPersons(taken)) for (const other of fitting) other.author = taken.author
+  if (!isPersons(taken)) return
+  for (const other of fitting) {
+    other.author = taken.author
+    for (const id of taken.pending) other.pending.add(id)
+    const endedAt = Math.max(other.endedAt ?? 0, taken.endedAt ?? 0)
+    other.endedAt = other.pending.size === 0 ? endedAt : undefined
+  }
 }
 
 const take = <Item>(items: Item[], item: Item): Item => {
@@ -250,13 +260,14 @@ export class DownloadStarts {
     // A redirect: the author of the first address stays.
     if (id !== undefined && this.#knows(id)) return
     const isDownload = resourceType === AS_DOWNLOAD
-    this.#requests.push({ id, url, page: tabOf(page), author, isDownload, initiator })
+    const pending = new Set([id])
+    this.#requests.push({ pending, url, page: tabOf(page), author, isDownload, initiator })
     this.#trim(page.id)
   }
 
   #knows(id: number): boolean {
     return (
-      this.#requests.some((one) => one.id === id) ||
+      this.#requests.some(({ pending }) => pending.has(id)) ||
       [...this.#overflowed.values()].some(({ pending }) => pending.has(id))
     )
   }
@@ -265,9 +276,8 @@ export class DownloadStarts {
     const endedAt = Date.now()
     for (const request of this.#requests) {
       // A request that ends after its tab closed does not say which page it was.
-      if (request.id === id && (pageId === undefined || request.page.id === pageId)) {
-        request.endedAt ??= endedAt
-      }
+      if (pageId !== undefined && request.page.id !== pageId) continue
+      if (request.pending.delete(id) && request.pending.size === 0) request.endedAt = endedAt
     }
     for (const overflow of this.#overflowed.values()) {
       if (pageId !== undefined && overflow.tab.id !== pageId) continue
@@ -287,10 +297,10 @@ export class DownloadStarts {
     const ofPage = this.#requests.filter((one) => one.page.id === pageId)
     const [oldest] = ofPage
     if (!oldest || ofPage.length <= MOST_KEPT) return
-    const { id, page, endedAt } = take(this.#requests, oldest)
+    const { pending, page, endedAt = 0 } = take(this.#requests, oldest)
     const overflow = this.#overflowed.get(pageId) ?? { tab: page, pending: new Set(), endedAt: 0 }
-    if (endedAt === undefined) overflow.pending.add(id)
-    else overflow.endedAt = Math.max(overflow.endedAt, endedAt)
+    for (const id of pending) overflow.pending.add(id)
+    overflow.endedAt = Math.max(overflow.endedAt, endedAt)
     this.#overflowed.set(pageId, overflow)
   }
 

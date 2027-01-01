@@ -1574,6 +1574,20 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
+    "a request counted as the person's waits for every request it may stand for",
+    'person, person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.person()
+      b.asks('a', 'mainFrame', 1, 2)
+      const first = b.arrives(['a'])
+      b.endedLongAgo(1)
+      await b.key()
+      return `${first}, ${b.arrives(['a'])}`
+    },
+  ],
+  [
     "an agent's newer request does not take a file that the person's still waits for",
     'person',
     async (b) => {
