@@ -172,8 +172,10 @@ async function clickPage(
   await until(signal, async () => {
     target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
     return target !== undefined
+  }).catch((cause: unknown) => {
+    throw new Error(`no page at ${at}`, { cause })
   })
-  assert.ok(target, `no page at ${at}`)
+  assert.ok(target)
   const page = await debuggerOf(target.webSocketDebuggerUrl)
   try {
     await page.click({ x: 300, y: 300 }, button)
@@ -368,8 +370,7 @@ void test(
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
     }
     await until(context.signal, async () => (await call('read_page')).includes('ready'))
-    // A load of the agent that brought nothing is still waiting when the person types its address.
-    // Only a service worker leaves one so: anything the network answers is a request, which takes it.
+    // The agent's move brought nothing: the address the person then types ends it.
     await call('navigate', { to: `${origin}/later` })
     isLater = true
     await press('input[spellcheck="false"]', `${origin}/later`)
