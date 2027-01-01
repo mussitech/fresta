@@ -2,6 +2,11 @@
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import fs, {
+  existsSync,
+  statSync,
+  renameSync,
+  openSync,
+  closeSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -19,7 +24,12 @@ import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
-import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import {
+  ApprovedFiles,
+  contentStamp,
+  fileToSend,
+  saveAs,
+} from '../src/main/agents/approved-files.ts'
 import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
@@ -27,6 +37,7 @@ import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
 import { MARKED, markOf } from './mark.ts'
+import { trySymlinkFile } from './symlink.ts'
 
 // The tools ask Electron whether the browser is hidden: here it is not, and there is no Electron.
 registerHooks({
@@ -159,12 +170,18 @@ function setup(t: TestContext, { damaged = false } = {}) {
   t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
   const { tabs, popUp } = fakeTabs(web)
   const shownFiles: string[] = []
+  // The browser's own folder, given to it by way of a link, with the copies inside as in the app.
+  const data = join(dir, 'data')
+  const approved = join(data, 'approved')
+  mkdirSync(data)
+  symlinkSync(data, join(dir, 'data-link'), 'junction')
   const runner = new ToolRunner(
     tabs,
     {
       vault,
       desk,
-      approvedFolder: join(dir, 'approved'),
+      dataFolder: join(dir, 'data-link'),
+      approvedFolder: approved,
       showFile: (path) => void shownFiles.push(path),
     },
     () => undefined,
@@ -207,8 +224,8 @@ function setup(t: TestContext, { damaged = false } = {}) {
     const result = await call(tool, input)
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
-  const approved = join(dir, 'approved')
   return {
+    data,
     vault,
     desk,
     level,
@@ -568,6 +585,105 @@ void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a
   assert.equal(readFileSync(second, 'utf8'), 'approved')
 })
 
+void test('no file of the browser itself is sent or written over, however it is named', async (t) => {
+  const { call, desk, data } = setup(t)
+  const mine = join(data, 'Café')
+  const secret = join(mine, 'history.json')
+  mkdirSync(mine)
+  writeFileSync(secret, 'history')
+  const outside = folder(t)
+  symlinkSync(mine, join(outside, 'folder'), 'junction')
+  // A folder of it that is a link to elsewhere, as one moved to another disk.
+  symlinkSync(folder(t), join(data, 'moved'), 'junction')
+  writeFileSync(join(data, 'moved', 'cookies'), 'cookies')
+  const names = [
+    secret,
+    join(outside, 'folder', 'history.json'),
+    join(data, 'moved', 'cookies'),
+    // Nothing there, a folder and the data folder itself get the same answer as a file.
+    join(mine, 'nothing'),
+    join(outside, 'folder', 'nothing'),
+    mine,
+    data,
+  ]
+  if (trySymlinkFile(secret, join(outside, 'file'))) names.push(join(outside, 'file'))
+  if (trySymlinkFile(join(mine, 'nothing'), join(outside, 'dangling'))) {
+    names.push(join(outside, 'dangling'))
+  }
+  // As a disk that takes these for the same name does.
+  for (const other of [secret.toUpperCase(), secret.normalize('NFD')]) {
+    if (existsSync(other)) names.push(other)
+  }
+  // A file the browser holds open, by its number. macOS answers with the name of the file in place
+  // of the number, so it is given the number as its name.
+  const held = openSync(secret, 'r')
+  t.after(() => {
+    closeSync(held)
+  })
+  renameSync(secret, join(mine, String(held)))
+  writeFileSync(secret, 'history')
+  const { dev, ino } = statSync(secret)
+  for (const special of [`/dev/fd/${held}`, `/.vol/${dev}/${ino}`]) {
+    if (existsSync(special)) names.push(special)
+  }
+  // "Always on this site", or the question turned off.
+  const allowed = t.mock.method(desk, 'maySend', () => true)
+  const upload = t.mock.method(AgentPage.prototype, 'upload', () => Promise.resolve('Attach'))
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  for (const level of [true, false]) {
+    allowed.mock.mockImplementation(() => level)
+    for (const path of names) {
+      const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+      assert.deepEqual([result.isError, result.asked], [true, []], path)
+      assert.equal(
+        result.text,
+        `"${path}" cannot be sent: there is no such file or folder, or it is one of the browser's own. Give the absolute path of a file.`,
+      )
+    }
+  }
+  assert.equal(upload.mock.callCount(), 0)
+  const saves = [data, mine, join(data, 'moved'), join(outside, 'folder')].map((into) =>
+    join(into, 'shot.png'),
+  )
+  // A stream of the data folder, which is no file in it.
+  if (process.platform === 'win32') saves.push(`${data}:shot.png`)
+  for (const path of saves) {
+    const result = await call('screenshot', { save_to: path })
+    assert.equal(
+      result.text,
+      `"${path}" cannot be saved: there is no such file or folder, or it is one of the browser's own.`,
+    )
+    assert.equal(existsSync(path), false)
+  }
+})
+
+void test(
+  'Windows: a file of the browser is not sent, nor written over, through network sharing',
+  { skip: process.platform !== 'win32' && 'needs Windows' },
+  async (t) => {
+    const [data, outside] = [folder(t), folder(t)].map((dir) => realpathSync.native(dir))
+    assert.ok(data !== undefined && outside !== undefined)
+    const [secret, plain] = [join(data, 'history.json'), join(outside, 'cv.txt')]
+    writeFileSync(secret, 'history')
+    writeFileSync(plain, 'plain')
+    const shared = (path: string): string => `\\\\localhost\\${path.replace(':', '$')}`
+    if (!existsSync(shared(secret))) {
+      t.skip('the share of this drive on localhost cannot be reached: nothing is proved')
+      return
+    }
+    const identity = (path: string): string => {
+      const { dev, ino } = statSync(path, { bigint: true })
+      return `${dev}:${ino}`
+    }
+    t.diagnostic(`data folder: local ${identity(data)}, shared ${identity(shared(data))}`)
+    // Ordinary files go this way, so a refusal is about whose the file is.
+    assert.equal(readFileSync(await fileToSend(shared(plain), data), 'utf8'), 'plain')
+    await assert.rejects(fileToSend(shared(secret), data), /one of the browser's own/)
+    await assert.rejects(saveAs(shared(join(data, 'shot.png')), data), /one of the browser's own/)
+  },
+)
+
 void test('B6: a file swapped or turned into a link after the question is not sent', async (t) => {
   const dir = folder(t)
   const approved = new ApprovedFiles(join(dir, 'copies'))
@@ -575,8 +691,9 @@ void test('B6: a file swapped or turned into a link after the question is not se
   writeFileSync(secret, 'secret')
   const first = join(dir, 'first')
   writeFileSync(first, 'fine')
+  mkdirSync(join(dir, 'own'))
   const approve = async (path: string) => ({
-    path: await fileToSend(path),
+    path: await fileToSend(path, join(dir, 'own')),
     stamp: await contentStamp(path),
   })
   // New dates, as opening a file to look at it gives it on macOS, are no new content.
@@ -634,7 +751,7 @@ void test('B8: a missing file, a folder or no access is said before any question
   writeFileSync(join(dir, 'locked'), 'x', { mode: 0o000 })
   await call('open_tab', { url: site })
   const cases = [
-    ['nothing', /does not exist/],
+    ['nothing', /no such file/],
     ['sub', /folder cannot be sent/],
     // The superuser, and Windows, read it all the same.
     ...(process.getuid?.() ? [['locked', /no access/] as const] : []),

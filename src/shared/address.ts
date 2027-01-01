@@ -57,8 +57,7 @@ export function brandNameOf(host: string): string {
 }
 
 /** The host of an origin; what is there when it is damaged. */
-export const hostOf = (origin: string): string =>
-  URL.canParse(origin) ? new URL(origin).host : origin
+export const hostOf = (origin: string): string => URL.parse(origin)?.host ?? origin
 
 /**
  * A host as the parts a line may break before: its first labels one by one, and the end, which names

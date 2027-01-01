@@ -16,7 +16,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
-import { ApprovedFiles, contentStamp, fileToSend, type SentFile } from './approved-files.ts'
+import { ApprovedFiles, contentStamp, fileToSend, saveAs, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -158,6 +158,7 @@ export class ToolRunner {
   readonly #isAdBlockEnabled: () => boolean
   readonly #given = new GivenPasswords()
   readonly #approved: ApprovedFiles
+  readonly #dataFolder: string
   readonly #showFile: (path: string) => void
   /** The copies of each upload still being asked about, by question. */
   readonly #asked = new Map<string, Promise<string[]>>()
@@ -170,6 +171,7 @@ export class ToolRunner {
       vault,
       desk,
       approvedFolder,
+      dataFolder,
       showFile = () => undefined,
       onClockSkew = () => undefined,
       isAdBlockEnabled = () => true,
@@ -178,6 +180,8 @@ export class ToolRunner {
       desk: LoginDesk
       /** Where the copies of the files the person let agents send are kept. */
       approvedFolder: string
+      /** The browser's own data folder, which agents neither send from nor write to. */
+      dataFolder: string
       /** Shows the person one of those copies, without opening it. */
       showFile?: (path: string) => void
       onClockSkew?: (warning: ClockWarning | null) => void
@@ -189,6 +193,7 @@ export class ToolRunner {
     this.#vault = vault
     this.#desk = desk
     this.#approved = new ApprovedFiles(approvedFolder)
+    this.#dataFolder = dataFolder
     this.#showFile = showFile
     this.#onClockSkew = onClockSkew
     this.#isAdBlockEnabled = isAdBlockEnabled
@@ -1040,7 +1045,7 @@ export class ToolRunner {
       }),
     upload_files: (agent, { ref, paths, tab }) =>
       this.#act(agent, tab, async (page, id) => {
-        const files = await Promise.all(paths.map(fileToSend))
+        const files = await Promise.all(paths.map((path) => fileToSend(path, this.#dataFolder)))
         const origin = await page.originOf(ref)
         if (!isWebOrigin(origin)) {
           throw new AgentError(
@@ -1061,12 +1066,13 @@ export class ToolRunner {
       if (path !== undefined && !(isAbsolute(path) && path.endsWith('.png'))) {
         throw new AgentError('save_to must be an absolute path that ends in .png.')
       }
+      const file = path === undefined ? undefined : await saveAs(path, this.#dataFolder)
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
       const shot = await page.do(() =>
         page.screenshot(fullPage, (origin) => (isWebOrigin(origin) ? this.#secretsAt(origin) : [])),
       )
-      if (path !== undefined) await savePicture(path, shot.png)
+      if (file !== undefined) await savePicture(file, shot.png)
       agent.log('action', texts().log.screenshot)
       const lines = [
         this.#describe(id),

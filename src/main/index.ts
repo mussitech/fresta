@@ -1214,6 +1214,7 @@ function startApp(): void {
       vault: profile.vault,
       desk: profile.desk,
       approvedFolder: join(profile.dataDir, 'approved-files'),
+      dataFolder: userDataDir,
       showFile: (path) => {
         shell.showItemInFolder(path)
       },

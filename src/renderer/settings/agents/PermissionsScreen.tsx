@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { Texts } from '../../../shared/i18n/en.ts'
 import {
   isAllowedByChoice,
-  saysMadeByAgent,
+  agentMarkIn,
   isStillAllowed,
   type AgentAction,
   type AgentPermission,
@@ -57,12 +57,14 @@ function labelOf(
 function aboutOf(
   { account }: AgentPermission,
   logins: LoginInfo[],
+  markOf: ReturnType<typeof agentMarkIn>,
   words: Texts['accounts'],
 ): string[] {
   const login = logins.find(({ id }) => id === account?.id)
   if (!login) return []
   const username = visible(login.username) || words.noUsername
-  return saysMadeByAgent(login, logins) ? [username, words.madeByAgent] : [username]
+  const mark = markOf(login)
+  return mark ? [username, words.agentMarks[mark]] : [username]
 }
 
 /** Who it was given to: a program, and the folder it was in, each shown by itself. */
@@ -121,10 +123,11 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
   // From the rows: one given again is no longer said to be removed.
   const lastSaid = rows.find(({ item, gone }) => gone && item.id === saidOf)?.gone
   const isSearched = rows.length >= SEARCHED_FROM
+  const markOf = agentMarkIn(logins)
   const needle = isSearched ? query.trim().toLowerCase() : ''
   const shown = rows.filter(({ item: permission }) => {
     const { name, folder } = whoOf(permission, words)
-    const about = aboutOf(permission, logins, accounts)
+    const about = aboutOf(permission, logins, markOf, accounts)
     return [
       siteNameOf(permission.origin),
       labelOf(permission, words).text,
@@ -188,7 +191,7 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
                   const { id, action, at } = permission
                   const label = labelOf(permission, words)
                   const who = whoOf(permission, words)
-                  const about = aboutOf(permission, logins, accounts)
+                  const about = aboutOf(permission, logins, markOf, accounts)
                   const quiet = about.map((text) => (
                     <span key={text} className="grant-about">
                       {' '}

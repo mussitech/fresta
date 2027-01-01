@@ -16,12 +16,18 @@ const shortened = (text: string): string => {
   return all.length <= 32 ? text : `${all.slice(0, 20).join('')}…${all.slice(-11).join('')}`
 }
 
-/** Which account the system asks the person about. */
+/**
+ * One value of a sentence. Anything but plain ASCII keeps its direction to itself: no list of the
+ * scripts written right to left to fall behind.
+ */
+const apart = (text: string): string => (/^[ -~]*$/.test(text) ? text : `\u2068${text}\u2069`)
+
+/** Which account the system asks the person about. One without encryption shows it. */
 const namedFor = ({ origin, name, username }: LoginInfo): string =>
   texts().personCheck.account(
-    shortened(quotedName(name, hostOf(origin))),
-    shortened(quotedName(username, '')),
-    siteLabel(origin),
+    apart(shortened(quotedName(name, hostOf(origin)))),
+    apart(shortened(quotedName(username, ''))),
+    `${origin.startsWith('http://') ? 'http://' : ''}${siteLabel(origin)}`,
   )
 
 /** Gives a saved password to its owner, and to nobody else at this computer. */

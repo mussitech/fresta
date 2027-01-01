@@ -39,6 +39,14 @@ reproduce it. Only the latest release gets fixes.
   permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
   **Agents**, **Account access**, can turn the question off on all sites, for signing in only or also for creating accounts.
+  Where a host has more than one account, Fresta's screens label those an agent created, and those an
+  agent asked for or created that still have a nickname or username it chose. The second label allows
+  nothing and refuses nothing. It is the label that tells them apart, not the name: a nickname from an
+  agent is refused when it differs from a saved one of the site only in spaces, letter case or letter
+  forms, but letters of another script that look the same are accepted. Accounts that you saved for an
+  agent before this version have no such label, and notifications and the system's question show none.
+  An account that an agent created before this version may be labelled as asked for by an agent although
+  you have since typed its nickname or username yourself.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.
@@ -53,7 +61,12 @@ reproduce it. Only the latest release gets fixes.
   and it is what is sent, whatever happens to the file meanwhile. **Always on this site** lets every agent and
   project send any file to that site. Settings, **Agents**, **Files**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
-  goes from where it is, with no copy.
+  goes from where it is, with no copy. Whatever you choose, Fresta refuses to send a file that is in its
+  own data folder when it checks: the folder with your profiles, history, open tabs, cookies and saved
+  accounts. This does not stop an agent that can also run programs on your computer as you: it can copy
+  such a file elsewhere, give it a second name outside that folder, or swap a file right after the check.
+  Nor is it known to hold for a folder inside it that you moved elsewhere, named by its new place, or, on
+  Windows, for one named through a network share that starts inside it.
   Not covered: a public name, a tunnel, your router's public address that leads back to this computer
   or your network, or the global IPv6 address of another device of your network counts as a public site; what is written to a download before its hash is first taken,
   while it is being saved or right after, passes as what arrived; and the private copies are files of

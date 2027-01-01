@@ -16,36 +16,38 @@ export function FillList({ state: { fill: offer } }: { state: BrowserState }) {
   return (
     <div className="fill-list">
       <ul ref={list} className="suggestions" role="listbox" aria-label={words.label}>
-        {offer.logins.map((login, index) => (
-          <li
-            key={login.id}
-            role="option"
-            aria-selected={index === offer.chosen}
-            className={offer.madeByAgent.includes(login.id) ? 'made-by-agent' : undefined}
-            onPointerDown={(event) => {
-              if (event.button === 0) void window.browser.run({ type: 'fill-login', id: login.id })
-            }}
-          >
-            <Initials account={login.name} />
-            <span className="fill-names">
-              <strong className="label">
-                <AccountName name={login.name} />
-              </strong>
-              <span className="label">
-                {offer.kind === 'code' ? (
-                  words.code
-                ) : login.username ? (
-                  <AccountName name={login.username} />
-                ) : (
-                  words.passwordOnly
-                )}
+        {offer.logins.map((login, index) => {
+          const mark = offer.marks[login.id]
+          return (
+            <li
+              key={login.id}
+              role="option"
+              aria-selected={index === offer.chosen}
+              className={mark && 'agent-marked'}
+              onPointerDown={(event) => {
+                if (event.button === 0)
+                  void window.browser.run({ type: 'fill-login', id: login.id })
+              }}
+            >
+              <Initials account={login.name} />
+              <span className="fill-names">
+                <strong className="label">
+                  <AccountName name={login.name} />
+                </strong>
+                <span className="label">
+                  {offer.kind === 'code' ? (
+                    words.code
+                  ) : login.username ? (
+                    <AccountName name={login.username} />
+                  ) : (
+                    words.passwordOnly
+                  )}
+                </span>
+                {mark && <span className="label">{accounts.agentMarks[mark]}</span>}
               </span>
-              {offer.madeByAgent.includes(login.id) && (
-                <span className="label">{accounts.madeByAgent}</span>
-              )}
-            </span>
-          </li>
-        ))}
+            </li>
+          )
+        })}
       </ul>
       <button
         type="button"

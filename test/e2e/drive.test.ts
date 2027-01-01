@@ -43,6 +43,8 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
 
   const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
   if (settings) await writeFile(join(profile, 'settings.json'), JSON.stringify(settings))
+  // Not in the profile: nothing of the data folder is sent.
+  const got = await mkdtemp(join(tmpdir(), 'fresta-got-'))
   const socketPath = socketPathFor(profile)
   const agent = new Client({ name: 'e2e', version: '1' })
   await agent.connect(
@@ -72,7 +74,7 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
       '--remote-debugging-port=0',
       '--lang=en',
     ],
-    { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: join(profile, 'got') } },
+    { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: got } },
   )
   context.after(async () => {
     await agent.close()
@@ -97,7 +99,14 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     return Number(/\[(\d+)\]/.exec(line ?? '')?.[1])
   }
   await call('open_tab', { url: `http://127.0.0.1:${port}` })
-  return { call, answer, refOf, profile, press: (selector: string) => press(profile, selector) }
+  return {
+    call,
+    answer,
+    refOf,
+    profile,
+    got,
+    press: (selector: string) => press(profile, selector),
+  }
 }
 
 // What the debugger of the browser says.
@@ -279,7 +288,7 @@ void test(
   async (context) => {
     let isAutomatic = false
     let isWhole = false
-    const { call, press, profile } = await drive(
+    const { call, press, profile, got } = await drive(
       context,
       (request, response) => {
         if (request.url === '/file') {
@@ -305,7 +314,7 @@ void test(
       { agentDownloads: 'ask' },
     )
     const saved = async (name: string): Promise<void> => {
-      const path = join(profile, 'got', name)
+      const path = join(got, name)
       await appears(context.signal, path)
     }
     await call('read_page')
@@ -355,7 +364,7 @@ void test(
         '<a href="/file" download>Get file</a><script>document.querySelector("a").click()</script>',
     }
     let isReleased = false
-    const { call, press, profile } = await drive(
+    const { call, press, profile, got } = await drive(
       context,
       (request, response) => {
         if (request.url === '/released') {
@@ -372,7 +381,7 @@ void test(
     )
     await call('release_tab')
     isReleased = true
-    const first = join(profile, 'got', 'e2e.csv')
+    const first = join(got, 'e2e.csv')
     while (!existsSync(first) && !(await downloads(profile)).includes('"cancelled"')) {
       await sleep(50, undefined, { signal: context.signal })
     }
@@ -887,7 +896,7 @@ void test(
   'a download is marked as from outside, the one of the agent and the one of the person',
   { timeout: 90_000 },
   async (context) => {
-    const { call, press, refOf, profile } = await drive(context, (request, response) => {
+    const { call, press, refOf, profile, got } = await drive(context, (request, response) => {
       if (request.url === '/file') {
         response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
         return
@@ -906,9 +915,9 @@ void test(
       assert.equal(await readFile(path, 'utf8'), 'a,b')
     }
     await call('click', { ref: refOf(await call('read_page'), 'Get file') })
-    await marked(join(profile, 'got', 'Fresta', 'e2e.csv'))
+    await marked(join(got, 'Fresta', 'e2e.csv'))
     await press('a[href="/file"]')
-    const mine = join(profile, 'got', 'e2e.csv')
+    const mine = join(got, 'e2e.csv')
     await appears(context.signal, mine)
     await until(context.signal, 'the downloads to be marked', async () => {
       const done = (await downloads(profile)).split('"completed"').length - 1

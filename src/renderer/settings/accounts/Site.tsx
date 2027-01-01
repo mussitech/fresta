@@ -1,5 +1,5 @@
 import {
-  saysMadeByAgent,
+  type agentMarkIn,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
@@ -14,13 +14,13 @@ import { EMPTY, hostOf } from './login-form.ts'
 interface SiteProps {
   site: SiteInfo
   accounts: LoginInfo[]
-  /** Every saved account, those a search leaves out too. */
-  logins: LoginInfo[]
+  /** Made from every saved account, those a search leaves out too. */
+  markOf: ReturnType<typeof agentMarkIn>
   onEdit: (form: LoginForm) => void
   onConfigure: () => void
 }
 
-export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps) {
+export function Site({ site, accounts, markOf, onEdit, onConfigure }: SiteProps) {
   const { accounts: words } = useText()
   const { origin, env, domains } = site
   const host = hostOf(origin)
@@ -69,7 +69,7 @@ export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps)
             key={login.id}
             login={login}
             host={host}
-            isByAgent={saysMadeByAgent(login, logins)}
+            agentMark={markOf(login)}
             onEdit={() => {
               const { id, name, username, kind } = login
               onEdit({ ...EMPTY, id, origin, name, username, kind })

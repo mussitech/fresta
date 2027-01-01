@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  othersOnHost,
   siteOf,
   signInAccessOf,
   type AccessScreen,
@@ -23,6 +24,7 @@ import { isolated } from '../../isolated.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
+import { SpelledOut } from '../../SpelledOut.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from '../../text.ts'
 import { useMounted } from '../../useMounted.ts'
@@ -31,6 +33,8 @@ import { useSettingsTitles } from '../titles.ts'
 interface Props {
   start: LoginForm
   sites: SiteInfo[]
+  /** Every saved account, for what an asked one is told of its site. */
+  logins: LoginInfo[]
   /** What lets agents use it without asking. */
   permissions: AgentPermission[]
   /** What Settings, Agents lets every agent do with accounts. */
@@ -190,8 +194,8 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
 
 /** Adds an account, or edits the one whose id is in `start`. */
 export function AccountForm(props: Props) {
-  const { start, sites, permissions, saved, level, isAsked, onClose } = props
-  const { accountForm: words, common } = useText()
+  const { start, sites, logins, permissions, saved, level, isAsked, onClose } = props
+  const { accountForm: words, ask, common } = useText()
   const [address, setAddress] = useState(start.origin)
   const [edits, setEdits] = useState<Edits>({ fields: new Map(), site: undefined })
   const origin = siteOf(address) ?? ''
@@ -205,6 +209,11 @@ export function AccountForm(props: Props) {
   /** A choice was made in the box of what changed elsewhere, which goes away with it. */
   const isResolved = useRef(false)
   const isEdit = start.id !== undefined
+  // Asked for by an agent: as its card did, the form says what the site typed here already has.
+  const others =
+    isAsked && !isEdit
+      ? othersOnHost({ id: '', origin: known?.origin ?? origin }, logins).length
+      : 0
   const kept = isEdit ? words.keepSaved : ''
   // A field left alone shows the account as it is now.
   const now: ShownAccount = {
@@ -300,6 +309,7 @@ export function AccountForm(props: Props) {
           disabled={isEdit}
           autoFocus={start.origin === ''}
         />
+        {others > 0 && <small>{ask.addSaved(others)}</small>}
       </label>
       <label>
         {common.nickname}
@@ -309,6 +319,7 @@ export function AccountForm(props: Props) {
           autoFocus={start.origin !== '' && start.name === ''}
         />
         <small>{words.nicknameHint}</small>
+        <SpelledOut label={common.nickname} value={form.name} />
       </label>
       <fieldset className="wide">
         <legend>{words.howItSignsIn}</legend>
@@ -336,6 +347,7 @@ export function AccountForm(props: Props) {
           {...field('username')}
           autoFocus={!isEdit && start.name !== '' && start.username === ''}
         />
+        <SpelledOut label={words.username} value={form.username} />
       </label>
       {form.kind === 'password' && (
         <label>
