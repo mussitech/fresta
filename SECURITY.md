@@ -62,44 +62,46 @@ reproduce it. Only the latest release gets fixes.
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
-  saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
-  started a download is fixed when its request is sent, by what last drove the tab or pop-up window. With
-  no request seen (`blob:`, `data:`, or a service worker answered) it is fixed when the download starts,
-  by what drives the page then: if you pressed in it since an agent did, it counts as yours. What drives
-  a page is an agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
-  acting), or your
-  click, key or toolbar.
+  saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**.
 
-  What answers an address an agent loads stays the agent's, though you press in the page before it
-  comes, and through its redirects: the first request of that address, or with none seen (a service
-  worker) the first download of it, that no page started and no gesture of yours is behind. For the
-  agent's Back, Forward and Reload, one that names the site which first asked for that page counts
-  too, until a page starts a navigation of its own. No time limit ends this, and nothing a page does
-  short of showing a new page in the tab. It ends with that answer; when the tab shows a new page, or
-  arrives where the agent moved it inside the page; when you use the address bar, Back, Forward or
-  Reload of Fresta; when the agent loads something else; and with the tab.
+  Who started a download is fixed when its request is sent, by what last drove the tab or pop-up
+  window. With no request seen (`blob:`, `data:`, or a service worker answered) it is fixed when the
+  download starts, by what drives the page then: if you pressed in it since an agent did, it counts as
+  yours. What drives a page is an agent that acted in it (input, scrolling, files, a choice, a
+  navigation or closing it; reading or waiting is not acting), or your click, key or toolbar. A
+  redirect keeps the author of the first address.
 
-  One case cannot be told apart, and Fresta then asks: a load that got no request, no download and no
-  page (you or the page stopped it, the page refused to be left, or a service worker answered it with
-  nothing to show) looks like one a service worker is about to answer with a download. Until it ends,
-  as above, a download of that address with no gesture behind it and no page named as its starter (as
-  one the page reaches with `history.back()`) is taken as the agent's; after its Back, Forward or
-  Reload, so is one a script of the page starts without moving the tab.
+  Before any of that: in a tab that an agent was the last to send somewhere from the browser's side
+  (an address, Back, Forward or Reload), a download that names no page as its starter and has no
+  gesture behind it is the agent's, whatever its address, though you pressed in the page since. After
+  its Back, Forward or Reload, one that names a site and has no gesture is the agent's too. Nothing a
+  page does ends this or uses it up. It ends when you use Fresta's address bar, Back, Forward or
+  Reload (also by the menu, the keys, the right-click menu or the side buttons of a mouse), pass or
+  leave a certificate warning, or when Fresta reloads the page for a setting you changed; when the
+  agent sends the tab elsewhere, which starts the same again; and with the tab.
 
-  What a page does by itself, after the agent's load, click or other input, is not such an address:
-  if you press in the page before its request leaves, it counts as yours. A download stays its
-  author's if the tab closes or changes hands before the file comes, and then the card shows in the
-  window in front. What you download is not asked about. In a tab an agent is driving, a page that starts
-  a download by itself counts as the agent's. Where a closed tab of an agent
-  and one of yours both still wait for the same address, a link or script goes before a page that was
-  loading; between two of a kind Fresta takes the agent and asks. A download
-  that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
-  you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
-  Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
-  then it is that agent's, and asked. A sandboxed frame has no site, so no **Always here**
-  covers it. A download that starts after its profile closed goes on only if it is yours; any other is
-  cancelled. This is a question before the agent gets the file, not a sandbox: a program running as your
-  user can read your files without Fresta.
+  Some downloads of yours cannot be told from what the agent asked for, and then Fresta takes them as
+  the agent's: asked about at **Always ask**, else saved in `Downloads/Fresta` with its path given to
+  the agent. It takes a tab the agent sent somewhere last, where you have not used the controls above
+  since, and a download that the page starts with no gesture of yours: one it reaches with
+  `history.back()`, or, after the agent's Back, Forward or Reload, any that a script starts on its own
+  (as one that comes long after your click). If the agent that sent the tab left and is no longer
+  known, such a download is cancelled instead: press **Retry**.
+
+  The other way round, what a page does by itself after the agent's click or other input, or after the
+  agent's page has shown, counts as the page's: if you press in the page before its request leaves, it
+  counts as yours. A download stays its author's if the tab closes or changes hands before the file
+  comes, and then the card shows in the window in front. In a tab an agent is driving, a page that
+  starts a download by itself counts as the agent's. Where a closed tab of an agent and one of yours
+  both still wait for the same address, a link or script goes before a page that was loading; between
+  two of a kind Fresta takes the agent and asks. A download that nothing tells the author of is
+  cancelled, as is one from a tab of an agent that left and that you have not used since; press
+  **Retry** to have it as yours (`blob:` and `data:` ones have no Retry). Retry is yours, unless the
+  file was got by an agent that is still connected when it comes: then it is that agent's, and asked.
+  A sandboxed frame has no site, so no **Always here** covers it. A download that starts after its
+  profile closed goes on only if it is yours; any other is cancelled. This is a question before the
+  agent gets the file, not a sandbox: a program running as your user can read your files without
+  Fresta.
 
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
