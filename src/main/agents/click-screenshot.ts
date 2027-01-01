@@ -39,10 +39,7 @@ export interface ClickResult {
 export interface TypeResult {
   label: string
   feedback?: string[]
-  valueMismatch?: {
-    actualLength: number
-    expectedLength: number
-  }
+  valueMismatch?: { actualLength: number; expectedLength: number } | 'missing'
 }
 
 export interface DragResult {
@@ -198,11 +195,16 @@ export function formatClickResult({ label, toggle, feedback }: ClickResult): str
 
 /** Formats the result of `type_text(ref, ...)`, preserving the `Typed in "..."` prefix. */
 export function formatTypeResult({ label, feedback, valueMismatch }: TypeResult): string {
-  const mismatchLine = valueMismatch
-    ? valueMismatch.actualLength === valueMismatch.expectedLength
-      ? 'Field value differs from typed text.'
-      : `Field value differs from typed text (got ${valueMismatch.actualLength} chars, expected ${valueMismatch.expectedLength}).`
-    : null
+  let mismatchLine: string | null = null
+  if (valueMismatch === 'missing') {
+    mismatchLine = 'The field does not show the typed text as typed: read the page.'
+  } else if (valueMismatch) {
+    const { actualLength, expectedLength } = valueMismatch
+    mismatchLine =
+      actualLength === expectedLength
+        ? 'Field value differs from typed text.'
+        : `Field value differs from typed text (got ${actualLength} chars, expected ${expectedLength}).`
+  }
   const lines = [...(mismatchLine !== null ? [mismatchLine] : []), ...(feedback ?? [])]
   return withFeedback(`Typed in "${label}"`, lines)
 }

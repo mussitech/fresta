@@ -1580,7 +1580,10 @@ export class AgentPage {
     const focused = await this.#resolveFocusedTarget()
     const keySteps = focused.inputMode === 'keys' && text !== '' ? keyStepsForText(text) : null
     const before = await this.#callFocusedFrame(focused.frame, 'actionContext')
-    const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
+    // Without a ref the text goes at the cursor, or over what is selected: the rest of a message, its
+    // signature too, stays. All is selected only to clear, or where keys type a value over another.
+    const shouldSelect =
+      focused.selectBeforeKeys || (text === '' && focused.inputMode === 'insert')
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
@@ -1621,7 +1624,7 @@ export class AgentPage {
     if (text === '') await this.press('Backspace')
     else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, verifyFocusedStep)
     else await this.#insertText(text, verifyFocusedStep)
-    let valueMismatch: { actualLength: number; expectedLength: number } | undefined
+    let valueMismatch: TypeResult['valueMismatch']
     if (submit) {
       await this.#reverifyFocusedTarget(focused, {
         requireSameInputMode: true,
@@ -1637,11 +1640,15 @@ export class AgentPage {
           const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
           const expected = normalize(text)
           const normalizedActual = normalize(raw)
-          if (normalizedActual !== expected) {
-            valueMismatch = {
-              actualLength: normalizedActual.length,
-              expectedLength: expected.length,
+          // An editor may add a line of its own between two typed ones.
+          const lines = (value: string): string => value.replace(/\n+/g, '\n')
+          if (text === '') {
+            if (normalizedActual !== '') {
+              valueMismatch = { actualLength: normalizedActual.length, expectedLength: 0 }
             }
+          } else if (!lines(normalizedActual).includes(lines(expected))) {
+            // The field holds other text too, so its length says nothing of what went wrong.
+            valueMismatch = 'missing'
           }
         }
       }

@@ -5363,7 +5363,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   assert.deepEqual(insertCalls, ['hello'])
   assert.equal(
     formatTypeResult(mismatchRes),
-    'Typed in "Title"\nField value differs from typed text (got 3 chars, expected 5).',
+    'Typed in "Title"\nThe field does not show the typed text as typed: read the page.',
   )
 
   // 3. Offscreen focused control reports clear offscreen error instead of "covered by nothing"
@@ -5379,7 +5379,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   focusedQueue = [okInsert]
   selectTextValue = false
   await assert.rejects(
-    () => run(page.do(() => page.type(undefined, 'hello'))),
+    () => run(page.do(() => page.type(undefined, ''))),
     (err: unknown) => err instanceof AgentError && /could not select/i.test(err.message),
   )
   assert.deepEqual(insertCalls, [])
@@ -5388,11 +5388,22 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   selectTextCalls = 0
   focusedQueue = [okInsert, { status: 'blocked', reason: 'sensitive' }]
   await assert.rejects(
-    () => run(page.do(() => page.type(undefined, 'secret'))),
+    () => run(page.do(() => page.type(undefined, ''))),
     (err: unknown) => err instanceof AgentError && /sensitive field/i.test(err.message),
   )
   assert.equal(selectTextCalls, 0)
   assert.deepEqual(insertCalls, [])
+
+  // Without a ref nothing is selected, so nothing is erased, and the rest of the field is no mismatch
+  focusedQueue = [okInsert]
+  activeFieldValue = 'hello\n-- \nAda'
+  assert.equal(
+    formatTypeResult(await run(page.do(() => page.type(undefined, 'hello')))),
+    'Typed in "Title"',
+  )
+  assert.equal(selectTextCalls, 0)
+  assert.deepEqual(insertCalls, ['hello'])
+  insertCalls = []
 
   // Mid-sequence focus hijack during keys mode aborts after 1st keystroke (zero subsequent keys)
   keyEvents = []
@@ -5420,7 +5431,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   // submit: true rejects inputMode shift (insert -> keys) BEFORE pressing Enter
   keyEvents = []
   insertCalls = []
-  focusedQueue = [okInsert, okInsert, okInsert, { ...okInsert, inputMode: 'keys', targetToken: 1 }]
+  focusedQueue = [okInsert, okInsert, { ...okInsert, inputMode: 'keys', targetToken: 1 }]
   await assert.rejects(
     () => run(page.do(() => page.type(undefined, 'hello', { submit: true }))),
     (err: unknown) => err instanceof AgentError && /focus changed/i.test(err.message),
@@ -5437,13 +5448,13 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     childOwnerSize = 10
   }
   await assert.rejects(
-    () => run(page.do(() => page.type(undefined, 'hello'))),
+    () => run(page.do(() => page.type(undefined, ''))),
     (err: unknown) => err instanceof AgentError && /not visible/i.test(err.message),
   )
   onSelectText = undefined
   childFrameMode = false
   childOwnerSize = 200
-  assert.deepEqual(insertCalls, [])
+  assert.deepEqual(keyEvents, [])
 
   focusedQueue = [okInsert]
   onSelectText = () => {
@@ -5457,11 +5468,11 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
     })
   }
   await assert.rejects(
-    () => run(page.do(() => page.type(undefined, 'payload'))),
+    () => run(page.do(() => page.type(undefined, ''))),
     (err: unknown) => err instanceof AgentError && /navigated/i.test(err.message),
   )
   onSelectText = undefined
-  assert.deepEqual(insertCalls, [])
+  assert.deepEqual(keyEvents, [])
 })
 
 void test('PageFrames never runs a fill of a new password twice', async () => {
