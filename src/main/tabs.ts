@@ -152,6 +152,18 @@ function onScreenOf(
   }
 }
 
+/**
+ * Ends a renderer at once. Not `forcefullyCrashRenderer`: on Linux that one has the renderer crash
+ * itself, and while its core is dumped, which may take minutes, it is not said to be gone.
+ */
+function endRenderer(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {
+    // Gone already, which is what was wanted.
+  }
+}
+
 function sameOrigin(a: string, b: string): boolean {
   if (!URL.canParse(a) || !URL.canParse(b)) return false
   const originA = new URL(a).origin
@@ -615,6 +627,8 @@ export class Tabs {
           if (page.id === awaitedTabId) this.#awaited = page.id
         })
       }
+      // Once each is waited for.
+      for (const pid of ended) endRenderer(pid)
     })
     this.#refresh()
     if (failures.length > 0) {
@@ -652,7 +666,6 @@ export class Tabs {
     page.once('did-navigate', () => {
       page.off('render-process-gone', gone)
     })
-    page.forcefullyCrashRenderer()
   }
 
   /** Asks again for what the tab of `page` had, unless that is of `origins` and kept from it. */
