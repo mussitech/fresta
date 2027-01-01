@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
@@ -51,6 +51,11 @@ interface Login extends LoginForm {
   id: string
   grants: Grant[]
   byAgent?: boolean
+  /**
+   * Digest of the password the person typed or imported. Theirs only while it is that of the one in
+   * use: an older version keeps this field when it changes the password.
+   */
+  typedByPerson?: string
   /** A password given to the site that it has not taken yet. */
   next?: string
   /** A sign-in saw the site refuse the one waiting: the one in use is tried first. */
@@ -146,14 +151,21 @@ const promoted = (login: Login, next: string): Login => ({
   kind: 'password',
 })
 
+const digestOf = (password: string): string =>
+  createHash('sha256').update(password).digest('base64')
+
+/** The person typed or imported the one in use, and so knows it. Unknown means no. */
+const isTypedByPerson = ({ password, typedByPerson }: Login): boolean =>
+  typedByPerson === digestOf(password)
+
 /**
- * The rule of every write: no password the site may have taken is lost with it. The one waiting and
- * those set aside stay, here or as the one in use. So does the one it replaces when nobody typed it (an
- * agent's account) or the one waiting takes its place. A person's own, replaced by another, does not:
- * they know it, and the list would grow with every change. Only `neverSent`, which no page got, goes.
+ * The rule of every write: no password that may be the only copy is lost with it. The one waiting and
+ * those set aside stay, here or as the one in use. So does the one replaced, unless the person typed
+ * it, no agent is writing and the one waiting is not taking its place. Only `neverSent`, which no page
+ * got, goes.
  */
 function keepingPasswords(before: Login, after: Login, neverSent?: string): Login {
-  const isKept = before.byAgent || after.byAgent || after.password === before.next
+  const isKept = !isTypedByPerson(before) || after.byAgent || after.password === before.next
   const passwords = [
     ...(before.discarded ?? []),
     ...(after.discarded ?? []),
@@ -169,11 +181,10 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
 }
 
 /**
- * Whether one more could not be set aside. An agent's account keeps a place for the one in use, so
- * that whatever the person types over it still fits.
+ * Whether no new password may be made. One place stays free: the new one is not the person's, so it
+ * is set aside too when they type over it.
  */
-const hasNoRoom = ({ discarded = [], byAgent }: Login): boolean =>
-  discarded.length + (byAgent ? 1 : 0) >= MOST_SET_ASIDE
+const hasNoRoom = ({ discarded = [] }: Login): boolean => discarded.length >= MOST_SET_ASIDE - 1
 
 /** Without any secret. */
 const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
@@ -394,6 +405,10 @@ export class Vault {
       const isTakenOver = known?.byAgent === true && !isAgents
       const grants = known?.username === username && !isTakenOver ? known.grants : []
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
+      // One the vault already had stays as it was: the person may have only copied it from here.
+      const held = [known?.password, known?.next, ...(known?.discarded ?? [])]
+      const isNews = !byAgent && form.password !== '' && !held.includes(form.password)
+      const typedByPerson = isNews ? digestOf(password) : known?.typedByPerson
       const login: Login = {
         id,
         origin,
@@ -404,6 +419,7 @@ export class Vault {
         code: code || (known?.code ?? ''),
         grants,
         ...(isAgents && { byAgent: true }),
+        ...(typedByPerson !== undefined && { typedByPerson }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
         ...(isSame && known?.nextRefused && { nextRefused: true }),
       }
@@ -479,6 +495,7 @@ export class Vault {
           username,
           kind: 'password',
           password: row.password,
+          typedByPerson: digestOf(row.password),
           code,
           grants: [],
         })

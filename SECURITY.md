@@ -20,6 +20,9 @@ reproduce it. Only the latest release gets fixes.
   password on a Mac, Windows Hello on Windows 11, and polkit on Linux with the `.deb`. Where the system
   cannot ask, Fresta says so and only asks on screen. It hides again after 30 seconds, and a copied one
   leaves the clipboard then, though a clipboard manager may keep a copy.
+- **A password you did not type or import is not thrown away.** When another takes its place, or a change
+  is not confirmed, it stays in the vault, shown with the saved one. It goes only if the page never got it,
+  or with the account when you remove it.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
@@ -94,6 +97,7 @@ reproduce it. Only the latest release gets fixes.
   and never changes a link: delete them by hand.
 - **Going back to v1.0.3** after that cleanup opens without accounts, history and tabs: they stay in
   `profiles/default/`.
+- **Going back to v1.1.0** and editing an account there drops the passwords put aside for it.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.

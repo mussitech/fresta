@@ -576,6 +576,8 @@ export class LoginDesk {
   async settlePassword(agent: Agent, id: string, accepted: boolean): Promise<boolean> {
     const claim = this.#claims.get(id)
     if (this.#isDisposed() || claim?.by.id !== agent.id || this.#writing.has(id)) return false
+    // A refused change spends the yes before it is written: one yes makes one password.
+    if (!accepted && !claim.isNew) this.#spendChange(agent.id, id)
     if (claim.isNew) await this.#vault.setRefused(id, !accepted)
     else await this.#vault.settleNext(id, accepted)
     // The person may have taken the account meanwhile, or another fill gone on with it.
@@ -583,7 +585,7 @@ export class LoginDesk {
     if (accepted) this.#accepted(id)
     else {
       // A new account stays claimed, so that its agent may correct itself. After a refused change
-      // the yes stays: the agent may try again with other rules.
+      // the agent asks again.
       if (!claim.isNew) this.#claims.delete(id)
       this.#onChange()
     }
@@ -614,6 +616,7 @@ export class LoginDesk {
     if (outcome !== 'dropped') this.#accepted(id)
     else {
       this.#claims.delete(id)
+      if (claim) this.#spendChange(claim.by.id, id)
       this.#onChange()
     }
   }
@@ -1001,9 +1004,14 @@ export class LoginDesk {
   #accepted(id: string): void {
     const claim = this.#claims.get(id)
     this.#claims.delete(id)
-    if (claim && !claim.isNew) this.#once.delete(`change ${claim.by.id} ${id}`)
+    if (claim && !claim.isNew) this.#spendChange(claim.by.id, id)
     this.#dropOnce((once) => once.created === id)
     this.#onChange()
+  }
+
+  /** Ends the "just this time" for a password change. */
+  #spendChange(agentId: string, id: string): void {
+    this.#once.delete(`change ${agentId} ${id}`)
   }
 
   /** The one place that says what an agent may do without being asked. */

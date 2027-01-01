@@ -72,13 +72,15 @@ Each tool describes itself to the agent. The definitions are in
   it in and saves it. It asks first: **Just this time** is one new account, which that agent may then sign
   in to; **Always on this site** lets every agent create accounts there and sign in to the ones agents
   created. Changing the password of an account you saved yourself is asked every time, and a yes lasts
-  five minutes or until the site takes the new password. The old one stays until then, and only the agent
+  five minutes or until the site takes or refuses the new password. The old one stays until then, and only the agent
   that changed it can confirm it. A sign-in that works settles it when it shows which one the site has; the
   new one is dropped on a refusal only once that agent is gone, and once refused, sign-ins try the old one
-  first. A password the site may have taken is never thrown away, also when you type another one: it is put
-  aside and shows with the saved one, and so is one the browser made up when you type over it. Your own
-  password, replaced by you, is not kept. An account keeps up to ten of them; then no agent gets a new
-  one until you remove the account and save it again. A "no" to
+  first. Fresta does not throw away a password you did
+  not type or import: when another takes its place, or a change is not confirmed, it is put aside and shows
+  with the saved one. One it cannot tell about, saved by an earlier version or typed when Fresta already
+  had it, is treated the same. Your own password goes when you replace it yourself. An account keeps up to
+  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then remove the
+  account and save it again. A "no" to
   creating an account holds for five minutes on
   that site, whatever nickname comes next. Typing a password into an account an agent created makes it
   yours, and ends the permissions given for that account.
