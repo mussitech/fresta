@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
-import { createServer, type RequestListener } from 'node:http'
+import { createServer, type RequestListener, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -103,37 +103,77 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     profile,
     origin: `http://127.0.0.1:${port}`,
     press: (selector: string, typing?: string) => press(profile, selector, typing),
+    clickPage: (path: string, button: 'left' | 'back') =>
+      clickPage(profile, `http://127.0.0.1:${port}${path}`, button),
   }
 }
 
 // What the debugger of the browser says.
-const TARGETS = z.array(z.object({ type: z.string(), webSocketDebuggerUrl: z.string() }))
+const TARGETS = z.array(
+  z.object({ type: z.string(), url: z.string(), webSocketDebuggerUrl: z.string() }),
+)
 const MESSAGE = z.tuple([z.object({ data: z.string() })])
 const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+
+/** The pages of the browser, its own screens too. */
+async function pagesOf(profile: string): Promise<z.output<typeof TARGETS>> {
+  const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
+  const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
+  return TARGETS.parse(await list.json()).filter(({ type }) => type === 'page')
+}
+
+/** Talks to the debugger of one page. */
+async function debuggerOf(url: string) {
+  const socket = new WebSocket(url)
+  await once(socket, 'open')
+  let sent = 0
+  const send = async (method: string, params: object): Promise<unknown> => {
+    const id = ++sent
+    socket.send(JSON.stringify({ id, method, params }))
+    for (;;) {
+      const [event] = MESSAGE.parse(await once(socket, 'message'))
+      const message = REPLY.parse(JSON.parse(event.data))
+      if (message.id === id) return message.result
+    }
+  }
+  const click = async (at: { x: number; y: number }, button: 'left' | 'back'): Promise<void> => {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, ...at, button, clickCount: 1 })
+    }
+  }
+  return {
+    send,
+    click,
+    close: () => {
+      socket.close()
+    },
+  }
+}
+
+/**
+ * The person's click in the page of the site, without asking anything of it: a debugger holds a
+ * question while a navigation is on its way.
+ */
+async function clickPage(profile: string, at: string, button: 'left' | 'back'): Promise<void> {
+  const target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
+  assert.ok(target, `no page at ${at}`)
+  const page = await debuggerOf(target.webSocketDebuggerUrl)
+  try {
+    await page.click({ x: 300, y: 300 }, button)
+  } finally {
+    page.close()
+  }
+}
 
 /**
  * The person's click, on the first page of the browser that has `selector`, its own screens too.
  * With `typing`, what the person then types there, and Enter.
  */
 async function press(profile: string, selector: string, typing?: string): Promise<void> {
-  const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
-  const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
-  const targets = TARGETS.parse(await list.json())
-  for (const target of targets.filter(({ type }) => type === 'page')) {
-    const socket = new WebSocket(target.webSocketDebuggerUrl)
-    await once(socket, 'open')
-    let sent = 0
-    const send = async (method: string, params: object): Promise<unknown> => {
-      const id = ++sent
-      socket.send(JSON.stringify({ id, method, params }))
-      for (;;) {
-        const [event] = MESSAGE.parse(await once(socket, 'message'))
-        const message = REPLY.parse(JSON.parse(event.data))
-        if (message.id === id) return message.result
-      }
-    }
+  for (const target of await pagesOf(profile)) {
+    const { send, click, close } = await debuggerOf(target.webSocketDebuggerUrl)
     const evaluate = async (expression: string): Promise<string | undefined> =>
       EVALUATED.parse(
         await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
@@ -156,9 +196,7 @@ async function press(profile: string, selector: string, typing?: string): Promis
       assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
       const box = BOX.parse(JSON.parse(found))
       const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
-      }
+      await click(at, 'left')
       // The timer of a page not in front may be late: the click itself settles this.
       assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
       if (typing === undefined) return
@@ -174,7 +212,7 @@ async function press(profile: string, selector: string, typing?: string): Promis
       }
       return
     } finally {
-      socket.close()
+      close()
     }
   }
   assert.fail(`Nothing to press at ${selector}`)
@@ -337,6 +375,107 @@ void test(
     assert.ok(!existsSync(first), 'it was saved as the download of the person')
     await press('a[href="/file"]')
     while (!existsSync(first)) await sleep(50, undefined, { signal: context.signal })
+  },
+)
+
+/** Answers a navigation to `/held` or `/entry` when the test says so, with a page or a download. */
+const HELD_WORKER = `addEventListener('fetch', (event) => {
+  const name = new URL(event.request.url).pathname.slice(1)
+  if (name !== 'held' && name !== 'entry') return
+  const file = { headers: { 'content-disposition': 'attachment; filename="' + name + '.csv"' } }
+  const page = { headers: { 'content-type': 'text/html', 'cache-control': 'no-store' } }
+  event.respondWith(fetch('/answer').then((answer) => answer.text()).then((what) =>
+    new Response('<title>' + name + '</title><script>onunload = () => {}</' + 'script>',
+      what === 'page' ? page : file)))
+})`
+
+// A page that does all it can to pass off the agent's file as the person's.
+const HOSTILE = `<!doctype html><script>
+  navigator.serviceWorker.register('/sw.js')
+  navigator.serviceWorker.ready.then(() => { document.title = 'ready' })
+  onclick = () => fetch('/clicked')
+  onbeforeunload = () => {
+    history.replaceState(null, '', location.href)
+    setTimeout(() => {
+      const decoy = Object.assign(document.createElement('a'), { href: '/held', download: '' })
+      document.body.append(decoy)
+      decoy.click()
+    }, 100)
+  }
+</script><body></body>`
+
+/** The hostile page with its worker, at "Always ask". `answer` answers the navigation that waits. */
+async function hostile(context: TestContext) {
+  const answers: ServerResponse[] = []
+  const asked = new Set<string>()
+  const driven = await drive(
+    context,
+    (request, response) => {
+      asked.add(request.url ?? '')
+      if (request.url === '/sw.js') {
+        response.setHeader('content-type', 'text/javascript').end(HELD_WORKER)
+      } else if (request.url === '/answer') {
+        answers.push(response)
+      } else if (request.url === '/clicked') {
+        response.end()
+      } else if (request.url === '/held') {
+        // Only the page's own link gets here: the worker answers a navigation.
+        response.setHeader('content-disposition', 'attachment; filename="decoy.csv"').end('d')
+      } else {
+        response.setHeader('content-type', 'text/html').end(HOSTILE)
+      }
+    },
+    { agentDownloads: 'ask' },
+  )
+  const when = (isSo: () => boolean): Promise<void> =>
+    until(context.signal, () => Promise.resolve(isSo()))
+  await until(context.signal, async () => (await driven.call('read_page')).includes('ready'))
+  return {
+    ...driven,
+    asked,
+    when,
+    isHeld: () => answers.length > 0,
+    answer: async (what: 'page' | 'download'): Promise<void> => {
+      await when(() => answers.length > 0)
+      answers.shift()?.end(what)
+    },
+    /** Waits until the download of that name is done, one way or the other. */
+    over: (name: string): Promise<void> =>
+      until(context.signal, async () =>
+        (await downloads(driven.profile))
+          .split('{')
+          .some((item) => item.includes(name) && /"(completed|cancelled)"/.test(item)),
+      ),
+  }
+}
+
+void test(
+  "nothing a page does makes the agent's file the person's",
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, clickPage, profile, origin, asked, when, isHeld, answer, over } =
+      await hostile(context)
+    await call('navigate', { to: `${origin}/held` })
+    await when(() => asked.has('/held') && isHeld())
+    await clickPage('', 'left')
+    await when(() => asked.has('/clicked'))
+    await answer('download')
+    await over('held.csv')
+    assert.ok(!existsSync(join(profile, 'got', 'held.csv')), "it was saved as the person's")
+  },
+)
+
+void test(
+  "what the side button of the person's mouse goes back to downloads as theirs",
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, clickPage, profile, origin, answer, over } = await hostile(context)
+    await Promise.all([call('navigate', { to: `${origin}/entry` }), answer('page')])
+    await call('navigate', { to: `${origin}/?2` })
+    await clickPage('/?2', 'back')
+    await answer('download')
+    await over('entry.csv')
+    assert.ok(existsSync(join(profile, 'got', 'entry.csv')), "it was taken for the agent's")
   },
 )
 
