@@ -42,6 +42,7 @@ import {
   type ProfileRecord,
   type ProfileSummary,
 } from '../shared/profiles.ts'
+import { isRecord } from '../shared/is-record.ts'
 import { codeOf } from './error-code.ts'
 
 export const PROFILES_FILE_NAME = 'profiles.json'
@@ -312,10 +313,6 @@ export function decodeProfileAvatarDataUrl(raw: unknown): {
     throw new Error('Invalid profile avatar')
   }
   return { bytes, format }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isBusyError(error: unknown): boolean {

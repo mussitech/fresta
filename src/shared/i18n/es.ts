@@ -4,6 +4,7 @@ import type { Texts } from './en.ts'
 export const es: Texts = {
   locale: 'es',
   common: {
+    goToTab: 'Ir a la pestaña',
     privateTab: 'Pestaña privada',
     account: 'Cuenta',
     accounts: 'Cuentas',
@@ -127,7 +128,6 @@ export const es: Texts = {
   },
   panel: {
     openTab: 'Abrir esta pestaña',
-    goToTab: 'Abrir pestaña',
     release: 'Liberar',
     releaseHint: 'Sus pestañas pasan a ser tuyas y el agente ya no puede usarlas',
     pauseAll: 'Pausar todos',
@@ -136,7 +136,6 @@ export const es: Texts = {
     hint: 'Pide a uno de ellos que abra una página y síguelo aquí, en vivo.',
   },
   hud: {
-    goToTab: 'Ir a la pestaña',
     watch: 'Seguir a este agente',
     answer: 'Ir a lo que necesita, o abrir el panel si ya está delante',
     openPanel: 'Abrir el panel de agentes',
@@ -212,7 +211,7 @@ export const es: Texts = {
     alertsIntro: 'Cómo te llama Fresta cuando un agente está esperando.',
     hereNow: 'Aquí ahora',
     may: {
-      accounts: 'Entrar y crear cuentas',
+      accounts: 'Iniciar sesión y crear cuentas',
       account: {
         ask: {
           name: 'Preguntar siempre',
@@ -228,7 +227,7 @@ export const es: Texts = {
           meaning: 'Incluye crear cuentas nuevas en cualquier sitio.',
         },
       },
-      accountsNote: 'Cambiar tu contraseña siempre pregunta.',
+      accountsNote: 'Cambiar la contraseña de una cuenta que guardaste tú siempre pregunta.',
       upload: 'Enviar archivos',
       uploadLevel: {
         ask: {
@@ -237,7 +236,7 @@ export const es: Texts = {
         },
         'any-site': {
           name: 'Enviar sin preguntar',
-          meaning: 'Una página puede engañar a un agente y llevarse archivos de este equipo.',
+          meaning: 'Una página puede engañar a un agente y llevarse archivos de esta computadora.',
         },
       },
       download: 'Descargar archivos',
@@ -494,7 +493,7 @@ export const es: Texts = {
     permissionAllow: 'Permitir',
   },
   privacy: {
-    oldCopy: 'Una copia antigua de estos datos sigue en tu equipo',
+    oldCopy: 'Una copia antigua de estos datos sigue en tu computadora',
     oldCopyText: (files: string, folder: string): string =>
       `Fresta conservó o no pudo eliminar estos archivos de una versión anterior: ${files}. Están en ${folder}. Bórralos a mano si ya no los necesitas.`,
     adBlock: 'Bloqueador de anuncios y rastreadores',
@@ -506,8 +505,8 @@ export const es: Texts = {
     adBlockRemove: (host) => `Reanudar bloqueo en ${host}`,
     data: 'Datos de navegación',
     dataHint:
-      'Cookies, caché, historial y lo que guardaron los sitios. Se cierra tu sesión en todos. Las cuentas guardadas y los permisos de los agentes se quedan.',
-    clearIntro: 'Empieza de cero con lo que los sitios dejaron en este equipo.',
+      'Cookies, caché, historial, permisos de los sitios y lo que guardaron los sitios. Se cierra tu sesión en todos. Las cuentas guardadas y los permisos de los agentes se quedan.',
+    clearIntro: 'Empieza de cero con lo que los sitios dejaron en esta computadora.',
     agentsLink: 'Los permisos de los agentes están en Agentes.',
     openAgents: 'Abrir Agentes',
     site: {
@@ -523,8 +522,8 @@ export const es: Texts = {
       openAgentsOf: (site) => `Abrir los permisos de los agentes (${site})`,
       agentsUnknown: 'Ahora no se pueden mostrar los permisos de los agentes.',
       generalChoices: (what) =>
-        `Por tu elección general, los agentes no piden permiso para: ${what}.`,
-      signsIn: 'entrar en cuentas guardadas',
+        `Por tu opción general, los agentes no piden permiso para: ${what}.`,
+      signsIn: 'iniciar sesión en cuentas guardadas',
       creates: 'crear cuentas',
       uploads: 'enviar archivos',
       downloads: 'descargar archivos',
@@ -572,7 +571,7 @@ export const es: Texts = {
   },
   accounts: {
     intro:
-      'Haz clic en un campo de inicio de sesión para usar una. Los agentes también entran con ellas, sin recibir nunca la contraseña.',
+      'Haz clic en un campo de inicio de sesión para usar una. Los agentes también inician sesión con ellas, sin recibir nunca la contraseña.',
     add: 'Añadir cuenta',
     addIntro: 'Cifrada en esta computadora. Ningún agente ve la contraseña.',
     siteIntro: 'Para todas las cuentas de este sitio.',
@@ -581,7 +580,7 @@ export const es: Texts = {
     empty: 'Aún no hay cuentas',
     emptyHint: 'Hay varias formas de añadir una, o puedes importar un CSV abajo:',
     ways: [
-      { title: 'Entra como siempre', text: 'El navegador ofrece guardar la cuenta.' },
+      { title: 'Inicia sesión como siempre', text: 'El navegador ofrece guardar la cuenta.' },
       { title: 'Añádela aquí', text: 'Varias para el mismo sitio, cada una con un apodo.' },
       { title: 'Deja que un agente la pida', text: 'Dice cuál necesita y tú la completas.' },
     ],
@@ -683,16 +682,16 @@ export const es: Texts = {
   sandbox: {
     title: 'Fresta no funciona sin su sandbox',
     text: (options: string) =>
-      `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nQuita eso de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
+      `El sandbox mantiene las páginas web lejos de tu computadora, y está desactivado por: ${options}\n\nQuita eso de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
     linux: (options: string) =>
-      `El sandbox mantiene las páginas web lejos de tu ordenador, y está desactivado por: ${options}\n\nEn Ubuntu o Debian, usa el .deb: github.com/mussitech/fresta/releases\n\nUn acceso del menú creado por una versión anterior de Fresta añade --no-sandbox. Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita lo que se indica arriba de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
+      `El sandbox mantiene las páginas web lejos de tu computadora, y está desactivado por: ${options}\n\nEn Ubuntu o Debian, usa el .deb: github.com/mussitech/fresta/releases\n\nUn acceso del menú creado por una versión anterior de Fresta añade --no-sandbox. Borra ese acceso, abre el propio archivo de Fresta y añádelo otra vez al menú.\n\nSi no tienes ese acceso, quita lo que se indica arriba de donde se abre Fresta. --no-sandbox también puede venir de la variable ELECTRON_DISABLE_SANDBOX.`,
   },
   personCheck: {
     account: (name, username, site) => `“${name}”${username && ` (“${username}”)`} en ${site}`,
     reason: (account) => `mostrar la contraseña de ${account}`,
     question: (account) => `¿Mostrar la contraseña de ${account}?`,
     unprotected:
-      'Este ordenador no puede comprobar que eres tú. Asegúrate de que nadie más esté mirando.',
+      'Esta computadora no puede comprobar que eres tú. Asegúrate de que nadie más esté mirando.',
     go: 'Mostrar',
   },
   accountForm: {
@@ -730,7 +729,7 @@ export const es: Texts = {
       use: 'Usar lo guardado',
     },
     allowAgents:
-      'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
+      'Todos los agentes pueden iniciar sesión en este sitio sin preguntar, con cualquiera de sus cuentas',
     save: 'Guardar cuenta',
   },
   siteForm: {
@@ -742,7 +741,7 @@ export const es: Texts = {
     environmentHint: 'Cualquier nombre',
     domains: 'Dominios asociados',
     domainsHint:
-      'Uno por línea. Las cuentas de este sitio también entran ahí, así que añade solo dominios del mismo dueño.',
+      'Uno por línea. Las cuentas de este sitio también inician sesión ahí, así que añade solo dominios del mismo dueño.',
     save: 'Guardar sitio',
   },
   fill: {
@@ -756,8 +755,8 @@ export const es: Texts = {
       'Esta contraseña no se guardó: después de abrir Fresta de nuevo, vuelve a iniciar sesión en el sitio.',
     account: '¿Guardar esta cuenta?',
     update: '¿Guardar la nueva contraseña?',
-    why: 'Se queda en este ordenador. Los agentes solo ven el apodo.',
-    byEmail: 'Este sitio entra por correo, sin contraseña.',
+    why: 'Se queda en esta computadora. Los agentes solo ven el apodo.',
+    byEmail: 'En este sitio se inicia sesión por correo, sin contraseña.',
     noUsername: 'La página no indicó quién entró. Rellénalo para encontrar la cuenta después.',
     asCopy: 'Esa cuenta ha cambiado o ya no está: esto guarda una nueva.',
     replaces: 'Actualizar cambia la contraseña guardada por esta.',
@@ -792,7 +791,7 @@ export const es: Texts = {
     },
     why: 'Puedes cambiarlo después en Ajustes, Privacidad.',
     reaches: (site) => `${site} quiere acceder a aparatos de tu red`,
-    reachesWhy: 'Esto incluye este equipo, el router y otros aparatos de tu red.',
+    reachesWhy: 'Esto incluye esta computadora, el router y otros aparatos de tu red.',
     share: {
       what: 'Qué mostrar',
       kinds: { tab: 'Pestaña', window: 'Ventana', screen: 'Toda la pantalla' },
@@ -836,12 +835,12 @@ export const es: Texts = {
       '“Siempre en este sitio” deja que todos tus agentes descarguen cualquier archivo de aquí.',
     add: (agent) => `«${agent}» necesita una cuenta`,
     addWhy:
-      'Se guarda en este navegador. Este agente puede entrar con ella esta vez, y nunca ve la contraseña.',
+      'Se guarda en este navegador. Este agente puede iniciar sesión con ella esta vez, y nunca ve la contraseña.',
     addSaved: (count) =>
       `Este sitio ya tiene ${count === 1 ? 'una cuenta guardada' : `${count} cuentas guardadas`}.`,
     new: (agent, site) => `«${agent}» quiere crear una cuenta en ${site}`,
     newAlways:
-      '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí y entren en las creadas por agentes.',
+      '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí e inicien sesión en las creadas por agentes.',
     newWhy: 'Fresta crea y guarda la contraseña; este agente no la ve.',
     change: (agent) => `¿Dejar que «${agent}» cambie esta contraseña?`,
     changeWhy:

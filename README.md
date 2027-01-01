@@ -23,8 +23,7 @@ browser, and your agents work beside you in their own tabs, without an extension
 - **You can watch.** See who is connected, what each agent is doing and its pointer moving, or collapse the
   agent HUD into a compact pill draggable to any of the four corners. Click its page to take over.
 - **Configurable attention alerts.** Choose **Quiet**, **Alert** (OS notification, dock/taskbar cue and
-  optional soft chime) or **Bring to front** in Settings when an agent calls `ask_human`, asks for a site
-  permission or requests a login.
+  optional soft chime) or **Bring to front** in Settings, for any question from an agent.
 - **Multiple windows and live tab tear-off.** Open as many windows as you need and drag tabs out into a new
   window or across windows of the same profile with zero reload.
 - **Isolated browser profiles.** Keep work, personal and client browsing apart with separate vaults,

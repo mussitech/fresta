@@ -9,7 +9,7 @@ import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { PermissionCard } from './PermissionCard.tsx'
-import { SaveCard } from './SaveCard.tsx'
+import { SaveCard, type SaveDraft } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
 import { nameAgent } from '../shared/agents.ts'
@@ -221,6 +221,8 @@ function AskShell({ style, children }: { style?: CSSProperties; children: ReactN
 
 /** What an agent asks about accounts, or a site about this computer, or an offer to save, in a view of its own above the page. */
 export function AskCard({ state }: { state: BrowserState }) {
+  // Another card may take the place of the offer to save: what was typed there waits for it.
+  const drafts = useRef(new Map<number, SaveDraft>())
   const prompt = state.loginPrompt
   if (!prompt || !isAgentPrompt(prompt)) {
     if (!state.prompt && !prompt) return null
@@ -229,7 +231,14 @@ export function AskCard({ state }: { state: BrowserState }) {
         {state.prompt ? (
           <PermissionCard key={state.prompt.id} prompt={state.prompt} tabs={state.tabs} />
         ) : (
-          prompt && <SaveCard key={prompt.id} prompt={prompt} />
+          prompt && (
+            <SaveCard
+              key={prompt.id}
+              prompt={prompt}
+              draft={drafts.current.get(prompt.id)}
+              onDraft={(draft) => drafts.current.set(prompt.id, draft)}
+            />
+          )
         )}
       </AskShell>
     )

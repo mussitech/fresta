@@ -43,6 +43,7 @@ export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
   common: {
+    goToTab: 'Go to tab',
     privateTab: 'Private tab',
     account: 'Account',
     accounts: 'Accounts',
@@ -165,7 +166,6 @@ export const en = {
   },
   panel: {
     openTab: 'Open this tab',
-    goToTab: 'Open tab',
     release: 'Release',
     releaseHint: 'Its tabs become yours and the agent cannot use them any more',
     pauseAll: 'Pause all',
@@ -174,7 +174,6 @@ export const en = {
     hint: 'Ask one of them to open a page, and follow it here, live.',
   },
   hud: {
-    goToTab: 'Go to tab',
     watch: 'Watch this agent',
     answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
@@ -265,7 +264,7 @@ export const en = {
           meaning: 'Includes creating new accounts on any site.',
         },
       },
-      accountsNote: 'Changing your password always asks.',
+      accountsNote: 'Changing the password of an account you saved yourself always asks.',
       upload: 'Sending files',
       uploadLevel: {
         ask: { name: 'Always ask', meaning: 'An agent shows the files and waits for your yes.' },
@@ -536,7 +535,7 @@ export const en = {
     adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
-      'Cookies, cache, history and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
+      'Cookies, cache, history, site permissions and what sites stored. You are signed out everywhere. Saved accounts and agent permissions stay.',
     clearIntro: 'Start over with what sites left on this computer.',
     agentsLink: 'Agent permissions are in Agents.',
     openAgents: 'Open Agents',

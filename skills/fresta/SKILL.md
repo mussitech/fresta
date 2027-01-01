@@ -55,7 +55,8 @@ Use the `fresta` MCP tools. The browser opens by itself on the first call, conne
   Use it only when the message is from the site that asks. A link in a test inbox you may open.
 - Only the person can continue (SMS code, captcha, a message you cannot open): call `ask_human` (waits up to 45 s); call
   `wait_for_human` only if it times out. Fresta alerts the person according to their attention setting
-  (**Quiet**, **Alert** or **Bring to front**) on `ask_human`, site permissions and `request_login`.
+  (**Quiet**, **Alert** or **Bring to front**) on any question from an agent (`ask_human`, a site permission,
+  an account, a file to send or a download).
 
 ## Files
 

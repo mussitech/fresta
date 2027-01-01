@@ -1,3 +1,4 @@
+import { isRecord } from '../shared/is-record.ts'
 import { keptAddress } from '../shared/bookmarks.ts'
 import { readJson, writeJson } from './json-file.ts'
 
@@ -58,10 +59,6 @@ interface PersistedTabsFile extends SavedWindowsSession {
   /** Primary window tabs mirror for v1.0.3 downgrade and compatibility checks. */
   tabs: SavedTab[]
   active: number
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isSessionList(value: SavedSessionInput): value is readonly SavedSession[] {

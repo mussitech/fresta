@@ -106,6 +106,8 @@ export interface TransferredTab {
   readonly account: TabAccount | undefined
   readonly owner: string | undefined
   readonly pinned: boolean
+  /** The agent's tab that opened it as a pop-up. */
+  readonly opener: number | undefined
   readonly asleep:
     { url: string; title: string; isRestored: boolean; trail: Trail | null } | undefined
   readonly address: string | undefined
@@ -1428,6 +1430,7 @@ export class Tabs {
     const account = this.#accounts.get(id)
     const owner = this.#owners.get(id)
     const pinned = this.#pinned.has(id)
+    const opener = this.#openers.get(id)
     const asleepEntry = this.#asleep.get(id)
     const asleep = asleepEntry
       ? {
@@ -1460,6 +1463,7 @@ export class Tabs {
     this.#order = this.#order.filter((other) => other !== id)
     this.#accounts.delete(id)
     this.#owners.delete(id)
+    this.#openers.delete(id)
     this.#pinned.delete(id)
     this.#audible.delete(id)
     this.#addresses.delete(id)
@@ -1511,6 +1515,7 @@ export class Tabs {
       account,
       owner,
       pinned,
+      opener,
       asleep,
       address,
       error,
@@ -1555,6 +1560,7 @@ export class Tabs {
       if (tab.account) this.#accounts.set(tab.id, tab.account)
       if (tab.owner !== undefined) this.#owners.set(tab.id, tab.owner)
       else if (tab.pinned) this.#pinned.add(tab.id)
+      if (tab.opener !== undefined) this.#openers.set(tab.id, tab.opener)
       if (tab.audible || page.isCurrentlyAudible()) this.#audible.add(tab.id)
       if (tab.address !== undefined) this.#addresses.set(tab.id, tab.address)
       if (tab.asleep !== undefined) {
@@ -1607,10 +1613,10 @@ export class Tabs {
       this.#pendingWake.delete(tab.id)
       this.#accounts.delete(tab.id)
       this.#owners.delete(tab.id)
+      this.#openers.delete(tab.id)
       this.#pinned.delete(tab.id)
       this.#audible.delete(tab.id)
       this.#addresses.delete(tab.id)
-      this.#pending.delete(tab.id)
       this.#asleep.delete(tab.id)
       this.#errors.delete(tab.id)
       this.#stagedCerts.delete(tab.id)

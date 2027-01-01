@@ -34,6 +34,7 @@ import { decideBeforeRequest } from './ad-block.ts'
 import {
   AgentAttention,
   collectWaitingAgentTargets,
+  requestsOf,
   type AttentionPrompt,
   type FocusTargetOptions,
 } from './agent-attention.ts'
@@ -366,10 +367,44 @@ function startApp(): void {
     return seen
   }
 
+  /** The requests of the agents of a profile that wait for the person. */
+  const waitingTargetsOf = (target: ProfileContext) => {
+    const currentTexts = texts()
+    return collectWaitingAgentTargets({
+      profileId: target.id,
+      agents: target.agents.all(),
+      loginPrompts: target.desk.pendingAgentPrompts(),
+      permissionEntries: target.permissions.pendingEntries().map((entry) => ({
+        id: entry.id,
+        pageId: entry.page.id,
+        body: questionOf(entry.permissions, currentTexts, entry.origin),
+      })),
+      windows: windowManager.windowsForProfile(target.id),
+      byPageId: (pageId) => windowManager.byPageId(pageId),
+      fallbackWindow: () => windowManager.focusedOrLast(target.id),
+    })
+  }
+
+  /**
+   * How many agents of a profile wait for the person. A request counts with no window to show it
+   * in; a site's question is on a tab, so it comes with its window.
+   */
+  const waitingAgentsOf = (target: ProfileContext): number => {
+    const requests = requestsOf(waitingTargetsOf(target))
+    return target.agents
+      .all()
+      .filter(
+        ({ id, connected, needs }) =>
+          connected && (needs !== null || target.desk.isWaiting(id) || requests.has(id)),
+      ).length
+  }
+
   let lastDockBadge = ''
   const syncAppBadge = (): void => {
+    // The agents that wait, whatever for: ask_human, an account or a file, a site's question.
     const waiting = appContext.profiles.reduce(
-      (count, item) => count + (item.desk.askedBy === null ? 0 : 1),
+      (count, item) =>
+        item.disposed || deletingProfiles.has(item.id) ? count : count + waitingAgentsOf(item),
       0,
     )
     const next = waiting === 0 ? '' : String(waiting)
@@ -1230,23 +1265,10 @@ function startApp(): void {
     if (quitting || appContext.disposed || windowManager.disposed) return
     const liveKeys = new Set<string>()
     const pending: AttentionPrompt[] = []
-    const currentTexts = texts()
 
     for (const targetProfile of appContext.profiles) {
       if (targetProfile.disposed || deletingProfiles.has(targetProfile.id)) continue
-      const targets = collectWaitingAgentTargets({
-        profileId: targetProfile.id,
-        agents: targetProfile.agents.all(),
-        loginPrompts: targetProfile.desk.pendingAgentPrompts(),
-        permissionEntries: targetProfile.permissions.pendingEntries().map((entry) => ({
-          id: entry.id,
-          pageId: entry.page.id,
-          body: questionOf(entry.permissions, currentTexts, entry.origin),
-        })),
-        windows: windowManager.windowsForProfile(targetProfile.id),
-        byPageId: (pageId) => windowManager.byPageId(pageId),
-        fallbackWindow: () => windowManager.focusedOrLast(targetProfile.id),
-      })
+      const targets = waitingTargetsOf(targetProfile)
       for (const target of targets) {
         liveKeys.add(target.key)
         pending.push({
