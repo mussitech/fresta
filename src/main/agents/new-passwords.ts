@@ -1,6 +1,7 @@
 import type { LoginInfo } from '../../shared/logins.ts'
 import { generatePassword } from '../vault/generate-password.ts'
-import type { LoginDesk, LoginPromptTarget } from '../vault/login-desk.ts'
+import type { LoginDesk } from '../vault/login-desk.ts'
+import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { MOST_SET_ASIDE, type Vault } from '../vault/vault.ts'
 import { AgentError } from './agent-error.ts'
 import type { AgentPage } from './agent-page.ts'
@@ -62,10 +63,8 @@ export class NewPasswords {
           `"${login.name}" has a changed password that this agent cannot confirm. Call login with it: that finds out which password the site has. Or ask the person to type the right password into the account.`,
         )
       }
-      if (
-        !this.#desk.mayReplace(login.id, true) &&
-        (length !== undefined || symbols !== undefined)
-      ) {
+      // A changed password is written over only once it is settled, a new account's once refused.
+      if (login.isChanging && (length !== undefined || symbols !== undefined)) {
         throw new AgentError(
           `"${login.name}" already has a new password waiting. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
         )
@@ -92,7 +91,7 @@ export class NewPasswords {
       }
       const hasRules = length !== undefined || symbols !== undefined
       const isOther = known !== undefined && username !== '' && username !== known.username
-      if (known && (hasRules || isOther) && !this.#desk.mayReplace(known.id, false)) {
+      if (known && (hasRules || isOther) && !known.isRefused) {
         throw new AgentError(
           `"${known.name}" already has a password waiting, for the username it was created with. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
         )
@@ -176,9 +175,9 @@ export class NewPasswords {
     tried: string | null,
   ): string {
     const isOther = !change && username !== '' && username.trim() !== known?.username
-    const isAnew = isOther && known !== null && this.#desk.mayReplace(known.id, false)
+    const isAnew = isOther && known?.isRefused === true
     if (known && tried && !isAnew && length === undefined && symbols === undefined) {
-      if (!change && this.#desk.mayReplace(known.id, false)) {
+      if (!change && known.isRefused) {
         throw new AgentError(
           `The site refused "${known.name}" with that password. Read what it asks for and call set_password with its length and symbols.`,
         )

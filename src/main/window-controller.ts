@@ -103,7 +103,7 @@ import type { TabDragStartInput, TabDragTabMeta } from './tab-drag.ts'
 import { Tabs, type TransferredTab } from './tabs.ts'
 import type { TabTransferDestination } from './window-manager.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
-import type { LoginPromptTarget } from './vault/login-desk.ts'
+import type { LoginPromptTarget } from './vault/prompt-targets.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
 

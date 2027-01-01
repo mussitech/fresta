@@ -673,7 +673,7 @@ export const es: Texts = {
     filesWhy:
       'El sitio tendrá una copia. Permítelo solo si lo esperabas. “Siempre aquí” deja que los agentes envíen cualquier archivo a este sitio sin preguntar.',
     add: (agent) => `${agent} necesita una cuenta`,
-    addWhy: (agent: string) =>
+    addWhy: (agent) =>
       `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
     new: (agent) => `¿Dejar que ${agent} cree una cuenta?`,
     newWhy: (agent) =>

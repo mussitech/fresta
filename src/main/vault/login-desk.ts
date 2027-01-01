@@ -2,7 +2,6 @@ import {
   isAgentPrompt,
   nicknameOf,
   type AgentAction,
-  type AgentPrompt,
   type LoginAnswer,
   type LoginForm,
   type LoginInfo,
@@ -13,6 +12,18 @@ import {
 } from '../../shared/logins.ts'
 import type { AgentAccounts } from '../../shared/settings.ts'
 import { texts } from '../language.ts'
+import {
+  addTarget,
+  bodyOfAgentPrompt,
+  canAnswerTargets,
+  hasAnyTarget,
+  makeTargets,
+  ownerWindowOfTargets,
+  type AnswerLoginOptions,
+  type LoginOwnerResolver,
+  type LoginPromptTarget,
+  type PendingTargets,
+} from './prompt-targets.ts'
 import type { Asker, Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
@@ -67,14 +78,6 @@ export interface Claim {
   readonly password: string
 }
 
-/** Window/tab ownership hint carried by a pending login prompt or draft. */
-export interface LoginPromptTarget {
-  readonly tabId?: number | undefined
-  readonly windowId?: number | undefined
-  /** The tab that opened `tabId`, as a sign-in pop-up. */
-  readonly openerTabId?: number | undefined
-}
-
 /** Pending agent-initiated login/file prompt metadata for attention routing and cross-window jump. */
 export interface PendingAgentLoginPrompt {
   readonly id: number
@@ -85,45 +88,10 @@ export interface PendingAgentLoginPrompt {
   readonly windowId: number | null
 }
 
-function hostOfOrigin(origin: string): string {
-  return URL.canParse(origin) ? new URL(origin).host : origin
-}
-
-function bodyOfAgentPrompt(prompt: AgentPrompt): string {
-  switch (prompt.kind) {
-    case 'use':
-      return texts().ask.notifyUse(prompt.name)
-    case 'files':
-      return texts().ask.notifyFiles(hostOfOrigin(prompt.origin))
-    case 'add':
-      return texts().ask.notifyAdd(prompt.name)
-    case 'new':
-      return texts().ask.notifyNew(hostOfOrigin(prompt.origin))
-    case 'change':
-      return texts().ask.notifyChange(prompt.name)
-  }
-}
-
-/** Resolves a targeted prompt/draft to its owning window ID, or null if that target is gone. */
-export type LoginOwnerResolver = (target: LoginPromptTarget) => number | null
-
-export interface AnswerLoginOptions {
-  readonly windowId?: number | undefined
-  readonly resolveOwner?: LoginOwnerResolver | undefined
-  readonly fallbackWindowId?: number | null | undefined
-  readonly canAnswer?: ((target: LoginPromptTarget | undefined) => boolean) | undefined
-}
-
 /** The sites that take files from agents without asking. */
 export interface FileRules {
   takesFiles: (origin: string) => boolean
   takeFiles: (origin: string) => void
-}
-
-interface PendingTargets {
-  hasTabless: boolean
-  readonly tabIds: Set<number>
-  readonly windowIds: Set<number>
 }
 
 interface AnswerContext {
@@ -164,85 +132,6 @@ interface DraftEntry {
   saved?: string
   signal: Promise<undefined>
   wake: () => void
-}
-
-function isTablessTarget(target: LoginPromptTarget | undefined): boolean {
-  return target === undefined || (target.tabId === undefined && target.windowId === undefined)
-}
-
-function addTarget(targets: PendingTargets, target: LoginPromptTarget | undefined): boolean {
-  if (isTablessTarget(target) || target === undefined) {
-    if (targets.hasTabless) return false
-    targets.hasTabless = true
-    return true
-  }
-  if (target.tabId !== undefined) {
-    if (targets.tabIds.has(target.tabId)) return false
-    targets.tabIds.add(target.tabId)
-    return true
-  }
-  if (target.windowId !== undefined) {
-    if (targets.windowIds.has(target.windowId)) return false
-    targets.windowIds.add(target.windowId)
-    return true
-  }
-  return false
-}
-
-function makeTargets(target: LoginPromptTarget | undefined): PendingTargets {
-  const targets: PendingTargets = {
-    hasTabless: false,
-    tabIds: new Set<number>(),
-    windowIds: new Set<number>(),
-  }
-  addTarget(targets, target)
-  return targets
-}
-
-function hasAnyTarget(targets: PendingTargets): boolean {
-  return targets.hasTabless || targets.tabIds.size > 0 || targets.windowIds.size > 0
-}
-
-function ownerWindowOfTargets(
-  targets: PendingTargets,
-  resolveOwner: LoginOwnerResolver,
-  fallbackWindowId: number | null,
-): number | null {
-  for (const tabId of targets.tabIds) {
-    const owner = resolveOwner({ tabId })
-    if (owner !== null) return owner
-  }
-  for (const windowId of targets.windowIds) {
-    const owner = resolveOwner({ windowId })
-    if (owner !== null) return owner
-  }
-  return targets.hasTabless ? fallbackWindowId : null
-}
-
-function canAnswerTargets(
-  targets: PendingTargets,
-  options: AnswerLoginOptions | undefined,
-): boolean {
-  if (options?.resolveOwner !== undefined) {
-    if (options.windowId === undefined) return false
-    return (
-      ownerWindowOfTargets(targets, options.resolveOwner, options.fallbackWindowId ?? null) ===
-      options.windowId
-    )
-  }
-  if (options?.canAnswer !== undefined) {
-    for (const tabId of targets.tabIds) {
-      if (options.canAnswer({ tabId })) return true
-    }
-    for (const windowId of targets.windowIds) {
-      if (options.canAnswer({ windowId })) return true
-    }
-    if (targets.hasTabless && targets.tabIds.size === 0 && targets.windowIds.size === 0) {
-      return options.canAnswer(undefined)
-    }
-    return false
-  }
-  return true
 }
 
 /** Every question about accounts, one at a time, and what the person answered. */
@@ -554,16 +443,6 @@ export class LoginDesk {
   }
 
   /**
-   * Whether another password may take the place of one the site may have: a changed one waits until
-   * it is settled, a new account's until the site refused it.
-   */
-  mayReplace(id: string, isChange: boolean): boolean {
-    const login = this.#vault.find(id)
-    if (!login) return false
-    return isChange ? !login.isChanging : login.isRefused
-  }
-
-  /**
    * Keeps an account the agent is creating, before the site gets its password. Null when it may not:
    * a "just this time" makes one account, and only its own unconfirmed one is written over, with
    * another username or password only once it may be replaced.
@@ -579,7 +458,8 @@ export class LoginDesk {
       if (this.#writing.has(id) || !own?.isOwn || !own.isNew || !login) return null
       const { username, password } = this.#vault.reveal(id)
       const isSame = username === form.username.trim() && password === form.password
-      if (!isSame && !this.mayReplace(id, false)) return null
+      // Another one only once the site refused this one.
+      if (!isSame && !login.isRefused) return null
       held = { by: agent, isNew: true, login, password: form.password }
     }
     const origin = this.#vault.homeOf(form.origin)
@@ -668,7 +548,9 @@ export class LoginDesk {
 
   /** The accounts this agent gave a password to, and may still say something about. */
   claimedBy(agent: Agent): LoginInfo[] {
-    return this.#vault.list().filter(({ id }) => this.#claims.get(id)?.by.id === agent.id)
+    return [...this.#claims].flatMap(([id, claim]) =>
+      claim.by.id === agent.id ? (this.#vault.find(id) ?? []) : [],
+    )
   }
 
   /** The agent says whether the site took its password. False when it is not for it to say. */

@@ -15,7 +15,8 @@ import {
   type PermissionSessionLike,
 } from '../src/main/permissions.ts'
 import type { TabAccount } from '../src/main/profile-context.ts'
-import { LoginDesk, type LoginOwnerResolver } from '../src/main/vault/login-desk.ts'
+import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import type { LoginOwnerResolver } from '../src/main/vault/prompt-targets.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import {
   WindowManager,
