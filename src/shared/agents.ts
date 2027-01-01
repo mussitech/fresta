@@ -3,6 +3,10 @@ export interface AgentEntry {
   kind: 'message' | 'action'
   text: string
   at: number
+  /** Only for the panel's history: the card of the agent does not say it. */
+  past?: boolean
+  /** When the card could first say it, if that is later than `at`. */
+  from?: number
 }
 
 export interface AgentState {

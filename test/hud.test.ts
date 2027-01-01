@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import { Agent } from '../src/main/agents/agents.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import {
   clampHudPosition,
@@ -11,6 +12,7 @@ import {
   HUD_WIDTH,
   hudBounds,
   hudBoundsForCorner,
+  hudLine,
   nearestHudCorner,
   updateOverlayBounds,
   type HudArea,
@@ -204,4 +206,66 @@ test('settings validate and persist hudCorner and hudCompact with safe defaults'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+const SAID = 'Your request is sent. Now the notifications.'
+const READING = 5000 + SAID.length * 60
+
+function startAgent(t: TestContext): Agent {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const agent = new Agent(
+    { id: 'agent-1', name: 'Claude', folder: '~/fresta', color: '#5aa9ff', client: 'claude-code' },
+    () => undefined,
+  )
+  agent.greet()
+  return agent
+}
+
+const said = (agent: Agent): string | undefined => {
+  const line = hudLine(agent.state, Date.now())
+  return line !== null && 'text' in line ? line.text : undefined
+}
+
+test('a message lasts its reading time from when it was said, and no clock brings it back', (t) => {
+  const agent = startAgent(t)
+  agent.log('message', SAID)
+  const at = Date.now()
+  assert.equal(hudLine(agent.state, at + READING - 1)?.kind, 'message')
+  assert.equal(hudLine(agent.state, at + READING), null)
+  assert.equal(hudLine(agent.state, at - 1), null)
+})
+
+test('what is only for the history is never said: taking control, and an answered request', async (t) => {
+  const agent = startAgent(t)
+  await agent.during('Clicking', () => {
+    agent.setPaused(true)
+    agent.log('action', 'You took control', true)
+    return Promise.resolve()
+  })
+  agent.setPaused(false)
+  assert.equal(said(agent), undefined)
+  agent.ask('Solve the captcha')
+  assert.equal(said(agent), 'Solve the captcha')
+  agent.resolveNeed()
+  assert.equal(said(agent), undefined)
+})
+
+test('a silence ends a message for good, but not one said while the person had the page', async (t) => {
+  const agent = startAgent(t)
+  const say = (message: string) =>
+    agent.during('Telling you', () => {
+      agent.log('message', message)
+      return Promise.resolve()
+    })
+  const long = 'a'.repeat(400)
+  await say(long)
+  t.mock.timers.tick(20_000)
+  await agent.during('Reading', () => Promise.resolve())
+  assert.equal(said(agent), undefined)
+
+  agent.setPaused(true)
+  await say(SAID)
+  t.mock.timers.tick(60_000)
+  agent.setPaused(false)
+  assert.equal(said(agent), SAID)
 })

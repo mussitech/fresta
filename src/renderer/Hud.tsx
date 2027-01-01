@@ -6,8 +6,14 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import type { AgentEntry, AgentState } from '../shared/agents.ts'
-import { HUD_COMPACT_SIZE, HUD_DRAG_THRESHOLD, HUD_WIDTH } from '../shared/hud.ts'
+import type { AgentState } from '../shared/agents.ts'
+import {
+  HUD_COMPACT_SIZE,
+  HUD_DRAG_THRESHOLD,
+  HUD_WIDTH,
+  hudLine,
+  type HudLine,
+} from '../shared/hud.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
@@ -252,22 +258,23 @@ function useHudDrag(activeKey: string) {
   }
 }
 
-/** Stays long enough to be read, then leaves; the panel keeps it. */
-function Message({ entry }: { entry: AgentEntry }) {
-  const [read, setRead] = useState(false)
+/** The line under the name, drawn again when its time ends. */
+function useHudLine(agent: AgentState): HudLine | null {
+  const [fired, setFired] = useState(0)
+  const line = hudLine(agent, Date.now())
+  const until = line !== null && 'until' in line ? line.until : null
+  // Armed again each time it fires, while the clock says that there is time left.
   useEffect(() => {
-    const timer = setTimeout(
-      () => {
-        setRead(true)
-      },
-      5000 + entry.text.length * 60,
-    )
+    if (until === null) return
+    const timer = setTimeout(() => {
+      setFired((count) => count + 1)
+    }, until - Date.now())
     return () => {
       clearTimeout(timer)
     }
-  }, [entry])
-  useLayoutEffect(fitView, [read])
-  return read ? null : <p className="hud-message">{entry.text}</p>
+  }, [until, fired])
+  useLayoutEffect(fitView, [line?.kind, line !== null && 'id' in line ? line.id : null])
+  return line
 }
 
 interface CardProps {
@@ -285,7 +292,7 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
   const texts = useText()
   const { common, hud: words } = texts
   const { run } = window.browser
-  const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
+  const line = useHudLine(agent)
   const isWaiting = isWaitingAgent(agent)
   const isPaused = agent.paused && !isWaiting
   const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
@@ -352,12 +359,20 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         )}
       </header>
       {tab && !watching && <p className="label hud-page">{tab.title}</p>}
-      {agent.needs !== null ? (
-        <p className="hud-message">{agent.needs}</p>
-      ) : agent.paused ? (
+      {line?.kind === 'needs' ? (
+        <p className="hud-message">{line.text}</p>
+      ) : line?.kind === 'paused' ? (
         <p className="hud-message">{words.yours(titleOf(agent))}</p>
+      ) : line?.kind === 'message' ? (
+        <p key={line.id} className="hud-message">
+          {line.text}
+        </p>
       ) : (
-        message && <Message key={message.id} entry={message} />
+        line && (
+          <p key={line.id} className="label hud-page hud-step">
+            {line.text}
+          </p>
+        )
       )}
     </section>
   )
