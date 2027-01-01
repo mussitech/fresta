@@ -10,7 +10,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { hostOf, siteNameOf } from '../../../shared/permissions.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
 import { quotedName, visible } from '../../../shared/unseen.ts'
 import {
   CHECK,
@@ -26,9 +26,9 @@ import {
 } from '../../icons.tsx'
 import { FileName } from '../../FileName.tsx'
 import { Empty } from '../Empty.tsx'
-import { focusAfterRemoving } from '../focus.ts'
+import { SiteCard } from '../SiteCard.tsx'
+import { useRemovals, type Removal } from '../useRemovals.ts'
 import { isolated } from '../../isolated.tsx'
-import { Monogram } from '../../Monogram.tsx'
 import { SearchField } from '../../SearchField.tsx'
 import { useText } from '../../text.ts'
 
@@ -88,33 +88,10 @@ function removedText(
   return agent === null ? record.removed : record.removedFor(agent.name)
 }
 
-interface Removed {
-  permission: AgentPermission
-  /** Where its row was, which is where it says that it went. */
-  index: number
-  /** What `still` was said about: with anything of it changed, it may be false. */
-  seen: string
-  /** Known once the removal is done. */
-  still?: StillAllowed
-}
-
 function basisOf(permissions: AgentPermission[], settings: Settings, removedId: string): string {
   const { agentAccounts, agentUploads, agentDownloads } = settings
   const others = permissions.map(({ id }) => id).filter((id) => id !== removedId)
   return JSON.stringify([agentAccounts, agentUploads, agentDownloads, others])
-}
-
-/** The permissions kept, with a row left in the place of each one removed here. */
-function rowsOf(permissions: AgentPermission[], removed: Removed[]) {
-  const kept = new Set(permissions.map(({ id }) => id))
-  const rows: { permission: AgentPermission; gone?: Removed }[] = permissions.map((permission) => ({
-    permission,
-  }))
-  for (const gone of removed.toSorted((one, other) => one.index - other.index)) {
-    const { permission, index } = gone
-    if (!kept.has(permission.id)) rows.splice(index, 0, { permission, gone })
-  }
-  return rows
 }
 
 interface Props {
@@ -132,48 +109,23 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
   const { agents: words, accounts, settings: titles, vault, locale } = useText()
   const { record } = words
   const [query, setQuery] = useState('')
-  const [removed, setRemoved] = useState<Removed[]>([])
-  const [failed, setFailed] = useState('')
-  /** The removal read out last: what its row says now is what is said. */
-  const [saidOf, setSaidOf] = useState('')
-  const remove = (button: HTMLElement, permission: AgentPermission, index: number): void => {
-    const { id } = permission
-    setFailed('')
-    setRemoved((known) => [
-      ...known.filter((one) => one.permission.id !== id),
-      { permission, index, seen: basisOf(permissions, settings, id) },
-    ])
-    focusAfterRemoving(button, 'li.permission', 'button.remove')
-    window.browser.run({ type: 'remove-agent-permission', id }).then(
-      (still) => {
-        if (!isStillAllowed(still)) return
-        setRemoved((known) =>
-          known.map((one) => (one.permission.id === id ? { ...one, still } : one)),
-        )
-        setSaidOf(id)
-      },
-      () => {
-        setRemoved((known) => known.filter((one) => one.permission.id !== id))
-        setFailed(id)
-      },
-    )
-  }
+  const { failed, saidOf, remove, rowsOf } = useRemovals<AgentPermission>()
 
   const isCovered = ({ action }: AgentPermission): boolean => isAllowedByChoice(action, settings)
   /** What the row of a removed permission says, which has to be so now and not only when removed. */
-  const goneText = ({ permission, still, seen }: Removed): string => {
-    if (isCovered(permission)) return record.removedCovered
-    if (still === undefined) return ''
-    if (seen !== basisOf(permissions, settings, permission.id)) return record.removedOnly
-    return removedText(permission, still, words)
+  const goneText = ({ item, answer, seen }: Removal<AgentPermission>): string => {
+    if (isCovered(item)) return record.removedCovered
+    if (!isStillAllowed(answer)) return ''
+    if (seen !== basisOf(permissions, settings, item.id)) return record.removedOnly
+    return removedText(item, answer, words)
   }
-  const rows = rowsOf(permissions, removed).map((row, index) => ({ ...row, index }))
+  const rows = rowsOf(permissions)
   // From the rows: one given again is no longer said to be removed.
-  const lastSaid = rows.find(({ permission, gone }) => gone && permission.id === saidOf)?.gone
+  const lastSaid = rows.find(({ item, gone }) => gone && item.id === saidOf)?.gone
   const isSearched = rows.length >= SEARCHED_FROM
   const markOf = agentMarkIn(logins)
   const needle = isSearched ? query.trim().toLowerCase() : ''
-  const shown = rows.filter(({ permission }) => {
+  const shown = rows.filter(({ item: permission }) => {
     const { name, folder } = whoOf(permission, words)
     const about = aboutOf(permission, logins, markOf, accounts)
     return [
@@ -184,7 +136,7 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
       folder,
     ].some((text) => text.toLowerCase().includes(needle))
   })
-  const sites = [...Map.groupBy(shown, ({ permission }) => permission.origin)]
+  const sites = [...Map.groupBy(shown, ({ item }) => item.origin)]
   const isAllOpen =
     settings.agentAccounts === 'create' &&
     settings.agentUploads === 'any-site' &&
@@ -234,12 +186,8 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
           {sites.map(([origin, own]) => {
             const site = siteNameOf(origin)
             return (
-              <ul key={origin} className="card grants" aria-label={site}>
-                <li className="site-head">
-                  <Monogram host={hostOf(origin)} />
-                  <strong className="site-name">{site}</strong>
-                </li>
-                {own.map(({ permission, gone, index }) => {
+              <SiteCard key={origin} origin={origin}>
+                {own.map(({ item: permission, gone, index }) => {
                   const { id, action, at } = permission
                   const label = labelOf(permission, words)
                   const who = whoOf(permission, words)
@@ -302,7 +250,13 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
                         aria-label={record.remove([label.text, ...about].join(' · '), site)}
                         title={record.remove([label.text, ...about].join(' · '), site)}
                         onClick={(event) => {
-                          remove(event.currentTarget, permission, index)
+                          remove(
+                            event.currentTarget,
+                            permission,
+                            index,
+                            () => window.browser.run({ type: 'remove-agent-permission', id }),
+                            basisOf(permissions, settings, id),
+                          )
                         }}
                       >
                         {TRASH}
@@ -310,7 +264,7 @@ export function PermissionsScreen({ permissions, logins, settings, isOpen, isRea
                     </li>
                   )
                 })}
-              </ul>
+              </SiteCard>
             )
           })}
         </>

@@ -1,6 +1,5 @@
 .settings .set-aside .grants {
-  margin-top: 0;
-  margin-bottom: 0;
+  margin: 0 16px;
 }
 .settings .set-aside .seen-password {
   padding: 0;

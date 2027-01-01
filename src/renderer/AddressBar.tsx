@@ -95,7 +95,8 @@ export function AddressBar({
     }
     const isSecure = pageSecurity === 'secure'
     const isBadCert = pageSecurity === 'bad-cert'
-    const isBypassedCert = isBadCert && tab !== undefined && tab.certificateError === null
+    const isBypassedCert =
+      isBadCert && tab !== undefined && tab.certificateError === null && tab.isTakenBack !== true
     const pillClass = isSecure
       ? 'security-pill secure'
       : isBadCert
@@ -301,7 +302,10 @@ export function AddressBar({
         </span>
       )}
       {tab?.account != null && (
-        <span className="signed-as" title={words.onlyFor(quotedName(tab.account, common.account))}>
+        <span
+          className={tab.isTemporary ? 'signed-as temporary' : 'signed-as'}
+          title={words.onlyFor(quotedName(tab.account, common.account))}
+        >
           <Initials account={tab.account} />
           <span className="label">
             <AccountName name={tab.account} />

@@ -69,6 +69,8 @@ export interface SiteInfoState {
   security: Exclude<PageSecurity, 'neutral'>
   certificate: SiteCertificate | null
   error: string | null
+  /** The page came by an exception that is no longer there. */
+  isTakenBack?: boolean
 }
 
 export interface TabState {
@@ -82,6 +84,8 @@ export interface TabState {
   error: string | null
   /** Security level of the page: neutral, secure, insecure (HTTP) or bad-cert. */
   security: PageSecurity
+  /** Marked for an exception already taken back, which the page may have come by. */
+  isTakenBack?: boolean
   /** Invalid certificate blocking this tab, if any. */
   certificateError: CertificateProblem | null
   /** The agent the tab belongs to; null for the person's own tabs. */
@@ -90,6 +94,8 @@ export interface TabState {
   account: string | null
   /** Leaves nothing behind: no history, and its own sign-ins only until it closes. */
   isPrivate: boolean
+  /** `account` is a sign-in an agent made for a test: nothing of it is saved. */
+  isTemporary?: boolean
   /** Changes with the picture of the site; 0 while there is none. */
   icon: number
   /** Number of ad and tracker requests blocked on the current page. */
@@ -177,6 +183,8 @@ export interface BrowserState extends TabsState {
   settingsTab: SettingsTab | null
   prompt: PermissionPrompt | null
   siteRules: SiteRule[]
+  /** Origins whose certificate warning the person went past, until the browser closes. */
+  certificateExceptions: string[]
   logins: LoginInfo[]
   /** Every "always" given to agents in this profile. */
   agentPermissions: AgentPermission[]
@@ -381,6 +389,7 @@ export type BrowserCommand =
   | { type: 'toggle-site-info'; x: number; y: number; width: number; height: number }
   | { type: 'close-site-info' }
   | { type: 'revoke-certificate'; tabId: number }
+  | { type: 'revoke-certificate-origin'; origin: string }
   | { type: 'hud-size'; height: number; width?: number }
   | { type: 'hud-compact'; compact: boolean }
   | { type: 'hud-drag'; dx: number; dy: number }

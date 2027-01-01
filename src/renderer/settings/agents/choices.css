@@ -100,11 +100,25 @@
   font-size: 12px;
   line-height: 1.5;
 }
+.record-note > span {
+  flex: 1;
+  min-width: 0;
+}
+.record-note > button {
+  flex: none;
+  align-self: center;
+}
 .record-note .glyph {
   flex: none;
   width: 16px;
   height: 16px;
   color: var(--warning);
+}
+.settings .record-note.calm {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.record-note.calm .glyph {
+  color: inherit;
 }
 @container (width < 560px) {
   .choice {

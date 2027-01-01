@@ -737,6 +737,13 @@ export class WindowController {
     this.tabs.onOpened = (tab, opener) => {
       this.profile.tools?.opened(tab, opener)
     }
+    this.tabs.onPassingPageGone = (own) => {
+      const windows = this.#host.windowsForProfile(this.profile.id)
+      if (windows.some((win) => win.tabs.usesSession(own))) return
+      this.#takeBack(own, this.profile.certificates.originsOf(own)).catch((error: unknown) => {
+        console.error('A certificate exception was not taken back:', error)
+      })
+    }
     this.tabs.onPopupClosed = (popup) => {
       // As with a tab: what waits for an answer on its behalf goes with it.
       this.profile.desk.dropForTab(popup)
@@ -1026,6 +1033,7 @@ export class WindowController {
       settingsTab: this.#settingsTab,
       prompt: this.#permissionPrompt(),
       siteRules: permissions.rules,
+      certificateExceptions: this.profile.certificates.listed(),
       logins: vault.list(),
       agentPermissions: vault.permissions(),
       sites: vault.sites(),
@@ -1468,6 +1476,35 @@ export class WindowController {
       })
   }
 
+  /**
+   * The one way an exception is taken back: the connections of this profile close, its tabs on the
+   * site ask again, and no agent goes near the site until that is done. It rejects when the
+   * connections could not be closed, and the exception stays listed, to be taken back again.
+   */
+  async #takeBack(
+    own: Session,
+    origins: ReadonlySet<string>,
+    awaitedTabId?: number,
+  ): Promise<void> {
+    if (origins.size === 0) return
+    await this.profile.certificates.takeBack(
+      own,
+      origins,
+      // Closed first, so that what loads again is checked again.
+      () => own.closeAllConnections(),
+      async () => {
+        // Each window on its own: one that fails does not spare the others.
+        await Promise.all(
+          this.#host.windowsForProfile(this.profile.id).map((win) =>
+            Promise.resolve().then(() => {
+              win.tabs.askAgain(own, origins, win === this ? awaitedTabId : undefined)
+            }),
+          ),
+        )
+      },
+    )
+  }
+
   async handleCommand(command: BrowserCommand, sender?: WebContents): Promise<unknown> {
     if (this.isDestroyed()) return
     const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
@@ -1742,10 +1779,18 @@ export class WindowController {
       case 'close-site-info':
         this.#closeSiteInfo()
         return
-      case 'revoke-certificate':
+      case 'revoke-certificate': {
         this.#closeSiteInfo()
-        await this.tabs.revokeCertificate(command.tabId)
+        const taken = this.tabs.exceptionOf(command.tabId)
+        if (taken) await this.#takeBack(taken.session, new Set([taken.origin]), command.tabId)
         return
+      }
+      case 'revoke-certificate-origin': {
+        // Only an origin this profile lists has sessions here: anything else does nothing.
+        const sessions = this.profile.certificates.listedWith(command.origin)
+        await Promise.all(sessions.map((own) => this.#takeBack(own, new Set([command.origin]))))
+        return
+      }
       case 'security-size':
         this.#securityCard.setHeight(command.height)
         return
@@ -2266,24 +2311,18 @@ export class WindowController {
           this.profile.id,
           accountIds,
         )
+        // Said at the end: the rest is erased all the same.
+        const left: unknown[] = []
         await Promise.all(
           partitions.map(async (partition) => {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
-            await own.clearData()
-            const bypassedOrigins = this.profile.certificates.originsOf(own)
-            this.profile.certificates.forgetSession(own)
-            if (bypassedOrigins.size > 0) {
-              await own.closeAllConnections().catch(() => undefined)
-              const profileWindows = this.#host.windowsForProfile(this.profile.id)
-              await Promise.all(
-                profileWindows.map((win) =>
-                  win.tabs.revokeSessionCertificates(own, bypassedOrigins, {
-                    closeConnections: false,
-                  }),
-                ),
-              )
+            const keep = (error: unknown): void => {
+              left.push(error)
             }
+            await own.clearData().catch(keep)
+            // Also when the data stayed: the exceptions do not.
+            await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(keep)
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()
@@ -2292,6 +2331,7 @@ export class WindowController {
           win.tabs.forgetPast()
         }
         history.clear()
+        if (left.length > 0) throw new AggregateError(left, 'Not everything was erased')
         return
       }
       case 'answer-permission':

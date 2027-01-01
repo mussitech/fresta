@@ -12,19 +12,23 @@ import { useReady } from './use-ready.ts'
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
   const { accountForm, accounts, ask, common, save } = useText()
-  const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
-  const isCopy = prompt.kind === 'update' && prompt.isCopy === true
+  const isCopy = prompt.isCopy === true
+  // The button may change its word under the pointer: the second click of a double one is not taken.
+  const isReady = useReady(isCopy)
   const byEmail = isNew && !prompt.hasPassword
   // The saved account whose password saving would change, by the rule of the write.
   const owner =
-    prompt.kind === 'save' && prompt.hasPassword
+    prompt.kind === 'save' && prompt.hasPassword && !isCopy
       ? ownerOf(prompt.accounts ?? [], username, name)
       : undefined
+  // Only a saved password can be replaced.
+  const replaces =
+    prompt.kind === 'update' ? !isCopy && prompt.hasSavedPassword : owner?.hasSavedPassword
   const ownerMark = owner?.agentMark ? accounts.agentMarks[owner.agentMark] : ''
   const answer = (given: LoginAnswer): void => {
     if (!isReady) return
@@ -45,18 +49,14 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
         <span className="ask-key">{KEY}</span>
         <h1 id="ask">{isNew && !owner ? save.account : save.update}</h1>
       </header>
-      <div className="ask-account">
+      <div className="ask-account whole">
         <Monogram host={host} />
         <div>
           <strong className="label">
             {isNew ? <bdi>{host}</bdi> : <AccountName name={prompt.name} />}
           </strong>
-          <span
-            className={owner ? 'label ask-owner' : 'label'}
-            title={owner && [ownerMark, visible(owner.name)].filter(Boolean).join(' · ')}
-          >
+          <span className="label">
             {owner ? (
-              // One line, as the one it takes the place of: nothing moves while they type.
               <>
                 {ownerMark && `${ownerMark} · `}
                 <AccountName name={owner.name} />
@@ -87,7 +87,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
         className="ask-fields"
         onSubmit={(event) => {
           event.preventDefault()
-          answer(isNew ? { type: 'save', username, name, over: owner } : { type: 'now' })
+          answer(isNew ? { type: 'save', username, name, over: owner } : { type: 'now', isCopy })
         }}
       >
         {isNew && (
@@ -125,6 +125,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
         )}
         {isCopy && <p className="ask-scope">{save.asCopy}</p>}
+        {replaces && <p className="ask-scope">{save.replaces}</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button
@@ -136,7 +137,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           >
             {common.notNow}
           </button>
-          <button className={isNew ? 'primary ask-save' : 'primary'}>
+          <button className="primary ask-save">
             {(isNew && !owner) || isCopy ? save.saveButton : save.updateButton}
           </button>
         </footer>

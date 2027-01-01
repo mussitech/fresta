@@ -29,7 +29,7 @@
 @import './settings/accounts/accounts.css';
 @import './settings/accounts/account-form.css';
 @import './chip.css';
-@import './settings/agents/permissions.css';
+@import './settings/site-card.css';
 @import './settings/breadcrumb.css';
 @import './confirm-dialog.css';
 @import './settings/empty.css';

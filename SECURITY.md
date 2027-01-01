@@ -28,7 +28,8 @@ reproduce it. Only the latest release gets fixes.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, **Privacy**, **Site permissions**, takes any answer back. What Fresta does not know how to ask for
-  is refused.
+  is refused. Taking back camera, microphone or location holds for what a site asks from then on: a page
+  already open may go on using it until it is reloaded.
 - **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
   agent that asked, and "Change it" one password change. The card names the site on a line of its own,
   apart from the names that agents choose. **"Always on this site" is broad:** every program that
@@ -129,13 +130,13 @@ reproduce it. Only the latest release gets fixes.
   sees no request. For these, read "before the file arrives" for "before the file is asked for".
 
   Once asked for, a file keeps its owner if the tab closes or changes hands. One exception: a download link
-  that redirects to another site which takes more than five seconds to answer. Its file belongs to whoever
-  used the tab last, so yours can go to the agent, and the agent's can be saved as yours without the
-  question. If Fresta cannot tell whose it is, which a page that floods it with requests can cause even for
-  yours, or the agent left, it is cancelled where it would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
-  **Always on this site** to cover. After its profile closes, only your downloads go on. This asks before
-  the agent gets the file; it is not a sandbox: a program running as your user can read your files without
-  Fresta.
+  that redirects to another site which takes more than five seconds to answer. While the tab is open, its
+  file belongs to whoever used the tab last, so yours can go to the agent, and the agent's can be saved as
+  yours without the question. If Fresta cannot tell whose it is, which a page that floods it with requests
+  can cause even for yours, or the agent left, it is cancelled where it would be asked about. **Retry**
+  makes it yours, where there is one. A sandboxed frame has no site for **Always on this site** to cover.
+  After its profile closes, only your downloads go on. This asks before the agent gets the file; it is not a
+  sandbox: a program running as your user can read your files without Fresta.
 
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
@@ -180,8 +181,24 @@ reproduce it. Only the latest release gets fixes.
   site in a private tab lives in memory only and ends when that private session closes.
 - **Invalid-certificate exceptions are temporary and blocked for agents.** Choosing to continue past an
   invalid TLS certificate keeps an exception in memory only, scoped to `(session, origin, fingerprint)`. It
-  ends when that session closes or when you revoke it from the site info card in the address bar. Agent tabs
-  are strictly blocked from loading any origin with an active invalid-certificate exception.
+  ends when that session closes or when you take it back: from the site info card in the address bar, from
+  Settings, **Privacy**, **Site permissions**, or with **Clear data**. Neither of the last two reaches private
+  tabs or the separate sessions of agents' tabs: there, use the card, or close the tabs.
+  Taking it back closes the connections and asks again for your tabs on that site, at their address: what
+  a form had answered is not sent again, though one at an address with a `#` may stay. A connection still
+  waiting for an answer stays open, and that answer may arrive later. A tab on its way to a page is left to
+  get there. **A page may refuse to be reloaded, so closing the tab is the sure way.** A page that stays,
+  or was already on its way, is said to have a certificate that is not trusted, until a web address of the
+  site is brought by a request made after the connections were closed. A system clock set back keeps that
+  mark. Pop-ups stay as they are, and have no security mark, and a page still open from before can write
+  into one of the same site that it opened or that opened it, and what a pop-up left open writes into the
+  reloaded tab is shown as secure. The site inside a frame of another page is not asked again, and that
+  page shows only its own security. While there is an exception, and then until the session ends, what the
+  site sends is marked not to be stored: without that mark a later page reused the scripts and images held
+  in memory. What an open page already holds, and the cookies and other data the site stored, stay, and a
+  later page that uses them is shown as secure. To be rid of them, **close every page of the site first,
+  pop-ups and pages that show it in a frame too, then use Clear data**. Agent tabs are strictly blocked from
+  loading any origin with an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the
