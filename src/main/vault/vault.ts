@@ -541,8 +541,10 @@ export class Vault {
       const before = known ? agentsWordsOf(known) : over?.agentsWords
       const given = asked ?? (byAgent ? form : before)
       const isAgentsWord = (chosen: string | undefined, now: string): boolean =>
-        chosen !== undefined && readingOf(chosen.trim().slice(0, 60)) === readingOf(now)
-      const hasAgentsName = isAgentsWord(given?.name, known ? nickname : name)
+        chosen !== undefined && readingOf(chosen) === readingOf(now)
+      // Only a nickname is kept cut short; a username is compared whole.
+      const chosenName = given?.name?.trim().slice(0, 60)
+      const hasAgentsName = isAgentsWord(chosenName, known ? nickname : name)
       // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
       // writes take turns, two names that read alike cannot both get in.
       if (!known && (byAgent || (asked !== undefined && hasAgentsName))) {

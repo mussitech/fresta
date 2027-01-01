@@ -144,6 +144,8 @@ interface Pending {
   account: string | undefined
   /** The saved account the question names, for its label: see `#read`. */
   about?: string | undefined
+  /** That account as the card took it: its label, should it be removed. */
+  asSeen?: Seen | undefined
   added?: Added | undefined
   /** Shows the person one of the files it is about. */
   show?: (index: number) => void
@@ -249,17 +251,24 @@ export class LoginDesk {
   }
 
   /** A question as it is read: what it says of the saved accounts is of this moment. */
-  #read({ prompt, about }: Pending): LoginPrompt {
+  #read({ prompt, about, asSeen, added }: Pending): LoginPrompt {
     if (prompt.kind === 'add') {
       const { origin, name } = prompt
       const saved = othersOnHost({ id: '', origin }, this.#vault.list()).length
-      const isNameTaken = twinOf(this.#vault.list(origin), name) !== undefined
+      // Not the one this card saved already, when the permission after it failed.
+      const others = this.#vault.list(origin).filter(({ id }) => id !== added?.saved?.id)
+      const isNameTaken = twinOf(others, name) !== undefined
       return { ...prompt, saved, isNameTaken }
     }
     const login = about === undefined ? undefined : this.#vault.find(about)
     const names = prompt.kind === 'use' || prompt.kind === 'change' || prompt.kind === 'update'
-    if (!names || !login) return prompt
-    return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    if (!names) return prompt
+    if (login) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    const { name, username } = asSeen?.agentsWords ?? {}
+    if (name === undefined && username === undefined) return prompt
+    // Removed: what is typed becomes a copy, labelled by the words the agent chose.
+    const copy = { id: '', origin: prompt.origin, byAgent: false, namedByAgent: true }
+    return { ...prompt, agentMark: agentMarkIn([...this.#vault.list(), copy])(copy) }
   }
 
   /** The pending prompt routed to `windowId`, keeping agent questions ahead of save offers. */
@@ -1148,6 +1157,7 @@ export class LoginDesk {
       this.#add({
         key,
         about: login.id,
+        asSeen: seen,
         prompt: { kind: 'update', origin, username, name: login.name },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
@@ -1490,6 +1500,7 @@ export class LoginDesk {
     target,
     account,
     about,
+    asSeen,
     added,
     covered = () => false,
     refusal = key,
@@ -1500,6 +1511,7 @@ export class LoginDesk {
       refusal,
       account,
       about,
+      asSeen,
       added,
       targets: makeTargets(target),
       cancelled: false,
@@ -1555,6 +1567,7 @@ interface Card {
   target?: LoginPromptTarget | undefined
   account?: string
   about?: string
+  asSeen?: Seen
   added?: Added
   covered?: () => boolean
   refusal?: string

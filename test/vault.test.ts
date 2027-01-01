@@ -528,24 +528,41 @@ void test('the words an agent chose stay marked once the account is the personâ€
   assert.equal((await older({})).list()[0]?.namedByAgent, true)
   // Another form of the same word is still the agent's; words of the person are not.
   assert.deepEqual(await takeOver(made, { name: 'Admin', username: 'me' }), [false, true])
-  assert.deepEqual(await takeOver(made, { name: 'mine', username: 'me' }), [false, false])
   const renamed = new Vault(newPath(), cipher)
   await renamed.save(form, true)
   await renamed.save({ ...form, id: renamed.list()[0]?.id ?? '', name: 'mine', username: 'me' })
   assert.deepEqual(await takeOver(renamed, { name: 'mine', username: 'me' }), [false, false])
+
+  // Only a nickname is cut to 60 characters: a longer username is still the agent's.
+  const long = { ...form, username: 'a'.repeat(61) }
+  const kept = { name: 'mine', username: long.username }
+  const longMade = new Vault(newPath(), cipher)
+  await longMade.save(long, true)
+  assert.deepEqual(await takeOver(longMade, kept), [false, true], 'created')
+  const longAsked = new Vault(newPath(), cipher)
+  await longAsked.save(long, false, undefined, long)
+  assert.deepEqual(await takeOver(longAsked, kept), [false, true], 'asked for')
 
   // A card about an account that is gone by the time of the answer saves a copy, marked as well.
   const vault = new Vault(newPath(), cipher)
   const { id } = await vault.save(form, true)
   const desk = deskOf(vault)
   desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
+  await vault.save({ ...form, name: 'mine' })
   await vault.remove(id)
-  await desk.answer(promptOf(desk)?.id ?? 0, { type: 'now' })
-  assert.equal(vault.list()[0]?.namedByAgent, true)
+  const gone = promptOf(desk)
+  assert.equal(gone?.kind === 'update' && gone.agentMark, 'asked', 'the copy will say so')
+  await desk.answer(gone?.id ?? 0, { type: 'now' })
+  assert.equal(vault.list().find(({ name }) => name === form.name)?.namedByAgent, true)
 })
 
 void test('of two requests that read alike, only one is saved under the name asked for', async () => {
-  const vault = new Vault(newPath(), cipher)
+  let writes = Infinity
+  const vault = new Vault(newPath(), {
+    ...cipher,
+    encrypt: (text) =>
+      writes-- > 0 ? cipher.encrypt(text) : Promise.reject(new Error('disk full')),
+  })
   const desk = deskOf(vault)
   const request = (name: string): Promise<unknown> =>
     desk.request(agent, { ...form, name, password: '' }, 1000)
@@ -553,6 +570,12 @@ void test('of two requests that read alike, only one is saved under the name ask
   const second = request('ï½dmin  one')
   const filled = { type: 'fill' as const, username: 'u', password: 'typed', allowAgents: false }
   const cardId = (): number => promptOf(desk)?.id ?? 0
+  // The account is written and the permission is not: its own name is not another's.
+  writes = 1
+  await assert.rejects(desk.answer(cardId(), { ...filled, allowAgents: true }), /disk full/)
+  const again = promptOf(desk)
+  assert.equal(again?.kind === 'add' && again.isNameTaken, false)
+  writes = Infinity
   await desk.answer(cardId(), filled)
   assert.equal(await first, 'yes')
   const left = cardId()
