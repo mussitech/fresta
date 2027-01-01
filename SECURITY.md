@@ -44,6 +44,8 @@ reproduce it. Only the latest release gets fixes.
   agent is refused when it differs from a saved one of the site only in spaces, letter case or letter
   forms, but letters of another script that look the same are accepted. Accounts that you saved for an
   agent before this version have no such label, and notifications and the system's question show none.
+  An account that you save after signing in by hand has no such label, even if an agent typed its username on
+  the page.
   An account that an agent created before this version may be labelled as asked for by an agent although
   you have since typed its nickname or username yourself.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
@@ -65,7 +67,8 @@ reproduce it. Only the latest release gets fixes.
   accounts. This does not stop an agent that can also run programs on your computer as you: it can copy
   such a file elsewhere, give it a second name outside that folder, or swap a file right after the check.
   Nor is it known to hold for a folder inside it that you moved elsewhere, named by its new place, or, on
-  Windows, for one named through a network share that starts inside it.
+  Windows, for one named through a network address, other than this drive's own share on `localhost`, that
+  does not identify it as the same folder (as WSL's may not), or that starts inside it.
   Not covered: a public name, a tunnel, your router's public address that leads back to this computer
   or your network, or the global IPv6 address of another device of your network counts as a public site; what is written to a download before its hash is first taken,
   while it is being saved or right after, passes as what arrived; and the private copies are files of

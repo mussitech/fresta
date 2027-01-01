@@ -723,6 +723,7 @@ export const es: Texts = {
     why: 'Se queda en este ordenador. Los agentes solo ven el apodo.',
     byEmail: 'Este sitio entra por correo, sin contraseña.',
     noUsername: 'La página no indicó quién entró. Rellénalo para encontrar la cuenta después.',
+    asCopy: 'Esa cuenta ha cambiado o ya no está: esto guarda una nueva.',
     updateButton: 'Actualizar',
     saveButton: 'Guardar',
   },

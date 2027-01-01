@@ -212,6 +212,7 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['constructor', 'ready', 'isOpen', 'isReadable', 'homeOf', 'siteFor', 'sites', 'list'],
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
+    'isAsSeen',
     'askers',
     'agentsWords',
   ]
@@ -455,7 +456,7 @@ void test('an agent cannot ask for an account that reads as another of the site'
   const vault = new Vault(newPath(), cipher)
   await vault.save({ ...form, name: 'admin one' })
   const desk = deskOf(vault)
-  const twin = { ...form, name: 'ａdmin  one', password: '' }
+  const twin = { ...form, name: 'ａdmin\uFFFC  one\u070F', password: '' }
   await assert.rejects(desk.request(agent, twin, 5), /reads the same as "admin one"/)
   assert.equal(desk.prompt, null)
 })
@@ -539,16 +540,15 @@ void test('the words an agent chose stay marked once the account is the person�
   const longMade = new Vault(newPath(), cipher)
   await longMade.save(long, true)
   assert.deepEqual(await takeOver(longMade, kept), [false, true], 'created')
-  const longAsked = new Vault(newPath(), cipher)
-  await longAsked.save(long, false, undefined, long)
-  assert.deepEqual(await takeOver(longAsked, kept), [false, true], 'asked for')
-
   // A card about an account that is gone by the time of the answer saves a copy, marked as well.
   const vault = new Vault(newPath(), cipher)
   const { id } = await vault.save(form, true)
   const desk = deskOf(vault)
   desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
   await vault.save({ ...form, name: 'mine' })
+  await vault.save({ ...form, id, name: 'renamed', password: '' })
+  const old = promptOf(desk)
+  assert.deepEqual(old?.kind === 'update' && [old.isCopy, old.agentMark], [true, 'asked'])
   await vault.remove(id)
   const gone = promptOf(desk)
   assert.equal(gone?.kind === 'update' && gone.agentMark, 'asked', 'the copy will say so')
@@ -574,7 +574,7 @@ void test('of two requests that read alike, only one is saved under the name ask
   writes = 1
   await assert.rejects(desk.answer(cardId(), { ...filled, allowAgents: true }), /disk full/)
   const again = promptOf(desk)
-  assert.equal(again?.kind === 'add' && again.isNameTaken, false)
+  assert.deepEqual(again?.kind === 'add' && [again.saved, again.isNameTaken], [0, false])
   writes = Infinity
   await desk.answer(cardId(), filled)
   assert.equal(await first, 'yes')

@@ -753,6 +753,7 @@ export const en = {
     why: 'It stays on this computer. Agents see only the nickname.',
     byEmail: 'This site signs you in by email, without a password.',
     noUsername: 'The page did not say who signed in. Fill it in to find the account later.',
+    asCopy: 'That account has changed or is gone: this saves a new one.',
     updateButton: 'Update',
     saveButton: 'Save',
   },

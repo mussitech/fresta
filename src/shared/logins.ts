@@ -1,5 +1,6 @@
 import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
+import { UNMARKED } from './unseen.ts'
 
 /** How a site lets this account in. */
 export type LoginKind = 'password' | 'email'
@@ -163,6 +164,8 @@ export type SiteDetails = Omit<SiteInfo, 'origin'>
 export interface LoginForm {
   /** The account being edited: an empty password or key then keeps the saved one. */
   id?: string
+  /** The account this request of an agent already saved, while not all it asked for is done. */
+  savedId?: string
   origin: string
   name: string
   username: string
@@ -357,8 +360,15 @@ export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
-    | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string; agentMark?: AgentMark | null }
+    | { kind: 'save'; username: string; hasPassword: boolean; saved?: number }
+    | {
+        kind: 'update'
+        username: string
+        name: string
+        agentMark?: AgentMark | null
+        /** The account is no longer as the card took it: a new one is saved. */
+        isCopy?: boolean
+      }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
@@ -375,14 +385,11 @@ export type LoginAnswer =
   /** `name` is another nickname, once the one the agent gave was refused. */
   | { type: 'fill'; username: string; password: string; allowAgents: boolean; name?: string }
 
+const UNREAD = new RegExp(String.raw`[\p{Default_Ignorable_Code_Point}${UNMARKED}]`, 'gu')
+
 /** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
 export const readingOf = (text: string): string =>
-  text
-    .normalize('NFKC')
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .toLowerCase()
+  text.normalize('NFKC').replace(UNREAD, '').replace(/\s+/gu, ' ').trim().toLowerCase()
 
 /** The one of these accounts that a new one with this name would pass for. */
 export const twinOf = <Account extends { name: string }>(

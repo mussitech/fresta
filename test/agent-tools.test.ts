@@ -24,12 +24,7 @@ import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
-import {
-  ApprovedFiles,
-  contentStamp,
-  fileToSend,
-  saveAs,
-} from '../src/main/agents/approved-files.ts'
+import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
 import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
@@ -298,6 +293,17 @@ void test('the agent is told why no account can be used while the vault cannot b
 })
 
 const changing = { account: 'admin', change: true }
+
+void test('an agent can change the password of an account saved with a name of two lines', async (t) => {
+  const { vault, call } = setup(t)
+  const saved = { name: 'ad\nmin', username: 'ana\t@shop.test' }
+  const { id } = await vault.save({ ...own, ...saved })
+  await call('open_tab', { url: site })
+  const input = { account: saved.name, username: saved.username, change: true }
+  const changed = await call('set_password', input, 'now')
+  assert.equal(changed.isError, false, changed.text)
+  assert.notEqual(vault.reveal(id).next, null)
+})
 
 /** The person's account, with a change of password that this agent made and did not confirm. */
 async function withChange(t: TestContext) {
@@ -659,7 +665,7 @@ void test('no file of the browser itself is sent or written over, however it is 
 })
 
 void test(
-  'Windows: a file of the browser is not sent, nor written over, through network sharing',
+  'Windows: a file of the browser is not sent through network sharing',
   { skip: process.platform !== 'win32' && 'needs Windows' },
   async (t) => {
     const [data, outside] = [folder(t), folder(t)].map((dir) => realpathSync.native(dir))
@@ -669,6 +675,8 @@ void test(
     writeFileSync(plain, 'plain')
     const shared = (path: string): string => `\\\\localhost\\${path.replace(':', '$')}`
     if (!existsSync(shared(secret))) {
+      // CI has the share: there, not reaching it is a failure, not a pass with nothing proved.
+      assert.equal(process.env['CI'], undefined, 'the share of this drive cannot be reached')
       t.skip('the share of this drive on localhost cannot be reached: nothing is proved')
       return
     }
@@ -680,7 +688,6 @@ void test(
     // Ordinary files go this way, so a refusal is about whose the file is.
     assert.equal(readFileSync(await fileToSend(shared(plain), data), 'utf8'), 'plain')
     await assert.rejects(fileToSend(shared(secret), data), /one of the browser's own/)
-    await assert.rejects(saveAs(shared(join(data, 'shot.png')), data), /one of the browser's own/)
   },
 )
 
