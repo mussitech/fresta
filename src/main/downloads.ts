@@ -323,8 +323,10 @@ export class Downloads {
     page: DownloadPage,
     author: Author,
     requestId?: number,
+    initiator?: string,
   ): void {
-    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author, requestId)
+    if (this.#disposed) return
+    this.#starts.requested(url, resourceType, page, author, requestId, initiator)
   }
 
   /** A request is over: one that did not become a download by now does not answer for another. */
@@ -659,7 +661,7 @@ export class Downloads {
       askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
       // Who drives a page, and where an agent sent it, went with the profile.
-      { ofMove: () => undefined, now: () => ({ by: 'unknown' }) },
+      { ofMove: () => undefined, awaits: () => false, now: () => ({ by: 'unknown' }) },
     )
     if (start.by !== 'person') {
       item.cancel()

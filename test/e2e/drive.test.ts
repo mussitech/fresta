@@ -117,11 +117,16 @@ const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 
-/** The pages of the browser, its own screens too. */
-async function pagesOf(profile: string): Promise<z.output<typeof TARGETS>> {
+/** All that the debugger of the browser can talk to, the frames of the PDF viewer too. */
+async function targetsOf(profile: string): Promise<z.output<typeof TARGETS>> {
   const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
   const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
-  return TARGETS.parse(await list.json()).filter(({ type }) => type === 'page')
+  return TARGETS.parse(await list.json())
+}
+
+/** The pages of the browser, its own screens too. */
+async function pagesOf(profile: string): Promise<z.output<typeof TARGETS>> {
+  return (await targetsOf(profile)).filter(({ type }) => type === 'page')
 }
 
 /** Talks to the debugger of one page. */
@@ -248,6 +253,60 @@ async function downloads(profile: string): Promise<string> {
     if (name.endsWith('downloads.json')) return readFile(join(profile, name), 'utf8')
   }
   return ''
+}
+
+/** One page with nothing on it, which the viewer of Chromium opens all the same. */
+const STATEMENT = `%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF`
+
+/** Where the Download of the PDF viewer is, which is inside its shadow trees. */
+const VIEWER_DOWNLOAD = `(() => {
+  const find = (root, selector) => root.querySelector(selector) ??
+    [...root.querySelectorAll('*')].reduce(
+      (hit, { shadowRoot }) => hit ?? (shadowRoot && find(shadowRoot, selector)), null)
+  const controls = find(document, 'viewer-download-controls')
+  const button = controls?.shadowRoot && find(controls.shadowRoot, '#save, #download')
+  const box = !button?.disabled && button?.getBoundingClientRect()
+  return box && box.width > 0 ? JSON.stringify(box) : undefined
+})()`
+
+/**
+ * The person's press on the Download of the PDF viewer in the tab at `url`, until the browser lists
+ * the file. Gives what it lists then.
+ */
+async function saveFromViewer(signal: AbortSignal, profile: string, url: string): Promise<string> {
+  await until(signal, async () => {
+    const targets = await targetsOf(profile)
+    const viewer = targets.find(
+      (target) =>
+        target.url.startsWith('chrome-extension://') && target.url.endsWith('/index.html'),
+    )
+    const tab = targets.find((target) => target.type === 'page' && target.url === url)
+    if (!viewer || !tab) return false
+    const inside = await debuggerOf(viewer.webSocketDebuggerUrl)
+    const page = await debuggerOf(tab.webSocketDebuggerUrl)
+    try {
+      const { value } = EVALUATED.parse(
+        await inside.send('Runtime.evaluate', {
+          expression: VIEWER_DOWNLOAD,
+          returnByValue: true,
+        }),
+      ).result
+      if (value === undefined) return false
+      const box = BOX.parse(JSON.parse(value))
+      // The viewer fills the tab, so its points are the tab's.
+      await page.click({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 'left')
+    } finally {
+      inside.close()
+      page.close()
+    }
+    return (await downloads(profile)).includes('doc.pdf')
+  })
+  return downloads(profile)
 }
 
 /** A test that timed out does not go on asking. */
@@ -529,6 +588,56 @@ void test(
       "it was taken for the agent's",
     )
     while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
+  },
+)
+
+// The viewer asks for the file with no gesture and, here, no page named: only its request tells whose.
+void test(
+  'what a person saves from the PDF viewer, in a tab the agent opened it in, downloads as theirs',
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, profile, origin } = await drive(
+      context,
+      (request, response) => {
+        const isPdf = request.url === '/doc.pdf'
+        response.setHeader('content-type', isPdf ? 'application/pdf' : 'text/html')
+        response.end(isPdf ? STATEMENT : '')
+      },
+      { agentDownloads: 'ask' },
+    )
+    await call('navigate', { to: `${origin}/doc.pdf` })
+    const listed = await saveFromViewer(context.signal, profile, `${origin}/doc.pdf`)
+    const mine = join(profile, 'got', 'doc.pdf')
+    assert.ok(listed.includes(JSON.stringify(mine)), "it was taken for the agent's")
+  },
+)
+
+void test(
+  'so does a PDF they opened by a link after the agent reloaded the tab',
+  { timeout: 90_000 },
+  async (context) => {
+    const asked = new Set<string>()
+    const { call, clickPage, profile, origin } = await drive(
+      context,
+      (request, response) => {
+        asked.add(request.url ?? '')
+        const isPdf = request.url === '/doc.pdf'
+        response.setHeader('content-type', isPdf ? 'application/pdf' : 'text/html')
+        response.end(
+          isPdf ? STATEMENT : '<a href="/doc.pdf" style="display:block;height:100vh">Statement</a>',
+        )
+      },
+      { agentDownloads: 'ask' },
+    )
+    await call('navigate', { to: 'reload' })
+    // A page that has not drawn yet drops what is pressed.
+    await until(context.signal, async () => {
+      await clickPage('', 'left')
+      return asked.has('/doc.pdf')
+    })
+    const listed = await saveFromViewer(context.signal, profile, `${origin}/doc.pdf`)
+    const mine = join(profile, 'got', 'doc.pdf')
+    assert.ok(listed.includes(JSON.stringify(mine)), "it was taken for the agent's")
   },
 )
 

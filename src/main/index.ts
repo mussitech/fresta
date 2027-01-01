@@ -763,6 +763,7 @@ function startApp(): void {
           const agent = target.tools?.moveOf(pageId, url, asking)
           return agent === undefined ? undefined : authorOf(agent, find)
         },
+        awaits: (pageId, url) => target.tools?.awaits(pageId, url) ?? false,
         now: (pageId) => authorOf(target.tools?.driverOf(pageId), find),
       },
       partition,
@@ -806,7 +807,8 @@ function startApp(): void {
           if (page) {
             const { url, resourceType, id } = details
             const author = authorSending(target, page.id, url, resourceType)
-            target.downloads.requested(url, resourceType, page, author, id)
+            const initiator = details.initiatorOrigin
+            target.downloads.requested(url, resourceType, page, author, id, initiator)
           }
           const decision = decideBeforeRequest({
             url: details.url,

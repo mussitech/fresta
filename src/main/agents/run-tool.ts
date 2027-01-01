@@ -310,9 +310,12 @@ export class ToolRunner {
       }
       if (isPersons) {
         this.touched(tab)
-        this.#leavingByPerson.delete(tab)
-        // A frame that loads leaves the main one as it was, with what an agent asked of it.
-        if (isMainFrame) this.#moves.forget(tab)
+        // A frame that loads leaves the main one as it was, with what an agent asked of it and what
+        // the control has yet to load there.
+        if (isMainFrame) {
+          this.#leavingByPerson.delete(tab)
+          this.#moves.forget(tab)
+        }
       } else this.#moves.began(tab, url, isBrowsers, isMainFrame)
     })
     contents.once('destroyed', () => {
@@ -343,6 +346,11 @@ export class ToolRunner {
   /** The agent whose move of the tab this download may answer. */
   moveOf(tab: number, url: string, asking: Asking): string | undefined {
     return this.#moves.ownerOf(tab, url, asking)
+  }
+
+  /** Whether what an agent sent the tab to has yet to be asked of the network. */
+  awaits(tab: number, url: string): boolean {
+    return this.#moves.awaits(tab, url)
   }
 
   /**

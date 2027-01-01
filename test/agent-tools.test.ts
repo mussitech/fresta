@@ -1163,6 +1163,7 @@ async function browser(t: TestContext) {
       const by = runner.moveOf(id, url, asking)
       return by === undefined ? undefined : authorOf(by, find)
     },
+    awaits: (id, url) => runner.awaits(id, url),
     now: authorNow,
   }
   return {
@@ -1250,6 +1251,7 @@ async function movedTab(t: TestContext) {
         const by = runner.moveOf(id, address, asking)
         return by === undefined ? undefined : authorOf(by, find)
       },
+      awaits: (id, address) => runner.awaits(id, address),
       now: (id) => authorOf(runner.driverOf(id), find),
     }).by
   /** A new document begins to load: by the browser itself, or by a page. */
@@ -1288,8 +1290,9 @@ async function movedTab(t: TestContext) {
       web.events.emit('did-start-navigation', details)
     },
     /** The request of a download the page asks for by itself. */
-    request: (url = file): void => {
-      starts.requested(url, 'other', page, authorOf(runner.senderOf(1, url, 'other'), find))
+    request: (url = file, initiator = ''): void => {
+      const author = authorOf(runner.senderOf(1, url, 'other'), find)
+      starts.requested(url, 'other', page, author, undefined, initiator)
     },
     /** All that Electron says of a page that rewrites its address, moves inside it and commits. */
     pageEvents: () => {
@@ -1345,7 +1348,34 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     async (m) => {
       await m.go()
       m.answered()
+      m.request(m.file, site)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    'a download asked for as one is of who sent its request, though it names no page',
+    'person',
+    async (m) => {
+      await m.go()
       m.request()
+      return m.download()
+    },
+  ],
+  [
+    'a request that a page sent does not speak for a download that names none',
+    'agent',
+    async (m) => {
+      await m.go()
+      m.request(m.file, site)
+      return m.download()
+    },
+  ],
+  [
+    'nor for one that names it, while the address the agent asked for is on its way',
+    'agent',
+    async (m) => {
+      await m.go('reload')
+      m.request(m.file, site)
       return m.download(m.file, site)
     },
   ],
@@ -1526,8 +1556,8 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "a page's decoy of the agent's address does not use up the agent's request",
-    'agent',
+    "the agent's request is spent once it answers, though another waits beside it",
+    'person',
     async (b) => {
       await b.key()
       b.asks('a')
@@ -1710,16 +1740,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.asks('a')
       b.close()
       return b.arrives(['a'], null)
-    },
-  ],
-  [
-    "the agent's typed address, its tab closed as the download began",
-    'agent',
-    async (b) => {
-      await b.key()
-      b.asks('a')
-      b.close()
-      return b.arrives(['a'], null, '')
     },
   ],
   [
