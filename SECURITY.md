@@ -44,6 +44,8 @@ reproduce it. Only the latest release gets fixes.
   agent is refused when it differs from a saved one of the site only in spaces, letter case or letter
   forms, but letters of another script that look the same are accepted. Accounts that you saved for an
   agent before this version have no such label, and notifications and the system's question show none.
+  An account that an agent created before this version may be labelled as asked for by an agent although
+  you have since typed its nickname or username yourself.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.
