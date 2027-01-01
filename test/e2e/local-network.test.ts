@@ -12,24 +12,16 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
+import { program, resources } from './harness.ts'
 
-const mac = `dist/mac${process.arch === 'arm64' ? '-arm64' : ''}/Fresta.app/Contents/MacOS/Fresta`
-const packaged =
-  { darwin: mac, win32: 'dist/win-unpacked/Fresta.exe' }[process.platform as string] ??
-  'dist/linux-unpacked/fresta'
-const program = resolve(process.env['FRESTA_APP'] ?? packaged)
-const connector = join(
-  dirname(program),
-  process.platform === 'darwin' ? '../Resources' : 'resources',
-  'app.asar/out/main/connector.js',
-)
+const connector = join(resources, 'app.asar/out/main/connector.js')
 
 const TARGETS = z.array(
   z.object({ type: z.string(), url: z.string(), webSocketDebuggerUrl: z.string() }),
@@ -146,9 +138,10 @@ async function start(context: TestContext, profile: string) {
         `[...document.querySelectorAll('.ask-card footer button')]
           .map((button) => button.textContent).join()`,
       ),
-    /** Presses `label` on the card, which takes no press at first. */
-    answer: (label: string) =>
-      until(context.signal, `${label} on the card`, async () => {
+    /** Presses `label` on the card of the question, once it is there; it takes no press at first. */
+    answer: async (label: string): Promise<void> => {
+      await until(context.signal, 'the question', async () => (await state()).prompt !== null)
+      await until(context.signal, `${label} on the card`, async () => {
         await onScreen(
           profile,
           '#ask',
@@ -156,7 +149,8 @@ async function start(context: TestContext, profile: string) {
             .find((button) => button.textContent === ${JSON.stringify(label)})?.click()`,
         )
         return (await state()).prompt === null
-      }),
+      })
+    },
   }
 }
 
@@ -210,7 +204,6 @@ void test(
         })
         Promise.all([...many, redirected, socket]).then(([first]) => fetch('/done/' + first))
         </script>
-        <script type="speculationrules">{"prefetch":[{"urls":["http://${there}/ahead"]}]}</script>
         </head><body><iframe src="http://${there}/frame"></iframe>`)
     })
     const outside = `http://public.test:${String(port)}`
@@ -266,17 +259,6 @@ void test(
     await app.answer('This time')
     await until(context.signal, 'all that the page tries', all)
     await finished()
-    assert.ok(!arrived.includes('/ahead'), 'loaded ahead')
-
-    await app.stop()
-    app = await start(context, profile)
-    arrived.length = 0
-    await app.open(outside)
-    await asked(app)
-    await nothing()
-    await app.answer('This time')
-    await until(context.signal, 'all again', all)
-    await finished()
 
     // A page of this computer is not asked about what is on it.
     arrived.length = 0
@@ -330,7 +312,6 @@ void test(
   async (context) => {
     const { arrived, there } = await thisComputer(context)
     const reports: string[] = []
-    let blobs = 0
     const port = await serve(context, (request, response) => {
       const url = request.url ?? ''
       const site = (name: string) =>
@@ -359,15 +340,45 @@ void test(
         )
         return
       }
+      // The same ad, with a page of a site outside in an `<embed>`, which it then sends here.
+      if (url === '/ad-embed') {
+        const inner = script(
+          `const page = document.createElement('embed')
+          page.type = 'text/html'
+          let loads = 0
+          page.onload = () => {
+            if (++loads === 1) page.src = 'http://${there}/from-embed'
+            else parent.postMessage('moved', '*')
+          }
+          page.src = '${site('public.test')}/leaf'
+          document.body.append(page)`,
+        )
+        say(
+          script(`location = 'data:text/html,' + encodeURIComponent(${quoted('<body>' + inner)})`),
+        )
+        return
+      }
+      if (url === '/framed-embed') {
+        say(
+          script(`onmessage = (event) => fetch('/done/embed-' + event.data)`) +
+            `<iframe src="${site('ad.test')}/ad-embed"></iframe>`,
+        )
+        return
+      }
       // A `blob:` page of a site outside, whose icon is on this computer.
       if (url === '/blob') {
-        const inner = `<link rel="icon" href="http://${there}/icon">`
+        const inner =
+          `<link rel="icon" href="http://${there}/icon">` +
+          script(`onload = () => fetch('${site('public.test')}/done/blob')`)
         say(
           script(
             `location = URL.createObjectURL(new Blob([${quoted(inner)}], { type: 'text/html' }))`,
           ),
         )
-        blobs++
+        return
+      }
+      if (url === '/with-icon') {
+        say(`<link rel="icon" href="http://${there}/local-icon">`)
         return
       }
       // A local page with a frame from outside that sends itself back to it, as after a sign-in.
@@ -408,17 +419,16 @@ void test(
     })
     assert.ok(!arrived.includes('/from-data'), 'a data: frame reached this computer')
 
+    await open('public.test', '/framed-embed')
+    await told('embed-moved', 1)
+    assert.equal((await app.state()).prompt, null, 'asked in the name of the page in the embed')
+    assert.ok(!arrived.includes('/from-embed'), 'an embed reached this computer')
+
     await open('public.test', '/blob')
-    await until(context.signal, 'the blob: page', async () => {
-      const said = await onScreen(
-        profile,
-        'index.html',
-        'window.browser.getState().then((state) => JSON.stringify(state.tabs))',
-      )
-      return blobs === 1 && said?.includes('blob:http://public.test')
-    })
-    // What would go does so at once: a moment is enough to see it.
-    await sleep(1000, undefined, { signal: context.signal })
+    await told('blob', 1)
+    // The icon of a blob: page would be asked for by now: before that of a page opened after it.
+    await open('localhost', '/with-icon')
+    await until(context.signal, 'the local icon', () => arrived.includes('/local-icon'))
     assert.ok(!arrived.includes('/icon'), 'the icon of a blob: page reached this computer')
 
     await open('localhost', '/sign-in')

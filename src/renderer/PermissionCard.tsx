@@ -51,7 +51,9 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
     </button>
   )
   const isNetwork = first === 'local-network'
-  const why = [isNetwork && words.reachesWhy, prompt.canKeep && words.why].filter(Boolean).join(' ')
+  const why = [isNetwork && words.reachesWhy, prompt.canChange && words.why]
+    .filter(Boolean)
+    .join(' ')
   const hasDescription = isSharing || why !== ''
   return (
     <section

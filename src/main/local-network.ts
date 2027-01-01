@@ -54,25 +54,40 @@ export function isFromOutsideIn(pageAddress: string, url: string): boolean {
 const addressOfItsOwn = /^(https?|file):/
 
 /**
- * The address of who asks when the request names no site: a sandboxed or `data:` frame. Only an
- * `srcdoc` frame is what its parent wrote, so only from it is the parent asked; nothing when it is
- * not sure, as another site's name would then be used.
+ * The resource types that can hold a page, besides the `mainFrame`: a frame, and an `<object>` or
+ * `<embed>`. Their requests are judged as a frame that goes somewhere.
+ */
+const HOLDS_A_PAGE: ReadonlySet<string> = new Set(['subFrame', 'object'])
+
+/** The address a frame counts by: that of a `blob:` one is the address inside it. */
+const countsBy = (address: string): string =>
+  address.startsWith('blob:') ? (URL.parse(address)?.origin ?? 'null') : address
+
+/**
+ * The address of who asks when the request names no site: a sandboxed or `data:` frame. A sandboxed
+ * one counts by the address it came from. Only an `srcdoc` frame is what its parent wrote, so only
+ * from it is the parent asked; nothing when it is not sure, as another site's name would then be
+ * used.
  */
 function addressOfAsker(
   frame: FrameLike | null | undefined,
   isNavigation: boolean,
 ): string | undefined {
-  // A new frame has no document yet: it is the one above that sends it somewhere.
-  let one = isNavigation && /^(about:blank)?$/.test(frame?.url ?? '') ? frame?.parent : frame
+  // A new frame has no address yet: it is the one above that sends it somewhere. An `about:blank`
+  // one has a document already, which may be of anyone.
+  let one = isNavigation && frame?.url === '' ? frame.parent : frame
   while (one?.url.startsWith('about:srcdoc')) one = one.parent
-  if (!one || !addressOfItsOwn.test(one.url)) return undefined
+  if (!one) return undefined
+  const address = countsBy(one.url)
+  if (!addressOfItsOwn.test(address)) return undefined
   // A frame that loads a page names the document it leaves, and anyone above may have sent it:
   // sure only when all the way up is of here.
   for (let up = isNavigation ? one : null; up; up = up.parent) {
     if (up.url.startsWith('about:srcdoc')) continue
-    if (!addressOfItsOwn.test(up.url) || isOutside(up.url)) return undefined
+    const above = countsBy(up.url)
+    if (!addressOfItsOwn.test(above) || isOutside(above)) return undefined
   }
-  return one.url
+  return address
 }
 
 /**
@@ -89,8 +104,8 @@ export function localNetworkVerdict(
   if (resourceType === 'mainFrame' || !isToLocalNetwork(url)) return pass
   if (initiatorOrigin === undefined && !hasPage) return pass
   // A frame that goes back to the site of the tab, as after a sign-in or a payment elsewhere.
-  const isNavigation = resourceType === 'subFrame'
-  if (isNavigation && URL.parse(url)?.origin === tabOrigin) return pass
+  if (resourceType === 'subFrame' && URL.parse(url)?.origin === tabOrigin) return pass
+  const isNavigation = HOLDS_A_PAGE.has(resourceType)
   const from =
     initiatorOrigin === undefined || initiatorOrigin === 'null'
       ? addressOfAsker(request.frame, isNavigation)
@@ -154,11 +169,11 @@ export interface RefusedReach {
 /** Why it was refused and what can be done, which is not the same for every site and tab. */
 function adviceOn({ site, isDenied, isOwnSession }: RefusedReach): string {
   if (site === 'null') {
-    return 'A page with no site of its own, such as a sandboxed or data: frame, cannot be allowed.'
+    return 'A page with no site of its own, such as a data: frame, cannot be allowed.'
   }
   if (isOwnSession) {
     return (
-      `This tab has a session of its own, where no yes of the person for ${site} counts. ` +
+      `This tab has a session of its own, where no yes given elsewhere for ${site} counts. ` +
       'Open the page in an ordinary tab, without "session".'
     )
   }

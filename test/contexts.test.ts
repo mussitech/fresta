@@ -73,8 +73,12 @@ function makePage(session: FakeSession): FakePage {
     once: (event, listener) => {
       listeners[event].add(listener)
     },
-    off: (event, listener) => {
-      listeners[event].delete(listener)
+    // No page of these tests fails to load.
+    on: () => undefined,
+    off: (event: string, listener: unknown) => {
+      for (const [name, set] of Object.entries(listeners)) {
+        for (const one of set) if (name === event && one === listener) set.delete(one)
+      }
     },
     emit: (event) => {
       for (const listener of [...listeners[event]]) {

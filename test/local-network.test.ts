@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -9,7 +9,6 @@ import {
   isToLocalNetwork,
   localNetworkVerdict,
   OwnRequests,
-  RefusedReaches,
   type LocalNetworkRequest,
 } from '../src/main/local-network.ts'
 import { Permissions, type PermissionPageLike } from '../src/main/permissions.ts'
@@ -57,6 +56,7 @@ void test('the order of the decisions', () => {
   })
   const local = 'http://localhost:3000/'
   const loading = { resourceType: 'subFrame' }
+  const held = { resourceType: 'object' }
   const inData = 'data:text/html,x'
   const page = 'https://a.example/x'
   const rows: [string, Partial<LocalNetworkRequest>, boolean | undefined, string][] = [
@@ -81,9 +81,25 @@ void test('the order of the decisions', () => {
     ['a data: frame of a local page', noSite(inData, local), true, 'refuse'],
     ['a srcdoc in a data: frame', noSite('about:srcdoc', inData, local), true, 'refuse'],
     ['a blank frame of no site', noSite('about:blank', inData, local), true, 'refuse'],
-    ['a sandboxed blob: frame', noSite('blob:https://a.example/1', local), true, 'refuse'],
+    ['a blob: preview of no site', noSite('blob:null/1', local), true, 'refuse'],
+    ['a sandboxed blob: of a local page', noSite(`blob:${local}1`, local), false, 'pass'],
+    ['a sandboxed blob: of a public page', noSite('blob:https://a.example/1'), undefined, 'ask'],
     ['a new frame of a local sandbox', { ...loading, ...noSite('', local) }, false, 'pass'],
     ['a new frame of a data: one', { ...loading, ...noSite('', inData, local) }, true, 'refuse'],
+    ['a blank frame is not new', { ...loading, ...noSite('about:blank', local) }, true, 'refuse'],
+    // An `<object>` or `<embed>` holds a page: it names the one it leaves, as a frame does.
+    [
+      'an embed of a data: one',
+      { ...held, ...noSite('https://a.example/', inData) },
+      true,
+      'refuse',
+    ],
+    [
+      'an embed does not go back',
+      { ...held, url: `${local}back`, tabOrigin: 'http://localhost:3000' },
+      undefined,
+      'refuse',
+    ],
     // A frame that loads names the page it leaves, which is not who sends it.
     ['a data: frame sends its own', { ...loading, ...noSite(local, inData) }, true, 'refuse'],
     [
@@ -118,26 +134,58 @@ void test('what a page loads ahead, and the browser on its own, stay out', () =>
   assert.equal(own.step(2, 'http://192.168.0.1/'), true, 'asked for there from the start')
 })
 
-void test('many requests are one question, and each is answered once when the page goes', () => {
+/** Permissions kept in a file of their own, with a page that asks them. */
+function asking() {
   const session = {
     isPersistent: () => true,
     setPermissionCheckHandler: () => undefined,
     setPermissionRequestHandler: () => undefined,
   }
   const listeners = new Map<string, () => void>()
+  const failures: Parameters<PermissionPageLike['on']>[1][] = []
   const page: PermissionPageLike = {
     session,
     isDestroyed: () => false,
     send: () => undefined,
     once: (event, listener) => listeners.set(event, listener),
+    on: (event, listener) => {
+      failures.push(listener)
+      listeners.set(event, () => undefined)
+    },
     off: (event) => listeners.delete(event),
   }
-  const permissions = new Permissions<PermissionPageLike>(
-    join(mkdtempSync(join(tmpdir(), 'fresta-lna-')), 'permissions.json'),
-    () => false,
-    () => undefined,
-  )
-  permissions.watch(session)
+  const path = join(mkdtempSync(join(tmpdir(), 'fresta-lna-')), 'permissions.json')
+  const open = (): Permissions<PermissionPageLike> => {
+    const permissions = new Permissions<PermissionPageLike>(
+      path,
+      () => false,
+      () => undefined,
+    )
+    permissions.watch(session)
+    return permissions
+  }
+  const fail = (errorCode: number, isMainFrame: boolean): void => {
+    for (const failed of failures) failed(null, errorCode, '', '', isMainFrame)
+  }
+  return { session, page, listeners, path, open, fail }
+}
+
+void test('no yes to a site without HTTPS is written', async () => {
+  const { session, page, path, open } = asking()
+  const permissions = open()
+  for (const site of ['http://a.example', 'https://a.example']) {
+    permissions.askLocalNetwork(page, site, () => undefined)
+    await permissions.answer(permissions.pendingEntries()[0]?.id ?? 0, 'always')
+  }
+  assert.doesNotMatch(readFileSync(path, 'utf8'), /http:/)
+  const again = open()
+  assert.equal(again.localNetworkAnswer(session, 'https://a.example'), true)
+  assert.equal(again.localNetworkAnswer(session, 'http://a.example'), undefined)
+})
+
+void test('many requests are one question, and each is answered once when the page goes', () => {
+  const { page, listeners, open, fail } = asking()
+  const permissions = open()
   const answers: boolean[] = []
   for (let request = 0; request < 500; request++) {
     permissions.askLocalNetwork(page, 'https://a.example', (allowed) => answers.push(allowed))
@@ -146,21 +194,13 @@ void test('many requests are one question, and each is answered once when the pa
   assert.equal(permissions.pendingEntries()[0]?.canKeep, true)
   permissions.askLocalNetwork(page, 'http://a.example', () => undefined)
   assert.equal(permissions.pendingEntries()[1]?.canKeep, false, 'no yes is kept without HTTPS')
-  assert.equal(listeners.size, 3)
-  listeners.get('render-process-gone')?.()
+  assert.equal(listeners.size, 4)
+  // A load given up, or of a frame, leaves the page that asks where it is.
+  fail(-3, true)
+  fail(-105, false)
+  assert.equal(permissions.pendingEntries().length, 2)
+  fail(-105, true)
+  assert.equal(permissions.pendingEntries().length, 0)
   permissions.dispose()
   assert.deepEqual(answers, Array<boolean>(500).fill(false))
-})
-
-void test('an agent is told what can be done about each refusal', () => {
-  const note = (site: string, isDenied: boolean, isOwnSession: boolean): string => {
-    const refused = new RefusedReaches()
-    refused.add('agent', { site, url: 'http://127.0.0.1/', isDenied, isOwnSession })
-    return refused.take('agent') ?? ''
-  }
-  assert.match(note('https://a.example', false, false), /choose "Always here"/)
-  assert.match(note('http://a.example', false, false), /choose "This time"/)
-  assert.match(note('https://a.example', true, false), /Only they can take it back/)
-  assert.match(note('https://a.example', false, true), /a session of its own/)
-  assert.match(note('null', false, false), /cannot be allowed/)
 })

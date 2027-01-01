@@ -16,6 +16,16 @@ import { texts } from './language.ts'
 /** After any of these nobody waits for an answer. */
 const GONE = ['did-navigate', 'destroyed', 'render-process-gone'] as const
 type PageGone = (typeof GONE)[number]
+/** What `did-fail-load` says. */
+type LoadFailed = (
+  event: unknown,
+  errorCode: number,
+  errorDescription: string,
+  validatedURL: string,
+  isMainFrame: boolean,
+) => void
+/** Chromium's `ERR_ABORTED`: the load was given up, and the page that was there still is. */
+const ABORTED = -3
 
 export interface PermissionPageLike {
   readonly session: object
@@ -23,6 +33,8 @@ export interface PermissionPageLike {
   send(channel: string): void
   once(event: PageGone, listener: () => void): unknown
   off(event: PageGone, listener: () => void): unknown
+  on(event: 'did-fail-load', listener: LoadFailed): unknown
+  off(event: 'did-fail-load', listener: LoadFailed): unknown
 }
 
 export interface PermissionSessionLike<P extends PermissionPageLike = PermissionPageLike> {
@@ -93,14 +105,17 @@ interface Pending<P> extends Asked {
   also: Settle[]
 }
 
+/** Whether anything about the question is kept, a No at least: not of a private tab or a screen. */
+const keepsAnswers = ({ permissions, scope }: Asked): boolean =>
+  scope === '' && !isShare(permissions)
+
 /**
  * Whether an answer can be kept: nothing of a private tab or of a screen, nor a yes to reach the
  * local network for a site that anyone on the way to it can write.
  */
-const canKeep = ({ origin, permissions, scope }: Asked): boolean =>
-  scope === '' &&
-  !isShare(permissions) &&
-  (!permissions.includes('local-network') || origin.startsWith('https://'))
+const canKeep = (asked: Asked): boolean =>
+  keepsAnswers(asked) &&
+  (!asked.permissions.includes('local-network') || asked.origin.startsWith('https://'))
 
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : 'null')
@@ -293,6 +308,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
       permissions,
       app,
       canKeep: canKeep(asked),
+      canChange: keepsAnswers(asked),
       ...(agent !== undefined ? { agentId: agent.id, agentName: agent.title } : {}),
     }
   }
@@ -476,10 +492,16 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
       this.#settle((pending) => (pending.id === id ? false : undefined))
     }
     for (const gone of GONE) page.once(gone, drop)
+    // An error page took the place of the one that asked, with no `did-navigate`.
+    const failed: LoadFailed = (_event, errorCode, _description, _url, isMainFrame) => {
+      if (isMainFrame && errorCode !== ABORTED) drop()
+    }
+    page.on('did-fail-load', failed)
     const also: Settle[] = []
     const finish = (allowed: boolean): void => {
       if (!page.isDestroyed()) {
         for (const gone of GONE) page.off(gone, drop)
+        page.off('did-fail-load', failed)
       }
       for (const one of [settle, ...also]) one(allowed)
     }
