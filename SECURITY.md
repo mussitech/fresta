@@ -119,7 +119,8 @@ reproduce it. Only the latest release gets fixes.
   - you ask for a file that Fresta sees no request for, such as one a script the site keeps in the
     background makes, at an address the agent asked for there: by a click or script in the page, or by
     an address, Back, Forward or Reload (also where a page of that site first opened it);
-  - the agent sends the tab, twice in a row, to an address you also asked for there;
+  - the agent uses Back, Forward or Reload and at once moves the tab again, and the file is at an address
+    you also asked for there;
   - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
     you have not used Back, Forward, Reload or the address bar since;
   - a tab closes as a download starts and you press **Retry** for the same address.
@@ -127,9 +128,11 @@ reproduce it. Only the latest release gets fixes.
   Some files are made by the page itself, or by a script the site keeps in the background, and Fresta
   sees no request. For these, read "before the file arrives" for "before the file is asked for".
 
-  Once asked for, a file keeps its owner if the tab closes or changes hands. If Fresta cannot tell whose it is, which a
-  page that floods it with requests can cause even for yours, or the agent left, it is cancelled where it
-  would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
+  Once asked for, a file keeps its owner if the tab closes or changes hands. One exception: a download link
+  that redirects to another site which takes more than five seconds to answer. Its file belongs to whoever
+  used the tab last, so yours can go to the agent, and the agent's can be saved as yours without the
+  question. If Fresta cannot tell whose it is, which a page that floods it with requests can cause even for
+  yours, or the agent left, it is cancelled where it would be asked about. **Retry** makes it yours, where there is one. A sandboxed frame has no site for
   **Always on this site** to cover. After its profile closes, only your downloads go on. This asks before
   the agent gets the file; it is not a sandbox: a program running as your user can read your files without
   Fresta.

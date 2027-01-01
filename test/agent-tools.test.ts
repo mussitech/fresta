@@ -1673,12 +1673,12 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
-    "the agent's request, which names no page, does not speak for what a press started",
+    "the agent's request, which names no page, does not speak for a file a page started",
     'person',
     async (m) => {
       await m.go()
       m.sends()
-      return m.download(m.file, site, true)
+      return m.download(m.file, site)
     },
   ],
   [
