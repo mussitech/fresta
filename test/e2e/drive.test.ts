@@ -172,12 +172,26 @@ void test(
   },
 )
 
+/** What the browser keeps of its downloads. */
+async function downloads(profile: string): Promise<string> {
+  for (const name of await readdir(profile, { recursive: true })) {
+    if (name.endsWith('downloads.json')) return readFile(join(profile, name), 'utf8')
+  }
+  return ''
+}
+
+/** A test that timed out does not go on asking. */
+async function until(signal: AbortSignal, isSo: () => Promise<boolean>): Promise<void> {
+  while (!(await isSo())) await sleep(100, undefined, { signal })
+}
+
 // Hidden, there is nobody to ask: a download taken for the agent's would be refused, not saved.
 void test(
   'what a person presses, in the toolbar or on the page, downloads as theirs',
   { timeout: 90_000 },
   async (context) => {
     let isAutomatic = false
+    let isWhole = false
     const { call, press, profile } = await drive(
       context,
       (request, response) => {
@@ -185,10 +199,21 @@ void test(
           response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
           return
         }
+        if (request.url === '/slow') {
+          // Stays half way until the person cancels it: what is cancelled has a Retry.
+          response.setHeader('content-type', 'text/csv')
+          response.setHeader('content-disposition', 'attachment; filename="slow.csv"')
+          response.setHeader('content-length', '3')
+          if (isWhole) response.end('a,b')
+          else response.write('a')
+          return
+        }
         const start = isAutomatic ? '<script>document.querySelector("a").click()</script>' : ''
         response
           .setHeader('content-type', 'text/html')
-          .end(`<a href="/file" download>Get file</a>${start}`)
+          .end(
+            `<a href="/file" download>Get file</a><a href="/slow" download>Get slowly</a>${start}`,
+          )
       },
       { agentDownloads: 'ask' },
     )
@@ -204,6 +229,25 @@ void test(
     await call('navigate', { to: 'reload' })
     await press('a[href="/file"]')
     await saved('e2e 2.csv')
+    // Retry asks with no page: taken for nobody's, it would be cancelled.
+    const listed = (state: string) => async (): Promise<boolean> =>
+      (await downloads(profile))
+        .split('{')
+        .some((item) => item.includes('slow.csv') && item.includes(`"${state}"`))
+    const pressWhenThere = (selector: string): Promise<void> =>
+      until(context.signal, () =>
+        press(selector).then(
+          () => true,
+          () => false,
+        ),
+      )
+    await press('a[href="/slow"]')
+    await press('[aria-label="Downloads"]')
+    await pressWhenThere('.download-actions [aria-label="Cancel"]')
+    await until(context.signal, listed('cancelled'))
+    isWhole = true
+    await pressWhenThere('.download[data-state="cancelled"] button.secondary.compact')
+    await until(context.signal, listed('completed'))
   },
 )
 
@@ -214,14 +258,23 @@ void test(
   async (context) => {
     const popUp = (to: string): string => `window.open('${to}', '_blank', 'width=300,height=300')`
     const pages: Record<string, string> = {
-      '/': `<script>setTimeout(() => ${popUp('/outer')}, 3000)</script>`,
+      // Opens only once the tab is released, however long that takes.
+      '/': `<script>const wait = async () => {
+        if ((await fetch('/released')).ok) ${popUp('/outer')}
+        else setTimeout(wait, 100)
+      }; wait()</script>`,
       '/outer': `<script>${popUp('/inner')}</script>`,
       '/inner':
         '<a href="/file" download>Get file</a><script>document.querySelector("a").click()</script>',
     }
+    let isReleased = false
     const { call, press, profile } = await drive(
       context,
       (request, response) => {
+        if (request.url === '/released') {
+          response.writeHead(isReleased ? 200 : 404).end()
+          return
+        }
         if (request.url === '/file') {
           response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
           return
@@ -231,14 +284,9 @@ void test(
       { agentDownloads: 'ask' },
     )
     await call('release_tab')
-    const list = async (): Promise<string> => {
-      for (const name of await readdir(profile, { recursive: true })) {
-        if (name.endsWith('downloads.json')) return readFile(join(profile, name), 'utf8')
-      }
-      return ''
-    }
+    isReleased = true
     const first = join(profile, 'got', 'e2e.csv')
-    while (!existsSync(first) && !(await list()).includes('"cancelled"')) {
+    while (!existsSync(first) && !(await downloads(profile)).includes('"cancelled"')) {
       await sleep(50, undefined, { signal: context.signal })
     }
     assert.ok(!existsSync(first), 'it was saved as the download of the person')
