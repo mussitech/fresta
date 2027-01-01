@@ -452,7 +452,7 @@ export const pt: Texts = {
     adBlockRemove: (host) => `Retomar bloqueio em ${host}`,
     data: 'Dados de navegação',
     dataHint:
-      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas ficam.',
+      'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites; suas contas salvas e o que você permitiu aos agentes ficam.',
     clear: {
       idle: 'Limpar dados',
       confirm: 'Sair de todos os sites?',

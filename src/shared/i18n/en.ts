@@ -484,7 +484,7 @@ export const en = {
     adBlockRemove: (host: string) => `Resume blocking on ${host}`,
     data: 'Browsing data',
     dataHint:
-      'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts stay.',
+      'Cookies, cache, history and what sites stored. You will be signed out of every site; your saved accounts and what you allowed agents to do stay.',
     clear: {
       idle: 'Clear data',
       confirm: 'Sign out everywhere?',

@@ -452,7 +452,7 @@ export const es: Texts = {
     adBlockRemove: (host) => `Reanudar bloqueo en ${host}`,
     data: 'Datos de navegación',
     dataHint:
-      'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas se quedan.',
+      'Cookies, caché, historial y lo que guardaron los sitios. Se cerrará tu sesión en todos los sitios; tus cuentas guardadas y lo que permitiste a los agentes se quedan.',
     clear: {
       idle: 'Borrar datos',
       confirm: '¿Cerrar todas las sesiones?',
