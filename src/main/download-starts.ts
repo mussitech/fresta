@@ -12,6 +12,7 @@
  *   the download began. Of several, an agent's comes first, then an unknown one.
  * - None of these: unknown. It is never taken as the person's where agents must ask. So is what an
  *   agent that is no longer known drove, and a request that was dropped to keep the list short.
+ * - A request that ended and did not become a download is forgotten soon after.
  *
  * Only the id of a page is kept: a destroyed one is never read.
  */
@@ -23,6 +24,8 @@ const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame',
 // shortcut: the last ones only; an older request whose tab closed is unknown. Key by request if
 // Electron ever tells which one a download comes from.
 const MOST_KEPT = 500
+/** A download begins before its request ends, or just after: a small file is there at once. */
+const ENDED_LASTS = 5000
 /** What Electron calls a download a page asks for by itself: it goes on after the page is gone. */
 const OUTLIVES_ITS_PAGE = 'other'
 
@@ -65,10 +68,25 @@ export type Start =
   | ({ by: 'agent'; isRetry: boolean; origin?: string } & ByAgent)
 
 interface Request {
+  /** Electron's, which says when it ends. */
+  id: number | undefined
   url: string
   page: Tab
   author: Author
   outlivesPage: boolean
+  endedAt?: number
+}
+
+const isOld = ({ endedAt }: Pick<Request, 'endedAt'>): boolean =>
+  endedAt !== undefined && Date.now() - endedAt > ENDED_LASTS
+
+/** A page with requests there was no room left to remember. */
+interface Overflow {
+  tab: Tab
+  /** Those not over yet. */
+  pending: Set<number | undefined>
+  /** When the last one ended. */
+  endedAt: number
 }
 
 interface Retry {
@@ -102,25 +120,61 @@ export class DownloadStarts {
   #requests: Request[] = []
   /** One for each press, in order. */
   #retries: Retry[] = []
-  /**
-   * The pages, by address, whose request of an agent was dropped to keep the list short.
-   * shortcut: grows while the profile is open; drop a page's when it closes if that ever weighs.
-   */
-  readonly #lost = new Map<string, Set<number>>()
+  /** Requests of agents dropped to keep the list short, which may still turn into a download. */
+  #lost: Request[] = []
+  /** What is not seen from these pages is unknown, until the requests forgotten are long over. */
+  readonly #overflowed = new Map<number, Overflow>()
 
-  requested(address: string, resourceType: string, page: DownloadPage, author: Author): void {
+  requested(
+    address: string,
+    resourceType: string,
+    page: DownloadPage,
+    author: Author,
+    id?: number,
+  ): void {
     const url = bare(sanitizeDownloadUrl(address))
     if (url === '' || !MAY_BE_DOWNLOADED.has(resourceType)) return
     const outlivesPage = resourceType === OUTLIVES_ITS_PAGE
-    this.#requests.push({ url, page: tabOf(page), author, outlivesPage })
+    this.#requests.push({ id, url, page: tabOf(page), author, outlivesPage })
     if (this.#requests.length > MOST_KEPT) this.#drop()
   }
 
+  ended(id: number, pageId: number | undefined): void {
+    const endedAt = Date.now()
+    for (const request of [...this.#requests, ...this.#lost]) {
+      // A request that ends after its tab closed does not say which page it was.
+      if (request.id === id && (pageId === undefined || request.page.id === pageId)) {
+        request.endedAt ??= endedAt
+      }
+    }
+    for (const overflow of this.#overflowed.values()) {
+      if (pageId !== undefined && overflow.tab.id !== pageId) continue
+      if (overflow.pending.delete(id)) overflow.endedAt = endedAt
+    }
+  }
+
+  #forgetOld(): void {
+    this.#requests = this.#requests.filter((one) => !isOld(one))
+    this.#lost = this.#lost.filter((one) => !isOld(one))
+    for (const [pageId, overflow] of this.#overflowed) {
+      if (overflow.pending.size === 0 && isOld(overflow)) this.#overflowed.delete(pageId)
+    }
+  }
+
   #drop(): void {
+    this.#forgetOld()
+    if (this.#requests.length <= MOST_KEPT) return
     const dropped = this.#requests.shift()
     if (!dropped || dropped.author.by === 'person') return
-    const pages = this.#lost.get(dropped.url) ?? new Set<number>()
-    this.#lost.set(dropped.url, pages.add(dropped.page.id))
+    if (this.#lost.length < MOST_KEPT) this.#lost.push(dropped)
+    else this.#overflow(dropped)
+  }
+
+  #overflow({ id, page, endedAt }: Request): void {
+    const overflow = this.#overflowed.get(page.id) ?? { tab: page, pending: new Set(), endedAt: 0 }
+    if (endedAt === undefined) overflow.pending.add(id)
+    else overflow.endedAt = Math.max(overflow.endedAt, endedAt)
+    this.#overflowed.set(page.id, overflow)
   }
 
   retried(url: string, from: ByAgent | undefined, origin: string): void {
@@ -139,13 +193,15 @@ export class DownloadStarts {
     page: DownloadPage | undefined,
     authorNow: (pageId: number) => Author,
   ): Start {
+    this.#forgetOld()
     const addresses = chain.map(bare)
     const [first = ''] = addresses
     if (page) {
       const tab = tabOf(page)
       const request = this.#requests.findLast((one) => one.url === first && one.page.id === tab.id)
       if (request) return byRequest(take(this.#requests, request))
-      if (this.#lost.get(first)?.has(tab.id)) return { by: 'unknown' }
+      const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
+      if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
       return byRequest({ author: authorNow(tab.id), page: tab })
     }
     if (initiator === '') {
@@ -157,13 +213,10 @@ export class DownloadStarts {
     const outliving = gone.filter((one) => one.outlivesPage)
     const request = firstToAnswer(outliving.length > 0 ? outliving : gone)
     // The dropped one may be an agent's, whatever is left of the others.
-    if (request?.author.by !== 'agent' && this.#lost.has(first)) return { by: 'unknown' }
+    const mayBeLost =
+      this.#lost.some((one) => one.url === first) ||
+      [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
+    if (request?.author.by !== 'agent' && mayBeLost) return { by: 'unknown' }
     return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
-  }
-
-  clear(): void {
-    this.#requests = []
-    this.#retries = []
-    this.#lost.clear()
   }
 }

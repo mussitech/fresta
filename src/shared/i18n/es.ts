@@ -774,7 +774,8 @@ export const es: Texts = {
     addWhy: (agent) =>
       `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
     new: (agent, site) => `${agent} quiere crear una cuenta en ${site}`,
-    newAlways: '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí.',
+    newAlways:
+      '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí y entren en las creadas por agentes.',
     newWhy: (agent) => `Fresta crea y guarda la contraseña; ${agent} no la ve.`,
     change: (agent) => `¿Dejar que ${agent} cambie esta contraseña?`,
     changeWhy: (agent) =>

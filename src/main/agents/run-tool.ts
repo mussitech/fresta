@@ -708,10 +708,8 @@ export class ToolRunner {
   }
 
   /** Puts up the certificate screen instead of going there, which acts on the tab too. */
-  #isBlocked(agent: Agent, id: number, url: string): boolean {
-    const isBlocked = this.#tabs.blockAgentCertificate(id, url)
-    if (isBlocked) this.#drive(id, agent.id)
-    return isBlocked
+  #isBlocked(page: AgentPage, id: number, url: string): boolean {
+    return page.act(() => this.#tabs.blockAgentCertificate(id, url))
   }
 
   /** Runs one step on a tab and answers with what it did and where the page is now. */
@@ -791,7 +789,7 @@ export class ToolRunner {
         if (target === undefined)
           return { told: 'Opened a blank tab', shown: texts().log.openedBlank }
         const { host } = new URL(target)
-        if (!this.#isBlocked(agent, id, target)) {
+        if (!this.#isBlocked(page, id, target)) {
           await page.navigate(target)
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
@@ -919,6 +917,8 @@ export class ToolRunner {
     },
     close_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
+      // What the page does as it closes is the agent's doing.
+      this.#drive(id, agent.id)
       this.#tabs.close(id)
       agent.log('action', texts().log.closedTab)
       return Promise.resolve(`Closed tab ${id}.`)
@@ -937,7 +937,7 @@ export class ToolRunner {
           if (!possible) throw new AgentError(`There is no page to go ${to} to.`)
           const step = to === 'back' ? -1 : 1
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
-          if (!target || !this.#isBlocked(agent, id, target.url)) {
+          if (!target || !this.#isBlocked(page, id, target.url)) {
             await page.move(() => {
               if (to === 'back') history?.goBack()
               else history?.goForward()
@@ -948,14 +948,14 @@ export class ToolRunner {
         }
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
-          if (currentUrl === '' || !this.#isBlocked(agent, id, currentUrl)) {
+          if (currentUrl === '' || !this.#isBlocked(page, id, currentUrl)) {
             await page.move(() => this.#tabs.contentsOf(id)?.reload?.())
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
         const url = toUrl(to)
         const { host } = new URL(url)
-        if (!this.#isBlocked(agent, id, url)) {
+        if (!this.#isBlocked(page, id, url)) {
           await page.navigate(url)
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }

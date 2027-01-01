@@ -798,7 +798,8 @@ export const en = {
     addWhy: (agent: string) =>
       `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
     new: (agent: string, site: string) => `${agent} wants to create an account on ${site}`,
-    newAlways: '“Always on this site” lets all your agents create accounts here.',
+    newAlways:
+      '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',
     newWhy: (agent: string) => `Fresta creates and keeps the password; ${agent} does not see it.`,
     change: (agent: string) => `Let ${agent} change this password?`,
     changeWhy: (agent: string) =>

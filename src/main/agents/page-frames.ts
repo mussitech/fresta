@@ -92,8 +92,63 @@ function evaluateError(raw: unknown): Error | null {
   )
 }
 
-/** Sends a command to the page, or to a frame that Chromium runs apart from it. */
-export type Send = (method: string, params?: object, session?: string) => Promise<unknown>
+/**
+ * What is done to the page: `acts` on it, which it may answer; `ends` what an act began; or only
+ * `reads` it, as the cursor and the veil of a screenshot do too.
+ */
+export type Effect = 'reads' | 'acts' | 'ends'
+
+/** Every page tool says it here: one that is not listed does not compile. */
+const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => Effect)> = {
+  focusElement: 'acts',
+  selectText: 'acts',
+  choose: 'acts',
+  scrollLocalTo: 'acts',
+  fillLogin: 'acts',
+  fillNewPassword: 'acts',
+  loginField: 'acts',
+  loginButton: 'acts',
+  newPasswordField: 'acts',
+  clearLogin: 'ends',
+  read: 'reads',
+  readFrame: 'reads',
+  resetFrameIds: 'reads',
+  setFrameId: 'reads',
+  hasFocusOn: 'reads',
+  focusedTarget: 'reads',
+  checkFocusedToken: 'reads',
+  actionContext: 'reads',
+  toggleState: 'reads',
+  fieldValue: 'reads',
+  viewLogin: 'reads',
+  viewNewPassword: 'reads',
+  veil: 'reads',
+  unveil: 'reads',
+  placeCursor: 'reads',
+  moveCursor: 'reads',
+  tapCursor: 'reads',
+  showCursor: 'reads',
+  isCursor: 'reads',
+  // Bringing it into view scrolls the page with no input, and the page may answer.
+  locate: ([, scroll]) => (scroll === false ? 'reads' : 'acts'),
+  reveal: ([, start]) => (start === true ? 'acts' : 'reads'),
+}
+
+function effectOfTool(name: keyof PageTools, args: readonly unknown[]): Effect {
+  const effect = EFFECTS[name]
+  return typeof effect === 'function' ? effect(args) : effect
+}
+
+/**
+ * Sends a command to the page, or to a frame that Chromium runs apart from it. `effect` is given
+ * when the command alone does not tell it.
+ */
+export type Send = (
+  method: string,
+  params?: object,
+  session?: string,
+  effect?: Effect,
+) => Promise<unknown>
 
 export interface Frame {
   id: string
@@ -1146,6 +1201,7 @@ export class PageFrames {
           returnByValue: true,
         },
         frame.session,
+        effectOfTool(name, args),
       )
       const evalErr = evaluateError(raw)
       if (evalErr !== null) throw evalErr
@@ -1449,10 +1505,13 @@ export class PageFrames {
 
   /** Scrolls ONLY `parent`'s local overflow ancestors and `parent`'s window by exact delta to reveal `point`. */
   async scrollOwnerToPoint(parent: Frame, childId: string, point: Point): Promise<boolean> {
-    const owner = await this.#callOnOwner(parent, childId, scrollOwnerToPointFn.toString(), [
-      point.x,
-      point.y,
-    ])
+    const owner = await this.#callOnOwner(
+      parent,
+      childId,
+      scrollOwnerToPointFn.toString(),
+      [point.x, point.y],
+      'acts',
+    )
     return owner?.value === true
   }
 
@@ -1522,6 +1581,7 @@ export class PageFrames {
     childId: string,
     functionDeclaration: string,
     args: unknown[] = [],
+    effect: Effect = 'reads',
   ): Promise<{ backendNodeId: number; value: unknown } | null> {
     const { session } = parent
     const run = async (
@@ -1548,6 +1608,7 @@ export class PageFrames {
             returnByValue: true,
           },
           session,
+          effect,
         )
         const callErr = evaluateError(calledRaw)
         if (callErr !== null) throw callErr
