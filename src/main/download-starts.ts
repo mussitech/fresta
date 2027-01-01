@@ -4,8 +4,8 @@
  *
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
  *   windows are pages alike. A redirect does not ask again: one request id has one author.
- * - The request of an address an agent loads is the agent's, whoever pressed in the page meanwhile.
- *   `AgentLoads` holds it until that navigation sends its request or ends without one.
+ * - The request of an address an agent loads is the agent's, whoever pressed in the page meanwhile:
+ *   `AgentLoads` says for how long.
  * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever sends that address
  *   from the live page the file comes from, as above.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
@@ -59,12 +59,34 @@ export function authorOf(
   return agent ? { by: 'agent', agent } : { by: 'unknown' }
 }
 
-/** The address an agent is loading in each tab, until its request is sent. */
-export class AgentLoads {
-  readonly #loads = new Map<number, { url: string; agent: string }>()
+/**
+ * How long after the main frame stopped a download with no request may still say it began: Electron
+ * tells that a tab stopped loading just before it tells of a download a service worker answered with.
+ */
+const SETTLES = 100
 
-  started(tab: number, url: string, agent: string): void {
-    if (URL.canParse(url)) this.#loads.set(tab, { url: new URL(url).href, agent })
+interface Load {
+  url: string
+  agent: string
+  /** Of the main frame, and of nothing else in the page. */
+  isLoading: () => boolean
+}
+
+/**
+ * The address an agent is loading in each tab. The one rule for the life of a load: it begins when
+ * the agent starts the navigation, and it is over when that navigation sends its request or begins
+ * its download, when a navigation to another address takes its place, or when the main frame is no
+ * longer loading. Events only say when to look at the main frame: what a page does to itself, or a
+ * frame in it, leaves the main frame loading, and a navigation that is refused or stopped does not.
+ */
+export class AgentLoads {
+  readonly #loads = new Map<number, Load>()
+
+  started(tab: number, url: string, agent: string, isLoading: () => boolean): void {
+    if (!URL.canParse(url)) return
+    this.#loads.set(tab, { url: new URL(url).href, agent, isLoading })
+    // Some steps navigate nowhere, and say nothing of it.
+    this.look(tab)
   }
 
   /** The agent whose load this request is. One load, one request. */
@@ -75,12 +97,24 @@ export class AgentLoads {
     return load.agent
   }
 
-  /**
-   * It sends no request any more. With no `url`, the tab got a page; with one, that address failed,
-   * as when the page refuses to be left, or was reached inside the page.
-   */
-  ended(tab: number, url?: string): void {
-    if (url === undefined || this.#loads.get(tab)?.url === url) this.#loads.delete(tab)
+  /** The main frame began to go to a new document. */
+  replaced(tab: number, url: string): void {
+    const load = this.#loads.get(tab)
+    if (load && bare(load.url) !== bare(url)) this.#loads.delete(tab)
+  }
+
+  /** Something happened in the tab, which may be the end of its load. */
+  look(tab: number): void {
+    const load = this.#loads.get(tab)
+    if (!load) return
+    setTimeout(() => {
+      if (this.#loads.get(tab) === load && !load.isLoading()) this.#loads.delete(tab)
+    }, SETTLES)
+  }
+
+  /** The tab is gone. */
+  closed(tab: number): void {
+    this.#loads.delete(tab)
   }
 
   clear(): void {

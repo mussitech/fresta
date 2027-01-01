@@ -42,14 +42,20 @@ type Handlers = {
   [Name in ToolName]: (agent: Agent, input: Input<Name>) => Promise<string | ToolResult>
 }
 
+/** What Electron says of a navigation as it begins. */
+interface Navigation {
+  url: string
+  isMainFrame: boolean
+  isSameDocument: boolean
+}
+
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
-  on(event: 'did-navigate', listener: () => void): unknown
-  on(event: 'did-navigate-in-page', listener: (event: unknown, url: string) => void): unknown
+  on(event: 'did-start-navigation', listener: (details: Navigation) => void): unknown
   on(
-    event: 'did-fail-load',
-    listener: (event: unknown, code: number, why: string, url: string) => void,
+    event: 'did-stop-loading' | 'did-fail-load' | 'did-navigate-in-page' | 'did-frame-finish-load',
+    listener: () => void,
   ): unknown
   readonly mainFrame?: WebFrameMain
   readonly navigationHistory?: WebContents['navigationHistory']
@@ -713,22 +719,30 @@ export class ToolRunner {
       },
     )
     this.#pages.set(id, page)
-    contents.on('did-navigate', () => {
-      this.#loads.ended(id)
+    contents.on('did-start-navigation', (details: Navigation) => {
+      if (details.isMainFrame && !details.isSameDocument) this.#loads.replaced(id, details.url)
     })
-    contents.on('did-navigate-in-page', (_event: unknown, url: string) => {
-      this.#loads.ended(id, url)
-    })
-    contents.on('did-fail-load', (_event: unknown, _code: number, _why: string, url: string) => {
-      this.#loads.ended(id, url)
-    })
+    const look = (): void => {
+      this.#loads.look(id)
+    }
+    contents.on('did-stop-loading', look)
+    // A page that never stops loading says no more than this of a load that is over.
+    contents.on('did-fail-load', look)
+    contents.on('did-navigate-in-page', look)
+    contents.on('did-frame-finish-load', look)
     contents.once('destroyed', () => {
       this.#pages.delete(id)
-      this.#loads.ended(id)
+      this.#loads.closed(id)
       this.#kept.delete(id)
       this.#taken.delete(id)
     })
     return page
+  }
+
+  #load(id: number, url: string, agent: Agent): void {
+    const contents = this.#tabs.contentsOf(id)
+    if (!contents) return
+    this.#loads.started(id, url, agent.id, () => contents.isLoadingMainFrame())
   }
 
   /** Puts up the certificate screen instead of going there, which acts on the tab too. */
@@ -815,7 +829,7 @@ export class ToolRunner {
         const { host } = new URL(target)
         if (!this.#isBlocked(page, id, target)) {
           await page.navigate(target, () => {
-            this.#loads.started(id, target, agent.id)
+            this.#load(id, target, agent)
           })
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
@@ -965,7 +979,7 @@ export class ToolRunner {
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#isBlocked(page, id, target.url)) {
             await page.move(() => {
-              if (target) this.#loads.started(id, target.url, agent.id)
+              if (target) this.#load(id, target.url, agent)
               if (to === 'back') history?.goBack()
               else history?.goForward()
             })
@@ -977,7 +991,7 @@ export class ToolRunner {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#isBlocked(page, id, currentUrl)) {
             await page.move(() => {
-              this.#loads.started(id, currentUrl, agent.id)
+              this.#load(id, currentUrl, agent)
               this.#tabs.contentsOf(id)?.reload?.()
             })
           }
@@ -987,7 +1001,7 @@ export class ToolRunner {
         const { host } = new URL(url)
         if (!this.#isBlocked(page, id, url)) {
           await page.navigate(url, () => {
-            this.#loads.started(id, url, agent.id)
+            this.#load(id, url, agent)
           })
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }

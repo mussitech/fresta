@@ -68,6 +68,8 @@ interface Site {
   loading: () => void
   /** What the page says of its navigations. */
   events: EventEmitter
+  /** Whether the main frame is on its way somewhere. */
+  isLoading: boolean
   openFails: boolean
 }
 
@@ -85,7 +87,7 @@ function fakeTabs(web: Site) {
     loadURL: () => Promise.resolve(),
     isDestroyed: () => false,
     isLoading: () => false,
-    isLoadingMainFrame: () => false,
+    isLoadingMainFrame: () => web.isLoading,
     once: () => undefined,
     on: web.events.on.bind(web.events),
     session: { fetch: () => Promise.reject(new Error('no network')) },
@@ -135,6 +137,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     fill: () => Promise.resolve(true),
     loading: () => undefined,
     events: new EventEmitter(),
+    isLoading: false,
     openFails: false,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
@@ -670,21 +673,65 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(99), undefined)
 })
 
-void test('what an agent loads is its request, though the person pressed before it left', async (t) => {
-  const { done, runner, web } = setup(t)
+/** An agent's tab, and loads it starts that the page holds while the person presses in it. */
+async function loading(t: TestContext) {
+  const tools = setup(t)
+  const { done, runner, web } = tools
   await done('open_tab', { url: site })
-  // The page held the load back, as a slow `beforeunload` does, and the person pressed meanwhile.
   web.loading = () => {
+    web.isLoading = true
     runner.touched(1)
   }
-  await done('navigate', { to: `${site}/file#part` })
+  const file = `${site}/file`
+  return {
+    ...tools,
+    file,
+    load: () => done('navigate', { to: `${file}#part` }),
+    /** What Electron says, and the time the browser takes to look at the tab after it. */
+    says: (event: string, details?: object): void => {
+      web.events.emit(event, details)
+      t.mock.timers.tick(100)
+    },
+    sender: () => runner.senderOf(1, file, 'mainFrame'),
+  }
+}
+
+const toAnother = { isMainFrame: true, isSameDocument: false }
+const inFrame = { isMainFrame: false, isSameDocument: false }
+
+void test('what an agent loads is its request, whatever the page does while it holds it', async (t) => {
+  const { file, load, says, sender, runner } = await loading(t)
+  await load()
   assert.equal(runner.senderOf(1, `${site}/other`, 'mainFrame'), undefined)
-  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), 'agent-1')
-  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), undefined, 'one load, one request')
-  // The page refused to be left: what asks for that address next is the person's.
-  await done('navigate', { to: `${site}/file` })
-  web.events.emit('did-fail-load', {}, -3, 'ERR_ABORTED', `${site}/file`)
-  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), undefined)
+  // `history.replaceState` in `beforeunload`.
+  says('did-start-navigation', { url: `${site}/`, isMainFrame: true, isSameDocument: true })
+  says('did-navigate-in-page')
+  // A frame sent to that address, which fails.
+  says('did-start-navigation', { url: file, ...inFrame })
+  says('did-fail-load')
+  // The navigation itself begins once the page let it.
+  says('did-start-navigation', { url: file, ...toAnother })
+  assert.equal(sender(), 'agent-1')
+  assert.equal(sender(), undefined, 'one load, one request')
+})
+
+void test('a load of an agent ends with its navigation', async (t) => {
+  const { load, says, sender, web } = await loading(t)
+  // Stopped, or refused by the page: no request, and the main frame is still.
+  for (const event of ['did-stop-loading', 'did-fail-load']) {
+    await load()
+    web.isLoading = false
+    says(event)
+    assert.equal(sender(), undefined, event)
+  }
+  await load()
+  says('did-start-navigation', { url: `${site}/elsewhere`, ...toAnother })
+  assert.equal(sender(), undefined, 'another navigation took its place')
+  // A service worker's download: the tab stops just before Electron tells of it.
+  await load()
+  web.isLoading = false
+  web.events.emit('did-stop-loading')
+  assert.equal(sender(), 'agent-1')
 })
 
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
