@@ -338,28 +338,22 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   /** Once the vault holds them. */
   forgetUploadSites(origins: string[]): void {
     if (this.#disposed) return
-    for (const origin of origins) {
-      this.#rules.delete(keyOf({ origin, permission: 'files', app: '' }))
-    }
-    this.#save()
+    this.#drop(origins.map((origin) => keyOf({ origin, permission: 'files', app: '' })))
   }
 
   /** The site has to ask again. */
   forget(rule: SiteRule): void {
     if (this.#disposed) return
-    this.#rules.delete(keyOf(rule))
-    this.#save()
+    this.#drop([keyOf(rule)])
     this.#changed()
   }
 
   forgetAll(): void {
     if (this.#disposed) return
     // What agents may do is not browsing data: rules still to be moved stay.
-    for (const [key, rule] of this.#rules) {
-      if (rule.permission !== 'files') this.#rules.delete(key)
-    }
+    const kept = [...this.#rules].filter(([, rule]) => rule.permission !== 'files')
+    this.#drop(kept.map(([key]) => key))
     this.#passing.clear()
-    this.#save()
     this.#changed()
   }
 
@@ -383,11 +377,18 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     return this.#disposed
   }
 
-  #save(): void {
+  #save(rules: readonly SiteRule[] = this.rules): void {
     writeJson(
       this.#path,
-      this.rules.filter(({ answer }) => answer === 'always'),
+      rules.filter(({ answer }) => answer === 'always'),
     )
+  }
+
+  /** Forgotten only once the file says so: what could not be saved is still there. */
+  #drop(keys: readonly string[]): void {
+    const gone = new Set(keys.map((key) => this.#rules.get(key)))
+    this.#save(this.rules.filter((rule) => !gone.has(rule)))
+    for (const key of keys) this.#rules.delete(key)
   }
 
   /** What was answered already; undefined while something is still to be asked. */
