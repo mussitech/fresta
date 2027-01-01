@@ -173,12 +173,22 @@ interface DownloadCard {
   deadline?: NodeJS.Timeout
 }
 
+/** Files an agent wants to send to a site. Another content, as `stamps` tell, is another question. */
+export interface FilesToSend {
+  readonly origin: string
+  readonly paths: string[]
+  readonly stamps?: string[]
+}
+
 /** What the card of files to send holds besides their names. */
 interface AskedFiles {
   readonly show: (index: number) => void
-  /** Called once the card is gone, or when none was made for these. */
+  /** Called when the card goes without a yes. */
   readonly discard: () => void
 }
+
+const filesKey = (agent: Agent, { origin, paths, stamps = [] }: FilesToSend): string =>
+  `files ${agent.id} ${origin} ${JSON.stringify([paths, stamps])}`
 
 /** Every question about accounts, one at a time, and what the person answered. */
 export class LoginDesk {
@@ -736,7 +746,8 @@ export class LoginDesk {
     let card = this.#downloads.get(key)
     const isNew = !card || !this.#pending.includes(card.pending)
     if (!card || isNew) card = this.#downloadCard(agent, key, origin, target)
-    else if (card.total >= MOST_ON_A_CARD) return Promise.resolve('too-many')
+    // A Retry is a press of the person: the limit is on what pages and agents bring.
+    else if (card.total >= MOST_ON_A_CARD && !isRetry) return Promise.resolve('too-many')
     else addTarget(card.pending.targets, target)
     const { pending } = card
     // Each file added gets the whole time to be answered.
@@ -832,50 +843,50 @@ export class LoginDesk {
     )
   }
 
-  /**
-   * Whether the agent may give these files to the site: this time, or always on that site. `stamps`
-   * tells what each file was when asked about: another content is another question.
-   */
+  /** Whether a "no" to sending these files still stands. */
+  hasRefusedFiles(agent: Agent, files: FilesToSend): boolean {
+    return this.#isRefused(filesKey(agent, files))
+  }
+
+  /** Whether the agent may give these files to the site: this time, or always on that site. */
   async allowFiles(
     agent: Agent,
-    { origin, paths, stamps = [] }: { origin: string; paths: string[]; stamps?: string[] },
+    asked: FilesToSend,
     waitMs: number,
     target?: LoginPromptTarget,
     files?: AskedFiles,
   ): Promise<Outcome> {
-    try {
-      if (this.#isDisposed()) return 'no'
-      if (this.maySend(origin)) return 'yes'
-      const key = `files ${agent.id} ${origin} ${JSON.stringify([paths, stamps])}`
-      // A yes that came after the last call returned serves this one, once.
-      if (this.#onceFor(key) !== null) {
-        this.#once.delete(key)
-        return 'yes'
-      }
-      const allowed = (): boolean => this.#onceFor(key) !== null || this.maySend(origin)
-      const outcome = await this.#ask(key, allowed, waitMs, {
-        agent,
-        target,
-        covered: () => this.maySend(origin),
-        prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
-        answer: ({ type }) => this.#grant(type, key, { agent: agent.id }, origin, 'upload'),
-        // Only for a card just made: one already up has its own files.
-        notify: () => {
-          const card = this.#pending.find((pending) => pending.key === key)
-          if (card && files) {
-            card.show = files.show
-            void card.done.then(files.discard)
-          }
-          this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
-        },
-      })
-      if (outcome !== 'yes') return outcome
-      // Two calls that waited for the same "just this time": only one of them has it.
-      return this.#once.delete(key) || this.maySend(origin) ? 'yes' : 'waiting'
-    } finally {
-      // A card still up keeps its files; otherwise letting them go twice does no harm.
-      if (!this.#pending.some((pending) => pending.show === files?.show)) files?.discard()
+    if (this.#isDisposed()) return 'no'
+    const { origin, paths } = asked
+    if (this.maySend(origin)) return 'yes'
+    const key = filesKey(agent, asked)
+    // A yes that came after the last call returned serves this one, once.
+    if (this.#onceFor(key) !== null) {
+      this.#once.delete(key)
+      return 'yes'
     }
+    const allowed = (): boolean => this.#onceFor(key) !== null || this.maySend(origin)
+    const outcome = await this.#ask(key, allowed, waitMs, {
+      agent,
+      target,
+      covered: () => this.maySend(origin),
+      prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
+      answer: ({ type }) => this.#grant(type, key, { agent: agent.id }, origin, 'upload'),
+      // Only for a card just made: one already up has its own files.
+      notify: () => {
+        const card = this.#pending.find((pending) => pending.key === key)
+        if (card && files) {
+          card.show = files.show
+          void card.done.then(() => {
+            if (!allowed()) files.discard()
+          })
+        }
+        this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
+      },
+    })
+    if (outcome !== 'yes') return outcome
+    // Two calls that waited for the same "just this time": only one of them has it.
+    return this.#once.delete(key) || this.maySend(origin) ? 'yes' : 'waiting'
   }
 
   /** Asks the person to add an account that an agent needs. */

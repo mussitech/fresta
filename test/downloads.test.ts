@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
+import os, { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
@@ -1542,11 +1542,13 @@ function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
     getURL: () => 'https://a.test/',
   }
   profile.downloads.watch(session, (id) => (id === page.id ? agent : undefined))
+  /** As Electron: with no page and no site that started it, it is a Retry. */
   const start = (
     from: DownloadPage | null = page,
     url = 'https://files.test/a.csv',
+    initiatorOrigin = from ? 'https://a.test' : '',
   ): FakeDownload => {
-    const item = new FakeDownload({ filename: 'a.csv', url, initiatorOrigin: 'https://a.test' })
+    const item = new FakeDownload({ filename: 'a.csv', url, initiatorOrigin })
     session.emit(item, from)
     return item
   }
@@ -1606,12 +1608,13 @@ void test('B3: who sent the request started it, whatever is left when the file c
   profile.downloads.requested('https://files.test/mine.csv', 'other', person, undefined)
   profile.downloads.requested('https://files.test/a.csv', 'other', page, agent)
   close()
-  assert.equal(start(null, 'https://files.test/mine.csv').savePath, mine())
+  const closed = (url = 'https://files.test/a.csv') => start(null, url, 'https://a.test')
+  assert.equal(closed('https://files.test/mine.csv').savePath, mine())
   assert.equal(profile.desk.prompt, null, 'the person is never asked')
-  assert.notEqual(start(null).savePath, mine('a 2.csv'))
+  assert.notEqual(closed().savePath, mine('a 2.csv'))
   assert.equal(names().length, 1)
   // Nothing tells who started this one: it is not taken for the person's.
-  const unknown = start(null, 'https://files.test/other.csv')
+  const unknown = closed('https://files.test/other.csv')
   await new Promise(setImmediate)
   assert.equal(unknown.getState(), 'cancelled')
 })
@@ -1623,13 +1626,13 @@ void test('B3: where agents are not asked, nothing is, whoever started it', (t) 
 })
 
 void test('B4: a retry that never started does not leave its agent to a later download', async (t) => {
-  const { profile, start, answer, retry } = browsing(t)
+  const { profile, start, answer, retry, mine } = browsing(t)
   start()
   await answer('no')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   retry()
-  t.mock.timers.tick(60 * 60_000)
-  start(null)
+  const person: DownloadPage = { id: 8, isDestroyed: () => true, getURL: () => '' }
+  profile.downloads.requested('https://files.test/a.csv', 'other', person, undefined)
+  assert.equal(start(null, 'https://files.test/a.csv', 'https://a.test').savePath, mine())
   assert.equal(profile.desk.prompt, null, 'no card for the agent')
 })
 
@@ -1766,10 +1769,10 @@ void test('R3: each press of Retry is one download of who got the file', async (
 
 void test('S3: an object is a download too, and what follows # is not another file', (t) => {
   const { profile, agent, start, names } = browsing(t)
-  const gone = closedPage()
-  profile.downloads.requested('https://files.test/a.csv#one', 'object', gone.page, agent)
-  gone.close()
-  start(null)
+  // Nobody drives this page by now: only its request tells the agent.
+  const other: DownloadPage = { id: 9, isDestroyed: () => false, getURL: () => '' }
+  profile.downloads.requested('https://files.test/a.csv#one', 'object', other, agent)
+  start(other)
   assert.equal(names().length, 1)
 })
 
@@ -1781,12 +1784,21 @@ void test('S7: a Retry the person left unused is not given to what a closed agen
   const gone = closedPage()
   profile.downloads.requested('https://files.test/a.csv', 'other', gone.page, agent)
   gone.close()
-  start(null)
+  start(null, 'https://files.test/a.csv', 'https://a.test')
   await new Promise(setImmediate)
   assert.equal(names().length, 1)
 })
 
 void test('S8: only a file from a site of the internet goes back without a question', async (t) => {
+  // A public address of this computer is this computer.
+  const [own] = Object.values(os.networkInterfaces()).flatMap((list) => list ?? [])
+  assert.ok(own)
+  t.mock.method(os, 'networkInterfaces', () => ({ en0: [{ ...own, address: '203.0.113.7' }] }))
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
   const { agent, start, settled } = browsing(t, 'any-site')
   const stampOf = async (url: string): Promise<boolean> => {
     await settled(start(undefined, url))
@@ -1800,6 +1812,9 @@ void test('S8: only a file from a site of the internet goes back without a quest
     'http://192.168.0.2/a.csv',
     'http://[::1]/a.csv',
     'http://my-machine/a.csv',
+    'http://my-machine.localdomain/a.csv',
+    'http://nas.home/a.csv',
+    'http://203.0.113.7:8000/a.csv',
     'data:text/plain,private',
     'blob:http://127.0.0.1:8000/1',
   ]) {
@@ -1827,4 +1842,25 @@ void test('R6: the cleanup at the start spares what is held after it', async (t)
   mkdirSync(held, { recursive: true })
   await gone(() => !existsSync(left))
   assert.equal(existsSync(held), true)
+})
+
+void test('n1: closing removes what it held, not what was held after it', (t) => {
+  const { deps, downloads, start } = asking(t, agentPage)
+  const mine = start()
+  // As the profile opened again, saving while the old one still closes.
+  const later = join(deps.heldFolder, 'later')
+  mkdirSync(later, { recursive: true })
+  downloads.dispose()
+  assert.deepEqual([existsSync(mine.savePath), existsSync(later)], [false, true])
+})
+
+void test('n5: the limit of a card does not refuse a Retry of the person', (t) => {
+  const { profile, session, start, names } = browsing(t)
+  const failed = start()
+  for (let index = 1; index < 10; index++) start()
+  failed.finish('interrupted')
+  assert.equal(names().length, 9)
+  profile.downloads.retry(profile.downloads.list().at(-1)?.id ?? 0, () => session)
+  start(null)
+  assert.equal(names().length, 10)
 })

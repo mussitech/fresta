@@ -16,7 +16,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
-import { ApprovedFiles, fileToSend, type SentFile } from './approved-files.ts'
+import { ApprovedFiles, contentStamp, fileToSend, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -159,6 +159,8 @@ export class ToolRunner {
   readonly #given = new GivenPasswords()
   readonly #approved: ApprovedFiles
   readonly #showFile: (path: string) => void
+  /** The copies of each upload still being asked about, by question. */
+  readonly #asked = new Map<string, Promise<string[]>>()
   readonly #newPasswords: NewPasswords
   #disposed = false
 
@@ -289,6 +291,9 @@ export class ToolRunner {
   release(id: number): void {
     if (this.#disposed) return
     this.#rest(id)
+    // It stays the agent's doing until the person uses it, also where the agent only read it.
+    const driver = this.driverOf(id)
+    if (driver !== undefined) this.#drive(id, driver)
     this.#tabs.release(id)
   }
 
@@ -303,6 +308,7 @@ export class ToolRunner {
     this.#taken.clear()
     this.#drivers.clear()
     this.#given.clear()
+    this.#asked.clear()
     this.#approved.clear()
   }
 
@@ -576,60 +582,91 @@ export class ToolRunner {
   }
 
   /**
-   * The paths to hand to the page. With the question off for the site, the files themselves. Else
-   * copies made before anything: what the agent downloaded, while it is as it arrived, and for any
-   * other file what the person is asked about.
+   * The paths to hand to the page, and which of them are copies. With the question off for the site,
+   * the files themselves. Else only copies: of what the agent downloaded, while it is as it arrived,
+   * and of any other file the one the person is asked about.
    */
-  async #toSend(agent: Agent, origin: string, paths: string[], tabId?: number) {
-    if (this.#desk.maySend(origin)) return paths
-    const staged = await this.#approved.stage(paths)
-    const copies = staged.map(({ path }) => path)
-    let isSent = false
-    try {
-      const own = await Promise.all(
-        staged.map(async ({ from, stamp }) => stamp === (await agent.downloadStamp(from))),
-      )
-      const asked = staged.filter((_, index) => !own[index])
-      if (asked.length > 0) await this.#ask(agent, origin, asked, tabId)
-      isSent = true
-      return copies
-    } finally {
-      if (!isSent) await this.#approved.discard(copies)
-    }
+  async #toSend(
+    agent: Agent,
+    origin: string,
+    paths: string[],
+    tabId: number | undefined,
+  ): Promise<{ sent: string[]; copies: string[] }> {
+    if (this.#desk.maySend(origin)) return { sent: paths, copies: [] }
+    const files = await Promise.all(
+      paths.map(async (path) => ({ path, stamp: await contentStamp(path) })),
+    )
+    const own = await Promise.all(
+      files.map(async ({ path, stamp }) => stamp === (await agent.downloadStamp(path))),
+    )
+    const others = files.filter((_, index) => !own[index])
+    const approved = others.length > 0 ? await this.#ask(agent, origin, others, tabId) : []
+    const downloaded = await this.#approved
+      .copy(files.filter((_, index) => own[index]))
+      .catch(async (error: unknown) => {
+        await this.#approved.discard(approved)
+        throw error
+      })
+    // In the order they were given.
+    const copies = files.flatMap((_, index) => (own[index] ? downloaded : approved).splice(0, 1))
+    return { sent: copies, copies }
   }
 
-  /** Returns on a yes of the person to these copies, and throws on anything else. */
+  /** The copies the person said yes to; throws on anything else. */
   async #ask(
     agent: Agent,
     origin: string,
-    files: (SentFile & { from: string })[],
+    files: SentFile[],
     tabId: number | undefined,
-  ): Promise<void> {
+  ): Promise<string[]> {
     if (HIDDEN) {
       throw new AgentError(
         'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded from a public site, and that did not change since, can be sent.',
       )
     }
-    // The card has copies of its own: it may stay up after this call ends.
-    const shown = await this.#approved.copy(files)
+    const refused = 'The person did not allow you to send that.'
+    const question = {
+      origin,
+      paths: files.map(({ path }) => path),
+      stamps: files.map(({ stamp }) => stamp),
+    }
+    // Before copying: a no that still stands asks nothing.
+    if (this.#desk.hasRefusedFiles(agent, question)) throw new AgentError(refused)
+    const key = JSON.stringify([agent.id, question])
+    const made = this.#asked.get(key) ?? this.#approved.copy(files, { isShown: true })
+    this.#asked.set(key, made)
+    const copies = await made.catch((error: unknown) => {
+      this.#asked.delete(key)
+      throw error
+    })
+    // Copies a yes took are the page's: only those still waiting go.
+    const discard = (): void => {
+      if (this.#asked.get(key) !== made) return
+      this.#asked.delete(key)
+      void this.#approved.discard(copies)
+    }
     const outcome = await this.#desk.allowFiles(
       agent,
-      { origin, paths: files.map(({ from }) => from), stamps: files.map(({ stamp }) => stamp) },
+      question,
       HUMAN_WAIT,
       this.#targetOf(tabId),
       {
         show: (index) => {
-          const copy = shown[index]
+          const copy = copies[index]
           if (copy !== undefined) this.#showFile(copy)
         },
-        discard: () => void this.#approved.discard(shown),
+        discard,
       },
     )
-    if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
+    if (outcome === 'yes') {
+      this.#asked.delete(key)
+      return [...copies]
+    }
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
-    if (outcome !== 'yes') throw new AgentError(CLOSED)
+    discard()
+    throw new AgentError(outcome === 'no' ? refused : CLOSED)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -893,10 +930,10 @@ export class ToolRunner {
           const step = to === 'back' ? -1 : 1
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#tabs.blockAgentCertificate(id, target.url)) {
-            page.clearRefs()
-            if (to === 'back') history?.goBack()
-            else history?.goForward()
-            await page.settle()
+            await page.move(() => {
+              if (to === 'back') history?.goBack()
+              else history?.goForward()
+            })
           }
           const { wentBack, wentForward } = texts().log
           return { told: `Went ${to}`, shown: to === 'back' ? wentBack : wentForward }
@@ -904,9 +941,7 @@ export class ToolRunner {
         if (to === 'reload') {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#tabs.blockAgentCertificate(id, currentUrl)) {
-            page.clearRefs()
-            this.#tabs.contentsOf(id)?.reload?.()
-            await page.settle()
+            await page.move(() => this.#tabs.contentsOf(id)?.reload?.())
           }
           return { told: 'Reloaded the page', shown: texts().log.reloaded }
         }
@@ -1004,8 +1039,11 @@ export class ToolRunner {
             'That field is in a frame that does not say which site it is, so no files go there.',
           )
         }
-        const sent = await this.#toSend(agent, origin, files, id)
-        const label = await page.upload(ref, sent, origin)
+        const { sent, copies } = await this.#toSend(agent, origin, files, id)
+        const label = await page.upload(ref, sent, origin).catch(async (error: unknown) => {
+          await this.#approved.discard(copies)
+          throw error
+        })
         return {
           told: `Gave ${paths.length === 1 ? 'a file' : `${paths.length} files`} to "${label}"`,
           shown: texts().log.gaveFiles(paths.length, label),

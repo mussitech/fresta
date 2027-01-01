@@ -315,7 +315,10 @@ export class AgentPage {
     driver: Driver,
     isWatched: () => boolean,
     policy: FramePolicyConfig = {},
-    /** Called right before the page is acted on. */
+    /**
+     * Called right before the agent does something to the page that it may answer: input, files, a
+     * navigation, a choice. Never for reading it: what follows is then not the agent's doing.
+     */
     onAct: () => void = () => undefined,
   ) {
     this.#onAct = onAct
@@ -351,7 +354,6 @@ export class AgentPage {
     return this.#enqueue(async () => {
       this.#mustDrive()
       await this.#showCursor()
-      this.#onAct()
       return step()
     })
   }
@@ -375,10 +377,19 @@ export class AgentPage {
     return run
   }
 
+  /** Goes back or forward, or reloads. */
+  async move(step: () => void): Promise<void> {
+    this.#refs.clear()
+    this.#onAct()
+    step()
+    await this.settle()
+  }
+
   async navigate(url: string): Promise<void> {
     this.#refs.clear()
     this.#cursorShown = false
     this.#frames.clearWorlds()
+    this.#onAct()
     void this.#page.loadURL(url).catch(() => {
       // The tab records why; `summary` reports it.
     })
@@ -1498,6 +1509,8 @@ export class AgentPage {
       })
       await this.#glide(list)
     }
+    this.#mustDrive()
+    this.#onAct()
     const label = await this.#frames.call(resolved.frame, 'choose', resolved.entry.localRef, option)
     if (label === null) throw new AgentError(`No list [${ref}] with the option "${option}".`)
     await this.settle()
@@ -1815,6 +1828,8 @@ export class AgentPage {
 
   /** One step for the agent, which sees nothing until it ends. */
   signIn(credentials: Credentials): Promise<SignIn> {
+    // It writes into the page before its first input.
+    this.#onAct()
     return signIn(this.#hands(), credentials)
   }
 
@@ -1824,6 +1839,7 @@ export class AgentPage {
   }
 
   fillNewPassword(password: NewPassword): Promise<boolean | null> {
+    this.#onAct()
     return fillNewPassword(this.#hands(), password)
   }
 

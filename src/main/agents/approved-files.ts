@@ -1,8 +1,8 @@
 /**
  * Files an agent wants to send. What leaves is the content that was approved: by the person, or by the
  * download it came in. A page reads a file only when its form is sent, long after that, and the file
- * may change meanwhile, so a private copy is made first, hashing what is copied: that copy is what is
- * asked about, shown and given to the page.
+ * may change meanwhile, so a private copy is made, hashing what is copied: one for each question,
+ * which the card shows and the page is given.
  *
  * Only content is compared. Dates do not tell it: on macOS opening a file moves its ctime (the system
  * writes an attribute on it), and any program can put the mtime back. Not seen: what is written to a
@@ -15,6 +15,7 @@ import { mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { codeOf } from '../error-code.ts'
 import { AgentError } from './agent-error.ts'
+import { markAsFromOutside } from './quarantine.ts'
 
 export interface SentFile {
   readonly path: string
@@ -91,22 +92,17 @@ export class ApprovedFiles {
     this.clear()
   }
 
-  /** A copy of each file as it is now, and its hash: what is asked about is then what is sent. */
-  stage(paths: readonly string[]): Promise<(SentFile & { readonly from: string })[]> {
-    return this.#into(paths, async (from, copy) => ({
-      from,
-      path: copy,
-      stamp: await contentStamp(from, copy),
-    }))
-  }
-
-  /** Copies in the same order; throws, leaving no copy, if any file is not the content approved. */
-  copy(files: readonly SentFile[]): Promise<string[]> {
+  /**
+   * Copies in the same order; throws, leaving no copy, if any file is not the content approved.
+   * One that the person may open from the card `isShown` is marked as the system marks downloads.
+   */
+  copy(files: readonly SentFile[], { isShown = false } = {}): Promise<string[]> {
     const stamps = new Map(files.map(({ path, stamp }) => [path, stamp]))
     return this.#into(
       files.map(({ path }) => path),
       async (path, copy) => {
         if ((await contentStamp(path, copy)) !== stamps.get(path)) throw changed(path)
+        if (isShown) await markAsFromOutside(copy)
         return copy
       },
     )
@@ -117,14 +113,14 @@ export class ApprovedFiles {
   }
 
   /** Each file gets a folder of its own, so that its name stays. None stays if one fails. */
-  async #into<Made>(
+  async #into(
     paths: readonly string[],
-    make: (path: string, copy: string) => Promise<Made>,
-  ): Promise<Made[]> {
+    make: (path: string, copy: string) => Promise<string>,
+  ): Promise<string[]> {
     await mkdir(this.#folder, { recursive: true, mode: 0o700 })
     const folders: string[] = []
     try {
-      const made: Made[] = []
+      const made: string[] = []
       for (const path of paths) {
         const folder = await mkdtemp(join(this.#folder, 'f-'))
         folders.push(folder)
@@ -140,9 +136,12 @@ export class ApprovedFiles {
   async #remove(folders: readonly string[]): Promise<void> {
     await Promise.all(
       folders.map((folder) =>
-        rm(folder, { recursive: true, force: true }).catch((left: unknown) => {
-          console.error('A copy of a file that was not sent was not removed:', codeOf(left))
-        }),
+        // Windows keeps a file open for a moment after who read it is done.
+        rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
+          (left: unknown) => {
+            console.error('A copy of a file that was not sent was not removed:', codeOf(left))
+          },
+        ),
       ),
     )
   }

@@ -5,8 +5,10 @@
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
  *   windows are pages alike.
  * - No request seen (`blob:`, `data:`): whoever drives the live page the file comes from.
- * - No page: a Retry, or a request of a page that is gone. Of those, one that names an agent comes
- *   first. A Retry is the agent that got the file, while it is connected; else the person.
+ * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
+ *   got the file, while it is connected; else the person.
+ * - No page, but a site that started it: a page that is gone. A navigation and a frame die with their
+ *   page, so only a link or a script of it gets here. Of two such requests, an agent's comes first.
  * - None of these: unknown. It is never taken as the person's where agents must ask.
  *
  * Only the id of a page is kept: a destroyed one is never read.
@@ -19,8 +21,8 @@ const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame',
 // shortcut: the last ones only; an older request whose tab closed is unknown. Key by request if
 // Electron ever tells which one a download comes from.
 const MOST_KEPT = 500
-/** A retry that has not started by now is not going to. */
-const RETRY_WAITS = 5 * 60_000
+/** What Electron calls a download a page asks for by itself: it goes on after the page is gone. */
+const OUTLIVES_ITS_PAGE = 'other'
 
 /** A page as it is remembered: by its id, read while it was there. */
 export interface Tab {
@@ -48,6 +50,7 @@ interface Request {
   url: string
   page: Tab
   agent: DownloadAgent | undefined
+  outlivesPage: boolean
 }
 
 interface Retry {
@@ -55,7 +58,6 @@ interface Retry {
   from: ByAgent | undefined
   /** The site of the first time: a retry has none of its own. */
   origin: string
-  until: number
 }
 
 /** What follows `#` does not ask for another file. */
@@ -85,21 +87,24 @@ export class DownloadStarts {
   ): void {
     const url = bare(sanitizeDownloadUrl(address))
     if (url === '' || !MAY_BE_DOWNLOADED.has(resourceType)) return
-    this.#requests.push({ url, page: tabOf(page), agent })
+    const outlivesPage = resourceType === OUTLIVES_ITS_PAGE
+    this.#requests.push({ url, page: tabOf(page), agent, outlivesPage })
     if (this.#requests.length > MOST_KEPT) this.#requests.shift()
   }
 
   retried(url: string, from: ByAgent | undefined, origin: string): void {
-    this.#retries.push({ url: bare(url), from, origin, until: Date.now() + RETRY_WAITS })
+    this.#retries.push({ url: bare(url), from, origin })
     if (this.#retries.length > MOST_KEPT) this.#retries.shift()
   }
 
   /**
-   * `chain` is the addresses of the download, the first one first. `page` is the live page it comes
-   * from, and `driver` says who drives that now.
+   * `chain` is the addresses of the download, the first one first; `initiator` the origin of what
+   * started it, empty for the browser itself. `page` is the live page it comes from, and `driver` says
+   * who drives that now.
    */
   startOf(
     chain: readonly string[],
+    initiator: string,
     page: DownloadPage | undefined,
     driver: (pageId: number) => DownloadAgent | undefined,
   ): Start {
@@ -112,16 +117,15 @@ export class DownloadStarts {
         request ? take(this.#requests, request) : { agent: driver(tab.id), page: tab },
       )
     }
-    this.#retries = this.#retries.filter(({ until }) => until >= Date.now())
-    const retries = this.#retries.filter(({ url }) => addresses.includes(url))
-    const gone = this.#requests.filter((one) => one.url === first && one.page.isDestroyed())
-    const retryOfAgent = retries.find(({ from }) => from)
-    if (retryOfAgent) return byRetry(take(this.#retries, retryOfAgent))
-    const requestOfAgent = gone.find(({ agent }) => agent)
-    if (requestOfAgent) return byRequest(take(this.#requests, requestOfAgent))
-    const [retry] = retries
-    if (retry) return byRetry(take(this.#retries, retry))
-    const [request] = gone
+    if (initiator === '') {
+      // The last press: one before it that never started does not speak for it.
+      const retry = this.#retries.findLast(({ url }) => addresses.includes(url))
+      return retry ? byRetry(take(this.#retries, retry)) : { by: 'unknown' }
+    }
+    const gone = this.#requests.filter(
+      (one) => one.url === first && one.outlivesPage && one.page.isDestroyed(),
+    )
+    const request = gone.find(({ agent }) => agent) ?? gone[0]
     return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
   }
 

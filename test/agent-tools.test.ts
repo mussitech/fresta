@@ -1,5 +1,6 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -19,6 +20,8 @@ import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import { DownloadStarts } from '../src/main/download-starts.ts'
+import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
@@ -137,7 +140,11 @@ function setup(t: TestContext, { damaged = false } = {}) {
     () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
   )
   const here = (): string => new URL(web.url).origin
-  t.mock.method(AgentPage.prototype, 'do', <T>(step: () => Promise<T>): Promise<T> => step())
+  const stepped = t.mock.method(
+    AgentPage.prototype,
+    'do',
+    <T>(step: () => Promise<T>): Promise<T> => step(),
+  )
   t.mock.method(AgentPage.prototype, 'navigate', () => Promise.resolve())
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
     Promise.resolve({ secret: [here()], other: [] }),
@@ -198,7 +205,21 @@ function setup(t: TestContext, { damaged = false } = {}) {
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
   const approved = join(dir, 'approved')
-  return { vault, desk, level, call, done, web, popUp, agent, other, runner, approved, shownFiles }
+  return {
+    vault,
+    desk,
+    level,
+    call,
+    done,
+    web,
+    popUp,
+    agent,
+    other,
+    runner,
+    approved,
+    shownFiles,
+    stepped,
+  }
 }
 
 void test('what the person saved over an account an agent created is out of its reach', async (t) => {
@@ -654,6 +675,8 @@ void test('S2: the card shows the private copy that is sent, and a no removes it
   })
   await call('open_tab', { url: site })
   const seen: string[] = []
+  const marks: string[] = []
+  const copies: number[] = []
   let type: 'now' | 'no' = 'now'
   t.mock.method(desk, 'allowFiles', async (...asked: Parameters<LoginDesk['allowFiles']>) => {
     // Swapped while the question is up, to be looked at, and swapped back before the yes.
@@ -661,14 +684,18 @@ void test('S2: the card shows the private copy that is sent, and a no removes it
     const answered = LoginDesk.prototype.allowFiles.apply(desk, asked)
     const id = desk.prompt?.id ?? 0
     desk.showFile(id, 0)
-    seen.push(readFileSync(shownFiles.at(-1) ?? '', 'utf8'))
+    const copy = shownFiles.at(-1) ?? ''
+    seen.push(readFileSync(copy, 'utf8'))
+    marks.push(markOf(copy))
+    copies.push(readdirSync(approved).length)
     writeFileSync(path, 'private')
     await desk.answer(id, { type })
     return answered
   })
   writeFileSync(path, 'private')
   await call('upload_files', { ref: 1, paths: [path] })
-  assert.deepEqual([seen, given], [['private'], ['private']])
+  assert.deepEqual([seen, given, copies], [['private'], ['private'], [1]])
+  assert.match(marks[0] ?? '', MARKED)
   const kept = readdirSync(approved)
   type = 'no'
   writeFileSync(path, 'another')
@@ -679,7 +706,33 @@ void test('S2: the card shows the private copy that is sent, and a no removes it
     assert.ok(performance.now() < until, 'the refused copies stayed')
     await new Promise(setImmediate)
   }
+  // The "no" still stands: nothing is copied to be told so again.
+  t.mock.method(ApprovedFiles.prototype, 'copy', () => assert.fail('copied after a no'))
+  writeFileSync(path, 'another')
+  assert.match((await call('upload_files', { ref: 1, paths: [path] })).text, /did not allow/)
   assert.equal(given.length, 1)
+})
+
+const MARKED =
+  process.platform === 'darwin' ? /;Fresta;/ : process.platform === 'win32' ? /ZoneId=3/ : /^$/
+
+/** What the system was told of where the file came from. */
+function markOf(path: string): string {
+  if (process.platform === 'win32') return readFileSync(`${path}:Zone.Identifier`, 'utf8')
+  if (process.platform !== 'darwin') return ''
+  return execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { encoding: 'utf8' })
+}
+
+void test('n3: no copy stays when the page does not take the file', async (t) => {
+  const { call, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  t.mock.method(AgentPage.prototype, 'upload', () => Promise.reject(new Error('page gone')))
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
+  assert.deepEqual([result.isError, result.asked], [true, ['files']], result.text)
+  assert.deepEqual(readdirSync(approved), [])
 })
 
 void test('S5: the page is the agent doing again right before each input', async () => {
@@ -715,4 +768,268 @@ void test('S5: the page is the agent doing again right before each input', async
     'agent',
     'input',
   ])
+})
+
+const APP = 'https://a.test'
+const addressOf = (name: string): string => `${APP}/${name}`
+
+/** One tab an agent opened, the requests its pages send, and the downloads that come of them. */
+async function browser(t: TestContext) {
+  const { done, popUp, runner, agent, stepped } = setup(t)
+  // The real steps and keys: they are what says who drives a tab.
+  t.mock.timers.reset()
+  stepped.mock.restore()
+  t.mock.method(AgentPage.prototype, 'read', () => Promise.resolve(''))
+  await done('open_tab', { url: site })
+  const starts = new DownloadStarts()
+  const closed = new Set<number>()
+  const page = (id: number): DownloadPage => ({
+    id,
+    isDestroyed: () => closed.has(id),
+    getURL: () => APP,
+  })
+  const driver = (id: number) => (runner.driverOf(id) === agent.id ? agent : undefined)
+  return {
+    agent,
+    starts,
+    person: (tab = 1) => {
+      runner.touched(tab)
+    },
+    key: () => done('press_key', { key: 'Tab' }),
+    reads: async () => {
+      await done('read_page', {})
+      await done('page_problems', {})
+    },
+    release: () => done('release_tab', {}),
+    popUpOf: (opener: number): number => {
+      const child = popUp(opener)
+      runner.opened(child, opener)
+      return child
+    },
+    asks: (name: string, type = 'mainFrame', tab = 1) => {
+      starts.requested(addressOf(name), type, page(tab), driver(tab))
+    },
+    close: (tab = 1) => {
+      closed.add(tab)
+    },
+    /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
+    arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
+      const from = tab === null ? undefined : page(tab)
+      const start = starts.startOf(names.map(addressOf), initiator, from, driver)
+      return start.by === 'agent' && start.isRetry ? 'agent, by Retry' : start.by
+    },
+    retry: (name: string, isOfAgent = false) => {
+      const from = isOfAgent ? { agent, page: undefined } : undefined
+      starts.retried(addressOf(name), from, APP)
+    },
+  }
+}
+
+type Browser = Awaited<ReturnType<typeof browser>>
+
+const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<string> | string][] = [
+  [
+    "the person's press",
+    'person',
+    async (b) => {
+      await b.key()
+      b.person()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's link, the tab closed before the file came",
+    'person',
+    (b) => {
+      b.person()
+      b.asks('a', 'other')
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "the agent's input",
+    'agent',
+    async (b) => {
+      b.person()
+      await b.key()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the agent's link, the tab closed before the file came",
+    'agent',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'other')
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "the agent's input, and it left before the file came",
+    'agent',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.agent.disconnect()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's press, then the agent only reading",
+    'person',
+    async (b) => {
+      await b.key()
+      b.person()
+      await b.reads()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "a page by itself, in an agent's tab nobody used",
+    'agent',
+    (b) => {
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    'a tab the agent only read and released',
+    'agent',
+    async (b) => {
+      await b.reads()
+      await b.release()
+      b.asks('a')
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "a pop-up of the person's press",
+    'person',
+    (b) => {
+      b.person()
+      const child = b.popUpOf(1)
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    "a pop-up of the agent's, the person in its opener meanwhile",
+    'agent',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.person()
+      b.asks('a', 'mainFrame', child)
+      return b.arrives(['a'], child)
+    },
+  ],
+  [
+    "a redirect of the agent's, the person pressing before the next address",
+    'agent',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.person()
+      b.asks('b')
+      return b.arrives(['a', 'b'])
+    },
+  ],
+  [
+    'what no request tells of, such as a blob: comes from who drives the page',
+    'agent',
+    async (b) => {
+      await b.key()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "Retry of the person's",
+    'person',
+    (b) => {
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "Retry of the agent's file",
+    'agent, by Retry',
+    (b) => {
+      b.retry('a', true)
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    'Retry after an agent was redirected there, left, and its tab closed',
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.asks('b')
+      b.arrives(['a', 'b'])
+      b.agent.disconnect()
+      b.close()
+      b.retry('b')
+      return b.arrives(['b'], null, '')
+    },
+  ],
+  [
+    'Retry of an address an agent opened, with no download, in a tab since closed',
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a')
+      b.close()
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "Retry while a closed agent tab's link still waits for the same address",
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'other')
+      b.close()
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    'Retry pressed after one of an agent file that never started',
+    'person',
+    (b) => {
+      b.retry('a', true)
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "the person's link from a closed tab, after an agent tab only went to that address",
+    'person',
+    async (b) => {
+      await b.key()
+      const child = b.popUpOf(1)
+      b.asks('a')
+      b.person(child)
+      b.asks('a', 'other', child)
+      b.close(1)
+      b.close(child)
+      return b.arrives(['a'], null)
+    },
+  ],
+  ['a closed tab nothing was seen of', 'unknown', (b) => b.arrives(['a'], null)],
+  ['a Retry nobody pressed', 'unknown', (b) => b.arrives(['a'], null, '')],
+]
+
+void test('who started a download', async (t) => {
+  for (const [who, author, story] of AUTHORS) {
+    await t.test(who, async (row) => {
+      assert.equal(await story(await browser(row)), author)
+    })
+  }
 })

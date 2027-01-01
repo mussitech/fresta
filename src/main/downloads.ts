@@ -9,6 +9,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { copyFile, rm } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
 import { join, parse } from 'node:path'
 import {
   isDownloadActive,
@@ -550,8 +551,8 @@ export class Downloads {
         clearTimeout(this.#progressTimer)
         this.#progressTimer = undefined
       }
+      // Each removes its own folder: the whole one may hold what a profile opened again is saving.
       for (const end of [...this.#held.values()]) end()
-      this.#discard(this.#deps.heldFolder)
       this.#getters.clear()
       this.#starts.clear()
       this.#live.clear()
@@ -626,10 +627,16 @@ export class Downloads {
     const url = sanitizeDownloadUrl(item.getURL())
     const addresses = item.getURLChain?.() ?? []
     const chain = addresses.map(sanitizeDownloadUrl)
-    const isFromWeb = [...addresses, item.getURL()].every(isFromTheInternet)
-    const start = this.#starts.startOf([...chain, url], livePage, agentOf)
-    const agent = start.by === 'agent' ? start.agent : undefined
+    const ownAddresses = Object.values(networkInterfaces()).flatMap((list) => list ?? [])
+    const isFromWeb = [...addresses, item.getURL()].every((address) =>
+      isFromTheInternet(
+        address,
+        ownAddresses.map((one) => one.address),
+      ),
+    )
     const initiator = item.getInitiatorOrigin()
+    const start = this.#starts.startOf([...chain, url], initiator, livePage, agentOf)
+    const agent = start.by === 'agent' ? start.agent : undefined
     // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =
       start.by === 'agent' && start.origin !== undefined
