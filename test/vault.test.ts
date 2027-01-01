@@ -161,6 +161,7 @@ void test('no write loses a password that may be the only copy', async () => {
     },
     allow: { allow: (vault, id) => vault.allow(id, agent) },
     allowSite: { allow: (vault) => vault.allowSite(site, 'sign-in') },
+    adoptUploadSites: { adopt: (vault) => vault.adoptUploadSites([site]) },
     removePermission: {
       remove: async (vault, id) => {
         await vault.allow(id, agent)
