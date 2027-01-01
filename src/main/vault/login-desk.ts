@@ -177,6 +177,8 @@ interface DraftEntry {
   form: LoginForm
   agent: Agent
   key: string
+  /** Its number among all the forms opened: see `LoginForm.asked`. */
+  asked: number
   windowId: number
   target: LoginPromptTarget | undefined
   dropped: boolean
@@ -260,6 +262,7 @@ export class LoginDesk {
   #pending: Pending[] = []
   readonly #downloads = new Map<string, DownloadCard>()
   readonly #drafts = new Map<number, DraftEntry>()
+  #draftsOpened = 0
   #nextId = 1
   #disposed = false
   readonly #disposedSignal = Promise.withResolvers<undefined>()
@@ -382,7 +385,8 @@ export class LoginDesk {
     const draft = this.#drafts.get(windowId)
     if (!draft) return null
     const savedId = draft.added.saved?.id
-    return savedId === undefined ? draft.form : { ...draft.form, savedId }
+    const form = { ...draft.form, asked: draft.asked }
+    return savedId === undefined ? form : { ...form, savedId }
   }
 
   /** True when `windowId` currently has an active agent `request_login` draft open in Settings. */
@@ -1071,6 +1075,7 @@ export class LoginDesk {
     const { promise, resolve } = Promise.withResolvers<undefined>()
     const draft: DraftEntry = {
       ...asked,
+      asked: ++this.#draftsOpened,
       windowId,
       dropped: false,
       signal: promise,

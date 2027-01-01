@@ -3,16 +3,16 @@
  * Needs `npm run package:dir` first. FRESTA_APP points it at another executable.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
-import { createServer, type RequestListener, type ServerResponse } from 'node:http'
+import { mkdtemp, readdir, readFile } from 'node:fs/promises'
+import { type RequestListener, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -21,16 +21,7 @@ import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
 import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
 import { MARKED, markOf } from '../mark.ts'
-
-const mac = `dist/mac${process.arch === 'arm64' ? '-arm64' : ''}/Fresta.app/Contents/MacOS/Fresta`
-const packaged =
-  { darwin: mac, win32: 'dist/win-unpacked/Fresta.exe' }[process.platform as string] ??
-  'dist/linux-unpacked/fresta'
-const program = resolve(process.env['FRESTA_APP'] ?? packaged)
-const resources = join(
-  dirname(program),
-  process.platform === 'darwin' ? '../Resources' : 'resources',
-)
+import { program, resources, startBrowser } from './harness.ts'
 
 const PAGE = `<!doctype html><title>Greeter</title>
 <form onsubmit="event.preventDefault(); document.querySelector('p').textContent = 'Hello ' + n.value">
@@ -43,79 +34,14 @@ async function drive(
   settings?: object,
   args: string[] = [],
 ) {
-  const site = createServer(serve).listen(0, '127.0.0.1')
-  await once(site, 'listening')
-  const { port } = site.address() as AddressInfo
-
-  const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
-  if (settings) await writeFile(join(profile, 'settings.json'), JSON.stringify(settings))
-  // Not in the profile: nothing of the data folder is sent.
-  const got = await mkdtemp(join(tmpdir(), 'fresta-got-'))
-  const socketPath = socketPathFor(profile)
-  const agent = new Client({ name: 'e2e', version: '1' })
-  await agent.connect(
-    new StdioClientTransport({
-      command: program,
-      args: [
-        join(resources, 'app.asar/out/main/connector.js'),
-        socketPath,
-        '--hidden',
-        '--quiet',
-        `--user-data-dir=${profile}`,
-      ],
-      env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
-    }),
-  )
-  // Only now, so that the agent has already looked for a browser that was closed. The feature is
-  // one that people set, and does not touch the sandbox: it starts as ever.
-  const browser = spawn(
-    program,
-    [
-      '--enable-features=WaylandWindowDecorations',
-      '--hidden',
-      '--use-mock-keychain',
-      '--quiet',
-      `--user-data-dir=${profile}`,
-      // For the tests that press as a person would.
-      '--remote-debugging-port=0',
-      '--lang=en',
-      ...args,
-    ],
-    { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: got } },
-  )
-  context.after(async () => {
-    await agent.close()
-    browser.kill()
-    site.close()
-  })
-
-  while (!existsSync(socketPath)) await sleep(50, undefined, { signal: context.signal })
-
-  const answer = async (name: string, input: Record<string, unknown> = {}) => {
-    const { content, isError } = await agent.callTool({ name, arguments: input })
-    const text = (content as { text?: string }[]).map((part) => part.text ?? '').join('\n')
-    return { text, isError: isError === true }
-  }
-  const call = async (name: string, input: Record<string, unknown> = {}): Promise<string> => {
-    const { text, isError } = await answer(name, input)
-    assert.ok(!isError, `${name}: ${text}`)
-    return text
-  }
-  const refOf = (page: string, label: string): number => {
-    const line = page.split('\n').find((text) => text.includes(label) && /\[\d+\]/.test(text))
-    return Number(/\[(\d+)\]/.exec(line ?? '')?.[1])
-  }
-  await call('open_tab', { url: `http://127.0.0.1:${port}` })
+  const started = await startBrowser(context, serve, { args, ...(settings ? { settings } : {}) })
+  const { call, profile, origin } = started
+  await call('open_tab', { url: origin })
   return {
-    call,
-    answer,
-    refOf,
-    profile,
-    origin: `http://127.0.0.1:${port}`,
-    got,
+    ...started,
     press: (selector: string, typing?: string) => press(profile, selector, typing),
     clickPage: (path: string, button: 'left' | 'back') =>
-      clickPage(context.signal, profile, `http://127.0.0.1:${port}${path}`, button),
+      clickPage(context.signal, profile, `${origin}${path}`, button),
   }
 }
 

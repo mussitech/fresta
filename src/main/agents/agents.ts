@@ -284,20 +284,21 @@ export class Agent {
     for (const wake of waiters) wake()
   }
 
-  get #waits(): boolean {
+  /** True while a request, or a sign-in or permission question, is open. */
+  get waits(): boolean {
     return this.#needs !== null || this.#question !== null
   }
 
   /** Takes a new message in, as the rule at `#held` says. */
   #hear(message: AgentEntry): void {
     for (const entry of this.#entries) if (entry.kind === 'message') entry.past = true
-    message.past = this.#waits
-    this.#held = this.#paused && !this.#waits ? message : null
+    message.past = this.waits
+    this.#held = this.#paused && !this.waits ? message : null
   }
 
   /** Gives the held message its time once the card can say it. The caller publishes the state. */
   #reveal(): void {
-    if (this.#paused || this.#waits || this.#held === null) return
+    if (this.#paused || this.waits || this.#held === null) return
     this.#held.from = Date.now()
     this.#held = null
     // The silence may have taken the card away before what it said could be read.
@@ -347,6 +348,8 @@ export class Agents {
   readonly #onChange: () => void
   readonly #agents = new Map<string, Agent>()
   #nextId = 1
+  /** Whose request the person was taken to last: the next click goes on from there. */
+  shownRequest: string | null = null
 
   constructor(onChange: () => void) {
     this.#onChange = onChange

@@ -16,7 +16,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { isLocalHost, parseWebUrl, resolveAddress } from '../shared/address.ts'
+import { hostOf, isLocalHost, parseWebUrl, resolveAddress } from '../shared/address.ts'
 import { keptAddress, type BookmarkEditorAnchor } from '../shared/bookmarks.ts'
 import type { PopoverAnchor } from '../shared/downloads.ts'
 import {
@@ -63,7 +63,12 @@ import {
   type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
-import { collectWaitingAgentTargets, firstQuestions } from './agent-attention.ts'
+import {
+  collectWaitingAgentTargets,
+  firstQuestions,
+  nextRequest,
+  requestsOf,
+} from './agent-attention.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -390,6 +395,9 @@ export class WindowController {
   /** What to go back to once the form an agent asked for is dealt with. */
   #beforeDraft: SettingsTab | null = null
   #suggested: SuggestionList | null = null
+  #arrival: BrowserState['arrival'] = null
+  /** What the cards of the other windows were last told of the tabs here that asked. */
+  #askedShown = '[]'
   #clockWarning: ClockWarning | null = null
   #pickingExtension = false
   #importingPasswords = false
@@ -548,6 +556,7 @@ export class WindowController {
       (input) => this.#resolve(input),
       () => {
         this.publish()
+        this.#tellOthersOfAsked()
       },
       this.profile.tabServices,
     )
@@ -1020,10 +1029,12 @@ export class WindowController {
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     const appSettings = this.#appContext.settings
-    const questions = firstQuestions(this.#waitingTargets())
+    const targets = this.#waitingTargets()
+    const questions = firstQuestions(targets)
     for (const agent of agents.all()) {
       agent.setQuestion(questions.get(agent.id) ?? null)
     }
+    const requests = requestsOf(targets)
     return {
       ...this.tabs.state,
       settings: this.profile.settingsWith(appSettings),
@@ -1041,7 +1052,13 @@ export class WindowController {
       accountsReadable: vault.isReadable,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
-      agents: agents.state,
+      agents: agents.state.map((agent) => {
+        const request = requests.get(agent.id)
+        const tabId = request?.askedTabId ?? null
+        const asked = tabId === null ? undefined : request?.window.tabs.stateOf(tabId)
+        return asked ? { ...agent, asked } : agent
+      }),
+      arrival: this.#arrival,
       suggestions: this.#suggested,
       fill: this.filler.offer,
       find: this.#finder.state,
@@ -1089,6 +1106,22 @@ export class WindowController {
       profile: this.#host.getProfileSummary(this.profile.id),
       profiles: this.#host.listProfiles(),
       profilesOpen: this.#profilesOpen,
+    }
+  }
+
+  /** A card in another window names a tab that asked here: told only when what it says changes. */
+  #tellOthersOfAsked(): void {
+    if (this.isDestroyed()) return
+    const asked = [...requestsOf(this.#waitingTargets()).values()].flatMap((request) => {
+      if (request.window !== this || request.askedTabId === null) return []
+      const tab = this.tabs.stateOf(request.askedTabId)
+      return tab ? [[tab.id, tab.title, tab.icon, tab.account, hostOf(tab.url)]] : []
+    })
+    const shown = JSON.stringify(asked)
+    if (shown === this.#askedShown) return
+    this.#askedShown = shown
+    for (const other of this.#host.windowsForProfile(this.profile.id)) {
+      if (other !== this) other.publish()
     }
   }
 
@@ -1279,7 +1312,10 @@ export class WindowController {
     return this.#settingsTab?.active === true && this.profile.desk.hasDraft(this.id)
   }
 
-  /** Switches this window cleanly to `tabId`, closing blocking menus/popovers and Settings. */
+  /**
+   * Switches this window cleanly to `tabId`, closing blocking menus/popovers. Settings stays behind
+   * it as it was left, with the account an agent asked for, half typed or not.
+   */
   focusTabForAttention(tabId: number | null, options?: { readonly automatic?: boolean }): boolean {
     if (this.isDestroyed() || this.isClosing()) return false
     if (options?.automatic === true && this.hasActiveSettingsLoginDraft()) {
@@ -1290,8 +1326,12 @@ export class WindowController {
     this.#closeMenu(false)
     this.filler.close()
     if (tabId !== null && this.tabs.contentsOf(tabId) !== undefined) {
-      this.#leaveSettings()
+      if (this.#settingsTab?.active) this.#leaveSettings({ keepDraft: true })
+      const wasActive = this.tabs.activeId === tabId
+      this.#arrival = { tabId, nth: (this.#arrival?.nth ?? 0) + 1 }
       this.tabs.run({ type: 'select-tab', id: tabId })
+      // A change of tab is sent by itself.
+      if (wasActive) this.publish()
       return true
     }
     if (closedMenu || closedOthers) this.publish()
@@ -2435,20 +2475,17 @@ export class WindowController {
         return
       case 'answer-login': {
         if (this.isClosing()) return
-        const hadDraft = this.#loginDraft() !== null
+        const formBefore = this.#loginDraft()?.asked
         const answered = await desk.answer(command.id, command.answer, {
           windowId: this.id,
           resolveOwner: this.#resolveLoginTargetOwner,
           fallbackWindowId: this.#fallbackWindowId(),
         })
-        if (
-          !this.isDestroyed() &&
-          !this.isClosing() &&
-          answered &&
-          !hadDraft &&
-          this.#loginDraft() !== null
-        ) {
-          this.#beforeDraft = this.#settingsTab
+        const form = this.#loginDraft()?.asked
+        // A new form, also over one left behind; a plain yes makes none.
+        if (answered && form !== undefined && form !== formBefore) {
+          // Over another form, what to go back to is still what was there before the first.
+          if (formBefore === undefined) this.#beforeDraft = this.#settingsTab
           this.#openSettings('accounts')
         }
         return
@@ -2533,20 +2570,18 @@ export class WindowController {
         return
       }
       case 'focus-waiting-agent': {
-        const target = this.#findWaitingAgentTarget(command.agentId)
+        const requests = requestsOf(this.#waitingTargets(command.agentId))
+        const target = nextRequest([...requests.values()], agents.shownRequest, (request) => {
+          if (request.window.id !== this.id) return false
+          if (request.tabId === null && request.openPanel) return this.#panelOpen
+          if (this.#settingsTab?.active) return false
+          return request.tabId === null || this.tabs.activeId === request.tabId
+        })
         if (!target) {
           this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
-        const alreadyViewing =
-          target.window.id === this.id &&
-          (target.tabId === null
-            ? target.openPanel || !this.#settingsTab?.active
-            : !this.#settingsTab?.active && this.tabs.activeId === target.tabId)
-        if (alreadyViewing) {
-          this.showPanel(command.fromCard === true || !this.#panelOpen)
-          return
-        }
+        agents.shownRequest = target.agentId
         if (target.window.id !== this.id) {
           this.#host.focusWindow(target.window)
         }
@@ -2796,13 +2831,6 @@ export class WindowController {
     })
   }
 
-  #findWaitingAgentTarget(
-    preferredAgentId?: string,
-  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
-    const [first] = this.#waitingTargets(preferredAgentId)
-    return first ? { window: first.window, tabId: first.tabId, openPanel: first.openPanel } : null
-  }
-
   #loginPrompt(): LoginPrompt | null {
     if (this.isDestroyed() || this.isClosing()) return null
     return this.profile.desk.promptFor(
@@ -2861,9 +2889,11 @@ export class WindowController {
     this.#suggestions.hide()
   }
 
-  #showSettings(next: SettingsTab | null): void {
+  #showSettings(next: SettingsTab | null, { keepDraft = false } = {}): void {
     this.#dismissToolbarPopovers()
-    if (!next?.active && this.#loginDraft() !== null) {
+    // Dropped by closing Settings or by walking away from it, not by what is done while behind.
+    const isLeft = next === null || (!next.active && this.#settingsTab?.active === true)
+    if (isLeft && !keepDraft && this.#loginDraft() !== null) {
       this.profile.desk.dropDraft({ windowId: this.id })
     }
     this.#settingsTab = next
@@ -2876,8 +2906,8 @@ export class WindowController {
     this.#showSettings({ section, active: true, asked })
   }
 
-  #leaveSettings(): void {
-    this.#showSettings(this.#settingsTab && { ...this.#settingsTab, active: false })
+  #leaveSettings(options?: { keepDraft: boolean }): void {
+    this.#showSettings(this.#settingsTab && { ...this.#settingsTab, active: false }, options)
   }
 
   #detachSiteInfo(): boolean {

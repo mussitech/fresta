@@ -123,6 +123,7 @@ export const es: Texts = {
     connected: 'Conectado',
     thinking: 'Pensando',
     agentNeedsYou: (agent) => `${agent} te necesita`,
+    agentsNeedYou: (count) => `${count} agentes te necesitan`,
   },
   panel: {
     openTab: 'Abrir esta pestaña',
@@ -135,6 +136,7 @@ export const es: Texts = {
     hint: 'Pide a uno de ellos que abra una página y síguelo aquí, en vivo.',
   },
   hud: {
+    goToTab: 'Ir a la pestaña',
     watch: 'Seguir a este agente',
     answer: 'Ir a lo que necesita, o abrir el panel si ya está delante',
     openPanel: 'Abrir el panel de agentes',
@@ -903,6 +905,7 @@ export const es: Texts = {
     click_at: 'Haciendo clic',
     drag: 'Arrastrando',
     type_text: 'Escribiendo',
+    fill_code: 'Escribiendo un código de un mensaje',
     press_key: 'Pulsando una tecla',
     select_option: 'Eligiendo una opción',
     scroll: 'Desplazando la página',
@@ -934,6 +937,7 @@ export const es: Texts = {
     clickedAt: (x, y) => `Hizo clic en ${x}, ${y}`,
     dragged: (from, to) => `Arrastró "${from}" a "${to}"`,
     typed: (label) => `Escribió en "${label}"`,
+    filledCode: 'Escribió un código de un mensaje',
     pressed: (key) => `Pulsó ${key}`,
     chose: (option, label) => `Eligió "${option}" en "${label}"`,
     scrolledUp: 'Se desplazó hacia arriba',

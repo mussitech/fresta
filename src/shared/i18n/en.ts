@@ -18,6 +18,7 @@ const steps: Record<ToolName, string> = {
   click_at: 'Clicking',
   drag: 'Dragging',
   type_text: 'Typing',
+  fill_code: 'Typing a code from a message',
   press_key: 'Pressing a key',
   select_option: 'Choosing an option',
   scroll: 'Scrolling',
@@ -160,6 +161,7 @@ export const en = {
     connected: 'Connected',
     thinking: 'Thinking',
     agentNeedsYou: (agent: string) => `${agent} needs you`,
+    agentsNeedYou: (count: number) => `${count} agents need you`,
   },
   panel: {
     openTab: 'Open this tab',
@@ -172,6 +174,7 @@ export const en = {
     hint: 'Ask one of them to open a page, and follow it here, live.',
   },
   hud: {
+    goToTab: 'Go to tab',
     watch: 'Watch this agent',
     answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',
@@ -935,6 +938,7 @@ export const en = {
     clickedAt: (x: number, y: number) => `Clicked at ${x}, ${y}`,
     dragged: (from: string, to: string) => `Dragged "${from}" to "${to}"`,
     typed: (label: string) => `Typed in "${label}"`,
+    filledCode: 'Typed a code from a message',
     pressed: (key: string) => `Pressed ${key}`,
     chose: (option: string, label: string) => `Chose "${option}" in "${label}"`,
     scrolledUp: 'Scrolled up',

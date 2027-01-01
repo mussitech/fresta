@@ -1,6 +1,7 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
+import { findCodes, type Codes } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError, PersonHasControl } from './agent-error.ts'
 import {
@@ -26,8 +27,10 @@ import {
   type FramePolicyConfig,
   type OwnerInfo,
 } from './page-frames.ts'
+import { ROW_MARK } from './page-script.ts'
 import type {
   ActionContext,
+  CodeShape,
   FocusedTarget,
   FrameReadLine,
   FrameReadOptions,
@@ -80,6 +83,11 @@ export interface AgentWebContents {
 }
 
 export interface AgentReadOptions extends ReadOptions {
+  /**
+   * See `FrameReadOptions.plain`: then no line of the browser is written, and `missed` is called
+   * if a part of the page was not read.
+   */
+  plain?: { missed: () => void }
   /** Redacts secrets BEFORE whole-line character truncation so partial secrets never leak. */
   hideSecrets?: (text: string) => string
 }
@@ -231,6 +239,21 @@ function effectOfCommand(method: string, params: object): Effect {
   return RELEASES.has(Reflect.get(params, 'type')) ? 'ends' : 'acts'
 }
 
+/** The last way on when the browser cannot do it. Not for password or card fields. */
+export const TYPE_IT =
+  'Only if the person asked you for this code, and the message is from the site that asks, you may type it with type_text. Otherwise use ask_human.'
+
+function codeRefusal(ref: number, why: 'forbidden' | 'not-a-code-field'): AgentError {
+  if (why === 'forbidden') {
+    return new AgentError(
+      `[${ref}] is a password or card field: a code from a message never goes there, and nothing was filled. Give \`into\` the code field, or use ask_human.`,
+    )
+  }
+  return new AgentError(
+    `[${ref}] is not a code field that the browser knows, and nothing was filled. Give \`into\` the code field, or the first of its boxes. If [${ref}] is the field that asks for the code: ${TYPE_IT}`,
+  )
+}
+
 function staleRefError(ref: number): AgentError {
   return new AgentError(`[${ref}] is no longer on the page: call read_page again.`)
 }
@@ -256,7 +279,6 @@ function isFrameReadResult(value: unknown): value is FrameReadResult {
 function truncateLines(
   lines: readonly FrameReadLine[],
   maxChars: number,
-  marker?: string,
 ): { lines: FrameReadLine[]; droppedRefs: number[]; truncated: boolean } {
   const kept: FrameReadLine[] = []
   const droppedRefs: number[] = []
@@ -271,9 +293,6 @@ function truncateLines(
       truncated = true
       for (const ref of line.refs) droppedRefs.push(ref)
     }
-  }
-  if (truncated && marker !== undefined) {
-    kept.push({ text: marker, refs: [] })
   }
   return { lines: kept, droppedRefs, truncated }
 }
@@ -510,6 +529,7 @@ export class AgentPage {
     const rootPolicy = this.#frames.classify(root)
     if (rootPolicy.action !== 'allow') {
       if (!preserveRefs) this.#refs.clear()
+      options?.plain?.missed()
       return rootPolicy.action === 'captcha' ? '[captcha frame — call ask_human]' : ''
     }
 
@@ -524,6 +544,12 @@ export class AgentPage {
     let nextRef = 1
     let visibleFrameCount = 0
     const pendingRefs = preserveRefs ? null : new Map<number, RefEntry>()
+
+    /** A line of the browser, or, in a plain read, only that a part was left out. */
+    const note = (output: FrameReadLine[], text: string, { left = false } = {}): void => {
+      if (options?.plain === undefined) output.push({ text, refs: [] })
+      else if (left) options.plain.missed()
+    }
 
     const readSubtree = async (
       frame: Frame,
@@ -552,6 +578,7 @@ export class AgentPage {
         scope: depth === 0 ? (options?.scope ?? 'auto') : 'page',
         includeUrls: options?.includeUrls ?? false,
         preserveRefs,
+        plain: options?.plain !== undefined,
         startRef,
         deferFrames: true,
         frameNonce: nonce,
@@ -563,6 +590,7 @@ export class AgentPage {
           ? await withTimeout(this.#frames.call(frame, 'readFrame', readArgs), FRAME_READ_TIMEOUT)
           : await this.#frames.call(frame, 'readFrame', readArgs)
       if (!isFrameReadResult(rawResult)) return null
+      if (rawResult.partial === true) options?.plain?.missed()
 
       nextRef = startRef + rawResult.refCount
       if (pendingRefs !== null) {
@@ -587,12 +615,16 @@ export class AgentPage {
           if (seenChildren.has(childId)) continue
           seenChildren.add(childId)
           const child = directChildMap.get(childId)
-          if (!child) continue
+          if (!child) {
+            options?.plain?.missed()
+            continue
+          }
 
           const owner =
             depth > 0
               ? await withTimeout(this.#frames.ownerInfoIn(frame, child.id), FRAME_READ_TIMEOUT)
               : await this.#frames.ownerInfoIn(frame, child.id).catch(() => null)
+          if (!owner) options?.plain?.missed()
           if (!owner || !owner.visible) continue
 
           const childPolicy = this.#frames.classify(child, {
@@ -602,17 +634,19 @@ export class AgentPage {
             parentAllowed: true,
           })
 
-          if (childPolicy.action === 'skip') continue
+          if (childPolicy.action === 'skip') {
+            // An advertisement is no part of a message.
+            if (childPolicy.reason !== 'ad') options?.plain?.missed()
+            continue
+          }
           if (childPolicy.action === 'captcha') {
-            output.push({ text: `${indent}[captcha frame — call ask_human]`, refs: [] })
+            note(output, `${indent}[captcha frame — call ask_human]`, { left: true })
             continue
           }
 
           if (depth >= MAX_FRAME_DEPTH || visibleFrameCount >= MAX_FRAMES) {
-            output.push({
-              text: `${indent}[frame skipped: limit reached — ${childPolicy.display}]`,
-              refs: [],
-            })
+            const skipped = `${indent}[frame skipped: limit reached — ${childPolicy.display}]`
+            note(output, skipped, { left: true })
             continue
           }
 
@@ -623,25 +657,21 @@ export class AgentPage {
           ]
           const childLines = await readSubtree(child, childPolicy, depth + 1, childChain)
           if (childLines === null) {
-            output.push({
-              text: `${indent}[frame unavailable: ${childPolicy.display}]`,
-              refs: [],
-            })
+            note(output, `${indent}[frame unavailable: ${childPolicy.display}]`, { left: true })
             continue
           }
 
-          const truncatedChild = truncateLines(
-            childLines,
-            MAX_FRAME_CHARS,
-            `${indent}  [frame truncated]`,
-          )
+          const truncatedChild = truncateLines(childLines, MAX_FRAME_CHARS)
           if (pendingRefs !== null) {
             for (const dropped of truncatedChild.droppedRefs) pendingRefs.delete(dropped)
           }
 
-          output.push({ text: `${indent}[frame: ${childPolicy.display}]`, refs: [] })
+          note(output, `${indent}[frame: ${childPolicy.display}]`)
           for (const childLine of truncatedChild.lines) output.push(childLine)
-          output.push({ text: `${indent}[/frame]`, refs: [] })
+          if (truncatedChild.truncated) {
+            note(output, `${indent}  [frame truncated]`, { left: true })
+          }
+          note(output, `${indent}[/frame]`)
           continue
         }
 
@@ -659,10 +689,12 @@ export class AgentPage {
     ])
     if (rootLines === null) {
       if (!preserveRefs) this.#refs.clear()
+      options?.plain?.missed()
       return ''
     }
 
-    const finalResult = truncateLines(rootLines, MAX_TOTAL_CHARS, '[page truncated]')
+    const finalResult = truncateLines(rootLines, MAX_TOTAL_CHARS)
+    if (finalResult.truncated) note(finalResult.lines, '[page truncated]', { left: true })
     if (!preserveRefs && pendingRefs !== null) {
       for (const dropped of finalResult.droppedRefs) pendingRefs.delete(dropped)
       this.#refs = pendingRefs
@@ -1061,6 +1093,102 @@ export class AgentPage {
       ...(feedback.length > 0 ? { feedback } : {}),
       ...(valueMismatch !== undefined ? { valueMismatch } : {}),
     }
+  }
+
+  /**
+   * The codes that fit the field, in what the page shows outside its lists of messages: an old code
+   * of a list must not go in place of the one of the open message. `stamp` changes with the text of
+   * the message. The [ref] numbers of the last read stay as they were.
+   */
+  async codes(
+    shape: CodeShape,
+    hideSecrets: (text: string) => string,
+  ): Promise<Codes & { stamp: string; onlyInList: boolean; partial: boolean }> {
+    const seen = { partial: false }
+    const missed = (): void => {
+      seen.partial = true
+    }
+    const read = await this.read({
+      preserveRefs: true,
+      plain: { missed },
+      scope: 'page',
+      hideSecrets,
+    })
+    const lines = read.split('\n')
+    const message = lines.filter((line) => !line.includes(ROW_MARK)).join('\n')
+    const list = lines
+      .filter((line) => line.includes(ROW_MARK))
+      .join('\n')
+      .replaceAll(ROW_MARK, '')
+    const fits = (code: string): boolean =>
+      (shape.boxes > 1 ? code.length === shape.boxes : true) &&
+      (shape.longest < 0 || code.length <= shape.longest) &&
+      (!shape.digits || /^\d+$/.test(code))
+    const found = findCodes(message, fits)
+    return {
+      ...found,
+      partial: seen.partial || found.cut,
+      stamp: createHash('sha256').update(message).digest('hex'),
+      onlyInList: found.count === 0 && findCodes(list, fits).count > 0,
+    }
+  }
+
+  /** What the field `ref` takes and where it is, or why no code from a message goes there. */
+  async codeField(ref: number): Promise<CodeShape & { page: string }> {
+    const { resolved } = await this.#locateTarget(ref)
+    const origin = resolved.policy.effectiveOrigin
+    if (!isWebOrigin(origin)) {
+      throw new AgentError(
+        'That field is in a frame that does not say which site it is, so no code goes there.',
+      )
+    }
+    const field = await this.#frames.call(resolved.frame, 'codeField', resolved.entry.localRef)
+    if (typeof field === 'string') throw codeRefusal(ref, field)
+    return { ...field, page: `${origin} ${resolved.entry.loaderId}` }
+  }
+
+  /**
+   * Fills a code in without saying it: no error of this quotes what was sent to the page. `page` is
+   * what `codeField` answered: nothing is filled if the field is of another page since. Answers with
+   * the site that got it, and whether Enter was pressed.
+   */
+  async fillCode(
+    ref: number,
+    code: string,
+    page: string,
+    { submit = false } = {},
+  ): Promise<{ site: string; submitted: boolean }> {
+    const { target, resolved } = await this.#locateTarget(ref)
+    const origin = resolved.policy.effectiveOrigin
+    if (`${origin} ${resolved.entry.loaderId}` !== page) {
+      throw new AgentError(
+        'The page of the code field changed, so nothing was filled: call read_page again.',
+      )
+    }
+    await this.#glide(target)
+    const end = await this.act(() =>
+      this.#frames.call(resolved.frame, 'fillCode', resolved.entry.localRef, code),
+    ).catch(() => {
+      this.#mustDrive()
+      throw new AgentError(`The page did not take the code: call read_page again. ${TYPE_IT}`)
+    })
+    if (end === 'wrong-length') {
+      throw new AgentError(`The code does not fit that field. Nothing was filled. ${TYPE_IT}`)
+    }
+    if (end === 'not-taken') {
+      throw new AgentError(`The field did not take the whole code: read the page. ${TYPE_IT}`)
+    }
+    if (end !== 'filled') throw codeRefusal(ref, end)
+    const site = new URL(origin).host
+    if (!submit) return { site, submitted: false }
+    // A page may send the code by itself, and what has the focus then must not get Enter.
+    const hasFocus = await this.#frames.call(resolved.frame, 'codeHasFocus').catch(() => false)
+    if (!hasFocus) return { site, submitted: false }
+    // The keys go to the frame that was last clicked.
+    if (resolved.frame.parent) await this.clickAt(target.x, target.y, { settleMs: 30 })
+    await this.press('Enter')
+    await this.settle()
+    return { site, submitted: true }
   }
 
   async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {

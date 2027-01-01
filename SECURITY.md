@@ -255,6 +255,9 @@ reproduce it. Only the latest release gets fixes.
   `profiles/default/`.
 - **Going back to v1.1.0** and editing an account there drops the passwords put aside for it.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
+- **Codes from a message.** `fill_code` keeps a code out of what the agent types and is told, not out of
+  what it can read. Fresta does not check that the message came from the site that receives the code, so ask
+  for codes only for sign-ins you started.
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
 - **History, bookmarks, downloads (`downloads.json`) and open tabs**, with the pages each tab can go back

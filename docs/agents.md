@@ -47,11 +47,24 @@ On Windows, connect any supported program and copy its settings.
 | Tabs                | `open_tab` `list_tabs` `close_tab` `keep_tab` `release_tab` `navigate`                               |
 | Reading             | `read_page` `screenshot` `scroll` `wait_for_text` `page_problems`                                    |
 | Acting              | `click` `click_at` `drag` `type_text` `press_key` `select_option` `upload_files` `wait_for_download` |
-| Signing in          | `list_logins` `login` `request_login` `set_password` `confirm_password`                              |
+| Signing in          | `list_logins` `login` `request_login` `set_password` `confirm_password` `fill_code`                  |
 | Talking to a person | `say` `ask_human` `wait_for_human`                                                                   |
 
 Each tool describes itself to the agent. The definitions are in
 [`src/shared/tools.ts`](../src/shared/tools.ts).
+
+## Codes sent by email
+
+Ask for it: "get the code in Gmail". The agent opens the message as any site and calls `fill_code`, which
+answers with a numbered list of the words around each code it found, with the codes hidden. Nothing is
+filled yet. The agent says which with `pick`, and `fill_code` types it in the code field, if the message,
+the tab and the field are still the same. It refuses the password and card fields it recognises. The list
+says when a part of the page was not read, or when it leaves codes out. When `fill_code` cannot find the
+code or does not know the field, the agent may type the code with `type_text`, as you asked for it. For an
+SMS, a captcha, or a message it cannot open, it uses `ask_human`.
+
+The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
+not out of what it can read.
 
 ## How it behaves
 

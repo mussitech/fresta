@@ -103,6 +103,8 @@ export interface ResolvedWaitingAgentTarget<W extends WaitingWindowLike> {
   readonly body: string
   readonly window: W
   readonly tabId: number | null
+  /** The tab the request came from; null when `tabId` is only a guess at where to go. */
+  readonly askedTabId: number | null
   readonly openPanel: boolean
 }
 
@@ -174,6 +176,7 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
       body: agent.needs,
       window: target.window,
       tabId: target.tabId,
+      askedTabId: target.tabId === agent.needTabId ? agent.needTabId : null,
       openPanel: target.tabId === null,
     })
   }
@@ -204,6 +207,7 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
       body: entry.body,
       window: win,
       tabId,
+      askedTabId: tabId === entry.tabId ? entry.tabId : null,
       openPanel: false,
     })
   }
@@ -225,11 +229,41 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
       body: entry.body,
       window: owner,
       tabId: entry.pageId,
+      askedTabId: entry.pageId,
       openPanel: false,
     })
   }
 
   return results
+}
+
+/**
+ * The request of each waiting agent, in the order of the targets: the one its card says, and the
+ * one that `focus-waiting-agent` goes to.
+ */
+export function requestsOf<W extends WaitingWindowLike>(
+  targets: readonly ResolvedWaitingAgentTarget<W>[],
+): ReadonlyMap<string, ResolvedWaitingAgentTarget<W>> {
+  const requests = new Map<string, ResolvedWaitingAgentTarget<W>>()
+  for (const target of targets) {
+    if (!requests.has(target.agentId)) requests.set(target.agentId, target)
+  }
+  return requests
+}
+
+/**
+ * The first request after the one of the agent shown last, round the list, that is not already in
+ * front of the person; nothing when all of them are.
+ */
+export function nextRequest<T extends { readonly agentId: string }>(
+  requests: readonly T[],
+  lastShown: string | null,
+  isInFront: (request: T) => boolean,
+): T | undefined {
+  const after = requests.findIndex(({ agentId }) => agentId === lastShown) + 1
+  return [...requests.slice(after), ...requests.slice(0, after)].find(
+    (request) => !isInFront(request),
+  )
 }
 
 /**
