@@ -1,5 +1,8 @@
 import { INPUT_COUNT } from '../shared/input-count.ts'
 
+/** Longer than a probe takes: the browser ends it itself, and this is for when it cannot. */
+const HIDDEN_FOR = 1000
+
 /**
  * Counts what arrives in this frame, so that the browser knows whether it takes the input of an
  * agent. Listening since before the page's own scripts, nothing there can stop an event on its way.
@@ -8,15 +11,20 @@ import { INPUT_COUNT } from '../shared/input-count.ts'
 export function countInputs(): void {
   let presses = 0
   let releases = 0
+  let hideUntil = 0
   const countPress = (event: Event): void => {
     if (event.isTrusted) presses += 1
   }
   const countRelease = (event: Event): void => {
     if (!event.isTrusted) return
     releases += 1
-    // A release with no press before it is the browser asking whether this document takes input:
-    // the page is not told of it.
-    if (presses === 0) event.stopImmediatePropagation()
+    // While the browser asks whether this document takes input, the page is not told of the
+    // release it asks with. At any other time every release of the person reaches it.
+    const isProbe =
+      event.type === 'keyup'
+        ? Reflect.get(event, 'key') === 'Unidentified'
+        : event.type !== 'pointercancel'
+    if (isProbe && performance.now() < hideUntil) event.stopImmediatePropagation()
   }
   // `pointerdown` also reaches a disabled button; `mousedown` comes alone if a button is still held.
   for (const type of ['pointerdown', 'mousedown', 'keydown']) {
@@ -34,7 +42,8 @@ export function countInputs(): void {
   window.addEventListener(probe, () => {
     probes += 1
   })
-  Reflect.set(globalThis, INPUT_COUNT, (): [number, number] | null => {
+  Reflect.set(globalThis, INPUT_COUNT, (hide?: boolean): [number, number] | null => {
+    if (hide !== undefined) hideUntil = hide ? performance.now() + HIDDEN_FOR : 0
     const before = probes
     window.dispatchEvent(new Event(probe))
     isDeaf ||= probes === before

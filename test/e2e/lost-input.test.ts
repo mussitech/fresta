@@ -11,11 +11,14 @@ import { startBrowser } from './harness.ts'
 const PAGE = `<!doctype html><title>Late</title><style>body { visibility: hidden }</style>
 <script>
 // A release told to the page with no press would be what the browser asks it with.
+// The whole list each time: what is sent apart may arrive in another order.
+const got = []
+const note = (what) => navigator.sendBeacon('/got', String(got.push(what) && got))
 for (const type of ['keydown', 'keyup', 'mousedown', 'mouseup', 'click'])
-  addEventListener(type, () => navigator.sendBeacon('/got', type), true)
+  addEventListener(type, () => note(type), true)
 setTimeout(() => {
   document.body.style.visibility = 'visible'
-  navigator.sendBeacon('/got', 'shown')
+  note('shown')
 }, 1500)
 </script><body><p>Late</p>`
 
@@ -23,13 +26,14 @@ void test(
   'a key or a click sent to a page that has not drawn yet reaches it, once',
   { timeout: 90_000 },
   async (context) => {
-    const got: string[] = []
+    let got: string[] = []
     const { call, origin } = await startBrowser(context, (request, response) => {
       if (request.url === '/got') {
         let body = ''
         request.on('data', (chunk: Buffer) => (body += chunk.toString()))
         request.on('end', () => {
-          got.push(body)
+          const list = body.split(',')
+          if (list.length > got.length) got = list
           response.end()
         })
         return
@@ -44,11 +48,12 @@ void test(
       const tab = Number(/Tab (\d+)/.exec(await call('open_tab', { url: origin }))?.[1])
       // Behind another tab, where a page of the same site is slowest to be drawn.
       await call('open_tab', { url: origin })
-      got.length = 0
+      got = []
       await call('navigate', { to: `${origin}/late`, tab })
       await call(tool, { ...input, tab })
       // Also long enough for one that was only late, or sent twice.
       while (!got.includes('shown')) await sleep(50, undefined, { signal: context.signal })
+      await sleep(500)
       assert.deepEqual(
         got.filter((type) => type !== 'shown'),
         expected,
@@ -62,12 +67,21 @@ const ONCE = {
   /** Enter closes the open calendar and stays there: a second one would send the form. */
   date: `<form style="margin:0" onsubmit="event.preventDefault(); say('sent')">
 <input type="date" style="width:200px;height:40px"><button>Send</button></form>
+<iframe srcdoc="an advert nobody touches"></iframe>
 <script>addEventListener('keydown', (event) => event.key === 'Enter' && say('Enter'), true)</script>`,
   /** A scrollbar takes the press and tells the page of no event. */
   scrollbar: `<style>::-webkit-scrollbar { width: 20px } ::-webkit-scrollbar-thumb { background: gray }
 </style><div style="height:20000px"></div>
 <script>say('size ' + innerWidth + ' ' + innerHeight)
 addEventListener('scroll', () => say('at ' + Math.round(scrollY / innerHeight)))</script>`,
+  /** An item that acts on a release alone, beside a frame that is never pressed. */
+  menu: `<button style="width:200px;height:40px">Item</button><iframe srcdoc="advert"></iframe>
+<script>let ups = 0
+addEventListener('pointerup', () => say('up ' + ++ups), true)</script>`,
+  /** The last digit leads to another page, which must not get the Enter meant for this one. */
+  digits: `<input type="number" oninput="if (this.value.length === 4) location = '/next'">`,
+  next: `<input autofocus><script>say('next')
+addEventListener('keydown', (event) => say(event.key))</script>`,
   /** A frame of another site that stops answering once it has the focus. */
   frame: `<input autofocus><script>
 addEventListener('keydown', (event) => say(event.key))
@@ -78,12 +92,12 @@ addEventListener('pointerup', () => setTimeout(() => {
 }
 
 void test(
-  'a popup, a scrollbar or a frame that does not answer gets one press or key',
+  'a popup, a scrollbar, a frame or another page gets no press or key twice or by mistake',
   { timeout: 90_000 },
   async (context) => {
     const got: string[] = []
     let port = ''
-    const { call, origin } = await startBrowser(context, (request, response) => {
+    const { call, answer, refOf, origin } = await startBrowser(context, (request, response) => {
       const [, path = '', said] = (request.url ?? '').split('/')
       if (said !== undefined) got.push(decodeURIComponent(said))
       const body =
@@ -119,6 +133,22 @@ void test(
     await call('click_at', { x: Number(width) - 10, y: Number(height) - 40, tab })
     await sleep(1000)
     assert.equal(got.at(-1), 'at 1', 'one press moves one page')
+
+    tab = await open('menu')
+    for (const count of [1, 2, 3]) {
+      await call('click_at', { x: 50, y: 20, tab })
+      await heard(`up ${count}`)
+    }
+    await sleep(500)
+    assert.deepEqual(got, ['up 1', 'up 2', 'up 3'], 'one pointerup for each click')
+
+    tab = await open('digits')
+    const ref = refOf(await call('read_page', { tab }), 'input:number')
+    // It may say that the page changed: what matters is what the next page got.
+    await answer('type_text', { ref, text: '1234', submit: true, tab })
+    await heard('next')
+    await sleep(500)
+    assert.deepEqual(got, ['next'])
 
     tab = await open('outer')
     await call('click_at', { x: 300, y: 100, tab })

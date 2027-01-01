@@ -294,7 +294,13 @@ class Flow {
       if (button) {
         await this.#hands.clickAt(button.x, button.y, {
           wanted: frame,
-          relocate: async () => (await find()) ?? button,
+          relocate: async () => {
+            const now = await find()
+            if (now) return now
+            throw new AgentError(
+              'The button of the form is gone, nothing was pressed. Read the page before you try again.',
+            )
+          },
         })
         return
       }

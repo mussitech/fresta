@@ -5,13 +5,15 @@ import type { Frame, Send } from './page-frames.ts'
 
 /*
  * Chromium drops presses and keys while it holds the drawing of a new document, and still tells the
- * debugger that all went well. So before the first one, the document that will get it is asked with
- * a probe that does nothing: a release with no press before it, by the same route. The press or key
- * itself is then sent once, and never again: a second one could pay or send twice.
+ * debugger that all went well. So a document that has taken no input yet is asked first, with a
+ * probe that does nothing: a release with no press before it, by the same route. One that has taken
+ * some is not asked. The press or key is sent once, and never again: it could pay or send twice.
  */
 
 const AGAIN_AFTER = 50
 const LONGEST_WAIT = 10_000
+/** Enough when another document has had input: a popup or another frame may take the probe. */
+const SHORT_WAIT = 1000
 /** A frame of the page that does not answer must not hold every press. */
 const FRAME_ANSWER = 1000
 
@@ -44,7 +46,7 @@ export interface Question {
   /** Send the probes, by the route of a press and of a key. A key has no second one. */
   probe: () => Promise<unknown>
   otherProbe?: () => Promise<unknown>
-  /** The frame that must get the input; else whichever the probe reaches. */
+  /** The frame whose document must get the input; else the page. */
   wanted?: Frame
   /** `documents()` as it was when the step began: what came since is not what was meant. */
   since?: ReadonlySet<Context>
@@ -72,6 +74,8 @@ export class InputProofs {
   readonly #frames: () => Promise<Frame[]>
   /** The isolated worlds of the page: one in each frame is the preload's. */
   readonly #contexts = new Map<string, Context>()
+  /** Those that never said what they got, as a PDF: not waited for a second time. */
+  readonly #mute = new WeakSet<Context>()
   /** Whether the debugger reports documents at all: without that none can be read. */
   #isReporting = false
 
@@ -122,62 +126,81 @@ export class InputProofs {
     probe,
     otherProbe,
     wanted,
-    since,
+    since = this.documents(),
     check,
     isClosed,
     undone,
   }: Question): Promise<Proof> {
-    const deadline = Date.now() + LONGEST_WAIT
+    const start = Date.now()
     const changed = (): AgentError =>
       new AgentError(`The page changed. ${undone}. Read the page before you try again.`)
     let first: Context | null = null
     let wasAsked = false
+    const proof = (docs: Doc[], isUnconfirmed = false): Proof => ({
+      docs,
+      isUnconfirmed,
+      wasAsked,
+    })
     if (!this.#isReporting) {
       check()
-      return { docs: [], isUnconfirmed: true, wasAsked }
+      return proof([], true)
     }
     for (;;) {
       const frames = await this.#frames().catch(() => [])
-      const targets = wanted
-        ? frames.filter(({ id, session }) => id === wanted.id && session === wanted.session)
-        : frames
-      const before = await this.#read(targets)
+      const target = frames.find((frame) =>
+        wanted
+          ? frame.id === wanted.id &&
+            frame.session === wanted.session &&
+            frame.loaderId === wanted.loaderId
+          : frame.parent === null,
+      )
+      const aimed = await this.#read(target ? [target] : [])
       check()
-      if (isClosed() || (wanted && frames.length > 0 && targets.length === 0)) throw changed()
+      if (isClosed() || (wanted && frames.length > 0 && !target)) throw changed()
       // The document asked at the start: one that takes its place is not the one meant.
-      const main = before.find((doc) => wanted !== undefined || doc.isPage)?.context ?? null
+      const main = aimed[0]?.context ?? null
       if (main && first && main !== first) throw changed()
-      const isNew = main && !first && since && !since.has(main)
+      const isNew = main && !first && !since.has(main)
       if (isNew && [...since].some(({ frameId }) => frameId === main.frameId)) throw changed()
       first ??= main
-      const isLate = Date.now() >= deadline
-      const proof = (docs: Doc[], isUnconfirmed = false): Proof => ({
-        docs,
-        isUnconfirmed,
-        wasAsked,
-      })
-      if (before.length > 0 && before.every(hasInput)) return proof(before)
-      if (wanted && before[0]?.state === 'unreadable') return proof(before, true)
-      if (targets.length > 0) {
-        wasAsked = true
+      if (aimed.some(hasInput)) return proof(aimed)
+      if (main && this.#mute.has(main)) return proof(aimed, true)
+      wasAsked = true
+      // One that does not say cannot hide a probe either.
+      const isMute = aimed[0]?.state === 'unreadable'
+      const before = await this.#read(frames, !isMute)
+      check()
+      if (target && !isMute) {
+        // A release that another frame than the wanted one got proves nothing.
+        const arrived = async (): Promise<Doc[]> =>
+          reached(before, await this.#read(frames)).filter(
+            ({ context }) => !wanted || context?.frameId === wanted.id,
+          )
         await probe()
-        let got = reached(before, await this.#read(targets))
-        // Nothing of the page is under the point, as on a scrollbar: a key asks it too.
-        if (got.length === 0 && otherProbe && !wanted) {
+        let got = await arrived()
+        // Nothing of the page is under the point, as on a scrollbar: a key asks it too, which
+        // shows that the page is drawn and not that the press will land.
+        const isByKey = got.length === 0 && otherProbe !== undefined && !wanted
+        if (isByKey) {
           check()
           await otherProbe()
-          got = reached(before, await this.#read(targets))
+          got = await arrived()
         }
-        if (got.length > 0) return proof(got)
+        await this.#read(frames, false)
+        const others = aimed.filter(({ context }) => !got.some((doc) => doc.context === context))
+        if (got.length > 0) return proof([...others, ...got], isByKey)
       }
-      // One that does not say may be the one: sent once, unless the page itself is still new.
-      const isDrawn = before.some((doc) => doc.isPage && hasInput(doc))
-      const isMute = !wanted && before.some(({ state }) => state === 'unreadable')
-      if (frames.length === 0 ? isLate : isMute && (isDrawn || isLate)) return proof(before, true)
-      if (isLate) {
-        throw new AgentError(
-          `The page has not drawn yet, so it takes no input. ${undone}. Read the page before you try again.`,
-        )
+      const isDrawn = before.some(hasInput)
+      if (Date.now() - start >= (isDrawn ? SHORT_WAIT : LONGEST_WAIT)) {
+        // One that does not say may be the one that takes it.
+        const isSilent = frames.length === 0 || before.some(({ state }) => state === 'unreadable')
+        if (!isDrawn && !isSilent) {
+          throw new AgentError(
+            `The page has not drawn yet, so it takes no input. ${undone}. Read the page before you try again.`,
+          )
+        }
+        if (main && isMute) this.#mute.add(main)
+        return proof(aimed, true)
       }
       await sleep(AGAIN_AFTER)
     }
@@ -200,14 +223,15 @@ export class InputProofs {
     return held.includes(true)
   }
 
-  async #read(frames: Frame[]): Promise<Doc[]> {
+  /** With `hide`, their preload keeps probes from the page; with false, it no longer does. */
+  async #read(frames: Frame[], hide?: boolean): Promise<Doc[]> {
     return Promise.all(
       frames.map(async (frame): Promise<Doc> => {
         const isPage = frame.parent === null
         let doc: Doc = { isPage, context: null, state: 'pending' }
         for (const context of this.#contexts.values()) {
           if (context.frameId !== frame.id || context.session !== frame.session) continue
-          const state = await this.#ask(context, isPage)
+          const state = await this.#ask(context, isPage, hide)
           if (state !== 'pending') doc = { isPage, context, state }
           if (typeof state === 'object') break
         }
@@ -216,11 +240,11 @@ export class InputProofs {
     )
   }
 
-  async #ask({ session, uniqueId }: Context, isPage: boolean): Promise<State> {
+  async #ask({ session, uniqueId }: Context, isPage: boolean, hide?: boolean): Promise<State> {
     const asked = this.#send(
       'Runtime.evaluate',
       {
-        expression: `globalThis.${INPUT_COUNT}?.()`,
+        expression: `globalThis.${INPUT_COUNT}?.(${String(hide ?? '')})`,
         uniqueContextId: uniqueId,
         returnByValue: true,
       },

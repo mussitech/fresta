@@ -84,6 +84,8 @@ export interface KeyTarget {
   /** Throws, or answers false to send nothing. */
   stillWanted?: () => Promise<unknown>
   undone?: string
+  /** Of the keys sent before in the same step: their document must get this one too. */
+  proof?: Proof
 }
 
 const TYPED_NOT_SENT = 'The text was typed, Enter was not pressed'
@@ -1101,27 +1103,34 @@ export class AgentPage {
     }
     this.#mustDrive()
     const wanted = resolved.frame
-    if (text === '') await this.press('Backspace', { wanted })
-    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, { wanted })
-    else await this.#insertText(text)
+    const proof = await this.#prove('key', { x: 0, y: 0 }, { wanted, undone: 'Nothing was typed' })
+    // Keys may move on by themselves, as from one box of a date to the next.
+    const mustHoldFocus = async (undone: string): Promise<void> => {
+      let held = await this.#frames
+        .call(wanted, 'hasFocusOn', resolved.entry.localRef)
+        .catch(() => false)
+      if (!held && inputMode === 'keys') {
+        const now = await this.#callFocusedFrame(wanted, 'focusedTarget', wanted.parent !== null)
+        held = now?.status === 'ok' && now.isSpinbutton === true
+      }
+      if (held) return
+      this.#mustDrive()
+      throw new AgentError(
+        `The focus left "${target.label}". ${undone}. Read the page before you try again.`,
+      )
+    }
+    if (text === '') await this.press('Backspace', { proof })
+    else if (keySteps !== null) {
+      const onStep = (): Promise<void> => mustHoldFocus('Only part of the text was typed')
+      await this.#dispatchKeySequence(keySteps, { proof, onStep })
+    } else await this.#insertText(text)
     let valueMismatch: { actualLength: number; expectedLength: number } | undefined
     if (submit) {
       this.#mustDrive()
       await this.press('Enter', {
-        wanted,
+        proof,
         undone: TYPED_NOT_SENT,
-        stillWanted: async () => {
-          // Keys may move on by themselves, as from one box of a date to the next.
-          if (inputMode === 'keys') return
-          const held = await this.#frames
-            .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
-            .catch(() => false)
-          if (!held) {
-            throw new AgentError(
-              `The focus left "${target.label}". ${TYPED_NOT_SENT}. Read the page before you try again.`,
-            )
-          }
-        },
+        stillWanted: () => mustHoldFocus(TYPED_NOT_SENT),
       })
     } else if (inputMode === 'insert') {
       if (text !== '') await this.settle(50)
@@ -1148,7 +1157,7 @@ export class AgentPage {
               .catch(() => false)))
         if (stillFocused) {
           if (text === '') {
-            await this.press('Backspace', { wanted })
+            await this.press('Backspace', { proof })
           } else {
             this.#mustDrive()
             await this.#send('Input.insertText', { text })
@@ -1393,15 +1402,19 @@ export class AgentPage {
 
   async #dispatchKeyPress(
     press: KeyPress,
-    { wanted, stillWanted, undone = 'Nothing was pressed' }: KeyTarget = {},
+    { wanted, stillWanted, undone = 'Nothing was pressed', proof: proven }: KeyTarget = {},
   ): Promise<void> {
-    const proof = await this.#prove(
-      'key',
-      { x: 0, y: 0 },
-      { ...(wanted ? { wanted } : {}), undone },
-    )
+    const proof =
+      proven ??
+      (await this.#prove('key', { x: 0, y: 0 }, { ...(wanted ? { wanted } : {}), undone }).catch(
+        async (error: unknown) => {
+          // A page that went on by itself wants no key: that is no failure.
+          if ((await stillWanted?.()) === false) return null
+          throw error
+        },
+      ))
     // After the wait: the focus may have gone elsewhere during it.
-    if ((await stillWanted?.()) === false) return
+    if (!proof || (await stillWanted?.()) === false) return
     await this.#once('key', proof, undone, () =>
       this.#send('Input.dispatchKeyEvent', {
         type: press.text ? 'keyDown' : 'rawKeyDown',
@@ -1419,21 +1432,20 @@ export class AgentPage {
 
   async #dispatchKeySequence(
     steps: readonly KeyStep[],
-    { wanted, onStep }: { wanted: Frame; onStep?: () => Promise<void> },
+    { proof, onStep }: { proof: Proof; onStep: () => Promise<void> },
   ): Promise<void> {
     let isPartly = false
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]
       if (!step) continue
-      if (onStep && index > 0) await onStep()
+      if (index > 0) await onStep()
+      const undone = isPartly ? 'Only part of the text was typed' : 'Nothing was typed'
       this.#mustDrive()
-      if (step.kind === 'key') {
-        await this.#dispatchKeyPress(step.press, {
-          wanted,
-          undone: isPartly ? 'Only part of the text was typed' : 'Nothing was typed',
-        })
-      } else {
-        await this.#send('Input.insertText', { text: step.text })
+      if (step.kind === 'key') await this.#dispatchKeyPress(step.press, { proof, undone })
+      else {
+        await this.#once('key', proof, undone, () =>
+          this.#send('Input.insertText', { text: step.text }),
+        )
       }
       isPartly = true
     }
@@ -1796,7 +1808,11 @@ export class AgentPage {
       }
     }
     // A page that has not drawn drops typed text too.
-    await this.#prove('key', { x: 0, y: 0 }, { wanted: focused.frame, undone: 'Nothing was typed' })
+    const proof = await this.#prove(
+      'key',
+      { x: 0, y: 0 },
+      { wanted: focused.frame, undone: 'Nothing was typed' },
+    )
     await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
     // What the field held: text that was there already is no proof that it was typed.
     const held =
@@ -1829,21 +1845,23 @@ export class AgentPage {
       focused.targetToken = nextToken
     }
     this.#mustDrive()
-    const wanted = focused.frame
-    if (text === '') await this.press('Backspace', { wanted })
+    if (text === '') await this.press('Backspace', { proof })
     else if (keySteps !== null) {
-      await this.#dispatchKeySequence(keySteps, { wanted, onStep: verifyFocusedStep })
+      await this.#dispatchKeySequence(keySteps, { proof, onStep: verifyFocusedStep })
     } else await this.#insertText(text, verifyFocusedStep)
     let valueMismatch: TypeResult['valueMismatch']
     if (submit) {
       this.#mustDrive()
       await this.press('Enter', {
-        wanted,
+        proof,
         undone: TYPED_NOT_SENT,
         stillWanted: () =>
           this.#reverifyFocusedTarget(focused, {
             requireSameInputMode: true,
             allowSpinbuttonAdvance,
+          }).catch((error: unknown) => {
+            if (!(error instanceof AgentError) || error instanceof PersonHasControl) throw error
+            throw new AgentError(`${error.message} ${TYPED_NOT_SENT}.`)
           }),
       })
     } else if (focused.inputMode === 'insert') {
