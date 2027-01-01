@@ -302,7 +302,10 @@ export function AddressBar({
         </span>
       )}
       {tab?.account != null && (
-        <span className="signed-as" title={words.onlyFor(quotedName(tab.account, common.account))}>
+        <span
+          className={tab.isTemporary ? 'signed-as temporary' : 'signed-as'}
+          title={words.onlyFor(quotedName(tab.account, common.account))}
+        >
           <Initials account={tab.account} />
           <span className="label">
             <AccountName name={tab.account} />

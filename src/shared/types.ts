@@ -94,6 +94,8 @@ export interface TabState {
   account: string | null
   /** Leaves nothing behind: no history, and its own sign-ins only until it closes. */
   isPrivate: boolean
+  /** `account` is a sign-in an agent made for a test: nothing of it is saved. */
+  isTemporary?: boolean
   /** Changes with the picture of the site; 0 while there is none. */
   icon: number
   /** Number of ad and tracker requests blocked on the current page. */

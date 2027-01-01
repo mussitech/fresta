@@ -131,10 +131,9 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
-/* On the card to save one, it takes the place of a line of one. */
-.ask-account div span.ask-owner {
-  overflow: hidden;
-  white-space: nowrap;
+/* What is about to be saved is read without scrolling in a box; a short window scrolls the card. */
+.ask-account.whole div .label {
+  max-height: none;
 }
 /* As wide as "Update" in any language: the button does not move when its word changes. */
 .ask-card footer button.ask-save {

@@ -754,6 +754,8 @@ export const es: Texts = {
     byEmail: 'Este sitio entra por correo, sin contraseña.',
     noUsername: 'La página no indicó quién entró. Rellénalo para encontrar la cuenta después.',
     asCopy: 'Esa cuenta ha cambiado o ya no está: esto guarda una nueva.',
+    replaces: 'Actualizar cambia la contraseña guardada por esta.',
+    alreadySaved: (account) => `${account} ya está guardada: no hay nada nuevo que guardar.`,
     updateButton: 'Actualizar',
     saveButton: 'Guardar',
   },

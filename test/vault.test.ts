@@ -554,7 +554,10 @@ void test('the words an agent chose stay marked once the account is the personâ€
   await vault.remove(id)
   const gone = promptOf(desk)
   assert.equal(gone?.kind === 'update' && gone.agentMark, 'asked', 'the copy will say so')
-  await desk.answer(gone?.id ?? 0, { type: 'now' })
+  // A press that came before the card said so writes nothing: the question stays.
+  assert.equal(await desk.answer(gone?.id ?? 0, { type: 'now' }), false)
+  assert.equal(vault.list().length, 1)
+  await desk.answer(gone?.id ?? 0, { type: 'now', isCopy: true })
   assert.equal(vault.list().find(({ name }) => name === form.name)?.namedByAgent, true)
 })
 
@@ -668,13 +671,27 @@ void test('the card to save one writes over only the account it named', async ()
   assert.equal(vault.reveal(id).password, form.password)
   assert.equal(vault.list().length, 2)
   await vault.remove(vault.list()[1]?.id ?? '')
-  // Renamed between the card and the press: a new one is saved.
-  const stale = offer('third one')
-  assert.equal(stale.over?.id, id)
-  await vault.save({ ...form, id, name: 'renamed', password: '' })
-  await desk.answer(stale.id, { ...typed, over: stale.over })
-  assert.equal(vault.reveal(id).password, form.password)
-  assert.equal(vault.list().length, 2)
+  // Renamed, or its password changed, between the card and the press: the card says first that a
+  // new one is saved.
+  for (const change of [{ name: 'renamed', password: '' }, { password: 'from Settings' }]) {
+    const stale = offer('third one')
+    assert.equal(stale.over?.id, id)
+    await vault.save({ ...form, id, name: 'renamed', ...change })
+    const kept = vault.reveal(id).password
+    const count = vault.list().length
+    await desk.answer(stale.id, { ...typed, over: stale.over })
+    assert.equal(vault.list().length, count)
+    const told = promptOf(desk)
+    assert.ok(told?.kind === 'save' && told.isCopy)
+    await desk.answer(stale.id, typed)
+    assert.equal(vault.reveal(id).password, kept)
+    assert.equal(vault.list().length, count + 1)
+    await vault.remove(vault.list().find((login) => login.id !== id)?.id ?? '')
+  }
+  // By email alone there is nothing to keep for a saved account, and the person is told.
+  const email = { origin: site, username: form.username, password: '' }
+  desk.offer({ ...email, username: 'other@shop.test' })
+  await assert.rejects(desk.answer(desk.prompt?.id ?? 0, typed), /renamed.*already saved/)
 })
 
 void test('a site shares its group, environment and domains with all its accounts', async () => {

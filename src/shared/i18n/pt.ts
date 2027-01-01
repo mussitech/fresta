@@ -749,6 +749,8 @@ export const pt: Texts = {
     byEmail: 'Este site entra por e-mail, sem senha.',
     noUsername: 'A página não informou quem entrou. Preencha para achar a conta depois.',
     asCopy: 'Essa conta mudou ou não existe mais: isto salva uma nova.',
+    replaces: 'Atualizar troca a senha salva por esta.',
+    alreadySaved: (account) => `${account} já está salva: não há nada novo para guardar.`,
     updateButton: 'Atualizar',
     saveButton: 'Salvar',
   },
