@@ -199,6 +199,8 @@ export class LoginDesk {
   readonly #files: () => FileLevels
   readonly #once = new Map<string, Once>()
   readonly #refused = new Map<string, number>()
+  /** What ends the copies of a yes no call has collected, by question. */
+  readonly #uncollected = new Map<string, NodeJS.Timeout>()
   /** By account. Only its agent may confirm it or go on with it. */
   readonly #claims = new Map<string, Claim>()
   /** Accounts the person is writing right now: no agent writes to them meanwhile. */
@@ -876,11 +878,13 @@ export class LoginDesk {
       notify: () => {
         const card = this.#pending.find((pending) => pending.key === key)
         if (card && files) {
+          // The card of a question asked again may show the same copies: its own end says when they go.
+          clearTimeout(this.#uncollected.get(key))
           card.show = files.show
           void card.done.then(() => {
             if (!allowed()) files.discard()
             // A yes that no call collects ends, and so do the copies made for it.
-            else setTimeout(files.discard, ONCE_LASTS).unref()
+            else this.#uncollected.set(key, setTimeout(files.discard, ONCE_LASTS).unref())
           })
         }
         this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
