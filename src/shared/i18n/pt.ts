@@ -719,6 +719,7 @@ export const pt: Texts = {
     why: 'Fica neste computador. Os agentes só veem o apelido.',
     byEmail: 'Este site entra por e-mail, sem senha.',
     noUsername: 'A página não informou quem entrou. Preencha para achar a conta depois.',
+    asCopy: 'Essa conta mudou ou não existe mais: isto salva uma nova.',
     updateButton: 'Atualizar',
     saveButton: 'Salvar',
   },

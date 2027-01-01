@@ -164,6 +164,8 @@ export type SiteDetails = Omit<SiteInfo, 'origin'>
 export interface LoginForm {
   /** The account being edited: an empty password or key then keeps the saved one. */
   id?: string
+  /** The account this request of an agent already saved, while not all it asked for is done. */
+  savedId?: string
   origin: string
   name: string
   username: string
@@ -358,8 +360,15 @@ export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
-    | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string; agentMark?: AgentMark | null }
+    | { kind: 'save'; username: string; hasPassword: boolean; saved?: number }
+    | {
+        kind: 'update'
+        username: string
+        name: string
+        agentMark?: AgentMark | null
+        /** The account is no longer as the card took it: a new one is saved. */
+        isCopy?: boolean
+      }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 

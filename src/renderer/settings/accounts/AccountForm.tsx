@@ -210,11 +210,10 @@ export function AccountForm(props: Props) {
   const isResolved = useRef(false)
   const isEdit = start.id !== undefined
   // Asked for by an agent: as its card did, the form says what the site typed here already has.
-  // Counted among those there when it opened: the one it saves is not another.
-  const [before] = useState(logins)
+  // The one this same request saved is not another.
   const isCounted = isAsked && !isEdit
   const others = isCounted
-    ? othersOnHost({ id: '', origin: known?.origin ?? origin }, before).length
+    ? othersOnHost({ id: start.savedId ?? '', origin: known?.origin ?? origin }, logins).length
     : 0
   const kept = isEdit ? words.keepSaved : ''
   // A field left alone shows the account as it is now.

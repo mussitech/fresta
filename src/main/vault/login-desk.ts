@@ -146,6 +146,8 @@ interface Pending {
   about?: string | undefined
   /** That account as the card took it: its label, should it be removed. */
   asSeen?: Seen | undefined
+  /** Whether what the card would write goes to a new account. */
+  isCopy?: (() => boolean) | undefined
   added?: Added | undefined
   /** Shows the person one of the files it is about. */
   show?: (index: number) => void
@@ -251,7 +253,7 @@ export class LoginDesk {
   }
 
   /** A question as it is read: what it says of the saved accounts is of this moment. */
-  #read({ prompt, about, asSeen, added }: Pending): LoginPrompt {
+  #read({ prompt, about, asSeen, isCopy, added }: Pending): LoginPrompt {
     if (prompt.kind === 'add') {
       const { origin, name } = prompt
       // Not the one this card saved already, when the permission after it failed.
@@ -261,18 +263,22 @@ export class LoginDesk {
       const isNameTaken = twinOf(others, name) !== undefined
       return { ...prompt, saved, isNameTaken }
     }
+    if (prompt.kind === 'save') {
+      const saved = othersOnHost({ id: '', origin: prompt.origin }, this.#vault.list()).length
+      return { ...prompt, saved }
+    }
     const login = about === undefined ? undefined : this.#vault.find(about)
     const names = prompt.kind === 'use' || prompt.kind === 'change' || prompt.kind === 'update'
     if (!names) return prompt
-    // Renamed since the card was made: what is typed becomes a copy, as when it was removed.
-    const isAsShown =
-      asSeen === undefined || (login?.name === asSeen.name && login.username === asSeen.username)
-    if (login && isAsShown) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    // Removed or changed since the card was made: what is typed becomes a copy.
+    const copied = prompt.kind === 'update' && isCopy?.() === true
+    if (login && !copied) return { ...prompt, agentMark: agentMarkIn(this.#vault.list())(login) }
+    const shown = copied ? { ...prompt, isCopy: true } : prompt
     const { name, username } = asSeen?.agentsWords ?? {}
-    if (name === undefined && username === undefined) return prompt
+    if (name === undefined && username === undefined) return shown
     // A copy is labelled by the words the agent chose.
     const copy = { id: '', origin: prompt.origin, byAgent: false, namedByAgent: true }
-    return { ...prompt, agentMark: agentMarkIn([...this.#vault.list(), copy])(copy) }
+    return { ...shown, agentMark: agentMarkIn([...this.#vault.list(), copy])(copy) }
   }
 
   /** The pending prompt routed to `windowId`, keeping agent questions ahead of save offers. */
@@ -336,7 +342,10 @@ export class LoginDesk {
 
   /** The active account draft only for the window that owns it. */
   draftFor(windowId: number): LoginForm | null {
-    return this.#drafts.get(windowId)?.form ?? null
+    const draft = this.#drafts.get(windowId)
+    if (!draft) return null
+    const savedId = draft.added.saved?.id
+    return savedId === undefined ? draft.form : { ...draft.form, savedId }
   }
 
   /** True when `windowId` currently has an active agent `request_login` draft open in Settings. */
@@ -1046,13 +1055,14 @@ export class LoginDesk {
       isNew ? draft?.form : undefined,
     )
     if (this.#isDisposed()) return false
+    const isAsked = draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped
+    // It stays until all worked, so that saving again finds the account already there.
+    if (isAsked && login.origin === draft.form.origin) draft.added.saved = this.#seen(login)
     // The account shows even if what comes next fails.
     this.#onChange()
     let consumed = false
-    if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
+    if (isAsked) {
       if (login.origin === draft.form.origin) {
-        // It stays until this worked, so that saving again finds the account already there.
-        draft.added.saved = this.#seen(login)
         await this.#letSignIn(draft.agent, login, allowAgents)
         if (this.#isDisposed()) return false
         draft.added.name = login.name
@@ -1162,6 +1172,7 @@ export class LoginDesk {
         key,
         about: login.id,
         asSeen: seen,
+        isCopy: () => !this.#vault.isAsSeen(seen, origin, password),
         prompt: { kind: 'update', origin, username, name: login.name },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
@@ -1505,6 +1516,7 @@ export class LoginDesk {
     account,
     about,
     asSeen,
+    isCopy,
     added,
     covered = () => false,
     refusal = key,
@@ -1516,6 +1528,7 @@ export class LoginDesk {
       account,
       about,
       asSeen,
+      isCopy,
       added,
       targets: makeTargets(target),
       cancelled: false,
@@ -1572,6 +1585,7 @@ interface Card {
   account?: string
   about?: string
   asSeen?: Seen
+  isCopy?: () => boolean
   added?: Added
   covered?: () => boolean
   refusal?: string

@@ -11,13 +11,14 @@ import { useReady } from './use-ready.ts'
 
 /** Offers to keep the account the person just signed in with, out of reach of any page. */
 export function SaveCard({ prompt }: { prompt: SavePrompt }) {
-  const { accountForm, accounts, common, save } = useText()
+  const { accountForm, accounts, ask, common, save } = useText()
   const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const { host } = new URL(prompt.origin)
   const isNew = prompt.kind === 'save'
+  const isCopy = prompt.kind === 'update' && prompt.isCopy === true
   const byEmail = isNew && !prompt.hasPassword
   const answer = (given: LoginAnswer): void => {
     if (!isReady) return
@@ -105,6 +106,10 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           </>
         )}
         <p id="why">{isNew && prompt.username === '' ? save.noUsername : save.why}</p>
+        {prompt.kind === 'save' && !!prompt.saved && (
+          <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
+        )}
+        {isCopy && <p className="ask-scope">{save.asCopy}</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button
@@ -116,7 +121,9 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
           >
             {common.notNow}
           </button>
-          <button className="primary">{isNew ? save.saveButton : save.updateButton}</button>
+          <button className="primary">
+            {isNew || isCopy ? save.saveButton : save.updateButton}
+          </button>
         </footer>
       </form>
     </section>

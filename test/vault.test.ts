@@ -212,6 +212,7 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['constructor', 'ready', 'isOpen', 'isReadable', 'homeOf', 'siteFor', 'sites', 'list'],
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
+    'isAsSeen',
     'askers',
     'agentsWords',
   ]
@@ -547,7 +548,7 @@ void test('the words an agent chose stay marked once the account is the personâ€
   await vault.save({ ...form, name: 'mine' })
   await vault.save({ ...form, id, name: 'renamed', password: '' })
   const old = promptOf(desk)
-  assert.equal(old?.kind === 'update' && old.agentMark, 'asked', 'renamed: a copy is saved')
+  assert.deepEqual(old?.kind === 'update' && [old.isCopy, old.agentMark], [true, 'asked'])
   await vault.remove(id)
   const gone = promptOf(desk)
   assert.equal(gone?.kind === 'update' && gone.agentMark, 'asked', 'the copy will say so')
