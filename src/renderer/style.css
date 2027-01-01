@@ -2411,13 +2411,18 @@ html.hud.compact-hud #root {
   overflow: hidden auto;
   text-overflow: ellipsis;
 }
+/* On a card nothing is cut: an extension with no room beside the name goes under it, whole. */
+.ask-file-name .file-name {
+  flex-wrap: wrap;
+}
 /* Spaces before the extension stay, in a row of one line too. */
 .download-name .file-head {
   white-space: pre;
 }
 :is(.download-name, .ask-file-name) .file-extension {
   flex: none;
-  max-width: 100%;
+  /* The start of the name keeps its room beside an extension as long as the line. */
+  max-width: calc(100% - 3ch);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -5219,11 +5224,10 @@ button.chip {
   min-width: 0;
   font-weight: 500;
 }
-/* Short of room, who downloaded it gives way before the name does. */
+/* Who downloaded it stays whole up to a part of the row; the rest of the room is for the name. */
 .download-agent {
-  flex: 0 100 auto;
-  min-width: 40px;
-  max-width: 180px;
+  flex: none;
+  max-width: min(180px, 30%);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -5395,8 +5399,13 @@ button.chip {
   gap: 6px;
   line-height: 18px;
 }
+/* Too narrow for both, who downloaded it goes under the name. */
+.downloads-popover-row .download-title {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .downloads-popover-row .download-agent {
-  max-width: 108px;
+  max-width: min(108px, 100%);
   line-height: 16px;
 }
 .downloads-popover-row .download-meta {
