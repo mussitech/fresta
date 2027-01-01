@@ -259,7 +259,10 @@ void test(
     await asked(app)
     await nothing()
     // Anyone on the way to a site without HTTPS can write its pages: no yes to it is kept.
-    assert.equal(await app.buttons(), 'No,This time')
+    // The card is drawn a moment after the question is there.
+    let buttons: string | undefined
+    await until(context.signal, 'the card drawn', async () => (buttons = await app.buttons()))
+    assert.equal(buttons, 'No,This time')
     await app.answer('This time')
     await until(context.signal, 'all that the page tries', all)
     await finished()
