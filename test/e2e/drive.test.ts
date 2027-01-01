@@ -255,10 +255,14 @@ void test(
 
 /** What the browser keeps of its downloads. */
 async function downloads(profile: string): Promise<string> {
-  for (const name of await readdir(profile, { recursive: true })) {
-    if (name.endsWith('downloads.json')) return readFile(join(profile, name), 'utf8')
+  // By its own path: a walk of the profile fails when the browser removes a folder under it.
+  try {
+    return await readFile(join(profile, 'profiles', 'default', 'downloads.json'), 'utf8')
+  } catch (error) {
+    // Not written yet.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return ''
+    throw error
   }
-  return ''
 }
 
 /** One page with nothing on it, which the viewer of Chromium opens all the same. */
