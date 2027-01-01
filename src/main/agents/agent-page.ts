@@ -21,6 +21,7 @@ import {
   isBlankOrSrcdocUrl,
   mapPointInBox,
   PageFrames,
+  type Effect,
   type Frame,
   type FramePolicyConfig,
   type OwnerInfo,
@@ -220,6 +221,16 @@ function easedSteps(distance: number): number[] {
   })
 }
 
+/** Letting go of a button or a key ends a press, which the page must not be left with. */
+const RELEASES: ReadonlySet<unknown> = new Set(['mouseReleased', 'keyUp'])
+
+/** What a command does to the page. The page tools, which are all run one way, say it themselves. */
+function effectOfCommand(method: string, params: object): Effect {
+  if (method === 'DOM.setFileInputFiles') return 'acts'
+  if (!method.startsWith('Input.')) return 'reads'
+  return RELEASES.has(Reflect.get(params, 'type')) ? 'ends' : 'acts'
+}
+
 function staleRefError(ref: number): AgentError {
   return new AgentError(`[${ref}] is no longer on the page: call read_page again.`)
 }
@@ -304,6 +315,8 @@ export class AgentPage {
   #problems: string[] = []
   #acceptDialogs = true
   #acting = 0
+  /** Steps under way: a dialog answered during one is answered by the agent. */
+  #stepping = 0
   #resting = false
   #fileChooser: PendingFileChooser | null = null
   readonly #enablingSessions = new Set<Promise<void>>()
@@ -316,8 +329,8 @@ export class AgentPage {
     isWatched: () => boolean,
     policy: FramePolicyConfig = {},
     /**
-     * Called right before the agent does something to the page that it may answer: input, files, a
-     * navigation, a choice. Never for reading it: what follows is then not the agent's doing.
+     * Called by `act`, right before the agent does something to the page that it may answer: input,
+     * files, a navigation, a choice. Never for reading it: what follows is then not the agent's doing.
      */
     onAct: () => void = () => undefined,
   ) {
@@ -326,7 +339,10 @@ export class AgentPage {
     this.#letPersonAnswer()
     this.#driver = driver
     this.#isWatched = isWatched
-    this.#frames = new PageFrames((...command) => this.#send(...command), policy)
+    this.#frames = new PageFrames(
+      (method, params, session, effect) => this.#send(method, params, session, effect),
+      policy,
+    )
     page.debugger.on('detach', () => {
       this.#ready = null
       this.#cursorShown = false
@@ -354,11 +370,23 @@ export class AgentPage {
   }
 
   /**
-   * What follows on the page is the agent's doing. Never while the person has it: what they press
-   * stays theirs, also when input of the agent is still on its way, as the release of a drag.
+   * The one way to act on the page: refuses when the person has it, and records the agent, with
+   * nothing between that and the act. So no act can go on after the person took the page, and none
+   * is taken for theirs. `act` must do it before it returns.
    */
-  #claim(): void {
+  act<Result>(act: () => Result): Result {
+    this.#mustDrive()
+    this.#onAct()
+    return act()
+  }
+
+  /**
+   * Finishes what an act began, as a button let go or a password taken out of its field: never
+   * refused, and the agent's only while it has the page. What the person pressed stays theirs.
+   */
+  #end<Result>(end: () => Result): Result {
     if (!this.#isWithPerson) this.#onAct()
+    return end()
   }
 
   /** The person may take the page while steps wait for their turn, or in the middle of one. */
@@ -371,7 +399,8 @@ export class AgentPage {
   #enqueue<Result>(step: () => Promise<Result>): Promise<Result> {
     const run = this.#queue.then(async () => {
       await this.#attach()
-      const result = await step()
+      this.#stepping++
+      const result = await step().finally(() => this.#stepping--)
       // The step may have led to another page, which does not have the cursor yet.
       void this.#showCursor()
       return result
@@ -382,18 +411,17 @@ export class AgentPage {
 
   /** Goes back or forward, or reloads. */
   async move(step: () => void): Promise<void> {
+    this.act(step)
     this.#refs.clear()
-    this.#claim()
-    step()
     await this.settle()
   }
 
   async navigate(url: string): Promise<void> {
+    const loading = this.act(() => this.#page.loadURL(url))
     this.#refs.clear()
     this.#cursorShown = false
     this.#frames.clearWorlds()
-    this.#claim()
-    void this.#page.loadURL(url).catch(() => {
+    void loading.catch(() => {
       // The tab records why; `summary` reports it.
     })
     await this.settle()
@@ -941,6 +969,7 @@ export class AgentPage {
           .catch(() => false)
       }
       if (!focused || (shouldSelect && !selected)) {
+        this.#mustDrive()
         throw new AgentError(
           `Could not focus "${target.label}" inside its frame: call read_page again.`,
         )
@@ -950,6 +979,7 @@ export class AgentPage {
         .call(resolved.frame, 'selectText', resolved.entry.localRef)
         .catch(() => false)
       if (!selected) {
+        this.#mustDrive()
         throw new AgentError(`Could not focus "${target.label}": call read_page again.`)
       }
     } else {
@@ -962,6 +992,7 @@ export class AgentPage {
           .catch(() => false)
       }
       if (!focused) {
+        this.#mustDrive()
         throw new AgentError(`Could not focus "${target.label}": call read_page again.`)
       }
     }
@@ -1420,9 +1451,9 @@ export class AgentPage {
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
-      this.#claim()
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
+        this.#mustDrive()
         throw new AgentError(
           `Could not select "${focused.label}": focus changed or the control is no longer editable.`,
         )
@@ -1513,8 +1544,6 @@ export class AgentPage {
       })
       await this.#glide(list)
     }
-    this.#mustDrive()
-    this.#claim()
     const label = await this.#frames.call(resolved.frame, 'choose', resolved.entry.localRef, option)
     if (label === null) throw new AgentError(`No list [${ref}] with the option "${option}".`)
     await this.settle()
@@ -1833,8 +1862,6 @@ export class AgentPage {
 
   /** One step for the agent, which sees nothing until it ends. */
   signIn(credentials: Credentials): Promise<SignIn> {
-    // It writes into the page before its first input.
-    this.#claim()
     return signIn(this.#hands(), credentials)
   }
 
@@ -1844,7 +1871,6 @@ export class AgentPage {
   }
 
   fillNewPassword(password: NewPassword): Promise<boolean | null> {
-    this.#claim()
     return fillNewPassword(this.#hands(), password)
   }
 
@@ -1966,13 +1992,9 @@ export class AgentPage {
     } = {},
   ): Promise<{ target: Target; resolved: ResolvedRef }> {
     const resolved = await this.#resolveRef(ref)
-    // Bringing it into view scrolls the page with no input, and the page may answer.
-    if (scroll !== false) this.#claim()
-
     if (!resolved.frame.parent) {
       if (scroll === true && this.#isWatched()) {
         await this.#scrollTo(resolved)
-        this.#mustDrive()
       }
       const target = await this.#frames.call(
         resolved.frame,
@@ -2216,10 +2238,11 @@ export class AgentPage {
     method: string,
     params: object = {},
     session?: string,
+    effect: Effect = effectOfCommand(method, params),
   ): Promise<Result> {
     const isInput = method.startsWith('Input.')
     if (isInput) this.#acting++
-    if (isInput || method === 'DOM.setFileInputFiles') this.#claim()
+    const send = (): Promise<unknown> => this.#page.debugger.sendCommand(method, params, session)
     let timer: NodeJS.Timeout | undefined
     const tooLate = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -2227,10 +2250,9 @@ export class AgentPage {
       }, COMMAND_TIMEOUT)
     })
     try {
-      return (await Promise.race([
-        this.#page.debugger.sendCommand(method, params, session),
-        tooLate,
-      ])) as Result
+      // Nothing waits between the check and the command.
+      const sent = effect === 'acts' ? this.act(send) : effect === 'ends' ? this.#end(send) : send()
+      return (await Promise.race([sent, tooLate])) as Result
     } finally {
       clearTimeout(timer)
       if (isInput) this.#acting--
@@ -2297,6 +2319,8 @@ export class AgentPage {
         'Page.handleJavaScriptDialog',
         { accept, promptText: defaultPrompt ?? '' },
         eventSession,
+        // One that comes while the agent does nothing is not its doing.
+        this.#stepping > 0 ? 'acts' : 'reads',
       ).catch((error: unknown) => {
         this.#problem(`dialog: ${String(error)}`)
       })
