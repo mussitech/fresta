@@ -20,23 +20,20 @@
   box-shadow: inset 0 0 0 1px #ffffff1c;
   color: var(--text);
 }
-.pill[aria-expanded='true'],
-.pill[aria-pressed='true'] {
+.pill[aria-expanded='true'] {
   background: color-mix(in srgb, #ffffff 13%, var(--surface));
   box-shadow:
     inset 0 0 0 1px #ffffff26,
     inset 0 1px 0 #ffffff14;
   color: var(--text);
 }
-.pill[aria-expanded='true']:hover,
-.pill[aria-pressed='true']:hover {
+.pill[aria-expanded='true']:hover {
   background: color-mix(in srgb, #ffffff 18%, var(--surface));
   box-shadow:
     inset 0 0 0 1px #ffffff36,
     inset 0 1px 0 #ffffff18;
 }
-.pill[aria-expanded='true'] .orbit-ring,
-.pill[aria-pressed='true'] .orbit-ring {
+.pill[aria-expanded='true'] .orbit-ring {
   stroke: var(--text);
 }
 .agents-button.busy:not(.paused, .needy) {
