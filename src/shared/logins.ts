@@ -338,7 +338,7 @@ interface AskedLogin {
 interface AskedAbout {
   name: string
   username: string
-  /** As `agentMarkIn` says. */
+  /** As `agentMarkIn` says, when the question is read. */
   agentMark?: AgentMark | null
 }
 /** What an agent asks for, and waits for. */
@@ -348,14 +348,17 @@ export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
     | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
     | ({ kind: 'change'; folder: string; env: string } & AskedAbout)
-    /** `saved` is how many accounts the site already has. */
-    | { kind: 'add'; name: string; username: string; saved: number }
+    /**
+     * When the question is read: `saved` is how many accounts the site has, and `isNameTaken`
+     * whether one of them reads as `name`.
+     */
+    | { kind: 'add'; name: string; username: string; saved?: number; isNameTaken?: boolean }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
     | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string; agentMark: AgentMark | null }
+    | { kind: 'update'; username: string; name: string; agentMark?: AgentMark | null }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
@@ -373,7 +376,7 @@ export type LoginAnswer =
   | { type: 'fill'; username: string; password: string; allowAgents: boolean; name?: string }
 
 /** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
-const readingOf = (text: string): string =>
+export const readingOf = (text: string): string =>
   text
     .normalize('NFKC')
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '')

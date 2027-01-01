@@ -186,7 +186,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </ul>
       )}
       <p id="why">{why}</p>
-      {prompt.kind === 'add' && prompt.saved > 0 && (
+      {prompt.kind === 'add' && !!prompt.saved && (
         <p className="ask-scope">{ask.addSaved(prompt.saved)}</p>
       )}
       {scope !== null && <p className="ask-scope">{scope}</p>}

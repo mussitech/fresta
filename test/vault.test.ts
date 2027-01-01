@@ -213,6 +213,7 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
     'askers',
+    'agentsWords',
   ]
   // `remove` is the person deleting the account, passwords and all; `clearSetAside`, the person
   // throwing away those set aside. Both have a test of their own.
@@ -444,6 +445,10 @@ void test('an account an agent made says so once the host has another', async ()
   const offered = promptOf(desk)
   assert.ok(offered?.kind === 'update')
   assert.equal(offered.agentMark, 'made')
+  // A question already up says what holds now: alone on its host again, there is nothing to tell.
+  for (const { id, byAgent } of vault.list()) if (!byAgent) await vault.remove(id)
+  const read = promptOf(desk)
+  assert.equal(read?.kind === 'update' && read.agentMark, null)
 })
 
 void test('an agent cannot ask for an account that reads as another of the site', async () => {
@@ -496,6 +501,49 @@ void test('an account an agent asked for says so, and may do no more for it', as
   assert.equal(restarted.list(site)[1]?.namedByAgent, undefined)
 })
 
+void test('the words an agent chose stay marked once the account is the person’s', async () => {
+  const mine = { ...form, password: 'typed by the person' }
+  const takeOver = async (vault: Vault, change: Partial<LoginForm> = {}): Promise<unknown[]> => {
+    const [login] = vault.list()
+    assert.ok(login)
+    await vault.save({ ...mine, id: login.id, ...change })
+    const [after] = vault.list()
+    return [after?.byAgent, after?.namedByAgent === true]
+  }
+  /** A vault as a version that did not keep those words left it. */
+  const older = async (extra: object): Promise<Vault> => {
+    const path = newPath()
+    const login = { ...form, id: 'old', grants: [], byAgent: true }
+    const text = JSON.stringify({ version: 1, logins: [login], ...extra })
+    writeFileSync(path, await cipher.encrypt(text))
+    const vault = new Vault(path, cipher)
+    await vault.ready
+    return vault
+  }
+  const made = new Vault(newPath(), cipher)
+  await made.save(form, true)
+  assert.deepEqual(await takeOver(made), [false, true])
+  assert.deepEqual(await takeOver(await older({ permissions: [] })), [false, true])
+  // 1.1.0: `byAgent` is not believed, but the words are still the ones an agent chose.
+  assert.equal((await older({})).list()[0]?.namedByAgent, true)
+  // Another form of the same word is still the agent's; words of the person are not.
+  assert.deepEqual(await takeOver(made, { name: 'Admin', username: 'me' }), [false, true])
+  assert.deepEqual(await takeOver(made, { name: 'mine', username: 'me' }), [false, false])
+  const renamed = new Vault(newPath(), cipher)
+  await renamed.save(form, true)
+  await renamed.save({ ...form, id: renamed.list()[0]?.id ?? '', name: 'mine', username: 'me' })
+  assert.deepEqual(await takeOver(renamed, { name: 'mine', username: 'me' }), [false, false])
+
+  // A card about an account that is gone by the time of the answer saves a copy, marked as well.
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form, true)
+  const desk = deskOf(vault)
+  desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
+  await vault.remove(id)
+  await desk.answer(promptOf(desk)?.id ?? 0, { type: 'now' })
+  assert.equal(vault.list()[0]?.namedByAgent, true)
+})
+
 void test('of two requests that read alike, only one is saved under the name asked for', async () => {
   const vault = new Vault(newPath(), cipher)
   const desk = deskOf(vault)
@@ -519,23 +567,6 @@ void test('of two requests that read alike, only one is saved under the name ask
   await desk.save({ ...form, name: 'other' }, false, { windowId: 0 })
   assert.deepEqual(await second, { savedAs: 'other' })
   assert.equal(vault.list().length, 2)
-})
-
-void test('the system prompt keeps a username from passing for the site', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const plain = { ...form, origin: 'http://shop.test', username: 'ana) on bank.test (' }
-  const { id } = await vault.save(plain)
-  let named = ''
-  const viewer = new PasswordViewer(
-    vault,
-    { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() },
-    (account) => {
-      named = account
-      return Promise.resolve(false)
-    },
-  )
-  await viewer.see(id)
-  assert.equal(named, '“admin” (“ana) on bank.test (”) on http://shop.test')
 })
 
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
@@ -739,7 +770,12 @@ void test('the system is asked about a password by a name that hides nothing', a
     return Promise.resolve(false)
   })
   await viewer.see(id)
-  assert.equal(named, `“admin⟨U+202E⟩” (“${form.username}”) on shop.test`)
+  // Anything but plain ASCII keeps its direction to itself.
+  assert.equal(named, `“\u2068admin⟨U+202E⟩\u2069” (“${form.username}”) on shop.test`)
+  // A username cannot pass for the site, and one without encryption says so.
+  const plain = { ...form, origin: 'http://shop.test', username: 'ana) on bank.test (' }
+  await viewer.see((await vault.save(plain)).id)
+  assert.equal(named, '“admin” (“ana) on bank.test (”) on http://shop.test')
 })
 
 void test('a password is seen by its owner only, and leaves the clipboard', async (t) => {

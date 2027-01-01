@@ -6,6 +6,7 @@ import {
   isFileAction,
   siteOf,
   conflictsOf,
+  readingOf,
   mergedForm,
   readsAsAnother,
   twinOf,
@@ -41,6 +42,17 @@ export interface Asker {
 
 /** What an agent asked an account to be called, and whose it is. */
 export type Asked = Pick<LoginForm, 'name' | 'username'>
+
+/**
+ * What an agent chose of an account. Versions that did not keep it leave only `byAgent`: then the
+ * agent that created it chose both.
+ */
+const agentsWordsOf = ({
+  namedByAgent,
+  byAgent,
+  name,
+  username,
+}: Login): Partial<Asked> | undefined => namedByAgent ?? (byAgent ? { name, username } : undefined)
 
 interface Grant {
   client: string
@@ -117,6 +129,8 @@ export interface Seen {
   readonly name: string
   readonly username: string
   readonly password: string
+  /** For the labels of a copy, should the account be gone. */
+  readonly agentsWords?: Partial<Asked> | undefined
 }
 
 /** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
@@ -279,7 +293,7 @@ const infoOf = (
   kind,
   hasCode: login.code !== '',
   byAgent: login.byAgent === true,
-  ...(login.namedByAgent && { namedByAgent: true }),
+  ...(Object.values(login.namedByAgent ?? {}).length > 0 && { namedByAgent: true }),
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
   ...(login.discarded && { setAside: login.discarded.length }),
@@ -522,10 +536,13 @@ export class Vault {
       if (isTaken) {
         throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
       }
-      // What the agent asked for, or, later, what is left of it. A new one whose name was already
-      // taken keeps the agent's word, with a number.
-      const given = asked ?? known?.namedByAgent
-      const hasAgentsName = given?.name?.trim().slice(0, 60) === (known ? nickname : name)
+      // What the agent asked for or created, or, later, what is left of it. A new one whose name
+      // was already taken keeps the agent's word, with a number.
+      const before = known ? agentsWordsOf(known) : over?.agentsWords
+      const given = asked ?? (byAgent ? form : before)
+      const isAgentsWord = (chosen: string | undefined, now: string): boolean =>
+        chosen !== undefined && readingOf(chosen.trim().slice(0, 60)) === readingOf(now)
+      const hasAgentsName = isAgentsWord(given?.name, known ? nickname : name)
       // The person tells accounts apart by eye; what they name themselves is theirs. Here, where
       // writes take turns, two names that read alike cannot both get in.
       if (!known && (byAgent || (asked !== undefined && hasAgentsName))) {
@@ -542,7 +559,7 @@ export class Vault {
       }
       const namedByAgent: Partial<Asked> = {
         ...(hasAgentsName && { name: nickname }),
-        ...(username !== '' && given?.username?.trim() === username && { username }),
+        ...(username !== '' && isAgentsWord(given?.username, username) && { username }),
       }
       const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
       if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
@@ -573,7 +590,8 @@ export class Vault {
         ...(adders.length > 0 && { adders }),
         ...(unused !== '' && { discarded: [unused] }),
         ...(isAgents && { byAgent: true }),
-        ...(Object.keys(namedByAgent).length > 0 && { namedByAgent }),
+        // Kept when nothing is left, so that the person's words are never taken for the agent's.
+        ...(given && { namedByAgent }),
         ...(typedByPerson !== undefined && { typedByPerson }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
         ...(isSame && known?.nextRefused && { nextRefused: true }),
@@ -924,6 +942,12 @@ export class Vault {
     return { passwords: own.flatMap(passwordsIn), origins: [site.origin, ...site.domains] }
   }
 
+  /** Only for the labels, as `namedByAgent` is. */
+  agentsWords(id: string): Partial<Asked> | undefined {
+    const login = this.#accounts.get(id)?.login
+    return login && agentsWordsOf(login)
+  }
+
   /** The account with its secrets: only for filling a page in. */
   reveal(id: string): Secrets {
     const login = this.#accounts.get(id)?.login
@@ -995,6 +1019,8 @@ export class Vault {
       // 1.1.0 left `byAgent` on accounts the person took over, and gave their creator a grant unasked:
       // neither is believed from its files, so agents ask again.
       if (permissions === undefined && kept.byAgent) {
+        // Its words are still those an agent chose, which is all that a label says.
+        kept.namedByAgent = agentsWordsOf(kept)
         delete kept.byAgent
         kept.grants = []
       }
