@@ -51,12 +51,15 @@ export function AccountScreen({
       />
       <header>
         <h1>{isNew ? words.add : named}</h1>
-        {saved && saysMadeByAgent(saved, logins) && (
-          <p>
-            <span className="chip">{words.madeByAgent}</span>
-          </p>
-        )}
-        <p>{words.addIntro}</p>
+        <p>
+          {saved && saysMadeByAgent(saved, logins) && (
+            <>
+              <span className="chip">{words.madeByAgent}</span>
+              <br />
+            </>
+          )}
+          {words.addIntro}
+        </p>
       </header>
       <AccountForm
         // Another account or draft starts clean: a password typed for one never goes to another.
