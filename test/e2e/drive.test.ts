@@ -80,7 +80,7 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     site.close()
   })
 
-  while (!existsSync(socketPath)) await sleep(50, undefined, { signal: context.signal })
+  await appears(context.signal, socketPath)
 
   const answer = async (name: string, input: Record<string, unknown> = {}) => {
     const { content, isError } = await agent.callTool({ name, arguments: input })
@@ -236,6 +236,11 @@ void test(
   },
 )
 
+/** Waits for the file at `path`. */
+async function appears(signal: AbortSignal, path: string): Promise<void> {
+  await until(signal, `the file ${path}`, () => Promise.resolve(existsSync(path)))
+}
+
 /** What the browser keeps of its downloads. */
 async function downloads(profile: string): Promise<string> {
   for (const name of await readdir(profile, { recursive: true })) {
@@ -301,7 +306,7 @@ void test(
     )
     const saved = async (name: string): Promise<void> => {
       const path = join(profile, 'got', name)
-      while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
+      await appears(context.signal, path)
     }
     await call('read_page')
     isAutomatic = true
@@ -373,7 +378,7 @@ void test(
     }
     assert.ok(!existsSync(first), 'it was saved as the download of the person')
     await press('a[href="/file"]')
-    while (!existsSync(first)) await sleep(50, undefined, { signal: context.signal })
+    await appears(context.signal, first)
   },
 )
 
@@ -890,7 +895,7 @@ void test(
       response.setHeader('content-type', 'text/html').end('<a href="/file" download>Get file</a>')
     })
     const marked = async (path: string): Promise<void> => {
-      while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
+      await appears(context.signal, path)
       // There once the file has its name; listed as done only after the mark.
       await until(context.signal, 'the download to end', async () =>
         (await downloads(profile)).includes('"completed"'),
@@ -904,7 +909,7 @@ void test(
     await marked(join(profile, 'got', 'Fresta', 'e2e.csv'))
     await press('a[href="/file"]')
     const mine = join(profile, 'got', 'e2e.csv')
-    while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
+    await appears(context.signal, mine)
     await until(context.signal, 'the downloads to be marked', async () => {
       const done = (await downloads(profile)).split('"completed"').length - 1
       return done === 2
