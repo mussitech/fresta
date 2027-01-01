@@ -87,7 +87,7 @@ export function isFromTheInternet(url: string, own: readonly string[] = []): boo
   const address = url.startsWith('blob:') ? url.slice('blob:'.length) : url
   if (!isWebUrl(address)) return false
   // Parsing writes every way of saying an IP address in the usual one.
-  const host = new URL(address).hostname.replace(/\.$/, '')
+  const host = new URL(address).hostname.replace(/\.+$/, '')
   if (own.some((one) => hostnameOfAddress(one) === host)) return false
   // Of IPv6, only the addresses given out to the internet.
   if (host.startsWith('[')) return /^\[[23]/.test(host)

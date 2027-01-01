@@ -879,6 +879,8 @@ export class LoginDesk {
           card.show = files.show
           void card.done.then(() => {
             if (!allowed()) files.discard()
+            // A yes that no call collects ends, and so do the copies made for it.
+            else setTimeout(files.discard, ONCE_LASTS).unref()
           })
         }
         this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
