@@ -728,6 +728,8 @@ export class WindowController {
       this.profile.tools?.opened(tab, opener)
     }
     this.tabs.onPopupClosed = (popup) => {
+      // As with a tab: what waits for an answer on its behalf goes with it.
+      this.profile.desk.dropForTab(popup)
       this.profile.tools?.closed(popup)
     }
     this.tabs.onTabInput = (tab) => {
