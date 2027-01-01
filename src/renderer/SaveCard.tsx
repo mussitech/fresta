@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { nicknameOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
 import { visible } from '../shared/unseen.ts'
+import { AccountName } from './AccountName.tsx'
 import { KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -40,7 +41,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
         <Monogram host={host} />
         <div>
           <strong className="label">
-            <bdi>{isNew ? host : visible(prompt.name)}</bdi>
+            {isNew ? <bdi>{host}</bdi> : <AccountName name={prompt.name} />}
           </strong>
           <span className="label">
             {isNew ? (
@@ -53,7 +54,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
               <>
                 {prompt.username !== '' && (
                   <>
-                    <bdi>{visible(prompt.username)}</bdi> ·{' '}
+                    <AccountName name={prompt.username} /> ·{' '}
                   </>
                 )}
                 <bdi>{host}</bdi>

@@ -1,15 +1,17 @@
 import { useState, type ReactNode } from 'react'
 import type { Texts } from '../../../shared/i18n/en.ts'
-import { hostOf } from '../../../shared/address.ts'
 import {
   isAllowedByChoice,
+  isToldByMaker,
   isStillAllowed,
   type AgentAction,
   type AgentPermission,
+  type LoginInfo,
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { insideQuotes, visible } from '../../../shared/unseen.ts'
+import { hostOf, siteNameOf } from '../../../shared/permissions.ts'
+import { quotedName, visible } from '../../../shared/unseen.ts'
 import {
   CHECK,
   DOWNLOAD,
@@ -47,8 +49,20 @@ function labelOf(
 ): { text: string; names: string[] } {
   if (action !== 'sign-in') return { text: record[action], names: [] }
   if (!account) return { text: record.anyAccount, names: [] }
-  const name = insideQuotes(visible(account.name)) || siteNameOf(origin)
+  const name = quotedName(account.name, siteNameOf(origin))
   return { text: record.oneAccount(name), names: [name] }
+}
+
+/** What tells the account of a row from one named like it. */
+function aboutOf(
+  { account }: AgentPermission,
+  logins: LoginInfo[],
+  words: Texts['accounts'],
+): string[] {
+  const login = logins.find(({ id }) => id === account?.id)
+  if (!login) return []
+  const username = visible(login.username) || words.noUsername
+  return isToldByMaker(login, logins) ? [username, words.madeByAgent] : [username]
 }
 
 /** Who it was given to: a program, and the folder it was in, each shown by itself. */
@@ -58,11 +72,6 @@ function whoOf(
 ): { name: string; folder: string } {
   if (agent === null) return { name: record.allAgents, folder: '' }
   return { name: agent.name, folder: agent.folder }
-}
-
-/** An http address is another site than the https one of the same name: it says so. */
-function siteNameOf(origin: string): string {
-  return origin.startsWith('https://') ? hostOf(origin) : origin
 }
 
 /** What a removed row says: only what is so with what is left. */
@@ -108,6 +117,8 @@ function rowsOf(permissions: AgentPermission[], removed: Removed[]) {
 
 interface Props {
   permissions: AgentPermission[]
+  /** The accounts the rows are about, for their usernames. */
+  logins: LoginInfo[]
   settings: Settings
   /** False while the system has not let the browser read the vault. */
   isOpen: boolean
@@ -115,7 +126,7 @@ interface Props {
 }
 
 /** Every "always" the person gave, site by site, and the one place to take each back. */
-export function PermissionsScreen({ permissions, settings, isOpen, isReadable }: Props) {
+export function PermissionsScreen({ permissions, logins, settings, isOpen, isReadable }: Props) {
   const { agents: words, accounts, settings: titles, vault, locale } = useText()
   const { record } = words
   const [query, setQuery] = useState('')
@@ -161,9 +172,14 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
   const needle = isSearched ? query.trim().toLowerCase() : ''
   const shown = rows.filter(({ permission }) => {
     const { name, folder } = whoOf(permission, words)
-    return [siteNameOf(permission.origin), labelOf(permission, words).text, name, folder].some(
-      (text) => text.toLowerCase().includes(needle),
-    )
+    const about = aboutOf(permission, logins, accounts)
+    return [
+      siteNameOf(permission.origin),
+      labelOf(permission, words).text,
+      ...about,
+      name,
+      folder,
+    ].some((text) => text.toLowerCase().includes(needle))
   })
   const sites = [...Map.groupBy(shown, ({ permission }) => permission.origin)]
   const isAllOpen =
@@ -224,13 +240,23 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                   const { id, action, at } = permission
                   const label = labelOf(permission, words)
                   const who = whoOf(permission, words)
+                  const about = aboutOf(permission, logins, accounts)
+                  const quiet = about.map((text) => (
+                    <span key={text} className="grant-about">
+                      {' '}
+                      · <bdi>{text}</bdi>
+                    </span>
+                  ))
                   if (gone) {
                     return (
                       <li key={id} className="permission removed" data-id={id}>
                         <span className="permission-icon">{CHECK}</span>
                         <span className="grant">
                           <strong>{goneText(gone)}</strong>
-                          <small>{isolated(label.text, label.names)}</small>
+                          <small>
+                            {isolated(label.text, label.names)}
+                            {quiet}
+                          </small>
                         </span>
                       </li>
                     )
@@ -247,6 +273,7 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                       <span className="grant">
                         <strong>
                           {isolated(label.text, label.names)}
+                          {quiet}
                           {isCovered(permission) && (
                             <span className="chip-covered">{record.covered}</span>
                           )}
@@ -269,8 +296,8 @@ export function PermissionsScreen({ permissions, settings, isOpen, isReadable }:
                       <button
                         type="button"
                         className="icon remove"
-                        aria-label={record.remove(label.text, site)}
-                        title={record.remove(label.text, site)}
+                        aria-label={record.remove([label.text, ...about].join(' · '), site)}
+                        title={record.remove([label.text, ...about].join(' · '), site)}
                         onClick={(event) => {
                           remove(event.currentTarget, permission, index)
                         }}

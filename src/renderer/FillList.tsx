@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { AccountName } from './AccountName.tsx'
 import { KEY } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import type { BrowserState } from '../shared/types.ts'
@@ -26,9 +27,17 @@ export function FillList({ state: { fill: offer } }: { state: BrowserState }) {
           >
             <Initials account={login.name} />
             <span className="fill-names">
-              <strong className="label">{login.name}</strong>
+              <strong className="label">
+                <AccountName name={login.name} />
+              </strong>
               <span className="label">
-                {offer.kind === 'code' ? words.code : login.username || words.passwordOnly}
+                {offer.kind === 'code' ? (
+                  words.code
+                ) : login.username ? (
+                  <AccountName name={login.username} />
+                ) : (
+                  words.passwordOnly
+                )}
               </span>
             </span>
           </li>

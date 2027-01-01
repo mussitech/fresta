@@ -63,3 +63,9 @@
 .destructive:hover {
   background: #f0776c;
 }
+/* A long username, or one shown as codes, scrolls: the question and its buttons stay in sight. */
+.confirm-account {
+  display: block;
+  max-height: 4.5em;
+  overflow-y: auto;
+}

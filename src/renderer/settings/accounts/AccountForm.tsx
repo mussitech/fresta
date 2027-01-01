@@ -15,8 +15,11 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
+import { quotedName } from '../../../shared/unseen.ts'
+import { AccountName } from '../../AccountName.tsx'
 import { FileName } from '../../FileName.tsx'
 import { ORBIT } from '../../icons.tsx'
+import { isolated } from '../../isolated.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
@@ -149,7 +152,8 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
   const valueOf = (field: AccountField): string | null => {
     if (field === 'password' || field === 'code') return null
     if (field === 'kind') return now.kind === 'password' ? common.password : words.byEmail
-    return String(now[field])
+    // Only read here: the fields below keep what was typed, as it was typed.
+    return quotedName(String(now[field]), '')
   }
   return (
     <div className="wide changed-elsewhere" role="alert">
@@ -160,7 +164,13 @@ function Changed({ fields, now, onKeep, onUse }: ChangedProps) {
           return (
             <li key={field}>
               {names[field]}
-              {value !== null && <span>{value === '' ? changed.empty : changed.now(value)}</span>}
+              {value !== null && (
+                <span>
+                  {value === ''
+                    ? changed.empty
+                    : isolated(changed.now(value), [value], (name) => <AccountName name={name} />)}
+                </span>
+              )}
             </li>
           )
         })}
