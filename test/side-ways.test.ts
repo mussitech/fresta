@@ -45,28 +45,46 @@ void test('an agent has no key that copies, cuts or pastes', () => {
   assert.ok(parseKey('Delete', 'linux'))
 })
 
-void test('a picture hides the passwords each frame shows, and none is made of a page it cannot look into', async () => {
-  let url = 'https://shop.test/'
-  const veils: string[] = []
+/**
+ * A page with a frame of its own, as the browser's protocol tells it. It shows `shown`, and what is
+ * asked of the script in it is kept in `asked`, frame by frame.
+ */
+const pageWith = (shown: string, failing?: string) => {
+  const asked: { context: number; call: string }[] = []
+  const frame = (id: string) => ({
+    id,
+    url: 'https://shop.test/',
+    securityOrigin: 'https://shop.test',
+    loaderId: id,
+  })
   const contents: AgentWebContents = {
     debugger: {
       on: () => undefined,
       attach: () => undefined,
       isAttached: () => true,
       sendCommand: (method: string, params?: object) => {
-        const expression = String(Reflect.get(params ?? {}, 'expression'))
         if (method === 'Page.getFrameTree') {
-          const securityOrigin = url.startsWith('https') ? 'https://shop.test' : '://'
-          const frame = { id: 'root', url, securityOrigin, loaderId: 'L1' }
-          return Promise.resolve({ frameTree: { frame } })
+          const childFrames = [{ frame: { ...frame('child'), parentId: 'root' } }]
+          return Promise.resolve({ frameTree: { frame: frame('root'), childFrames } })
         }
-        if (method === 'Page.createIsolatedWorld') return Promise.resolve({ executionContextId: 1 })
+        if (method === 'Page.createIsolatedWorld') {
+          const id = String(Reflect.get(params ?? {}, 'frameId'))
+          return Promise.resolve({ executionContextId: id === 'root' ? 1 : 2 })
+        }
         if (method === 'Page.captureScreenshot') return Promise.resolve({ data: 'A'.repeat(64) })
         if (method !== 'Runtime.evaluate') return Promise.resolve({})
-        if (expression.includes('.veil(')) veils.push(expression)
-        const value = expression.includes('.shownTexts(')
-          ? ['a label', 'it is hunter22']
-          : undefined
+        const context = Number(Reflect.get(params ?? {}, 'contextId'))
+        const expression = String(Reflect.get(params ?? {}, 'expression'))
+        const call = /\.(site|veil|shownTexts|unveil)\(.*$/.exec(expression)?.[0] ?? ''
+        asked.push({ context, call })
+        if (call.startsWith('.veil(') && failing === (context === 1 ? 'root' : 'child')) {
+          return Promise.reject(new Error('The frame is gone.'))
+        }
+        const value = call.startsWith('.site(')
+          ? 'https://shop.test'
+          : call.startsWith('.shownTexts(')
+            ? [shown]
+            : false
         return Promise.resolve({ result: { value } })
       },
     },
@@ -77,16 +95,44 @@ void test('a picture hides the passwords each frame shows, and none is made of a
   }
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), () => false)
-  const isGiven = (text: string): boolean => text.includes('hunter22')
+  /** What was done to one frame that changes it, in order. */
+  const done = (context: number): string[] =>
+    asked.filter((one) => one.context === context && /veil/.test(one.call)).map((one) => one.call)
+  return { page, done }
+}
 
-  await page.do(() => page.screenshot(false, isGiven))
-  assert.match(veils.join(), /\["it is hunter22"\],"https:\/\/shop\.test",true\]/)
+void test('a page is not told which of its texts is the password of another site', async () => {
+  const given = new GivenPasswords()
+  given.add('of-this-shop-22', ['https://shop.test'])
+  given.add('of-the-bank-333', ['https://bank.test'])
 
-  url = 'data:text/html,hunter22'
+  const own = pageWith('it is of-this-shop-22 here')
   await assert.rejects(
-    page.do(() => page.screenshot(false, isGiven)),
-    /No picture/,
+    own.page.do(() => own.page.screenshot(false, given)),
+    /does not cover/,
   )
+  const guess = pageWith('it is of-the-bank-333 here')
+  await assert.rejects(
+    guess.page.do(() => guess.page.screenshot(false, given)),
+    /another site/,
+  )
+  // What is done to the page is the same whether its guess is right or not.
+  const wrong = pageWith('it is of-the-bank-999 here')
+  await wrong.page.do(() => wrong.page.screenshot(false, given))
+  assert.deepEqual(guess.done(1), wrong.done(1))
+  assert.doesNotMatch(guess.done(1).join(), /bank/)
+})
+
+void test('a frame that fails is left blank, and the page is never left covered', async () => {
+  const child = pageWith('nothing', 'child')
+  const picture = await child.page.do(() => child.page.screenshot(false, null))
+  assert.ok(picture.png.length > 0)
+  assert.match(child.done(1).join(' '), /^\.veil\(.*\.unveil\([^ ]*$/)
+
+  const root = pageWith('nothing', 'root')
+  await assert.rejects(root.page.do(() => root.page.screenshot(false, null)))
+  assert.match(root.done(1).at(-1) ?? '', /^\.unveil/)
+  assert.match(root.done(2).at(-1) ?? '', /^\.unveil/)
 })
 
 void test('a sandboxed frame has no site, so what the person allowed its address is not for it', (t) => {

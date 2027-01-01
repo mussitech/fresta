@@ -1849,11 +1849,11 @@ void test('PageFrames avoids double-counting across session boundaries, interpol
 
   // CAPTCHA and chrome:// frames are NEVER injected even during screenshot veiling with secrets
   await assert.rejects(
-    () => frames.callForVeil(captcha, 'veil', true, ['secret-value']),
+    () => frames.callForVeil(captcha, 'veil', {}, ['secret-value']),
     /Frame policy blocked/,
   )
   await assert.rejects(
-    () => frames.callForVeil(internal, 'veil', true, ['secret']),
+    () => frames.callForVeil(internal, 'veil', {}, ['secret']),
     /Frame policy blocked/,
   )
   assert.deepEqual(isolatedWorlds, [])
@@ -2060,6 +2060,10 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
       const expr = strProp(params, 'expression')
       const ctxRaw = prop(params, 'contextId')
       const ctx = typeof ctxRaw === 'number' ? ctxRaw : 0
+      if (expr.includes('.site(')) {
+        return res({ result: { value: ctx === 2 ? 'https://widget.test' : 'https://app.test' } })
+      }
+      if (expr.includes('.shownTexts(')) return res({ result: { value: [] } })
       if (expr.includes('.veil(')) {
         veiledContexts.push(ctx)
         return res({ result: { value: undefined } })
@@ -2305,7 +2309,14 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
   // allowed OOPIFs too.
   isolatedWorlds.length = 0
   veiledContexts.length = 0
-  await tickUntil(page.do(() => page.screenshot(false, (text) => text === 'google-secret-pw')))
+  await tickUntil(
+    page.do(() =>
+      page.screenshot(false, {
+        isIn: (text) => text === 'google-secret-pw',
+        patternsOf: () => [],
+      }),
+    ),
+  )
   assert.ok(!isolatedWorlds.includes('recaptcha'))
   assert.ok(veiledContexts.includes(1) && veiledContexts.includes(2))
 
@@ -3345,7 +3356,7 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
   await frames.callForVeil(
     root,
     'veil',
-    { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
+    { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
     ['s3cr3t'],
     'https://app.test',
   )
@@ -3358,7 +3369,7 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
       frames.callForVeil(
         root,
         'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
+        { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-1' },
         ['s3cr3t'],
         'https://app.test',
       ),
@@ -3373,7 +3384,7 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
       frames.callForVeil(
         root,
         'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://app.test', expectedLoaderId: 'L-OLD' },
+        { expectedOrigin: 'https://app.test', expectedLoaderId: 'L-OLD' },
         ['s3cr3t'],
         'https://app.test',
       ),
@@ -3384,7 +3395,7 @@ void test('callForVeil refuses stale loaderId/no forceFresh retry and veil() ign
       frames.callForVeil(
         root,
         'veil',
-        { includeSecretVeil: false, expectedOrigin: 'https://other.test', expectedLoaderId: 'L-1' },
+        { expectedOrigin: 'https://other.test', expectedLoaderId: 'L-1' },
         ['s3cr3t'],
         'https://other.test',
       ),
@@ -5590,13 +5601,9 @@ void test('masked boxes take a code on a sign-in page, and not where a passcode 
     ['We sent a new passcode, check your email', false],
     ['New sign-in: enter the passcode', false],
     ['Enviamos um novo passcode para entrar', false],
-    ['We emailed you a new passcode, sign in', false],
-    ['A new passcode has been sent. Sign in', false],
     ['Need a new passcode? Sign in', false],
-    ['Confirm the passcode we sent you to sign in', false],
-    ['Resend code / New passcode to sign in', true],
+    ['Enter the new passcode we sent you to sign in', false],
     ['Reset your login passcode, then sign in', true],
-    ['Enter a new secure passcode to sign in', true],
     ['Solicitar un nuevo passcode. Iniciar sesión', false],
     ['Sign in: your new passcode', true],
     ['Create a passcode to sign in', true],

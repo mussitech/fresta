@@ -179,12 +179,13 @@ export interface PageTools extends CursorTools {
   /** Empties every field a secret went into, wherever the page has put it since. */
   clearLogin: () => void
   /** What this frame may be showing: the values of its fields, and its texts. */
+  site: () => string
   shownTexts: () => string[]
   /**
    * Turns those fields, and any text of this frame with one of the secrets, into dots; or back. With
    * `isCovering`, a frame in it that was not tagged as covered too is not shown at all.
    */
-  veil: (secrets: string[], expectedOrigin?: string, isCovering?: boolean) => void
+  veil: (secrets: string[], expectedOrigin?: string, isHiding?: boolean) => boolean
   unveil: () => void
 }
 
@@ -253,7 +254,9 @@ export function createPageTools(
     (text ?? '').replace(/\0/g, '').replace(/\s+/g, ' ').trim()
   /** A long text is only marked: `GivenPasswords.hide` cuts it, once it has hidden what it holds. */
   const short = (text: string): string =>
-    text.length <= 120 ? text : `\uFDD0${text.replace(/[\uFDD0\uFDD1]/g, '')}\uFDD1`
+    text.length <= 120
+      ? text
+      : `\uFDD0${text.slice(0, 20_000).replace(/[\uFDD0\uFDD1]/g, '')}\uFDD1`
   const isElement = (node: Node): node is Element => node.nodeType === Node.ELEMENT_NODE
   const isElementValue = (value: unknown): value is Element =>
     typeof value === 'object' &&
@@ -3356,6 +3359,7 @@ export function createPageTools(
     selector: string,
     root: Document | ShadowRoot = document,
     maxNodes = MAX_SCAN_NODES,
+    maxDepth = MAX_SHADOW_DEPTH,
   ): Element[] {
     const results: Element[] = []
     let visited = 0
@@ -3365,7 +3369,7 @@ export function createPageTools(
         for (const element of scope.querySelectorAll('*')) {
           if (++visited > maxNodes) break
           results.push(element)
-          if (element.shadowRoot && shadowDepth < MAX_SHADOW_DEPTH) {
+          if (element.shadowRoot && shadowDepth < maxDepth) {
             scan(element.shadowRoot, shadowDepth + 1)
           }
         }
@@ -3374,7 +3378,7 @@ export function createPageTools(
       for (const matched of scope.querySelectorAll(selector)) {
         results.push(matched)
       }
-      if (shadowDepth >= MAX_SHADOW_DEPTH) return
+      if (shadowDepth >= maxDepth) return
       for (const element of scope.querySelectorAll('*')) {
         if (++visited > maxNodes) break
         if (element.shadowRoot) scan(element.shadowRoot, shadowDepth + 1)
@@ -3797,13 +3801,15 @@ export function createPageTools(
     const SENT = String.raw`(sent|emailed|texted|mailed|enviad[oa]|envi[oó])`
     const ASKED = String.raw`(send|sent|resend|get|got|email|emailed|text|texted|mailed|request|requested|need|want|enviar|envie|enviamos|enviado|reenviar|receber|receba|pedir|pe[cç]a|precisa|solicitar|solicite|env[ií]a|recibir|recibe|pide|solicita|necesitas?)`
     /** The only words that may stand between asking for one and "new". */
-    const SMALL = String.raw`(a|an|the|you|your|me|us|my|another|um|uma|o|seu|sua|meu|minha|un|una|el|la|tu|su|mi|te|le|lhe|outro|outra|otro|otra|de)`
+    const SMALL = String.raw`(with|by|via|por|para|con|sms|e-?mail|correo|voc[eê]|a|an|the|you|your|me|us|my|another|um|uma|o|seu|sua|meu|minha|un|una|el|la|tu|su|mi|te|le|lhe|outro|outra|otro|otra|de)`
+    /** That it was sent, said after it. */
+    const OURS = String.raw`(that )?(we|you)(['’]ve| have)? (just )?(${SENT}|received)`
     /** What may stand between the words and "passcode" without changing what is said. */
     const KIND = String.raw`(log-?in|sign-?in|account|app|secure|numeric|acesso|acceso|conta|cuenta|segur[oa]|num[eé]ric[oa]|\d+[- ]digit)`
     const DET = String.raw`(the|a|an|your|my|this|new|o|um|seu|sua|meu|nov[oa]|el|la|un|tu|su|mi|nuev[oa])`
     const make = String.raw`\b(create|choose|set|crie|criar|escolha|escolher|defina|definir|crea|crear|elige|elegir)\b[^.!?]{0,30}\bpasscode\b`
-    const change = String.raw`\b(reset|change|update|confirm|redefin(a|ir)|alter(e|ar)|mud(e|ar)|troqu?[ea]r?|atualiz(e|ar)|confirm(e|ar)|restablece(r)?|restablezca|cambi(a|e|ar)|actualiz(a|ar)|actualice|confirma(r)?|confirme)( (${DET}|${KIND})){0,4} passcode\b(?! (that )?(we|you) (just )?(${SENT}|received)| que (te |le |lhe )?(${SENT}|enviamos|recibiste|recebeu))`
-    const anew = String.raw`(?<!\b${ASKED}\b( ${SMALL}){0,3} )(\b(new|nov[oa]|nuev[oa]) (${KIND} ){0,2}passcode\b|\bpasscode (nov[oa]|nuev[oa])\b)(?! (has been|have been|was|is|will be|foi|ha sido|fue|se ha|se) ${SENT})`
+    const change = String.raw`\b(reset|change|update|confirm|redefin(a|ir)|alter(e|ar)|mud(e|ar)|troqu?[ea]r?|atualiz(e|ar)|confirm(e|ar)|restablece(r)?|restablezca|cambi(a|e|ar)|actualiz(a|ar)|actualice|confirma(r)?|confirme)( (${DET}|${KIND})){0,4} passcode\b(?! ${SENT}| ${OURS}| que (te |le |lhe )?(${SENT}|enviamos|recibiste|recebeu))`
+    const anew = String.raw`(?<!\b${ASKED}\b( ${SMALL}){0,4} )(\b(new|nov[oa]|nuev[oa]) (${KIND} ){0,2}passcode\b|\bpasscode (nov[oa]|nuev[oa])\b)(?! (has been|have been|was|is|will be|foi|ha sido|fue|se ha|se) ${SENT}| ${OURS})`
     return new RegExp(`${make}|${change}|${anew}`, 'i')
   })()
   const PAYING =
@@ -4065,20 +4071,33 @@ export function createPageTools(
   }
 
   /** The styles to put back. */
-  let veiled: [element: Element, property: string, before: string][] = []
+  let veiled: [element: Element, property: string, before: string, priority: string][] = []
+  /** Whether what cannot be covered must fail the covering. */
+  let isStrict = false
   const VEIL_TARGET_SELECTOR =
     'input:not([type="password"]),textarea,[contenteditable],[role="textbox"],[role~="spinbutton" i],[role~="slider" i]'
 
   const restyle = (element: Element, property: string, value: string): void => {
     if (veiled.some(([one, set]) => one === element && set === property)) return
     const style: unknown = Reflect.get(element, 'style')
-    if (typeof style !== 'object' || style === null) return
-    const getProp: unknown = Reflect.get(style, 'getPropertyValue')
-    const setProp: unknown = Reflect.get(style, 'setProperty')
-    if (typeof getProp !== 'function' || typeof setProp !== 'function') return
-    const prev: unknown = Reflect.apply(getProp, style, [property])
-    veiled.push([element, property, typeof prev === 'string' ? prev : ''])
-    Reflect.apply(setProp, style, [property, value, 'important'])
+    const call = (name: string, ...args: string[]): unknown => {
+      const method: unknown =
+        typeof style === 'object' && style !== null ? Reflect.get(style, name) : undefined
+      return typeof method === 'function' ? Reflect.apply(method, style, args) : null
+    }
+    const before = call('getPropertyValue', property)
+    if (before === null) {
+      if (isStrict) throw new Error('An element cannot be covered.')
+      return
+    }
+    const priority = call('getPropertyPriority', property)
+    veiled.push([
+      element,
+      property,
+      typeof before === 'string' ? before : '',
+      typeof priority === 'string' ? priority : '',
+    ])
+    call('setProperty', property, value, 'important')
   }
 
   const veilElement = (element: Element): void => {
@@ -4095,39 +4114,63 @@ export function createPageTools(
       })
       .join('')
 
-  const shownBy = (element: Element): string =>
-    isTag(element, 'input') || isTag(element, 'textarea') ? element.value : ownText(element)
-
-  function shownTexts(): string[] {
-    const texts = all('*', document, Number.POSITIVE_INFINITY).map(shownBy)
-    // No shorter text holds a password that is hidden.
-    return [...new Set(texts.filter((text) => text.length >= 6))]
+  const shownBy = (element: Element): string => {
+    if (isTag(element, 'input') || isTag(element, 'textarea')) return element.value
+    const isNeverDrawn = ['script', 'style', 'noscript', 'template'].includes(element.localName)
+    return isNeverDrawn ? '' : ownText(element)
   }
 
-  /** A frame that nothing covered may show anything. */
-  const hideOtherFrames = (): void => {
-    for (const element of all('iframe,frame,object,embed', document, Number.POSITIVE_INFINITY)) {
+  /** Every element, however deep in shadow roots: a password may be in any. */
+  const everything = (selector: string): Element[] =>
+    all(selector, document, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
+
+  /** 'null' also for a PDF: its viewer draws text that nothing here can read or cover. */
+  const site = (): string => (document.contentType === 'application/pdf' ? 'null' : window.origin)
+
+  /** What the page shows that nothing covers, for a picture to be checked against. */
+  function shownTexts(): string[] {
+    const covered = new Set(veiled.map(([element]) => element))
+    const texts = new Set<string>()
+    let size = 0
+    for (const element of everything('*')) {
+      // These two draw dots, or nothing.
+      const isMasked = isTag(element, 'input') && ['password', 'hidden'].includes(element.type)
+      if (covered.has(element) || isMasked) continue
+      const text = shownBy(element)
+      // No shorter text holds a password that is hidden.
+      if (text.length < 6 || texts.has(text)) continue
+      size += text.length
+      if (size > 5_000_000) throw new Error('Too much text to look for passwords in.')
+      texts.add(text)
+    }
+    return [...texts]
+  }
+
+  /** A frame that nothing covered may show anything. True when one that is seen was hidden. */
+  const hideOtherFrames = (): boolean => {
+    let isSeen = false
+    for (const element of everything('iframe,frame,fencedframe,object,embed')) {
       if (frameIds.has(element)) continue
+      isSeen ||= isVisible(element)
       // A transition would show it a while longer.
       restyle(element, 'transition', 'none')
       restyle(element, 'visibility', 'hidden')
     }
+    return isSeen
   }
 
-  function veil(secrets: string[], expectedOrigin?: string, isCovering = false): void {
-    // Outside a picture, texts meant for another origin are not used. In one, they were read from this
-    // very document, whose `window.origin` a sandbox makes differ from the origin of its address.
+  /** `secrets` are sources of regular expressions. True when a frame that is seen was blanked. */
+  function veil(secrets: string[], expectedOrigin?: string, isHiding = false): boolean {
+    // Secrets meant for another origin are not used.
     const isElsewhere =
-      !isCovering &&
-      secrets.length > 0 &&
-      expectedOrigin !== undefined &&
-      window.origin !== expectedOrigin
-    if (isCovering) hideOtherFrames()
+      secrets.length > 0 && expectedOrigin !== undefined && window.origin !== expectedOrigin
+    const forms = (isElsewhere ? [] : secrets).map((source) => new RegExp(source))
+    isStrict = isHiding || forms.length > 0
+    const isBlanked = isHiding && hideOtherFrames()
     for (const element of filled) {
       if (element.isConnected) veilElement(element)
     }
-    const effectiveSecrets = isElsewhere ? [] : secrets
-    if (effectiveSecrets.length === 0) {
+    if (forms.length === 0) {
       const candidates = all(VEIL_TARGET_SELECTOR, document, MAX_SCAN_NODES)
       for (const element of candidates) {
         if (isTag(element, 'input')) {
@@ -4142,11 +4185,10 @@ export function createPageTools(
           veilElement(element)
         }
       }
-      return
+      return isBlanked
     }
-    const holds = (text: string): boolean =>
-      effectiveSecrets.some((secret) => text.includes(secret))
-    const found = all('*', document, Number.POSITIVE_INFINITY).filter((element) => {
+    const holds = (text: string): boolean => forms.some((form) => form.test(text))
+    const found = everything('*').filter((element) => {
       if (isTag(element, 'input')) {
         return (
           holds(element.value) ||
@@ -4157,7 +4199,7 @@ export function createPageTools(
       if (isTag(element, 'textarea')) return holds(element.value) || isSecretTextarea(element)
       if (isCustomTextbox(element) && isSecretCustomTextbox(element)) return true
       if (isRangeWidget(element) && isSecretRangeWidget(element)) return true
-      return holds(ownText(element))
+      return holds(shownBy(element))
     })
     for (const element of found) {
       veilElement(element)
@@ -4165,15 +4207,16 @@ export function createPageTools(
       const list = element.localName === 'option' ? element.closest('select') : null
       if (list) veilElement(list)
     }
+    return isBlanked
   }
 
   function unveil(): void {
-    for (const [element, property, before] of veiled) {
+    for (const [element, property, before, priority] of veiled) {
       const style: unknown = Reflect.get(element, 'style')
       if (typeof style !== 'object' || style === null) continue
       const setProp: unknown = Reflect.get(style, 'setProperty')
       if (typeof setProp === 'function') {
-        Reflect.apply(setProp, style, [property, before])
+        Reflect.apply(setProp, style, [property, before, priority])
       }
     }
     veiled = []
@@ -4208,6 +4251,7 @@ export function createPageTools(
     newPasswordField,
     fillNewPassword,
     clearLogin,
+    site,
     shownTexts,
     veil,
     unveil,

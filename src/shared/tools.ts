@@ -294,7 +294,8 @@ export const TOOLS = {
   },
   press_key: {
     title: 'Press a key',
-    description: 'Press a key, such as Enter, Escape, ArrowDown or Control+A.',
+    description:
+      'Press a key, such as Enter, Escape, ArrowDown or Control+A. Keys that copy, cut or paste are refused: use type_text to write.',
     input: z.object({ key: z.string(), tab }),
   },
   select_option: {

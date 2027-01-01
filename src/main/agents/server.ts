@@ -10,21 +10,28 @@ const isWindows = process.platform === 'win32'
 
 /**
  * A socket is for its owner alone from the moment it is there: the file is made as the call is, with
- * the umask of then. Its folder takes no one else's writing either.
+ * the umask of then. Its folder takes no one else's writing either. Where that cannot be had, no
+ * agent connects.
  */
 function listenAsOwners(server: Server, address: string, path: string): void {
   if (isWindows) {
     server.listen(address)
     return
   }
-  const folder = dirname(path)
-  const { mode } = statSync(folder)
-  if (mode & 0o022) chmodSync(folder, mode & 0o7755)
-  const before = process.umask(0o177)
   try {
-    server.listen(address)
-  } finally {
-    process.umask(before)
+    const folder = dirname(path)
+    const { mode } = statSync(folder)
+    if (mode & 0o022) chmodSync(folder, mode & 0o7755)
+    const before = process.umask(0o077)
+    try {
+      server.listen(address)
+    } finally {
+      process.umask(before)
+    }
+    chmodSync(path, 0o600)
+  } catch (error: unknown) {
+    console.error('Agents cannot connect:', error)
+    server.close()
   }
 }
 

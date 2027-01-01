@@ -70,7 +70,7 @@ void test('capitals no reading takes are hidden where the field takes letters, a
   assert.doesNotMatch(aroundCode(true), /QW|ZP/)
   assert.equal(aroundCode(false), 'YOUR OTP, REF NO: QWK ZP, QWK - ZPT, QWKZPTRSB: [1]')
   // With a digit it is a code of its own, which a field for digits takes no part of.
-  const [only] = findCodes('AB12CD: 483920', (code) => /^\d{6}$/.test(code), false).listed
+  const [only] = findCodes('HJJH-AS9O: 483920', (code) => /^\d{6}$/.test(code), false).listed
   assert.equal(only?.around, '[-]: [1]')
 })
 

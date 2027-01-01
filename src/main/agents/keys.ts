@@ -35,7 +35,9 @@ const PUNCTUATION: Record<string, { code: string; vk: number; modifiers?: number
 /** What the page itself takes for copy, cut or paste: on macOS only a cut, the rest is the menu's. */
 function isClipboard(key: string, modifiers: number, platform: NodeJS.Platform): boolean {
   if (key === 'delete') return modifiers === 8
-  return platform !== 'darwin' && (modifiers & ~8) === 2 && ['c', 'x', 'v'].includes(key)
+  if (platform === 'darwin') return false
+  // With Shift only the paste is one still.
+  return (modifiers === 2 && ['c', 'x', 'v'].includes(key)) || (modifiers === 10 && key === 'v')
 }
 
 export interface KeyPress {

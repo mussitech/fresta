@@ -65,6 +65,11 @@ export class GivenPasswords {
     return this.#forms.size > 0
   }
 
+  /** What finds, in a page, the ones its site already has. */
+  patternsOf(origin: string): string[] {
+    return this.of(origin).flatMap((password) => this.#forms.get(password)?.source ?? [])
+  }
+
   /** The ones a site already has: no other site may learn them, not even to hide them. */
   of(origin: string): string[] {
     return [...this.#origins].filter(([, origins]) => origins.has(origin)).map(([given]) => given)

@@ -1261,8 +1261,7 @@ export class ToolRunner {
       const shot = await page.do(() => {
         // Loads what the vault has for the sites of this tab.
         this.#secretsIn(id)
-        const isGiven = (text: string): boolean => this.#given.isIn(text)
-        return page.screenshot(fullPage, this.#given.any ? isGiven : null)
+        return page.screenshot(fullPage, this.#given.any ? this.#given : null)
       })
       if (file !== undefined) await savePicture(file, shot.png)
       agent.log('action', texts().log.screenshot)
@@ -1270,6 +1269,9 @@ export class ToolRunner {
         this.#describe(id),
         ...(path !== undefined ? [`Saved to ${path}`] : []),
         formatScreenshotGeometry(shot),
+        ...(shot.isPartlyBlank
+          ? ['A frame is left blank in the picture: Fresta cannot hide passwords in it.']
+          : []),
       ]
       return {
         content: [

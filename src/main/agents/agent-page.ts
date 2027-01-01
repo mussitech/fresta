@@ -15,6 +15,7 @@ import {
   type Screenshot,
   type TypeResult,
 } from './click-screenshot.ts'
+import { pictureCovered, type CoverTarget, type Passwords } from './cover.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
 import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
 import { keyStepsForText, parseKey, type KeyPress, type KeyStep } from './keys.ts'
@@ -1835,23 +1836,12 @@ export class AgentPage {
     return target.label
   }
 
-  /**
-   * What the browser typed comes out as dots. With `isGiven`, so does any text that holds a password,
-   * in every frame; a frame that cannot be looked into is left blank, and a page that cannot is not
-   * pictured.
-   */
-  async screenshot(
-    fullPage: boolean,
-    isGiven: ((text: string) => boolean) | null,
-  ): Promise<Screenshot> {
+  /** What the browser typed comes out as dots, and so do the passwords, as `cover.ts` says. */
+  async screenshot(fullPage: boolean, passwords: Passwords | null): Promise<Screenshot> {
     const hideCursor = this.#cursorShown
     if (hideCursor) await this.#call('showCursor', false).catch(() => undefined)
-    const veiled: {
-      frame: Frame
-      expectedOrigin: string
-      includeSecretVeil: boolean
-    }[] = []
     try {
+      const targets: CoverTarget[] = []
       const allFrames = await this.#frames.all()
       const depthOf = (frame: Frame): number => {
         let depth = 0
@@ -1901,59 +1891,28 @@ export class AgentPage {
           }
         }
 
+        // An advertisement is not covered: whatever hides other frames hides it too.
         if (policy.action === 'allow') {
-          veiled.push({
-            frame,
-            expectedOrigin: policy.effectiveOrigin,
-            includeSecretVeil: false,
-          })
-        } else if (policy.reason === 'ad' && isGiven) {
-          veiled.push({ frame, expectedOrigin: frame.origin, includeSecretVeil: true })
+          targets.push({ frame, expectedOrigin: policy.effectiveOrigin })
         }
       }
-      if (isGiven && !veiled.some(({ frame }) => frame.parent === null)) {
-        throw new AgentError(
-          'No picture: this page cannot be looked into, so a password on it could not be hidden.',
-        )
-      }
-      // A frame that cannot be covered means no picture.
-      await Promise.all(
-        veiled.map(async ({ frame, expectedOrigin, includeSecretVeil }) => {
-          const options = {
-            includeSecretVeil,
-            expectedOrigin,
-            ...(frame.loaderId !== undefined ? { expectedLoaderId: frame.loaderId } : {}),
-          }
-          let secrets: string[] = []
-          if (isGiven) {
-            const shown = await this.#frames.callForVeil(frame, 'shownTexts', options)
-            secrets = shown.filter(isGiven)
-            // Only the frames tagged here stay in the picture; an advertisement's none.
-            if (!includeSecretVeil) {
-              const covered = veiled.filter((one) => one.frame.parent?.id === frame.id)
-              await this.#frames.tagFrameOwners(
-                frame,
-                covered.map((one) => one.frame.id),
-              )
-            }
-          }
-          await this.#frames.callForVeil(
-            frame,
-            'veil',
-            options,
-            secrets,
-            expectedOrigin,
-            isGiven !== null,
-          )
-        }),
+      const { taken, isPartlyBlank } = await pictureCovered(
+        this.#frames,
+        allFrames,
+        targets,
+        passwords,
+        async () => {
+          const metrics = await this.#send<LayoutMetrics>('Page.getLayoutMetrics')
+          const clip = fullPage ? this.#wholePageClip(metrics) : undefined
+          const { data } = await this.#send<{ data: string }>('Page.captureScreenshot', {
+            format: 'png',
+            captureBeyondViewport: fullPage,
+            ...(clip && { clip }),
+          })
+          return { metrics, data }
+        },
       )
-      const metrics = await this.#send<LayoutMetrics>('Page.getLayoutMetrics')
-      const clip = fullPage ? this.#wholePageClip(metrics) : undefined
-      const { data } = await this.#send<{ data: string }>('Page.captureScreenshot', {
-        format: 'png',
-        captureBeyondViewport: fullPage,
-        ...(clip && { clip }),
-      })
+      const { metrics, data } = taken
       const png = Buffer.from(data, 'base64')
       const viewport = {
         width: wholePx(
@@ -1984,15 +1943,9 @@ export class AgentPage {
         image: pngDimensions(png),
         scroll,
         fullPage,
+        isPartlyBlank,
       }
     } finally {
-      const secretVeilSet = new Set(
-        veiled.filter((entry) => entry.includeSecretVeil).map((entry) => entry.frame),
-      )
-      await this.#frames.unveilEach(
-        veiled.map((entry) => entry.frame),
-        (frame) => secretVeilSet.has(frame),
-      )
       if (hideCursor) {
         if (!this.#resting && this.#isWatched()) {
           await this.#call('showCursor', true).catch(() => undefined)

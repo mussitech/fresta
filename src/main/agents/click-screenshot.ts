@@ -19,6 +19,8 @@ export interface ScreenshotGeometry {
 export interface Screenshot extends ScreenshotGeometry {
   png: Buffer
   mime: 'image/png'
+  /** A frame is left blank, as no password could be hidden inside it. */
+  isPartlyBlank: boolean
 }
 
 export type DropPosition = 'before' | 'after' | 'center'

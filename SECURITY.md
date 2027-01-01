@@ -25,9 +25,11 @@ reproduce it. Only the latest release gets fixes.
   each account signs in; the username only of one you allowed. The browser fills in the form
   and clears the password from it after a sign-in. If a
   site shows the password back, it is hidden from what the agent reads and from its screenshots. A
-  screenshot covers every password that this run of Fresta has used, made or learned, on any site and in
-  any frame; a frame that Fresta cannot look into is left blank, and a page it cannot look into is not
-  pictured. Agents have no key that copies, cuts or pastes: the clipboard stays yours.
+  screenshot covers, in each frame, the passwords of that frame's own site. A frame that Fresta cannot
+  look into is left blank, and no picture is given of a page it cannot look into, such as a PDF, nor of one that shows
+  the password of another site: that page is not told which of its texts it was. Agents have no key that
+  copies, cuts or pastes; a page's own Copy button still works when an agent clicks it, and puts what the
+  page chooses on your clipboard.
 - **Passwords an agent creates are made up by the browser**, at random. The agent sends that form itself, so
   the password stays in the page, hidden from the agent, until then.
 - **A saved password is shown or copied only for its owner.** The system asks who is there: Touch ID or the
@@ -258,7 +260,8 @@ reproduce it. Only the latest release gets fixes.
   in a way of its own; in a screenshot, neither is one drawn as an image, on a canvas, by a style sheet, as
   a placeholder, or inside a closed shadow root.
 - **Guesses at a weak password.** What is hidden is shown as `[hidden password]`, so whoever can make a
-  page show a guess learns whether it is right. A made-up or long random password is out of reach of that.
+  page show a guess learns whether it is right, from that or from a
+  screenshot that is refused. A made-up or long random password is out of reach of that.
 - **What a page shows about you.** An agent that reads a page sees what is on it, such as your email
   address or a 2FA code after it was typed.
 - **An agent's tab uses your own sign-ins**, unless it opens the tab as a saved account or in its own

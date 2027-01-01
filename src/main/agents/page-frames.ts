@@ -29,7 +29,7 @@ const FRESTA_REF = "globalThis[Symbol.for('fresta')]"
 const PAGE_TOOLS = `(${FRESTA_REF} ??= (${createPageTools.toString()})((${createCursor.toString()})(), ${isMfaLocation.toString()}))`
 const MISSING_TOOLS_MARKER = '__FRESTA_MISSING_TOOLS__'
 /** One frame that hangs, such as an ad, must not hold the others. */
-const FRAME_TIMEOUT = 1500
+export const FRAME_TIMEOUT = 1500
 /** A frame that scrolls moves the page around it a moment later. */
 const SCROLL_PAUSE = 80
 const FRAME_OBJECT_GROUP = 'fresta-read'
@@ -126,6 +126,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   codeField: 'reads',
   codeHasFocus: 'reads',
   viewNewPassword: 'reads',
+  site: 'reads',
   shownTexts: 'reads',
   veil: 'reads',
   unveil: 'reads',
@@ -224,7 +225,7 @@ interface MeasuredContentBox {
   viewportHeight?: number
 }
 
-function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+export function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   let timer: NodeJS.Timeout | undefined
   const tooLate = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
@@ -766,9 +767,10 @@ const TOOL_PARSERS: ToolParsers = {
   newPasswordField: parsePointOrNull,
   fillNewPassword: (value) => (value === null ? null : value === true),
   clearLogin: () => undefined,
+  site: (value) => (typeof value === 'string' ? value : 'null'),
   shownTexts: (value) =>
     Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [],
-  veil: () => undefined,
+  veil: (value) => value === true,
   unveil: () => undefined,
 }
 
@@ -1190,28 +1192,19 @@ export class PageFrames {
     return this.#callWithOptions(frame, {}, name, ...args)
   }
 
-  /**
-   * Explicit fail-closed entry point ONLY for `AgentPage.screenshot()` secret veiling
-   * when `secretsOf(origin).length > 0` or allowed non-captcha frames are veiled.
-   */
-  async callForVeil<Name extends 'shownTexts' | 'veil' | 'unveil'>(
+  /** For `cover.ts` alone: a call that holds the frame to the document and origin it was judged by. */
+  async callForVeil<Name extends 'site' | 'shownTexts' | 'veil' | 'unveil'>(
     frame: Frame,
     name: Name,
-    options:
-      boolean | { includeSecretVeil?: boolean; expectedOrigin?: string; expectedLoaderId?: string },
+    options: { expectedOrigin?: string; expectedLoaderId?: string },
     ...args: Parameters<PageTools[Name]>
   ): Promise<ReturnType<PageTools[Name]>> {
-    const normalized = typeof options === 'boolean' ? { includeSecretVeil: options } : options
-    return this.#callWithOptions(frame, normalized, name, ...args)
+    return this.#callWithOptions(frame, options, name, ...args)
   }
 
   async #callWithOptions<Name extends keyof PageTools>(
     frame: Pick<Frame, 'id' | 'session'>,
-    options: {
-      includeSecretVeil?: boolean
-      expectedOrigin?: string
-      expectedLoaderId?: string
-    },
+    options: { expectedOrigin?: string; expectedLoaderId?: string },
     name: Name,
     ...args: Parameters<PageTools[Name]>
   ): Promise<ReturnType<PageTools[Name]>> {
@@ -1265,13 +1258,11 @@ export class PageFrames {
     return answers.filter((answer) => answer !== null)
   }
 
-  /** Unveil helper for `screenshot()` so veiled frames are always unveiled cleanly. */
-  async unveilEach(frames: Frame[], includeSecretVeil: (frame: Frame) => boolean): Promise<void> {
+  /** Uncovers what `cover.ts` covered, whatever became of the covering. */
+  async unveilEach(frames: Frame[]): Promise<void> {
     await Promise.all(
       frames.map(async (frame) => {
-        const answer = this.callForVeil(frame, 'unveil', includeSecretVeil(frame)).catch(
-          () => undefined,
-        )
+        const answer = this.callForVeil(frame, 'unveil', {}).catch(() => undefined)
         if (frame.parent) await raceTimeout(answer, FRAME_TIMEOUT)
         else await answer
       }),
@@ -1697,11 +1688,9 @@ export class PageFrames {
   #enforcePolicy(
     frame: Pick<Frame, 'id' | 'session'>,
     {
-      includeSecretVeil = false,
       expectedOrigin,
       expectedLoaderId,
     }: {
-      includeSecretVeil?: boolean
       expectedOrigin?: string
       expectedLoaderId?: string
     },
@@ -1722,12 +1711,11 @@ export class PageFrames {
     if (policy.action === 'captcha') {
       throw new Error(`Frame policy blocked isolated world in ${frame.id}`)
     }
-    if (!includeSecretVeil && policy.action !== 'allow') {
+    if (policy.action !== 'allow') {
       throw new Error(`Frame policy blocked isolated world in ${frame.id}`)
     }
     if (expectedOrigin !== undefined) {
-      const liveOrigin = policy.action === 'allow' ? policy.effectiveOrigin : known.origin
-      if (liveOrigin !== expectedOrigin) {
+      if (policy.effectiveOrigin !== expectedOrigin) {
         throw new Error(`Frame policy blocked origin mismatch in ${frame.id}`)
       }
     }
@@ -1737,18 +1725,16 @@ export class PageFrames {
   async #worldOf(
     frame: Pick<Frame, 'id' | 'session'>,
     {
-      includeSecretVeil = false,
       expectedOrigin,
       expectedLoaderId,
       forceFresh = false,
     }: {
-      includeSecretVeil?: boolean
       expectedOrigin?: string
       expectedLoaderId?: string
       forceFresh?: boolean
     } = {},
   ): Promise<CachedWorld> {
-    this.#enforcePolicy(frame, { includeSecretVeil, expectedOrigin, expectedLoaderId })
+    this.#enforcePolicy(frame, { expectedOrigin, expectedLoaderId })
     const key = worldKey(frame.session, frame.id)
     if (forceFresh) {
       this.#evictWorld(frame.session, frame.id)
@@ -2041,7 +2027,7 @@ export function checkOwnerHit(this: Element, px: number, py: number): OwnerHitRe
     (text ?? '').replace(/\0/g, '').replace(/\s+/g, ' ').trim()
   /** As in the page tools: `GivenPasswords.hide` cuts what is marked. */
   const short = (text: string): string =>
-    text.length > 120 ? `\uFDD0${text.replace(/[\uFDD0\uFDD1]/g, '')}\uFDD1` : text
+    text.length > 120 ? `\uFDD0${text.slice(0, 20_000).replace(/[\uFDD0\uFDD1]/g, '')}\uFDD1` : text
   const overflowAxes = (style: CSSStyleDeclaration): { x: string; y: string } => {
     const raw = (style.overflow || 'visible').trim().split(/\s+/)
     return {
