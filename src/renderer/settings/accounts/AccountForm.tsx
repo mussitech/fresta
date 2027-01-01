@@ -15,7 +15,7 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
-import { visible } from '../../../shared/unseen.ts'
+import { FileName } from '../../FileName.tsx'
 import { ORBIT } from '../../icons.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
@@ -52,7 +52,7 @@ function Access({ permissions, level, login }: AccessProps) {
   const { record, may } = agents
   const dateOf = (at: number): string =>
     new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-  const { grants, screens } = signInAccessOf(permissions, login, level)
+  const { isChosen, grants, screens } = signInAccessOf(permissions, login, level)
   // With nothing that allows, the general choice is where to start.
   const places: AccessScreen[] = screens.length > 0 ? screens : ['agents/accounts']
   const [first = '', second] = places.map((place) => titles.screens[place])
@@ -79,7 +79,7 @@ function Access({ permissions, level, login }: AccessProps) {
       </div>
       {screens.length > 0 && (
         <ul className="wide grants">
-          {level !== 'ask' && (
+          {isChosen && (
             <li className="who-row">
               <span className="permission-icon">{ORBIT}</span>
               <span className="grant">
@@ -100,7 +100,7 @@ function Access({ permissions, level, login }: AccessProps) {
                 <strong>{agent ? <bdi>{agent.name}</bdi> : record.allAgents}</strong>
                 {agent ? (
                   <small>
-                    <bdi>{visible(agent.folder)}</bdi> · {at === null ? record.undated : dateOf(at)}
+                    <FileName name={agent.folder} /> · {at === null ? record.undated : dateOf(at)}
                   </small>
                 ) : (
                   <small>

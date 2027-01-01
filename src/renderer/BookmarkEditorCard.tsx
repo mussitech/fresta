@@ -12,6 +12,7 @@ import { CLOSE, FOLDER_PLUS } from './icons.tsx'
 import { OverlayCard } from './OverlayCard.tsx'
 import { useText } from './text.ts'
 import { useOverlayFit } from './useOverlayFit.ts'
+import { useMounted } from './useMounted.ts'
 
 function hostOf(url: string): string {
   try {
@@ -49,18 +50,11 @@ function EditorPanel({
   const [pendingAction, setPendingAction] = useState(false)
   const isBusy = pendingCreate || pendingAction
   const busyRef = useRef(false)
-  const mountedRef = useRef(true)
+  const isMounted = useMounted()
   const creatingFolderRef = useRef(creatingFolder)
   creatingFolderRef.current = creatingFolder
 
   useOverlayFit('bookmark-editor-size', cardRef)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   useEffect(() => {
     if (!dirtyTitleRef.current) {
@@ -115,10 +109,10 @@ function EditorPanel({
       folderId: targetFolderId,
       ...(trimmedNewFolder !== '' ? { newFolderName: trimmedNewFolder } : {}),
     })
-      .then(() => (mountedRef.current ? run({ type: 'close-bookmark-editor' }) : undefined))
+      .then(() => (isMounted.current ? run({ type: 'close-bookmark-editor' }) : undefined))
       .finally(() => {
         busyRef.current = false
-        if (mountedRef.current) setPendingAction(false)
+        if (isMounted.current) setPendingAction(false)
       })
   }
 
@@ -131,7 +125,7 @@ function EditorPanel({
       id: editor.id,
     }).finally(() => {
       busyRef.current = false
-      if (mountedRef.current) setPendingAction(false)
+      if (isMounted.current) setPendingAction(false)
     })
   }
 
@@ -149,7 +143,7 @@ function EditorPanel({
       moveBookmarkId: editor.id,
     }).finally(() => {
       busyRef.current = false
-      if (mountedRef.current) setPendingCreate(false)
+      if (isMounted.current) setPendingCreate(false)
     })
   }
 

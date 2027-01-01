@@ -1,0 +1,30 @@
+.setting.quiet-link {
+  flex-wrap: wrap;
+  min-height: 0;
+}
+.access-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.access-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings .access-head h2 {
+  font-size: 13px;
+}
+.settings .account-form .grants {
+  margin-top: -8px;
+}
+.grants li.who-row {
+  flex-wrap: wrap;
+  min-height: 56px;
+}
+.who-row .grant {
+  flex-basis: 160px;
+  overflow-wrap: anywhere;
+}

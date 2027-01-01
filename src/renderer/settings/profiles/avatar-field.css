@@ -1,0 +1,106 @@
+.profile-create-head {
+  display: grid;
+  gap: 3px;
+}
+.profile-create-settings-form {
+  display: grid;
+  gap: 12px;
+}
+.profile-avatar-file-input {
+  display: none;
+}
+.profile-avatar-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.profile-avatar-trigger {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+.profile-avatar-trigger .profile-avatar-lg {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+.profile-avatar-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #0e0e11a8;
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.profile-avatar-badge .glyph {
+  width: 16px;
+  height: 16px;
+}
+.profile-avatar-trigger:hover:enabled .profile-avatar-badge,
+.profile-avatar-trigger:focus-visible .profile-avatar-badge,
+.profile-avatar-trigger.drag-over .profile-avatar-badge {
+  opacity: 1;
+}
+.profile-avatar-trigger.drag-over {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+  transform: scale(1.04);
+}
+.profile-avatar-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.profile-avatar-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.profile-avatar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-avatar-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+.profile-avatar-upload-btn .glyph {
+  width: 13px;
+  height: 13px;
+}
+.profile-avatar-remove-btn {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.profile-avatar-remove-btn:hover:enabled {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-avatar-trigger,
+  .profile-avatar-badge {
+    animation: none;
+    transition: none;
+  }
+}

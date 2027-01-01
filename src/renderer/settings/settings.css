@@ -1,0 +1,89 @@
+/* The control center */
+.settings {
+  position: fixed;
+  inset: var(--toolbar-height) 0 0;
+  display: flex;
+  container-type: inline-size;
+  transition: right 0.25s ease;
+}
+.with-panel .settings {
+  right: 320px;
+}
+/* A title takes the focus only when what had it is gone: it is read out, not framed. */
+.settings h1:focus {
+  outline: none;
+}
+.settings main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  /* Below, room for the card of an agent at work. */
+  padding: 32px 32px 112px;
+  overflow: auto;
+  /* With a scrollbar or without, the content starts at the same place. */
+  scrollbar-gutter: stable;
+}
+.settings main > * {
+  flex: none;
+  width: min(720px, 100%);
+  animation: arrive 0.25s ease-out;
+}
+.settings main > header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 52px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 2px;
+}
+.settings main > header p {
+  grid-area: 2 / 1;
+  line-height: 1.45;
+}
+.settings main > header > button,
+.settings main > header > .header-actions {
+  grid-area: 1 / 2 / 3;
+}
+/* Only as strong as the screen: a class of its own on one of these wins. */
+.settings :where(h1, h2, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+.settings h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.settings h2 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+h3.group-label {
+  margin: 0;
+  padding: 0 10px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.72;
+}
+.settings :is(p, small, em) {
+  color: var(--muted);
+}
+.settings :is(small, em) {
+  font-size: 12px;
+  font-style: normal;
+}
+@container (width < 760px) {
+  .settings main {
+    padding: 32px 20px 112px;
+  }
+}

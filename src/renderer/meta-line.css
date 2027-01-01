@@ -1,0 +1,25 @@
+/* Every item carries its separator before it; the one that starts a line falls outside and is cut. */
+.download-meta,
+.profile-card-meta {
+  margin-left: -14px;
+  clip-path: inset(0 0 0 14px);
+}
+.download-meta > *::before,
+.profile-card-meta > *::before {
+  content: '·';
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  opacity: 0.6;
+}
+/* Where an item may take two lines, both start past the separator, which never stays alone. */
+.profile-card-meta > *,
+.downloads-list .download-meta > * {
+  position: relative;
+  padding-left: 14px;
+}
+.profile-card-meta > *::before,
+.downloads-list .download-meta > *::before {
+  position: absolute;
+  left: 0;
+}

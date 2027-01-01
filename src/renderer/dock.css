@@ -1,0 +1,86 @@
+/* What is always at hand, together: the agents and the browser's own tools. */
+.dock {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+  height: 32px;
+  padding: 0 3px;
+  border: 1px solid #ffffff16;
+  border-radius: 999px;
+  background: var(--chrome-pill);
+  box-shadow: inset 0 1px 0 #ffffff0d;
+}
+.dock .icon {
+  width: 30px;
+  height: 26px;
+  border-radius: 999px;
+  color: var(--muted);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.dock .icon .glyph {
+  width: 17px;
+  height: 17px;
+}
+.dock .icon:hover {
+  color: var(--text);
+}
+.dock .icon[aria-expanded='true'] {
+  background: #ffffff1a;
+  color: var(--text);
+}
+.dock .icon[aria-pressed='true'],
+.dock .downloads-button[aria-expanded='true'],
+.dock .downloads-button.on-page {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.dock .downloads-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+}
+.dock .downloads-button.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.dock .downloads-button.has-unseen,
+.dock .downloads-button.just-completed {
+  color: var(--accent);
+}
+.dock .downloads-button.has-unseen:hover,
+.dock .downloads-button.active:hover {
+  color: color-mix(in srgb, var(--accent) 85%, #ffffff 15%);
+}
+.dock .downloads-button.just-completed {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.dock .downloads-button.active .glyph {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.2;
+}
+.divider {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: #ffffff1a;
+}
+@media (max-width: 720px) {
+  .dock .icon {
+    width: 26px;
+    height: 24px;
+  }
+  .dock .icon .glyph {
+    width: 15px;
+    height: 15px;
+  }
+  .dock {
+    min-width: 0;
+  }
+}

@@ -1,0 +1,75 @@
+/* The buttons of the extensions in the toolbar. */
+.ext-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+  max-width: 118px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.ext-actions::-webkit-scrollbar {
+  display: none;
+}
+.dock .ext-action {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 999px;
+  color: var(--muted);
+}
+.dock .ext-action:hover {
+  background: #ffffff14;
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .dock .ext-action {
+    height: 24px;
+  }
+}
+.ext-action-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: contain;
+  pointer-events: none;
+}
+.ext-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  min-width: 12px;
+  max-width: 24px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 0 0 1.5px var(--surface);
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  .ext-actions {
+    max-width: 88px;
+  }
+}
+@media (max-width: 660px) {
+  .ext-actions {
+    max-width: 58px;
+  }
+}

@@ -1,0 +1,11 @@
+@container (width < 820px) {
+  .settings main > .accounts-header,
+  .settings main > .extensions-header {
+    grid-template-columns: 1fr;
+  }
+  .settings main > :is(.accounts-header, .extensions-header) > .header-actions {
+    grid-area: auto;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+}

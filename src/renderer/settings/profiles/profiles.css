@@ -1,0 +1,287 @@
+/* Settings -> Profiles */
+.profiles-settings-header .profiles-header-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.profiles-settings-header .profiles-header-new .glyph {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+.profiles-settings-header .profiles-header-new[aria-expanded='true'] {
+  background: #ffffff1a;
+  box-shadow: inset 0 0 0 1px var(--border-overlay);
+  color: var(--text);
+}
+.profiles-settings-header .profiles-header-new[aria-expanded='true']:hover:enabled {
+  background: #ffffff24;
+  filter: none;
+}
+.profiles-settings-header .profiles-header-new:disabled {
+  opacity: 0.45;
+}
+.profiles-settings-list {
+  overflow: hidden;
+}
+.profile-card {
+  list-style: none;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.profile-card + .profile-card {
+  border-top: 1px solid var(--border-subtle);
+}
+.profile-card.current {
+  position: relative;
+  background: color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 5%, transparent);
+}
+.profile-card.current::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 4px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--profile-color, var(--profile-indigo));
+  pointer-events: none;
+}
+.profile-card-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.profile-card-body {
+  display: grid;
+  flex: 1 1 0;
+  gap: 4px;
+  min-width: 0;
+}
+.profile-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.profile-card-name {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.profile-color-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #ffffff0a;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+.profile-color-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--profile-color, var(--profile-indigo));
+}
+.profile-default-chip,
+.profile-current-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-weight: 500;
+  line-height: 1;
+}
+.profile-default-chip {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.profile-current-chip {
+  background: color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 18%, transparent);
+  color: color-mix(in srgb, var(--profile-color, var(--profile-indigo)) 86%, #ffffff 14%);
+}
+.profile-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.profile-windows.live {
+  color: var(--accent);
+}
+.profile-card-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.profile-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+}
+.profile-edit-btn .glyph {
+  width: 14px;
+  height: 14px;
+}
+.profile-delete-btn {
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+.card .profile-delete-btn:hover:enabled,
+.profile-delete-btn[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger-text);
+}
+.profile-inline-edit {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.profile-inline-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px 16px;
+}
+.profile-settings-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.profile-settings-field > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.profile-inline-fields .profile-swatches {
+  height: 38px;
+  align-content: center;
+}
+.profile-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.profile-inline-actions .primary:disabled {
+  opacity: 0.45;
+}
+.profile-delete-confirm {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 16px 14px 66px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 32%, transparent);
+}
+.profile-delete-warn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger-text);
+}
+.profile-delete-warn .glyph {
+  width: 15px;
+  height: 15px;
+}
+.profile-delete-copy {
+  display: grid;
+  flex: 1 1 0;
+  gap: 3px;
+  min-width: 0;
+}
+.profile-delete-copy strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.profile-delete-copy p {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.profile-delete-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.profile-delete-confirm-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  background: #e5645a;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.profile-delete-confirm-btn:hover:enabled {
+  background: #f0776c;
+  color: #ffffff;
+}
+.profile-delete-confirm-btn:disabled {
+  background: #e5645a;
+  opacity: 0.5;
+  cursor: default;
+}
+.profile-create-card {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+@container (width < 580px) {
+  .profile-card-main {
+    flex-wrap: wrap;
+  }
+  .profile-card-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-left: 50px;
+  }
+  .profile-inline-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-inline-fields .profile-swatches {
+    height: auto;
+  }
+  .profile-delete-confirm {
+    flex-wrap: wrap;
+    margin-left: 16px;
+  }
+  .profile-delete-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-create-card,
+  .profile-card {
+    animation: none;
+    transition: none;
+  }
+}

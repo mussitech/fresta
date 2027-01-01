@@ -119,7 +119,8 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
 
 void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
   assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
-  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(8)}b`)
+  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(4)}b`)
+  assert.equal(cleanName(`ก${'\u0E49'.repeat(40)}`, 60), `ก${'\u0E49'.repeat(8)}`)
   for (const name of [
     '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}',
     '\u{1F3F3}\uFE0F\u200d\u{1F308}',
@@ -156,6 +157,7 @@ void test('a file name cannot pass for another name or extension', () => {
 void test('names written in any script stay whole', () => {
   for (const name of [
     'می\u200Cروم.pdf', // Persian, with its non-joiner
+    'کار\u200Cها.pdf', // and one behind a letter that joins nothing after it
     'क्\u200Dष हिन्दी क्\u200C.txt', // Hindi
     'ကျွှေ့ မြန်မာ င်္\u200Cက.txt', // Burmese: a syllable takes five marks
     'น้ำที่ปลื้ม.txt', // Thai
@@ -165,7 +167,8 @@ void test('names written in any script stay whole', () => {
     assert.equal(visible(name), name)
   }
   assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
-  assert.equal(visible(`a${'\u0301'.repeat(40)}.exe`), `a${'\u0301'.repeat(8)}⟨␣×32⟩.exe`)
+  assert.equal(visible('ا\u200C\u200Cب'), 'ا⟨U+200C⟩⟨U+200C⟩ب')
+  assert.equal(visible('اب\u200C.exe'), 'اب⟨U+200C⟩.exe')
 })
 
 void test('the name of an agent cannot close the quotes around it', () => {
@@ -183,9 +186,21 @@ void test('the name of an agent cannot close the quotes around it', () => {
     'ʼʼ',
     '’\u200B’',
     '“’',
+    '\u275E',
+    '’\u202F’',
+    '\u05F3\u05F3',
   ]) {
     const inside = insideQuotes(`Claude${marks} x`)
     assert.equal(inside, "Claude' x", JSON.stringify(marks))
   }
-  assert.equal(insideQuotes('Ana’s agent'), 'Ana’s agent')
+  for (const marks of ['`', '\u226B', 'ߴߵ', '\u0374\uA78B', 'ᑊᛌ', 'a\u0315\u0315', 'ʼ\u0301ʼ']) {
+    assert.match(insideQuotes(`Claude${marks} x`), /^Claudea?' x$/u, JSON.stringify(marks))
+  }
+  for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
+    assert.equal(insideQuotes(name), name)
+  }
+  // Cleaned first, so that a name with nothing to read in it is left empty, for who asks to name.
+  assert.equal(insideQuotes('\u3164\u030E \u202E'), '')
+  // A mark with no letter under it can be drawn as a quote.
+  assert.equal(insideQuotes('Claude \u030E x'), 'Claude  x')
 })

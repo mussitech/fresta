@@ -1,0 +1,193 @@
+.downloads-header .secondary:disabled {
+  opacity: 0.4;
+}
+.downloads-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.downloads-active-pill {
+  min-width: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.downloads-list {
+  overflow: hidden;
+}
+.download {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px 12px 16px;
+  list-style: none;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.download + .download {
+  border-top: 1px solid var(--border-subtle);
+}
+.download:hover {
+  background: #ffffff06;
+}
+.download[data-unseen='true'] {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.download[data-unseen='true']:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.download-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #ffffff0f;
+  color: var(--muted);
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+.download[data-unseen='true']:not([data-state='interrupted'], .missing) .download-mark {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.download[data-state='progressing'] .download-mark {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.download[data-state='paused'] .download-mark {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.download[data-state='interrupted'] .download-mark,
+.download.missing .download-mark {
+  background: #ffffff0a;
+  opacity: 0.7;
+}
+.download-body {
+  display: grid;
+  flex: 1;
+  gap: 5px;
+  min-width: 0;
+}
+.download-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+/* The dot of a new file never stays on a line without its name. */
+.download-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.download-unseen-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.download-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+/* Who downloaded it stays whole up to a part of the row; the rest of the room is for the name. */
+.download-agent {
+  flex: none;
+  max-width: min(180px, 30%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download.missing .download-name,
+.download[data-state='cancelled'] .download-name {
+  color: var(--muted);
+}
+.download-bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #ffffff14;
+}
+.download-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.download[data-state='paused'] .download-bar-fill {
+  background: var(--muted);
+}
+.download-bar.indeterminate .download-bar-fill {
+  width: 38%;
+  animation: download-slide 1.4s ease-in-out infinite;
+}
+.download[data-state='paused'] .download-bar.indeterminate .download-bar-fill {
+  animation: none;
+}
+@keyframes download-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+.download-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.download-time {
+  flex: none;
+  white-space: nowrap;
+}
+.download-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.download-status.paused {
+  color: var(--warning);
+}
+.download-status.warning {
+  color: #d8a96a;
+}
+.download-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.download-actions .icon:not(:hover, [aria-pressed='true']) {
+  color: var(--muted);
+}
+.download-actions .icon[aria-pressed='true'] {
+  color: var(--accent);
+}
+@container (width < 560px) {
+  .downloads-list .download {
+    flex-wrap: wrap;
+  }
+  .downloads-list .download-actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-left: 46px;
+  }
+}

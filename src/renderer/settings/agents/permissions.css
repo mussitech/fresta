@@ -1,0 +1,109 @@
+.settings .grants:not(.card) {
+  margin-top: -8px;
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  list-style: none;
+}
+.settings .grants.site-rules {
+  margin: 0 16px 16px;
+}
+.grants li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 12px;
+}
+.grants li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.grant {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.grants li.site-head {
+  gap: 10px;
+  padding-block: 8px;
+  background: #ffffff05;
+}
+.site-head .monogram,
+.who-row .monogram {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.grants li.permission {
+  min-height: 56px;
+}
+.site-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.permission-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  color: var(--muted);
+}
+.permission-icon .glyph {
+  width: 16px;
+  height: 16px;
+}
+.permission .grant {
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.permission .grant strong,
+.who-row .grant strong {
+  font-weight: 500;
+}
+.chip-covered {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.settings .permission .undated {
+  font-style: italic;
+}
+.settings .permission small.permission-error {
+  color: var(--danger-text);
+}
+.permission.removed {
+  color: var(--muted);
+}
+.permission.removed .permission-icon {
+  color: var(--accent);
+}
+.permission.removed strong {
+  color: var(--text);
+}
+@container (width < 360px) {
+  .settings .site-rules .grant .label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container (width < 560px) {
+  .grants li.permission {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+  .permission-icon {
+    display: none;
+  }
+  .chip-covered {
+    display: table;
+    margin: 2px 0 0;
+    white-space: normal;
+  }
+}

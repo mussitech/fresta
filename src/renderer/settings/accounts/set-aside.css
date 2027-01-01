@@ -1,0 +1,13 @@
+.settings .set-aside .grants {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.settings .set-aside .seen-password {
+  padding: 0;
+}
+.settings .set-aside [role='alert'] {
+  color: var(--danger-text);
+}
+.settings .set-aside-done {
+  padding: 14px 16px;
+}

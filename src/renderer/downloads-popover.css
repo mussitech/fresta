@@ -1,0 +1,160 @@
+.downloads-popover-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-overlay);
+}
+.downloads-popover-title {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.downloads-popover-head h1 {
+  flex: none;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: -0.01em;
+}
+.downloads-popover-head .downloads-active-pill {
+  line-height: 16px;
+}
+.downloads-popover-head > .icon {
+  flex: none;
+  margin: -2px -2px 0 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+.downloads-popover-head > .icon:hover {
+  color: var(--text);
+}
+.downloads-popover-empty {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 4px;
+  padding: 22px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.downloads-popover-empty .glyph {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 2px;
+  opacity: 0.7;
+}
+.downloads-popover-empty p {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.downloads-popover-empty small {
+  font-size: 12px;
+  line-height: 17px;
+}
+.downloads-popover-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.downloads-popover-row {
+  gap: 10px;
+  padding: 7px 10px 7px 12px;
+}
+.downloads-popover-row + .downloads-popover-row {
+  border-top-color: #ffffff0a;
+}
+.downloads-popover-row .download-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.downloads-popover-row .download-mark .glyph {
+  width: 15px;
+  height: 15px;
+}
+.downloads-popover-row .download-body {
+  gap: 3px;
+}
+.downloads-popover-row :is(.download-title, .download-heading) {
+  gap: 6px;
+  line-height: 18px;
+}
+/* Too narrow for both, who downloaded it goes under the name. */
+.downloads-popover-row .download-title {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.downloads-popover-row .download-agent {
+  max-width: min(108px, 100%);
+  line-height: 16px;
+}
+.downloads-popover-row .download-meta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.downloads-popover-row .download-meta > * {
+  flex: none;
+}
+/* The site only takes what is left over. */
+.downloads-popover-row .download-meta > .download-host {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Short of room, the status stays: it says why a row has no file. */
+.downloads-popover-row .download-meta > .download-status,
+.downloads-popover-row .download-meta > .download-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.downloads-popover-row .download-meta > .download-status {
+  flex: 0 1 auto;
+}
+/* The date takes the leftover before the site does, up to its own width. */
+.downloads-popover-row .download-meta > .download-time {
+  flex: 1000 1 0;
+  max-width: max-content;
+}
+.downloads-popover-row .download-actions {
+  gap: 2px;
+}
+.downloads-popover-foot {
+  flex: none;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-overlay);
+}
+.downloads-popover-all {
+  width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-overlay-raised);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.downloads-popover-all:hover {
+  background: color-mix(in srgb, var(--surface-overlay-raised) 76%, #ffffff 24%);
+}

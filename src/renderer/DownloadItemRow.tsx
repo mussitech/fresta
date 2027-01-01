@@ -88,10 +88,12 @@ export function DownloadItemRow({ item, compact = false, isUnseen, onSeen }: Pro
       </span>
       <div className="download-body">
         <div className="download-title">
-          {unseen && <span className="download-unseen-dot" aria-hidden="true" />}
-          <strong className="label download-name" title={visible(item.filename)}>
-            <FileName name={item.filename} />
-          </strong>
+          <span className="download-heading">
+            {unseen && <span className="download-unseen-dot" aria-hidden="true" />}
+            <strong className="label download-name" title={visible(item.filename)}>
+              <FileName name={item.filename} />
+            </strong>
+          </span>
           {agentLabel !== null && (
             <span className="chip download-agent" title={agentLabel}>
               {agentLabel}

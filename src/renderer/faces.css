@@ -1,0 +1,50 @@
+.faces {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 1px;
+}
+.faces .face {
+  width: 16px;
+  height: 16px;
+  font-size: 9.5px;
+  animation: arrive 0.25s ease-out;
+}
+.faces .face.live::after {
+  inset: -2px;
+  border-width: 1px;
+}
+.face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--agent) 22%, var(--bg));
+  color: var(--agent);
+  font-size: 11px;
+  font-weight: 700;
+  transition:
+    background 0.3s,
+    color 0.3s;
+}
+.face.live {
+  background: var(--agent);
+  color: var(--bg);
+}
+.face.live::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid var(--agent);
+  border-radius: 50%;
+  animation: breathe 1.6s ease-in-out infinite;
+  opacity: 0.25;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

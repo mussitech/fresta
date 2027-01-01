@@ -300,7 +300,6 @@ export const en = {
       upload: 'Send files',
       download: 'Download files',
       allAgents: 'All agents',
-      inFolder: (agent: string, folder: string): string => `${agent} in ${folder}`,
       undated: 'date not recorded',
       covered: 'Already allowed for all',
       coveredNote: 'Your general choices already allow the marked ones.',

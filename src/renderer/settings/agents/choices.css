@@ -1,0 +1,120 @@
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.settings .actions p {
+  flex: 1;
+  color: #ff9d93;
+}
+.choices {
+  display: grid;
+  gap: 2px;
+  padding: 12px 8px;
+}
+.choices + .choices {
+  border-top: 1px solid var(--border-subtle);
+}
+.settings .choice-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.choice {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.choice:hover {
+  background: #ffffff08;
+}
+.choice:has(:checked) {
+  background: #ffffff0b;
+}
+.choice input {
+  position: absolute;
+  opacity: 0;
+}
+.choice:has(:focus-visible) {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.choice-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 4px 0 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.choice input:checked + .choice-dot {
+  box-shadow: inset 0 0 0 5px var(--accent);
+}
+.choice-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.choice-words strong {
+  font-weight: 500;
+}
+.settings .choice-words small {
+  display: flex;
+  gap: 6px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--text) 30%, var(--muted));
+}
+.settings .choice-words small.choice-warning {
+  color: var(--warning);
+}
+.choice-warning .glyph {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+.settings .choice-note {
+  padding: 6px 8px 0 48px;
+  font-size: 12px;
+}
+.settings .may > .may-error {
+  padding: 0 16px 14px;
+  color: var(--danger-text);
+}
+.settings .record-note {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.record-note .glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--warning);
+}
+@container (width < 560px) {
+  .choice {
+    padding-left: 8px;
+    gap: 8px;
+  }
+  .settings .choice-note {
+    padding-left: 38px;
+  }
+  .settings .may .app-icon {
+    display: none;
+  }
+}

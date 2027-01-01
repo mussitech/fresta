@@ -1,0 +1,183 @@
+.pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.pill:hover {
+  background: #ffffff14;
+  box-shadow: inset 0 0 0 1px #ffffff1c;
+  color: var(--text);
+}
+.pill[aria-expanded='true'] {
+  background: color-mix(in srgb, #ffffff 13%, var(--surface));
+  box-shadow:
+    inset 0 0 0 1px #ffffff26,
+    inset 0 1px 0 #ffffff14;
+  color: var(--text);
+}
+.pill[aria-expanded='true']:hover {
+  background: color-mix(in srgb, #ffffff 18%, var(--surface));
+  box-shadow:
+    inset 0 0 0 1px #ffffff36,
+    inset 0 1px 0 #ffffff18;
+}
+.pill[aria-expanded='true'] .orbit-ring {
+  stroke: var(--text);
+}
+.agents-button.busy:not(.paused, .needy) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--text);
+}
+.agents-button.busy:not(.paused, .needy):hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.agents-button.busy:not(.paused, .needy) .orbit-ring {
+  stroke: var(--accent);
+}
+.agents-button.busy:not(.paused, .needy) .orbit-mark {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 30%, transparent));
+}
+.agents-button.paused {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 48%, transparent);
+  color: var(--warning);
+}
+.agents-button.paused:hover {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 64%, transparent);
+}
+.agents-button.paused .orbit-ring {
+  stroke: var(--warning);
+}
+.pill strong {
+  max-width: 260px;
+  padding-right: 4px;
+  color: var(--warning);
+  font-weight: 600;
+}
+.agents-button.needy {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--warning) 58%, transparent),
+    0 0 8px color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+.agents-button.needy:hover {
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--warning) 72%, transparent),
+    0 0 10px color-mix(in srgb, var(--warning) 26%, transparent);
+}
+.agents-button.needy .orbit-ring {
+  stroke: var(--warning);
+}
+.agents-button.needy.alert-pulse {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--warning) 76%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--warning) 24%, transparent),
+    0 0 8px color-mix(in srgb, var(--warning) 26%, transparent);
+  animation: alert-pill-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-pill-breathe {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 62%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--warning) 18%, transparent),
+      0 0 6px color-mix(in srgb, var(--warning) 20%, transparent);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--warning) 92%, transparent),
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 32%, transparent),
+      0 0 9px color-mix(in srgb, var(--warning) 36%, transparent);
+  }
+}
+.agents-more {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.orbit-mark {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  overflow: visible;
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.orbit-ring {
+  stroke: currentColor;
+  transition: stroke var(--motion-fast) var(--ease-out);
+}
+.pill:hover .orbit-ring {
+  stroke: var(--text);
+}
+.agents-button.busy:not(.paused, .needy):hover .orbit-ring {
+  stroke: var(--accent);
+}
+.agents-button.paused:hover .orbit-ring,
+.agents-button.needy:hover .orbit-ring {
+  stroke: var(--warning);
+}
+.orbit-pointer {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.orbit-mark circle {
+  fill: var(--agent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.orbit-mark .points {
+  transform-origin: 16px 16px;
+}
+.orbit-mark.live .points {
+  animation: circle 3s linear infinite;
+}
+@keyframes circle {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-button.needy.alert-pulse {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--warning) 88%, transparent),
+      0 0 0 1px color-mix(in srgb, var(--warning) 30%, transparent);
+  }
+}
+@media (max-width: 720px) {
+  .pill {
+    height: 24px;
+  }
+  .agents-button {
+    gap: 5px;
+    padding: 0 6px;
+  }
+  .agents-button .faces {
+    gap: 2px;
+  }
+  .agents-button strong {
+    display: none;
+  }
+}

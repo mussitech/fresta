@@ -1,0 +1,136 @@
+.setting,
+.site,
+.account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.setting {
+  list-style: none;
+  min-height: 60px;
+}
+.setting + .setting,
+.account {
+  border-top: 1px solid var(--border-subtle);
+}
+.setting > span:not(.face, .who, .value, .app-icon, .presence) {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+.setting > .face,
+.agent header > .face {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.setting > .segments {
+  flex: 0 0 240px;
+}
+.setting.setting-attention {
+  flex-wrap: wrap;
+}
+.setting.setting-attention > .segments {
+  flex: 0 1 auto;
+  grid-auto-columns: auto;
+}
+.setting.setting-disabled > .app-icon,
+.setting.setting-disabled > span {
+  opacity: 0.52;
+}
+.setting-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #ffffff22;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.setting-switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.setting-switch:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+.setting-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.setting-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.setting-switch[aria-checked='true'] .setting-switch-thumb {
+  transform: translateX(16px);
+  background: var(--bg);
+}
+.setting button {
+  flex: none;
+}
+.value {
+  color: var(--muted);
+}
+.settings :is(input:not([type='radio'], [type='checkbox']), select) {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  outline: none;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: inherit;
+  font: inherit;
+  transition:
+    box-shadow var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out);
+}
+.settings :is(input:not([type='radio'], [type='checkbox']), select):hover:enabled {
+  box-shadow: inset 0 0 0 1px var(--border-overlay);
+}
+.settings :is(input, select):focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.settings input:disabled {
+  color: var(--muted);
+}
+.settings .setting > select {
+  padding-right: 32px;
+  background: var(--bg)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238d8d98' stroke-width='1.5'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 12px center;
+  appearance: none;
+  cursor: pointer;
+}
+.settings .setting > :is(input, select) {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+@container (width < 360px) {
+  .settings .setting {
+    flex-wrap: wrap;
+  }
+  .settings .setting > .app-icon {
+    display: none;
+  }
+  .settings .setting > span:not(.face, .who, .value, .app-icon, .presence),
+  .settings .setting > .segments {
+    flex: 1 0 100%;
+    grid-auto-flow: row;
+  }
+}
