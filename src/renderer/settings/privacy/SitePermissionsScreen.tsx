@@ -114,7 +114,9 @@ function removedText(
   const { site } = words.privacy
   if (item.kind === 'certificate') return site.removedCertificate
   if (item.kind === 'permission') {
-    return HELD_BY_PAGES.includes(item.rule.permission) ? site.removedInUse : site.removed
+    const { permission, answer } = item.rule
+    // A page never got what was refused.
+    return answer !== 'no' && HELD_BY_PAGES.includes(permission) ? site.removedInUse : site.removed
   }
   return adBlock ? site.removedAds : site.removedAdsOff
 }
