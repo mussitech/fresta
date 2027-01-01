@@ -67,33 +67,37 @@ reproduce it. Only the latest release gets fixes.
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
   saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**.
 
-  Whose a download is depends on who drove the tab or pop-up window: an agent that acted in it (reading
-  and waiting are not acting), or you, by a click, a key or a control of Fresta. It is fixed when the
-  request is sent. Where Fresta sees no request (`blob:`, `data:`, or a service worker answers), it is
-  whoever drives when the file comes.
+  A download is of whoever drove its tab or pop-up window when its request was sent: an agent that acted
+  there (reading and waiting are not acting), or you, by a click, a key or a control of Fresta. With no
+  request seen (`blob:`, `data:`, a service worker), it is whoever drives as the file comes. Your
+  **Retry** of a connected agent's file stays the agent's, asked about only with **Always ask**.
 
   After an agent sends a tab somewhere (an address, Back, Forward or Reload), what comes of that is the
-  agent's, though you press in the page meanwhile. So is a later download there with no gesture and no
-  page named as its starter and, after its Back, Forward or Reload, one of an address Fresta loaded
-  since. This lasts until a control of yours, or a reload for a setting you changed, loads something in
-  the tab's main frame, or the tab closes.
+  agent's, though you press in the page meanwhile. So, even if yours, is a later download there with no
+  gesture and no page named as its starter or, after its Back, Forward or Reload, of an address Fresta
+  loaded since, until a control of yours, or a reload for a setting you changed, loads something in the
+  tab's main frame. What a link, a script or a viewer asks to download goes by its own request instead,
+  if Fresta sees it and it has the starter the file names, if any; while the agent's address is on its
+  way, only if the file names none.
 
   What can go wrong, where an agent and you use one tab:
 
-  - After an agent's input, if you press in the page before the page starts the download, or, where no
-    request is seen, before the file comes, the agent's file is saved as yours, and the agent does not
-    get its path. A page with a service worker can arrange this. So can your own older request of the
-    same address, still waiting there.
-  - Where no request is seen, your file counts as the agent's if an agent acts before it comes.
-  - A control you press after an agent sent the tab somewhere, before that begins to load, makes what
-    it brings count as yours.
-  - While an agent's request of an address waits in a tab, your download of it there counts as its own.
-  - A download that starts as its tab closes can be taken for your **Retry** of that address.
+  - The agent's file is saved as yours, without its path for the agent, if after its input you press in
+    the page before the page starts the download or, with no request seen, before the file comes. A page
+    with a service worker can arrange this. So can your own older request of that address, still waiting,
+    and, after its Back, Forward or Reload, a page that downloads that address itself once you press.
+  - Your file counts as the agent's if the agent acts after your press and before the request is sent or, with
+    none seen, before the file comes. It can, too, while the agent's request of that address waits there.
+  - A control you press before what the agent sent the tab to begins to load makes that count as yours.
+  - Your Download in a viewer and an agent's Reload of that address, on their way at once and both
+    bringing a file, may be swapped.
+  - A download that starts as its tab closes can be taken for your **Retry** of that address, and your
+    Retry's for the tab's.
 
-  A download keeps its author if the tab closes or changes hands first; the card then shows in the
-  window in front. With no author that can be told, or an agent that left, it is cancelled where it
-  would be asked about; **Retry** makes it yours (`blob:` and `data:` have none). A sandboxed frame has
-  no site, so no **Always on this site** covers it. A download that starts after its profile closed
+  Once its request is sent, a download keeps its author if the tab closes or changes hands; the card then
+  shows in the window in front. With no author that can be told, or an agent that left, it is cancelled
+  where it would be asked about; **Retry** makes it yours (`blob:` and `data:` have none). A sandboxed
+  frame has no site for **Always on this site** to cover. A download that starts after its profile closed
   goes on only if it is yours. This asks before the agent gets the file; it is not a sandbox: a program
   running as your user can read your files without Fresta.
 
