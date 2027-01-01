@@ -2153,6 +2153,12 @@ html.hud.compact-hud #root {
     inset 0 0 0 1px #ffffff24;
   pointer-events: none;
 }
+/* Where both do not fit, the status is cut: a name that shrinks at all gets an ellipsis. */
+.hud-who strong {
+  flex: none;
+  /* Less the beacon and the gaps. */
+  max-width: calc(100% - 24px);
+}
 .hud-status {
   color: var(--muted);
   animation: arrive 0.25s ease-out;
@@ -2179,11 +2185,6 @@ html.hud.compact-hud #root {
     transform: scale(3.2);
   }
 }
-/* Holds the margins of its line, so that its height is the whole of what changes. */
-.hud-line {
-  display: flow-root;
-  overflow: hidden;
-}
 .hud-page,
 .hud-message {
   margin: 2px 0 0 18px;
@@ -2191,6 +2192,9 @@ html.hud.compact-hud #root {
 .hud-page {
   color: var(--muted);
   font-size: 12px;
+}
+.hud-step {
+  animation: arrive 0.35s ease-out;
 }
 .hud-message {
   max-height: 120px;

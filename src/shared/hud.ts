@@ -162,10 +162,7 @@ export function updateOverlayBounds(
   }
 }
 
-/**
- * How long a step still counts as what the agent is doing now: the same time after which a silent
- * agent is taken as quiet, so nothing from before a silence comes back with the card.
- */
+/** How long a step still counts as what the agent is doing now: as long as a silence. */
 const ACTION_CURRENT = 20_000
 
 const readingTime = (text: string): number => 5000 + text.length * 60
@@ -177,8 +174,8 @@ export type HudLine =
   | { kind: 'message' | 'action'; id: number; text: string; until: number }
 
 /**
- * Decided from the times of the entries alone, so that no new state, remount or change of tab makes a
- * message stay longer or come back. `status` is what the card already says next to the name.
+ * Decided from the entries alone, so that no new state, remount or change of tab makes a message
+ * stay longer or come back.
  */
 export function hudLine(
   {
@@ -188,21 +185,23 @@ export function hudLine(
     doing,
     entries,
   }: Pick<AgentState, 'needs' | 'paused' | 'connected' | 'doing' | 'entries'>,
-  status: string,
   now: number,
 ): HudLine | null {
   if (needs !== null) return { kind: 'needs', text: needs }
   if (paused) return { kind: 'paused' }
-  const message = entries.findLast((entry) => entry.kind === 'message')
+  const last = (kind: 'message' | 'action') =>
+    entries.findLast((entry) => entry.kind === kind && !entry.past)
+  // A time from after `now` means that the clock was moved back: that ends the line too.
+  const current = (since: number, lasts: number): boolean => now >= since && now < since + lasts
+  const message = last('message')
   if (message) {
-    const { id, text, at } = message
-    const until = at + readingTime(text)
-    if (now < until) return { kind: 'message', id, text, until }
+    const { id, text, at, from = at } = message
+    const lasts = readingTime(text)
+    if (current(from, lasts)) return { kind: 'message', id, text, until: from + lasts }
   }
   if (!connected || doing === null) return null
-  const action = entries.findLast((entry) => entry.kind === 'action')
-  if (!action || action.text === status) return null
+  const action = last('action')
+  if (!action || !current(action.at, ACTION_CURRENT)) return null
   const { id, text, at } = action
-  const until = at + ACTION_CURRENT
-  return now < until ? { kind: 'action', id, text, until } : null
+  return { kind: 'action', id, text, until: at + ACTION_CURRENT }
 }

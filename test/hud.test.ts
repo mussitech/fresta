@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
-import type { AgentEntry } from '../src/shared/agents.ts'
+import { test, type TestContext } from 'node:test'
+import { Agent } from '../src/main/agents/agents.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import {
   clampHudPosition,
@@ -211,48 +211,61 @@ test('settings validate and persist hudCorner and hudCompact with safe defaults'
 const SAID = 'Your request is sent. Now the notifications.'
 const READING = 5000 + SAID.length * 60
 
-const entry = (id: number, kind: AgentEntry['kind'], at: number): AgentEntry => ({
-  id,
-  kind,
-  text: kind === 'message' ? SAID : `Step ${id}`,
-  at,
+function startAgent(t: TestContext): Agent {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const agent = new Agent(
+    { id: 'agent-1', name: 'Claude', folder: '~/fresta', color: '#5aa9ff', client: 'claude-code' },
+    () => undefined,
+  )
+  agent.greet()
+  return agent
+}
+
+const said = (agent: Agent): string | undefined => {
+  const line = hudLine(agent.state, Date.now())
+  return line !== null && 'text' in line ? line.text : undefined
+}
+
+test('a message lasts its reading time from when it was said, and no clock brings it back', (t) => {
+  const agent = startAgent(t)
+  agent.log('message', SAID)
+  const at = Date.now()
+  assert.equal(hudLine(agent.state, at + READING - 1)?.kind, 'message')
+  assert.equal(hudLine(agent.state, at + READING), null)
+  assert.equal(hudLine(agent.state, at - 1), null)
 })
 
-const working = (...entries: AgentEntry[]) => ({
-  needs: null,
-  paused: false,
-  connected: true,
-  doing: 'Thinking',
-  entries,
-})
-
-test('the age of a message counts from when it was said, over any number of new states', () => {
-  const said = entry(1, 'message', 0)
-  for (let now = 0; now < READING; now += 1000) {
-    const line = hudLine(structuredClone(working(said)), 'Thinking', now)
-    assert.equal(line?.kind, 'message')
-  }
-  assert.equal(hudLine(structuredClone(working(said)), 'Thinking', READING), null)
-})
-
-test('an old message does not come back when the card returns after a silence', () => {
-  const agent = working(entry(1, 'message', 0), entry(2, 'action', 1000))
-  assert.equal(hudLine(agent, 'Waiting for the page', 60_000), null)
-})
-
-test('after its message a card says the latest current step, once', () => {
-  const agent = working(entry(1, 'message', 0), entry(2, 'action', 8000))
-  assert.deepEqual(hudLine(agent, 'Thinking', READING), {
-    kind: 'action',
-    id: 2,
-    text: 'Step 2',
-    until: 28_000,
+test('what is only for the history is never said: taking control, and an answered request', async (t) => {
+  const agent = startAgent(t)
+  await agent.during('Clicking', () => {
+    agent.setPaused(true)
+    agent.log('action', 'You took control', true)
+    return Promise.resolve()
   })
-  assert.equal(hudLine(agent, 'Step 2', READING), null)
+  agent.setPaused(false)
+  assert.equal(said(agent), undefined)
+  agent.ask('Solve the captcha')
+  assert.equal(said(agent), 'Solve the captcha')
+  agent.resolveNeed()
+  assert.equal(said(agent), undefined)
 })
 
-test('what an agent needs from the person wins over what it said and did', () => {
-  const agent = { ...working(entry(1, 'message', 0)), needs: 'Solve the captcha', paused: true }
-  assert.deepEqual(hudLine(agent, 'Needs you', 0), { kind: 'needs', text: 'Solve the captcha' })
-  assert.deepEqual(hudLine({ ...agent, needs: null }, 'Paused', 0), { kind: 'paused' })
+test('a silence ends a message for good, but not one said while the person had the page', async (t) => {
+  const agent = startAgent(t)
+  const say = (message: string) =>
+    agent.during('Telling you', () => {
+      agent.log('message', message)
+      return Promise.resolve()
+    })
+  const long = 'a'.repeat(400)
+  await say(long)
+  t.mock.timers.tick(20_000)
+  await agent.during('Reading', () => Promise.resolve())
+  assert.equal(said(agent), undefined)
+
+  agent.setPaused(true)
+  await say(SAID)
+  t.mock.timers.tick(60_000)
+  agent.setPaused(false)
+  assert.equal(said(agent), SAID)
 })

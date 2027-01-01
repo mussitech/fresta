@@ -259,43 +259,22 @@ function useHudDrag(activeKey: string) {
 }
 
 /** The line under the name, drawn again when its time ends. */
-function useHudLine(agent: AgentState, status: string): HudLine | null {
-  const [, setEnded] = useState(0)
-  const line = hudLine(agent, status, Date.now())
+function useHudLine(agent: AgentState): HudLine | null {
+  const [fired, setFired] = useState(0)
+  const line = hudLine(agent, Date.now())
   const until = line !== null && 'until' in line ? line.until : null
+  // Armed again each time it fires, while the clock says that there is time left.
   useEffect(() => {
     if (until === null) return
     const timer = setTimeout(() => {
-      setEnded(until)
+      setFired((count) => count + 1)
     }, until - Date.now())
     return () => {
       clearTimeout(timer)
     }
-  }, [until])
+  }, [until, fired])
+  useLayoutEffect(fitView, [line?.kind, line !== null && 'id' in line ? line.id : null])
   return line
-}
-
-/** When the line changes, slides to its height instead of jumping. */
-function useSmoothHeight(line: HudLine | null) {
-  const key = line === null ? '' : `${line.kind} ${'id' in line ? line.id : ''}`
-  const ref = useRef<HTMLDivElement>(null)
-  const last = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
-    for (const animation of element.getAnimations()) animation.cancel()
-    const height = element.offsetHeight
-    const from = last.current
-    last.current = height
-    if (from !== null && from !== height && !prefersReducedMotion()) {
-      element.animate([{ height: `${from}px` }, { height: `${height}px` }], {
-        duration: 200,
-        easing: 'ease-out',
-      })
-    }
-    fitView()
-  }, [key])
-  return ref
 }
 
 interface CardProps {
@@ -313,8 +292,7 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
   const texts = useText()
   const { common, hud: words } = texts
   const { run } = window.browser
-  const line = useHudLine(agent, statusOf(agent, tab ? 1 : 0, texts))
-  const body = useSmoothHeight(line)
+  const line = useHudLine(agent)
   const isWaiting = isWaitingAgent(agent)
   const isPaused = agent.paused && !isWaiting
   const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
@@ -381,19 +359,21 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         )}
       </header>
       {tab && !watching && <p className="label hud-page">{tab.title}</p>}
-      <div className="hud-line" ref={body}>
-        {line?.kind === 'needs' ? (
-          <p className="hud-message">{line.text}</p>
-        ) : line?.kind === 'paused' ? (
-          <p className="hud-message">{words.yours(titleOf(agent))}</p>
-        ) : line?.kind === 'message' ? (
-          <p key={line.id} className="hud-message">
+      {line?.kind === 'needs' ? (
+        <p className="hud-message">{line.text}</p>
+      ) : line?.kind === 'paused' ? (
+        <p className="hud-message">{words.yours(titleOf(agent))}</p>
+      ) : line?.kind === 'message' ? (
+        <p key={line.id} className="hud-message">
+          {line.text}
+        </p>
+      ) : (
+        line && (
+          <p key={line.id} className="label hud-page hud-step">
             {line.text}
           </p>
-        ) : (
-          line && <p className="label hud-page">{line.text}</p>
-        )}
-      </div>
+        )
+      )}
     </section>
   )
 }

@@ -99,8 +99,8 @@ export class Agent {
     return this.#needs === null ? null : this.#needTabId
   }
 
-  log(kind: AgentEntry['kind'], text: string): void {
-    this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now() })
+  log(kind: AgentEntry['kind'], text: string, past = false): void {
+    this.#entries.push({ id: this.#nextEntry++, kind, text, at: Date.now(), past })
     if (this.#entries.length > KEPT_ENTRIES) this.#entries.shift()
     this.#onChange()
   }
@@ -111,7 +111,8 @@ export class Agent {
     this.#session = null
     this.#connected = true
     this.#show(texts().status.connected, GREETING)
-    this.log('action', texts().log.connected)
+    this.#settle()
+    this.log('action', texts().log.connected, true)
   }
 
   /** Shows a step while it runs, and that the agent is thinking after it. */
@@ -132,6 +133,9 @@ export class Agent {
   setPaused(paused: boolean): void {
     if (paused === this.#paused) return
     this.#paused = paused
+    if (paused) this.#settle()
+    // What it said during the pause was never on the card.
+    else for (const entry of this.#entries) if (!entry.past) entry.from = Date.now()
     this.#changed()
   }
 
@@ -139,7 +143,8 @@ export class Agent {
     this.#needs = reason
     this.#needId++
     this.#needTabId = tabId
-    this.log('message', reason)
+    this.#settle()
+    this.log('message', reason, true)
   }
 
   resolveNeed(): void {
@@ -213,10 +218,17 @@ export class Agent {
     if (forMs !== undefined) {
       this.#quiet = setTimeout(() => {
         this.#doing = null
+        // The card goes with the silence, and nothing it said comes back with it.
+        if (!this.#paused) this.#settle()
         this.#onChange()
       }, forMs)
     }
     this.#onChange()
+  }
+
+  /** Ends what the card was saying: whatever takes its place, it does not come back. */
+  #settle(): void {
+    for (const entry of this.#entries) entry.past = true
   }
 
   #changed(): void {

@@ -729,7 +729,7 @@ export class WindowController {
       // Looking around in the page of an agent that is doing nothing is not taking it over.
       if (agent.doing === null || !agent.connected || agent.paused) return
       agent.setPaused(true)
-      agent.log('action', texts().log.tookControl)
+      agent.log('action', texts().log.tookControl, true)
     }
     if (this.#extensions) {
       const extensions = this.#extensions
