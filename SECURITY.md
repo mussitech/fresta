@@ -52,7 +52,8 @@ reproduce it. Only the latest release gets fixes.
   and it is what is sent, whatever happens to the file meanwhile. **Always on this site** lets every agent and
   project send any file to that site. Settings, **Agents**, **Files**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
-  goes from where it is, with no copy.
+  goes from where it is, with no copy. Whatever you choose, no file of Fresta's own data folder (profiles,
+  history, open tabs, cookies, saved accounts) is sent, except one an agent downloaded there, unchanged.
   Not covered: a public name, a tunnel, your router's public address that leads back to this computer
   or your network, or the global IPv6 address of another device of your network counts as a public site; what is written to a download before its hash is first taken,
   while it is being saved or right after, passes as what arrived; and the private copies are files of
