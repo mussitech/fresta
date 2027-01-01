@@ -188,6 +188,8 @@ export interface ProfileContextOptions<
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
+  /** The person erased what is kept in these files of the profile. */
+  readonly onErase?: (files: readonly string[]) => void
 }
 
 const noSavedSession = (): SavedSessionInput | null => null
@@ -223,6 +225,7 @@ export class ProfileContext<
   readonly agents: Agents
   readonly #privateSessions = new PrivateSessionTracker<Sess>()
   readonly #host: ProfileContextHost<Page, Sess>
+  readonly #onErase: (files: readonly string[]) => void
   #settings: ProfileSettings
   #adBlockAllowSet: Set<string>
   #tools: Tools | null = null
@@ -230,6 +233,7 @@ export class ProfileContext<
 
   constructor(options: ProfileContextOptions<PromptTarget, Page, Sess>) {
     this.id = options.id
+    this.#onErase = options.onErase ?? (() => undefined)
     this.dataDir = options.dataDir
     this.settingsPath = join(options.dataDir, 'settings.json')
     this.#settings = readProfileSettings(this.settingsPath)
@@ -306,6 +310,11 @@ export class ProfileContext<
       ...this.#settings,
       adBlockAllow: [...this.#settings.adBlockAllow],
     }
+  }
+
+  /** Tells that the person erased what is kept in these files. */
+  erased(...files: string[]): void {
+    this.#onErase(files)
   }
 
   /** Merges this profile's settings with `AppContext`'s global `language`/`updates` for the UI. */

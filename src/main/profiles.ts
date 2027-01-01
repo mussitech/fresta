@@ -424,11 +424,12 @@ function writeFileAtomic(filePath: string, content: string | Buffer): void {
 
 /**
  * Copies a legacy regular file byte-for-byte with `O_NOFOLLOW`, `0o600` permissions, `fsyncSync`,
- * and exact byte-size verification. Skips missing entries, symlinks, and non-regular files.
+ * and exact byte-size verification. Skips (returns `false`) missing entries, symlinks, and
+ * non-regular files.
  */
-function copyRegularFileSynced(srcPath: string, dstPath: string): void {
+function copyRegularFileSynced(srcPath: string, dstPath: string): boolean {
   const srcLstat = lstatOrNull(srcPath)
-  if (!srcLstat || srcLstat.isSymbolicLink() || !srcLstat.isFile()) return
+  if (!srcLstat || srcLstat.isSymbolicLink() || !srcLstat.isFile()) return false
 
   let srcFd: number | null = null
   let bytes: Buffer
@@ -436,7 +437,7 @@ function copyRegularFileSynced(srcPath: string, dstPath: string): void {
   try {
     srcFd = openSync(srcPath, constants.O_RDONLY | NOFOLLOW_FLAG)
     const srcFstat = fstatSync(srcFd)
-    if (!srcFstat.isFile()) return
+    if (!srcFstat.isFile()) return false
     srcSize = srcFstat.size
     bytes = readFileSync(srcFd)
     if (bytes.byteLength !== srcSize) {
@@ -465,6 +466,7 @@ function copyRegularFileSynced(srcPath: string, dstPath: string): void {
   if (statSync(dstPath).size !== srcSize) {
     throw new Error(`Post-close size verification failed while migrating "${basename(srcPath)}"`)
   }
+  return true
 }
 
 function toStoredRecord(record: ProfileRecord): StoredProfileRecord {
@@ -704,6 +706,7 @@ export class ProfileManager {
   readonly #avatars = new Map<string, string>()
   #profiles: ProfileRecord[] = []
   #pendingDelete: PendingProfileDelete[] = []
+  #migratedNow = false
 
   constructor(userDataDir: string, options: ProfileManagerOptions = {}) {
     this.userDataDir = userDataDir
@@ -720,6 +723,11 @@ export class ProfileManager {
 
     this.#boot()
     this.#loadAvatars()
+  }
+
+  /** Whether this start copied the v1.0.3 files into `profiles/default`. */
+  get migratedNow(): boolean {
+    return this.#migratedNow
   }
 
   /** Returns all profiles with live open window counts and `isDefault` flags. */
@@ -1100,7 +1108,7 @@ export class ProfileManager {
 
     if (defaultInfo?.isDirectory() && readdirSync(defaultDir).length > 0) {
       // Non-empty `profiles/default` already holds data: preserve it and record migration marker.
-      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now }))
+      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, copied: [] }))
       this.#profiles = [defaultProfileRecord(now), ...recoveredNonDefault]
       this.#pendingDelete = []
       this.#persist(this.#profiles, this.#pendingDelete)
@@ -1285,15 +1293,14 @@ export class ProfileManager {
     mkdirSync(this.profilesRoot, { recursive: true, mode: 0o700 })
     mkdirSync(migratingDir, { mode: 0o700 })
     try {
-      for (const filename of LEGACY_PROFILE_FILES) {
-        const srcPath = join(this.userDataDir, filename)
-        const dstPath = join(migratingDir, filename)
-        copyRegularFileSynced(srcPath, dstPath)
-      }
+      const copied = LEGACY_PROFILE_FILES.filter((filename) =>
+        copyRegularFileSynced(join(this.userDataDir, filename), join(migratingDir, filename)),
+      )
       const markerPath = join(migratingDir, MIGRATION_MARKER_NAME)
-      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now }))
+      writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, copied }))
       renameSync(migratingDir, defaultDir)
       tryFsyncDir(this.profilesRoot)
+      this.#migratedNow = true
     } catch (error: unknown) {
       if (existsSync(migratingDir)) {
         try {

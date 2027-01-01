@@ -1714,6 +1714,7 @@ export class WindowController {
       case 'remove-visit': {
         const url = history.remove(command.id)
         if (url !== undefined) {
+          this.profile.erased('history.json')
           for (const win of this.#host.windowsForProfile(this.profile.id)) {
             win.tabs.forgetPast(url)
           }
@@ -1725,6 +1726,7 @@ export class WindowController {
           win.tabs.forgetPast()
         }
         history.clear()
+        this.profile.erased('history.json')
         return
       case 'toggle-bookmark': {
         this.#closeMenu()
@@ -2220,6 +2222,7 @@ export class WindowController {
           win.tabs.forgetPast()
         }
         history.clear()
+        this.profile.erased('history.json', 'tabs.json', 'permissions.json')
         return
       }
       case 'answer-permission':
@@ -2359,6 +2362,7 @@ export class WindowController {
         return
       case 'remove-login': {
         await vault.remove(command.id)
+        this.profile.erased('accounts')
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           win.tabs.closeAccount(command.id)
         }

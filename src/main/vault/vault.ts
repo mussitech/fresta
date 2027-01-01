@@ -99,6 +99,11 @@ export class Vault {
     return this.#isOpen
   }
 
+  /** False when the file is there and could not be read. Meaningful once `ready`. */
+  get isReadable(): boolean {
+    return this.#isReadable
+  }
+
   /** The site whose accounts serve this origin: another one when it is an associated domain. */
   homeOf(origin: string): string {
     return this.#sites.find(({ domains }) => domains.includes(origin))?.origin ?? origin
