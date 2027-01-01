@@ -10,7 +10,7 @@ import {
   type StillAllowed,
 } from '../../../shared/logins.ts'
 import type { Settings } from '../../../shared/settings.ts'
-import { hostOf, siteNameOf } from '../../../shared/permissions.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
 import { quotedName, visible } from '../../../shared/unseen.ts'
 import {
   CHECK,
