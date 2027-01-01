@@ -1097,3 +1097,17 @@ void test('removing an old sign-in keeps its creating, and names program and fol
   assert.equal(await removed(again, ({ action }) => action === 'create'), 'no')
   assert.deepEqual(again.vault.permissions(), [])
 })
+
+void test('two programs and folders that read alike are two permissions, each removable', async (t) => {
+  const { path, vault } = setup(t)
+  const { id } = await vault.save(form)
+  await vault.allow(id, { client: 'one', name: 'a', folder: 'b in c' })
+  await vault.allow(id, { client: 'two', name: 'a in b', folder: 'c' })
+  // Ids are not kept in the file: what is saved is read again, and removed by the id of now.
+  const again = setup(t, path)
+  await again.vault.ready
+  const given = again.vault.permissions()
+  assert.equal(given.length, 2)
+  await again.desk.removePermission(given[0]?.id ?? '')
+  assert.deepEqual(again.vault.permissions(), given.slice(1))
+})

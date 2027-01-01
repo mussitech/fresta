@@ -4,6 +4,8 @@ import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.
 import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
+import { insideQuotes, visible } from '../src/shared/unseen.ts'
+import { cleanName } from '../src/shared/profiles.ts'
 
 void test('agents get a short name, and a number when it is taken', () => {
   assert.equal(nameAgent('claude-code', []), 'Claude')
@@ -115,6 +117,21 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
   assert.ok(!cursorCall.includes('Claude 2'))
 })
 
+void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
+  assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
+  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(8)}b`)
+  for (const name of [
+    '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}',
+    '\u{1F3F3}\uFE0F\u200d\u{1F308}',
+  ]) {
+    assert.equal(cleanName(name, 60), name)
+  }
+  for (const name of ['क्\u200dष', 'র\u200d্য', 'ශ්\u200dරී', 'नमस्ते', 'ที่นี่', '1\uFE0F\u20e3']) {
+    assert.equal(cleanName(name, 60), name)
+  }
+  assert.equal(nameAgent('\u3164', []), 'Agent')
+})
+
 void test('a session name cannot hide or reorder what is read after it', () => {
   const agent = new Agent(
     { id: 'agent-1', name: 'Claude', folder: '~/x', color: '#5aa9ff', client: 'claude-code' },
@@ -124,4 +141,51 @@ void test('a session name cannot hide or reorder what is read after it', () => {
   assert.equal(agent.session, 'to github.com next')
   agent.setSession('\u200e\u202e')
   assert.equal(agent.session, null)
+})
+
+void test('a file name cannot pass for another name or extension', () => {
+  assert.equal(visible('invoice\u202Efdp.exe'), 'invoice⟨U+202E⟩fdp.exe')
+  assert.equal(
+    visible('a.pdf\u3164\u2800\u2028\n.exe'),
+    'a.pdf⟨U+3164⟩⟨U+2800⟩⟨U+2028⟩⟨U+000A⟩.exe',
+  )
+  assert.equal(visible(`a.pdf${' '.repeat(300)}.exe`), 'a.pdf⟨␣×300⟩.exe')
+  assert.equal(visible('relatório final (2).pdf'), 'relatório final (2).pdf')
+})
+
+void test('names written in any script stay whole', () => {
+  for (const name of [
+    'می\u200Cروم.pdf', // Persian, with its non-joiner
+    'क्\u200Dष हिन्दी क्\u200C.txt', // Hindi
+    'ကျွှေ့ မြန်မာ င်္\u200Cက.txt', // Burmese: a syllable takes five marks
+    'น้ำที่ปลื้ม.txt', // Thai
+    'בְּרֵאשִׁ֖ית שָּׁ֣\u05BD.txt', // Hebrew with points and accents
+    '👨\u200D👩\u200D👧 🏳️\u200D⚧️ 👍🏽 ❤️\u200D🔥 1️⃣.png',
+  ]) {
+    assert.equal(visible(name), name)
+  }
+  assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
+  assert.equal(visible(`a${'\u0301'.repeat(40)}.exe`), `a${'\u0301'.repeat(8)}⟨␣×32⟩.exe`)
+})
+
+void test('the name of an agent cannot close the quotes around it', () => {
+  for (const marks of [
+    '”',
+    '"',
+    '»',
+    '″',
+    'ʺ',
+    'ˮ',
+    '〃',
+    '’’',
+    '‘‘',
+    "''",
+    'ʼʼ',
+    '’\u200B’',
+    '“’',
+  ]) {
+    const inside = insideQuotes(`Claude${marks} x`)
+    assert.equal(inside, "Claude' x", JSON.stringify(marks))
+  }
+  assert.equal(insideQuotes('Ana’s agent'), 'Ana’s agent')
 })

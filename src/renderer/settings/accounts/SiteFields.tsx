@@ -1,6 +1,6 @@
-import { ENVIRONMENTS, type SiteDetails, type SiteInfo } from '../shared/logins.ts'
-import { namesOf } from './names-of.ts'
-import { useText } from './text.ts'
+import { ENVIRONMENTS, type SiteDetails, type SiteInfo } from '../../../shared/logins.ts'
+import { namesOf } from '../../names-of.ts'
+import { useText } from '../../text.ts'
 
 /** The details of a site as they are typed, with one domain per line. */
 export type SiteText = Omit<SiteDetails, 'domains'> & { domains: string }

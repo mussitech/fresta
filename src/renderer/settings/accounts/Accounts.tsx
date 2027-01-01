@@ -8,12 +8,13 @@ import {
   type SiteInfo,
   permissionsToUse,
   type AgentPermission,
-} from '../shared/logins.ts'
-import type { AgentAccounts } from '../shared/settings.ts'
-import type { ImportPasswordsResult } from '../shared/types.ts'
+} from '../../../shared/logins.ts'
+import type { AgentAccounts } from '../../../shared/settings.ts'
+import type { ImportPasswordsResult } from '../../../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
-import { Breadcrumb } from './Breadcrumb.tsx'
-import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { focusAfter, onScreen } from '../focus.ts'
+import { Breadcrumb } from '../Breadcrumb.tsx'
+import { ConfirmDialog } from '../../ConfirmDialog.tsx'
 import {
   CHECK,
   CLOSE,
@@ -30,15 +31,15 @@ import {
   TRASH,
   UPLOAD,
   WARN,
-} from './icons.tsx'
-import { Monogram } from './Monogram.tsx'
-import { namesOf } from './names-of.ts'
-import { SearchField } from './SearchField.tsx'
-import { Segments } from './Segments.tsx'
+} from '../../icons.tsx'
+import { Monogram } from '../../Monogram.tsx'
+import { namesOf } from '../../names-of.ts'
+import { SearchField } from '../../SearchField.tsx'
+import { Segments } from '../../Segments.tsx'
 import { SetAsidePasswords } from './SetAsidePasswords.tsx'
 import { SiteForm } from './SiteForm.tsx'
-import { useText } from './text.ts'
-import { usePassword } from './usePassword.ts'
+import { useText } from '../../text.ts'
+import { usePassword } from '../../usePassword.ts'
 
 const UNGROUPED = '\0ungrouped'
 
@@ -156,6 +157,7 @@ function Account({ login, host, onEdit }: AccountProps) {
         <button
           type="button"
           className="icon small account-edit"
+          data-opens={login.id}
           aria-label={words.editNamed(label)}
           title={common.edit}
           onClick={onEdit}
@@ -310,6 +312,7 @@ function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
           <button
             type="button"
             className="icon small site-action"
+            data-opens={`site ${origin}`}
             aria-label={words.editSite(host)}
             title={words.editSiteHint}
             onClick={onConfigure}
@@ -319,6 +322,7 @@ function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
           <button
             type="button"
             className="icon small site-action"
+            data-opens={`add ${origin}`}
             aria-label={words.addAnotherFor(host)}
             title={words.addAnother}
             onClick={() => {
@@ -367,6 +371,13 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
   const [importResult, setImportResult] = useState<ImportPasswordsResult | null>(null)
   const isMounted = useRef(true)
   const isImportingRef = useRef(false)
+  /** What opened the account or the site now on the screen, to go back to. */
+  const opener = useRef('')
+  const leave = (): void => {
+    const crumb = onScreen('.breadcrumb')
+    const from = opener.current
+    if (crumb) focusAfter(crumb, () => onScreen(`[data-opens="${CSS.escape(from)}"]`))
+  }
   useEffect(() => {
     isMounted.current = true
     return () => {
@@ -422,6 +433,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
     const isNew = form.id === undefined
     const saved = logins.find(({ id }) => id === form.id)
     const close = (): void => {
+      leave()
       setChosen(null)
       if (draft) void window.browser.run({ type: 'drop-login-draft' })
     }
@@ -454,6 +466,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
   if (configured) {
     const configuredHost = hostOf(configured.origin)
     const close = (): void => {
+      leave()
       setConfigured(null)
     }
     return (
@@ -512,7 +525,9 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
           <button
             type="button"
             className="primary"
+            data-opens="add"
             onClick={() => {
+              opener.current = 'add'
               setChosen(EMPTY)
             }}
           >
@@ -623,8 +638,12 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, level }: P
               key={site.origin}
               site={site}
               accounts={siteAccounts}
-              onEdit={setChosen}
+              onEdit={(chosenForm) => {
+                opener.current = chosenForm.id ?? `add ${site.origin}`
+                setChosen(chosenForm)
+              }}
               onConfigure={() => {
+                opener.current = `site ${site.origin}`
                 setConfigured(site)
               }}
             />

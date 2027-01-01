@@ -29,7 +29,8 @@ import type {
   SeenPassword,
 } from './logins.ts'
 import type { ProfileColor, ProfileSummary } from './profiles.ts'
-import type { AgentAttentionMode, Settings, SettingsSection } from './settings.ts'
+import type { AgentAttentionMode, Settings } from './settings.ts'
+import type { SettingsSection } from './settings-screens.ts'
 import type { Suggestion, SuggestionList, Visit, VisitedBy } from './visits.ts'
 
 export type {
@@ -120,6 +121,8 @@ export interface FindState {
 export interface SettingsTab {
   section: SettingsSection
   active: boolean
+  /** Times a screen was asked for, also the one already open: each time its group opens. */
+  asked: number
 }
 
 /** Notice shown when the computer clock differs noticeably from a site's clock during 2FA. */

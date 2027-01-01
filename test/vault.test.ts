@@ -11,6 +11,8 @@ import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
 import {
   editedSignIn,
+  typedInto,
+  signInAccessOf,
   SECRET_SHOWN_FOR,
   siteOf,
   type LoginForm,
@@ -678,7 +680,7 @@ void test('a typed password is not dropped because the account turned to email',
   const vault = new Vault(newPath(), cipher)
   const { id } = await vault.save(form)
   await vault.save({ ...opened(vault, id), kind: 'email' })
-  // The editor followed the saved account, so it sends the kind of now with what was typed.
+  // The editor keeps the password field of what was typed and sends that kind: see editedSignIn.
   await vault.save({ ...opened(vault, id), password: 'typed by me' })
   const { password, discarded } = vault.reveal(id)
   assert.ok([password, ...discarded].includes('typed by me'))
@@ -713,4 +715,59 @@ void test('an editor keeps what the person acted on while the account changes un
   const edited = editedSignIn(typed, opened(vault, id).shown)
   assert.deepEqual([edited.kind, edited.password], ['password', 'typed by me'])
   await assert.rejects(vault.save({ ...before, ...edited }), /elsewhere/)
+})
+
+void test('choosing email after the account turned to a password keeps the choice', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save({ ...form, kind: 'email', password: '' })
+  const before = opened(vault, id)
+  const kind = (account: ShownAccount): string => account.kind
+  const chosen = typedInto(new Map(), 'kind', 'password', before.shown, kind)
+  const typed = typedInto(chosen, 'password', 'typed by me', before.shown, () => '')
+  await vault.save({ ...opened(vault, id), kind: 'password', password: 'from the other window' })
+  const now = opened(vault, id).shown
+  // One click on Email: it is what the person now asks for, and what the radio shows.
+  const edits = typedInto(typed, 'kind', 'email', now, kind)
+  assert.equal(editedSignIn(edits, now).kind, 'email')
+  assert.equal(edits.get('password')?.value, 'typed by me', 'what was typed is not dropped')
+})
+
+void test('two editors that choose email do not conflict', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const { id } = await vault.save(form)
+  const stale = opened(vault, id)
+  await vault.save({ ...opened(vault, id), kind: 'email' })
+  await vault.save({ ...stale, kind: 'email' })
+  assert.equal(vault.find(id)?.kind, 'email')
+})
+
+void test('an account names every place that lets agents sign in to it', async () => {
+  const either = [false, true]
+  for (const isChosen of either) {
+    for (const byAgent of either) {
+      for (const [forSite, forCreate, own] of either.flatMap((one) =>
+        either.flatMap((two) => either.map((three) => [one, two, three] as const)),
+      )) {
+        const vault = new Vault(newPath(), cipher)
+        const { id } = await vault.save(form, byAgent)
+        if (forSite) await vault.allowSite(site, 'sign-in')
+        if (forCreate) await vault.allowSite(site, 'create')
+        if (own) await vault.allow(id, agent)
+        const level = isChosen ? 'sign-in' : 'ask'
+        const desk = deskOf(vault, () => level)
+        const login = vault.find(id)
+        assert.ok(login)
+        const { screens } = signInAccessOf(vault.permissions(), login, level)
+        const given = forSite || (forCreate && byAgent) || own
+        const what = JSON.stringify({ isChosen, byAgent, forSite, forCreate, own })
+        assert.deepEqual(
+          screens,
+          [...(isChosen ? ['agents/accounts'] : []), ...(given ? ['agents/permissions'] : [])],
+          what,
+        )
+        // The same rule as an agent at work.
+        assert.equal(desk.reserveTab(agent, login) !== null, screens.length > 0, what)
+      }
+    }
+  }
 })

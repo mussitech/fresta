@@ -12,6 +12,7 @@ import {
   type LoginInfo,
   type LoginKind,
   type LoginPrompt,
+  signInSiteActions,
   siteOf,
   type SiteInfo,
 } from '../../shared/logins.ts'
@@ -1291,8 +1292,7 @@ export class LoginDesk {
     const { id, origin, byAgent } = login
     return (
       isChosen ||
-      this.#vault.isSiteAllowed(origin, 'sign-in') ||
-      (byAgent && this.#vault.isSiteAllowed(origin, 'create')) ||
+      signInSiteActions(byAgent).some((action) => this.#vault.isSiteAllowed(origin, action)) ||
       this.#vault.isAllowed(id, agent)
     )
   }

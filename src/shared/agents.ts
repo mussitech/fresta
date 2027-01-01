@@ -1,3 +1,5 @@
+import { cleanName } from './profiles.ts'
+
 export interface AgentEntry {
   id: number
   kind: 'message' | 'action'
@@ -43,13 +45,7 @@ const KNOWN: [RegExp, string][] = [
 /** A short name for the client that connected; a second one of the same kind gets a number. */
 export function nameAgent(client: string, taken: readonly string[]): string {
   const known = KNOWN.find(([pattern]) => pattern.test(client))?.[1]
-  const base =
-    known ??
-    (client
-      .replace(/[^\p{L}\p{N} ._-]/gu, '')
-      .trim()
-      .slice(0, 32) ||
-      'Agent')
+  const base = known ?? cleanName(client.replace(/[^\p{L}\p{N} ._-]/gu, ''), 32) ?? 'Agent'
   let name = base
   for (let count = 2; taken.includes(name); count++) name = `${base} ${count}`
   return name

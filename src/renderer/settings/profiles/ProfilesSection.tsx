@@ -5,24 +5,32 @@ import {
   profileColorDisplayLabel,
   type ProfileColor,
   type ProfileSummary,
-} from '../shared/profiles.ts'
-import { PENCIL, PHOTO, PLUS, TRASH, UPLOAD, WARN } from './icons.tsx'
+} from '../../../shared/profiles.ts'
+import { PENCIL, PHOTO, PLUS, TRASH, UPLOAD, WARN } from '../../icons.tsx'
 import {
   nextProfileColor,
   ProfileAvatar,
   profileColorStyle,
   profileErrorMessage,
-} from './ProfileAvatar.tsx'
+} from '../../ProfileAvatar.tsx'
 import { ProfileAvatarCropper } from './ProfileAvatarCropper.tsx'
-import { ProfileColorPicker } from './ProfileColorPicker.tsx'
-import { useText } from './text.ts'
+import { ProfileColorPicker } from '../../ProfileColorPicker.tsx'
+import { Breadcrumb } from '../Breadcrumb.tsx'
+import { useText } from '../../text.ts'
 
 interface Props {
   currentProfile: ProfileSummary
   profiles: ProfileSummary[]
+  /** Kept while another screen is open, with what was typed. */
+  isShown: boolean
+  /** Whether the settings are behind a browser tab, where they stay as they were left. */
+  isTabHidden: boolean
 }
 
 type AvatarTarget = 'create' | { readonly profileId: string }
+
+const photoButtonOf = (target: AvatarTarget): string =>
+  `[data-profile-avatar-trigger="${target === 'create' ? 'create' : 'edit'}"]`
 
 const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
 const ACCEPTED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
@@ -167,7 +175,9 @@ function ProfileAvatarField({
 }
 
 /** Full profile management screen inside Settings -> Profiles. */
-export function ProfilesSection({ currentProfile, profiles }: Props) {
+export function ProfilesSection({ currentProfile, profiles, isShown, isTabHidden }: Props) {
+  const isShownRef = useRef(isShown)
+  isShownRef.current = isShown
   const { common, profiles: words } = useText()
   const { run } = window.browser
   const mountedRef = useRef(true)
@@ -252,6 +262,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     }
   }, [confirmDeleteId, editingId, profiles])
 
+  // A crop is a modal of its own: left open behind another screen, it would hold that one still.
+  useEffect(() => {
+    if (isShown) return
+    fileSelectSeqRef.current += 1
+    setCropFile(null)
+  }, [isShown])
+
   // Buttons and fields are disabled during a mutation, so the focus comes back once that has ended.
   const hasInFlightMutation = creating || savingEdit || deletingId !== null
   const atLimit = profiles.length >= MAX_PROFILES
@@ -314,6 +331,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
       if (!mountedRef.current || fileSelectSeqRef.current !== seq || !isTargetActive(target)) {
         return
       }
+      // Picked or read after the person went to another screen: no crop opens behind it.
+      if (!isShownRef.current) return
       if (!valid) {
         setTargetError(target, words.invalidImage)
         return
@@ -524,6 +543,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
       })
   }
 
+  const edited = profiles.find((item) => item.id === editingId)
+
   return (
     <>
       <input
@@ -543,381 +564,396 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         }}
       />
 
-      <header className="profiles-settings-header">
-        <h1>{common.profiles}</h1>
-        <p>{words.intro}</p>
-        <button
-          type="button"
-          className="primary profiles-header-new"
-          data-profiles-settings-new=""
-          aria-expanded={isCreateOpen}
-          aria-controls={isCreateOpen ? createCardId : undefined}
-          disabled={(atLimit && !isCreateOpen) || hasInFlightMutation}
-          title={atLimit ? words.limitReached(MAX_PROFILES) : words.newProfile}
-          onClick={() => {
-            if (isCreateOpen) cancelCreate()
-            else beginCreate()
-          }}
-          onKeyDown={(event) => {
-            if (
-              !isCreateOpen ||
-              event.key !== 'Escape' ||
-              event.defaultPrevented ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey
-            ) {
-              return
-            }
-            event.preventDefault()
-            cancelCreate()
-          }}
-        >
-          {PLUS}
-          <span>{words.newProfile}</span>
-        </button>
-      </header>
-
-      {isCreateOpen && (
-        <section
-          id={createCardId}
-          className="card profile-create-card"
-          aria-labelledby={createHeadingId}
-          data-profiles-settings-create-card=""
-          onKeyDown={(event) => {
-            if (
-              event.key !== 'Escape' ||
-              event.defaultPrevented ||
-              event.nativeEvent.isComposing ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey
-            ) {
-              return
-            }
-            event.preventDefault()
-            cancelCreate()
-          }}
-        >
-          <div className="profile-create-head">
-            <h2 id={createHeadingId}>{words.newProfile}</h2>
-            <p>{atLimit ? words.limitReached(MAX_PROFILES) : words.newProfileHint}</p>
-          </div>
+      {edited ? (
+        <>
+          <Breadcrumb parent={common.profiles} path={[edited.name]} onBack={cancelEdit} />
+          <header>
+            <h1>{edited.name}</h1>
+            <p>{words.editIntro}</p>
+          </header>
           <form
-            className="profile-create-settings-form"
-            data-profiles-settings-create-form=""
+            className="card profile-inline-edit"
+            data-profile-edit-form={edited.id}
             onSubmit={(event) => {
               event.preventDefault()
-              commitCreate()
+              commitEdit(edited.id)
             }}
           >
             <ProfileAvatarField
-              name={newName.trim() || words.newProfile}
-              color={newColor}
-              avatar={newAvatar}
-              disabled={creating || atLimit}
-              testPrefix="create"
+              name={editName.trim() || edited.name}
+              color={editColor}
+              avatar={editAvatar}
+              disabled={savingEdit}
+              testPrefix="edit"
               onPickClick={() => {
-                openFilePicker('create')
+                openFilePicker({ profileId: edited.id })
               }}
               onDropFile={(file) => {
-                handleSelectedImageFile('create', file)
+                handleSelectedImageFile({ profileId: edited.id }, file)
               }}
               onRemove={() => {
                 fileSelectSeqRef.current += 1
-                setNewAvatar(null)
-                if (createError !== null) setCreateError(null)
+                setEditAvatar(null)
+                setEditAvatarDirty(true)
+                if (editError !== null) setEditError(null)
               }}
             />
             <div className="profile-inline-fields">
               <label className="profile-settings-field">
                 <span>{words.nameLabel}</span>
                 <input
-                  ref={createInputRef}
+                  ref={editInputRef}
                   type="text"
-                  data-profiles-settings-name-input=""
+                  data-profile-edit-name=""
                   maxLength={MAX_PROFILE_NAME_LEN}
-                  placeholder={words.namePlaceholder}
                   spellCheck={false}
-                  disabled={creating || atLimit}
-                  value={newName}
+                  disabled={savingEdit}
+                  value={editName}
                   onChange={(event) => {
-                    setNewName(event.target.value)
-                    if (createError !== null) setCreateError(null)
+                    setEditName(event.target.value)
+                    if (editError !== null) setEditError(null)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      cancelEdit()
+                    }
                   }}
                 />
               </label>
               <div className="profile-settings-field">
-                <span id={createColorLabelId}>{words.colorLabel}</span>
+                <span id={editColorLabelId}>{words.colorLabel}</span>
                 <ProfileColorPicker
-                  value={newColor}
-                  onChange={setNewColor}
-                  disabled={creating || atLimit}
-                  labelledBy={createColorLabelId}
+                  value={editColor}
+                  onChange={setEditColor}
+                  disabled={savingEdit}
+                  labelledBy={editColorLabelId}
                 />
               </div>
             </div>
-            {createError !== null && (
+            {editError !== null && (
               <p className="profiles-error" role="alert">
-                {createError}
+                {editError}
               </p>
             )}
             <div className="profile-inline-actions">
               <button
                 type="button"
                 className="secondary"
-                data-profiles-settings-create-cancel=""
-                disabled={creating}
-                onClick={cancelCreate}
+                disabled={savingEdit}
+                onClick={cancelEdit}
               >
                 {common.cancel}
               </button>
               <button
                 type="submit"
                 className="primary"
-                data-profiles-settings-create-submit=""
-                disabled={creating || atLimit || newName.trim() === ''}
+                data-profile-edit-save=""
+                disabled={savingEdit || editName.trim() === ''}
               >
-                {creating ? words.creating : words.createProfile}
+                {savingEdit ? words.saving : words.save}
               </button>
             </div>
           </form>
-        </section>
-      )}
-
-      <ul className="card profiles-settings-list" aria-label={common.profiles}>
-        {profiles.map((item) => {
-          const isCurrent = item.id === currentProfile.id
-          const isEditing = editingId === item.id
-          const isConfirmingDelete = confirmDeleteId === item.id
-          const isDeleting = deletingId === item.id
-          const colorName = profileColorDisplayLabel(item.color, words.colors)
-
-          return (
-            <li
-              key={item.id}
-              className={isCurrent ? 'profile-card current' : 'profile-card'}
-              data-profile-card={item.id}
-              data-profile-color={item.color}
-              style={profileColorStyle(item.color)}
+        </>
+      ) : (
+        <>
+          <header className="profiles-settings-header">
+            <h1>{common.profiles}</h1>
+            <p>{words.intro}</p>
+            <button
+              type="button"
+              className="primary profiles-header-new"
+              data-profiles-settings-new=""
+              aria-expanded={isCreateOpen}
+              aria-controls={isCreateOpen ? createCardId : undefined}
+              disabled={(atLimit && !isCreateOpen) || hasInFlightMutation}
+              title={atLimit ? words.limitReached(MAX_PROFILES) : words.newProfile}
+              onClick={() => {
+                if (isCreateOpen) cancelCreate()
+                else beginCreate()
+              }}
+              onKeyDown={(event) => {
+                if (
+                  !isCreateOpen ||
+                  event.key !== 'Escape' ||
+                  event.defaultPrevented ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey
+                ) {
+                  return
+                }
+                event.preventDefault()
+                cancelCreate()
+              }}
             >
-              <div className="profile-card-main">
-                <ProfileAvatar profile={item} avatar={item.avatar} size="lg" />
-                <div className="profile-card-body">
-                  <div className="profile-card-title">
-                    <span className="profile-card-name label" title={item.name}>
-                      {item.name}
-                    </span>
-                    <span
-                      className="profile-color-pill"
-                      data-profile-color={item.color}
-                      style={profileColorStyle(item.color)}
-                    >
-                      <span className="profile-color-dot" aria-hidden="true" />
-                      <span>{colorName}</span>
-                    </span>
-                    {item.isDefault && (
-                      <span className="chip profile-default-chip">{words.defaultBadge}</span>
-                    )}
-                    {isCurrent && (
-                      <span className="chip profile-current-chip">{words.currentBadge}</span>
-                    )}
-                  </div>
-                  <div className="profile-card-meta">
-                    <span
-                      className={item.openWindows > 0 ? 'profile-windows live' : 'profile-windows'}
-                    >
-                      {words.windowCount(item.openWindows)}
-                    </span>
-                    <span className="profile-scope-note">
-                      {item.isDefault ? words.agentsNote : words.isolatedNote}
-                    </span>
+              {PLUS}
+              <span>{words.newProfile}</span>
+            </button>
+          </header>
+
+          {isCreateOpen && (
+            <section
+              id={createCardId}
+              className="card profile-create-card"
+              aria-labelledby={createHeadingId}
+              data-profiles-settings-create-card=""
+              onKeyDown={(event) => {
+                if (
+                  event.key !== 'Escape' ||
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey
+                ) {
+                  return
+                }
+                event.preventDefault()
+                cancelCreate()
+              }}
+            >
+              <div className="profile-create-head">
+                <h2 id={createHeadingId}>{words.newProfile}</h2>
+                <p>{atLimit ? words.limitReached(MAX_PROFILES) : words.newProfileHint}</p>
+              </div>
+              <form
+                className="profile-create-settings-form"
+                data-profiles-settings-create-form=""
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  commitCreate()
+                }}
+              >
+                <ProfileAvatarField
+                  name={newName.trim() || words.newProfile}
+                  color={newColor}
+                  avatar={newAvatar}
+                  disabled={creating || atLimit}
+                  testPrefix="create"
+                  onPickClick={() => {
+                    openFilePicker('create')
+                  }}
+                  onDropFile={(file) => {
+                    handleSelectedImageFile('create', file)
+                  }}
+                  onRemove={() => {
+                    fileSelectSeqRef.current += 1
+                    setNewAvatar(null)
+                    if (createError !== null) setCreateError(null)
+                  }}
+                />
+                <div className="profile-inline-fields">
+                  <label className="profile-settings-field">
+                    <span>{words.nameLabel}</span>
+                    <input
+                      ref={createInputRef}
+                      type="text"
+                      data-profiles-settings-name-input=""
+                      maxLength={MAX_PROFILE_NAME_LEN}
+                      placeholder={words.namePlaceholder}
+                      spellCheck={false}
+                      disabled={creating || atLimit}
+                      value={newName}
+                      onChange={(event) => {
+                        setNewName(event.target.value)
+                        if (createError !== null) setCreateError(null)
+                      }}
+                    />
+                  </label>
+                  <div className="profile-settings-field">
+                    <span id={createColorLabelId}>{words.colorLabel}</span>
+                    <ProfileColorPicker
+                      value={newColor}
+                      onChange={setNewColor}
+                      disabled={creating || atLimit}
+                      labelledBy={createColorLabelId}
+                    />
                   </div>
                 </div>
-                <div className="profile-card-actions">
-                  {!isCurrent && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      data-profile-switch={item.id}
-                      disabled={hasInFlightMutation}
-                      onClick={() => {
-                        void run({ type: 'switch-profile', profileId: item.id })
-                      }}
-                    >
-                      {item.openWindows > 0 ? words.switchAction : common.open}
-                    </button>
-                  )}
+                {createError !== null && (
+                  <p className="profiles-error" role="alert">
+                    {createError}
+                  </p>
+                )}
+                <div className="profile-inline-actions">
                   <button
                     type="button"
-                    className="secondary profile-edit-btn"
-                    data-profile-edit={item.id}
-                    aria-expanded={isEditing}
-                    disabled={hasInFlightMutation}
-                    onClick={() => {
-                      if (isEditing) cancelEdit()
-                      else beginEdit(item)
-                    }}
+                    className="secondary"
+                    data-profiles-settings-create-cancel=""
+                    disabled={creating}
+                    onClick={cancelCreate}
                   >
-                    {PENCIL}
-                    <span>{common.edit}</span>
+                    {common.cancel}
                   </button>
-                  {!item.isDefault && (
-                    <button
-                      type="button"
-                      className="icon profile-delete-btn"
-                      data-profile-delete={item.id}
-                      aria-label={common.removeNamed(item.name)}
-                      aria-expanded={isConfirmingDelete}
-                      title={words.delete}
-                      disabled={hasInFlightMutation}
-                      onClick={() => {
-                        if (isConfirmingDelete) cancelDelete()
-                        else beginDelete(item.id)
-                      }}
-                    >
-                      {TRASH}
-                    </button>
-                  )}
+                  <button
+                    type="submit"
+                    className="primary"
+                    data-profiles-settings-create-submit=""
+                    disabled={creating || atLimit || newName.trim() === ''}
+                  >
+                    {creating ? words.creating : words.createProfile}
+                  </button>
                 </div>
-              </div>
+              </form>
+            </section>
+          )}
 
-              {isEditing && (
-                <form
-                  className="profile-inline-edit"
-                  data-profile-edit-form={item.id}
-                  onSubmit={(event) => {
+          <ul className="card profiles-settings-list" aria-label={common.profiles}>
+            {profiles.map((item) => {
+              const isCurrent = item.id === currentProfile.id
+              const isConfirmingDelete = confirmDeleteId === item.id
+              const isDeleting = deletingId === item.id
+              const colorName = profileColorDisplayLabel(item.color, words.colors)
+
+              return (
+                <li
+                  key={item.id}
+                  className={isCurrent ? 'profile-card current' : 'profile-card'}
+                  data-profile-card={item.id}
+                  data-profile-color={item.color}
+                  style={profileColorStyle(item.color)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape' || !isConfirmingDelete) return
                     event.preventDefault()
-                    commitEdit(item.id)
+                    cancelDelete()
                   }}
                 >
-                  <ProfileAvatarField
-                    name={editName.trim() || item.name}
-                    color={editColor}
-                    avatar={editAvatar}
-                    disabled={savingEdit}
-                    testPrefix="edit"
-                    onPickClick={() => {
-                      openFilePicker({ profileId: item.id })
-                    }}
-                    onDropFile={(file) => {
-                      handleSelectedImageFile({ profileId: item.id }, file)
-                    }}
-                    onRemove={() => {
-                      fileSelectSeqRef.current += 1
-                      setEditAvatar(null)
-                      setEditAvatarDirty(true)
-                      if (editError !== null) setEditError(null)
-                    }}
-                  />
-                  <div className="profile-inline-fields">
-                    <label className="profile-settings-field">
-                      <span>{words.nameLabel}</span>
-                      <input
-                        ref={editInputRef}
-                        type="text"
-                        data-profile-edit-name=""
-                        maxLength={MAX_PROFILE_NAME_LEN}
-                        spellCheck={false}
-                        disabled={savingEdit}
-                        value={editName}
-                        onChange={(event) => {
-                          setEditName(event.target.value)
-                          if (editError !== null) setEditError(null)
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                            event.preventDefault()
-                            cancelEdit()
+                  <div className="profile-card-main">
+                    <ProfileAvatar profile={item} avatar={item.avatar} size="lg" />
+                    <div className="profile-card-body">
+                      <div className="profile-card-title">
+                        <span className="profile-card-name label" title={item.name}>
+                          {item.name}
+                        </span>
+                        <span
+                          className="profile-color-pill"
+                          data-profile-color={item.color}
+                          style={profileColorStyle(item.color)}
+                        >
+                          <span className="profile-color-dot" aria-hidden="true" />
+                          <span>{colorName}</span>
+                        </span>
+                        {item.isDefault && (
+                          <span className="chip profile-default-chip">{words.defaultBadge}</span>
+                        )}
+                        {isCurrent && (
+                          <span className="chip profile-current-chip">{words.currentBadge}</span>
+                        )}
+                      </div>
+                      <div className="profile-card-meta">
+                        <span
+                          className={
+                            item.openWindows > 0 ? 'profile-windows live' : 'profile-windows'
                           }
+                        >
+                          {words.windowCount(item.openWindows)}
+                        </span>
+                        <span className="profile-scope-note">
+                          {item.isDefault ? words.agentsNote : words.isolatedNote}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="profile-card-actions">
+                      {!isCurrent && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          data-profile-switch={item.id}
+                          disabled={hasInFlightMutation}
+                          onClick={() => {
+                            void run({ type: 'switch-profile', profileId: item.id })
+                          }}
+                        >
+                          {item.openWindows > 0 ? words.switchAction : common.open}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary profile-edit-btn"
+                        data-profile-edit={item.id}
+                        disabled={hasInFlightMutation}
+                        onClick={() => {
+                          beginEdit(item)
                         }}
-                      />
-                    </label>
-                    <div className="profile-settings-field">
-                      <span id={editColorLabelId}>{words.colorLabel}</span>
-                      <ProfileColorPicker
-                        value={editColor}
-                        onChange={setEditColor}
-                        disabled={savingEdit}
-                        labelledBy={editColorLabelId}
-                      />
+                      >
+                        {PENCIL}
+                        <span>{common.edit}</span>
+                      </button>
+                      {!item.isDefault && (
+                        <button
+                          type="button"
+                          className="icon profile-delete-btn"
+                          data-profile-delete={item.id}
+                          aria-label={common.removeNamed(item.name)}
+                          aria-expanded={isConfirmingDelete}
+                          title={words.delete}
+                          disabled={hasInFlightMutation}
+                          onClick={() => {
+                            if (isConfirmingDelete) cancelDelete()
+                            else beginDelete(item.id)
+                          }}
+                        >
+                          {TRASH}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  {editError !== null && (
-                    <p className="profiles-error" role="alert">
-                      {editError}
-                    </p>
-                  )}
-                  <div className="profile-inline-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={savingEdit}
-                      onClick={cancelEdit}
-                    >
-                      {common.cancel}
-                    </button>
-                    <button
-                      type="submit"
-                      className="primary"
-                      data-profile-edit-save=""
-                      disabled={savingEdit || editName.trim() === ''}
-                    >
-                      {savingEdit ? words.saving : words.save}
-                    </button>
-                  </div>
-                </form>
-              )}
 
-              {isConfirmingDelete && !item.isDefault && (
-                <div
-                  className="profile-delete-confirm"
-                  role="alertdialog"
-                  aria-label={words.deleteConfirmTitle(item.name)}
-                  data-profile-delete-confirm={item.id}
-                >
-                  <span className="profile-delete-warn" aria-hidden="true">
-                    {WARN}
-                  </span>
-                  <div className="profile-delete-copy">
-                    <strong>{words.deleteConfirmTitle(item.name)}</strong>
-                    <p>{words.deleteConfirmBody}</p>
-                    {deleteError !== null && (
-                      <p className="profiles-error" role="alert">
-                        {deleteError}
-                      </p>
-                    )}
-                  </div>
-                  <div className="profile-delete-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={isDeleting}
-                      onClick={cancelDelete}
+                  {isConfirmingDelete && !item.isDefault && (
+                    <div
+                      className="profile-delete-confirm"
+                      role="alertdialog"
+                      aria-label={words.deleteConfirmTitle(item.name)}
+                      data-profile-delete-confirm={item.id}
                     >
-                      {common.cancel}
-                    </button>
-                    <button
-                      type="button"
-                      className="destructive profile-delete-confirm-btn"
-                      data-profile-delete-confirm-btn={item.id}
-                      disabled={isDeleting}
-                      onClick={() => {
-                        confirmDelete(item.id)
-                      }}
-                    >
-                      {isDeleting ? words.deleting : words.deleteConfirmAction}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </li>
-          )
-        })}
-      </ul>
+                      <span className="profile-delete-warn" aria-hidden="true">
+                        {WARN}
+                      </span>
+                      <div className="profile-delete-copy">
+                        <strong>{words.deleteConfirmTitle(item.name)}</strong>
+                        <p>{words.deleteConfirmBody}</p>
+                        {deleteError !== null && (
+                          <p className="profiles-error" role="alert">
+                            {deleteError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="profile-delete-actions">
+                        <button
+                          type="button"
+                          className="secondary"
+                          autoFocus
+                          disabled={isDeleting}
+                          onClick={cancelDelete}
+                        >
+                          {common.cancel}
+                        </button>
+                        <button
+                          type="button"
+                          className="destructive profile-delete-confirm-btn"
+                          data-profile-delete-confirm-btn={item.id}
+                          disabled={isDeleting}
+                          onClick={() => {
+                            confirmDelete(item.id)
+                          }}
+                        >
+                          {isDeleting ? words.deleting : words.deleteConfirmAction}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
 
       {cropFile !== null && cropSourceUrl !== null && (
         <ProfileAvatarCropper
+          isHidden={isTabHidden}
           sourceUrl={cropSourceUrl}
           color={cropFile.target === 'create' ? newColor : editColor}
           onChangePhoto={() => {
@@ -925,10 +961,12 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
           }}
           onCancel={() => {
             fileSelectSeqRef.current += 1
+            focusNextRef.current = photoButtonOf(cropFile.target)
             setCropFile(null)
           }}
           onApply={(dataUrl) => {
             fileSelectSeqRef.current += 1
+            focusNextRef.current = photoButtonOf(cropFile.target)
             if (cropFile.target === 'create') {
               if (isCreateOpenRef.current) {
                 setNewAvatar(dataUrl)

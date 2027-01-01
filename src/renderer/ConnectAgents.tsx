@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { AgentApp } from '../shared/types.ts'
 import { CHECK, CODE, TERMINAL, WINDOW } from './icons.tsx'
+import { focusAfterRemoving } from './settings/focus.ts'
 import { useAgentApps } from './useAgentApps.ts'
 import { useText } from './text.ts'
 
@@ -27,7 +28,10 @@ export function ConnectAgents() {
           <button
             className="primary"
             disabled={busy !== null}
-            onClick={() => void connect(pending)}
+            onClick={(event) => {
+              focusAfterRemoving(event.currentTarget, 'li.app', 'button')
+              void connect(pending)
+            }}
           >
             {busy === null ? words.all : words.busy}
           </button>
@@ -46,7 +50,10 @@ export function ConnectAgents() {
               <button
                 className="secondary compact"
                 disabled={busy !== null}
-                onClick={() => void connect([app])}
+                onClick={(event) => {
+                  focusAfterRemoving(event.currentTarget, 'li.app', 'button')
+                  void connect([app])
+                }}
               >
                 {busy === app.id ? words.busy : words.one}
               </button>

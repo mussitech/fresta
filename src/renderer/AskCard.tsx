@@ -3,6 +3,7 @@ import { hostOf, hostParts, isLocalHost } from '../shared/address.ts'
 import { isAgentPrompt, type AgentPrompt, type LoginAnswer } from '../shared/logins.ts'
 import { AskedAccount } from './AskedAccount.tsx'
 import { colorOf } from './agent-status.ts'
+import { FileName } from './FileName.tsx'
 import { FILE, KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -10,6 +11,8 @@ import { PermissionCard } from './PermissionCard.tsx'
 import { SaveCard } from './SaveCard.tsx'
 import { useOverlayFit } from './useOverlayFit.ts'
 import { useReady } from './use-ready.ts'
+import { insideQuotes } from '../shared/unseen.ts'
+import { isolated } from './isolated.tsx'
 import type { Texts } from '../shared/i18n/en.ts'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
@@ -20,29 +23,20 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   return { dir: filePath.slice(0, slash + 1), name: filePath.slice(slash + 1) }
 }
 
-/** The text with each of these kept apart, so that none reorders what is around it. */
-function isolated(text: string, names: string[]): ReactNode {
-  const escaped = names
-    .filter((name) => name !== '')
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  if (escaped.length === 0) return text
-  return text
-    .split(new RegExp(`(${escaped.join('|')})`))
-    .map((part, index) => (index % 2 === 1 ? <bdi key={index}>{part}</bdi> : part))
-}
-
 /** The site, on a line of its own that no name can push away; it breaks only before its end. */
 function Site({ host }: { host: string }) {
+  const { ask } = useText()
   const { labels, end } = hostParts(host)
   return (
-    <p className="ask-site">
+    <p className="ask-site" id="ask-site">
+      <small>{ask.site}</small>
       <bdi>
         {labels.map((label, index) => (
           <Fragment key={index}>
             {label}.<wbr />
           </Fragment>
         ))}
-        <span>{end}</span>
+        <span className="ask-site-end">{end}</span>
       </bdi>
     </p>
   )
@@ -57,7 +51,7 @@ function wordsOf(
 ): { title: string; why: string; scope: string | null } {
   switch (prompt.kind) {
     case 'use':
-      return { title: ask.use(agent, site), why: ask.useWhy(agent), scope: ask.useAlways }
+      return { title: ask.use(agent, site), why: ask.useWhy, scope: ask.useAlways }
     case 'files':
       return {
         title: ask.files(agent, prompt.paths.length, site),
@@ -67,16 +61,16 @@ function wordsOf(
     case 'download':
       return {
         title: ask.download(agent, prompt.names.length, site),
-        why: ask.downloadWhy(agent, prompt.names.length),
+        why: ask.downloadWhy(prompt.names.length),
         // Without a site to name there is nothing to keep.
         scope: site === '' ? null : ask.downloadAlways,
       }
     case 'add':
-      return { title: ask.add(agent), why: ask.addWhy(agent), scope: null }
+      return { title: ask.add(agent), why: ask.addWhy, scope: null }
     case 'new':
-      return { title: ask.new(agent, site), why: ask.newWhy(agent), scope: ask.newAlways }
+      return { title: ask.new(agent, site), why: ask.newWhy, scope: ask.newAlways }
     case 'change':
-      return { title: ask.change(agent), why: ask.changeWhy(agent), scope: null }
+      return { title: ask.change(agent), why: ask.changeWhy, scope: null }
   }
 }
 
@@ -90,7 +84,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const host = hostOf(origin)
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
-  const { title, why, scope } = wordsOf(prompt, agent, host, texts)
+  // The agent chose its name.
+  const quoted = insideQuotes(agent)
+  const { title, why, scope } = wordsOf(prompt, quoted, host, texts)
   const listed =
     prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null
   const button = (
@@ -115,15 +111,17 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       className="overlay-surface ask-card"
       role="alertdialog"
       aria-labelledby="ask"
-      aria-describedby="why"
+      aria-describedby={host === '' ? 'why' : 'ask-site why'}
     >
       <header>
         <span className="ask-key">{listed ? FILE : KEY}</span>
         <div>
-          <h1 id="ask">{isolated(title, [agent, host])}</h1>
-          <p className="label">
+          <h1 id="ask">{isolated(title, [quoted, host])}</h1>
+          <p className="ask-where">
             {'folder' in prompt
-              ? isolated(ask.worksIn(prompt.folder), [prompt.folder])
+              ? isolated(ask.worksIn(prompt.folder), [prompt.folder], (folder) => (
+                  <FileName name={folder} />
+                ))
               : ask.waiting}
           </p>
         </div>
@@ -151,8 +149,14 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
             const { dir, name } = splitFilePath(filePath)
             return (
               <li key={`${index}:${filePath}`}>
-                {dir && <span className="ask-file-dir">{dir}</span>}
-                <span className="ask-file-name">{name}</span>
+                {dir && (
+                  <span className="ask-file-dir">
+                    <FileName name={dir} />
+                  </span>
+                )}
+                <span className="ask-file-name">
+                  <FileName name={name} />
+                </span>
                 {prompt.kind === 'files' && (
                   <button
                     className="secondary"
@@ -172,7 +176,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
           })}
         </ul>
       )}
-      <p id="why">{isolated(why, [agent])}</p>
+      <p id="why">{why}</p>
       {scope !== null && <p className="ask-scope">{scope}</p>}
       {protocol === 'http:' && !isLocalHost(hostname) && (
         <p className="ask-warning">{ask.notEncrypted}</p>

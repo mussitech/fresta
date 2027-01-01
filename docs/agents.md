@@ -5,8 +5,8 @@ talks to the browser on the same computer and opens it on the first call. No por
 
 ## Connect
 
-Press **Connect your agents** on a new tab, or choose them in Settings, **Agents**
-(`fresta://settings/agents`). For each program, Fresta:
+Press **Connect your agents** on a new tab, or choose them in Settings, **Agents**,
+**Connect programs** (`fresta://settings/agents/connect`). For each program, Fresta:
 
 1. adds the MCP server `fresta` to its settings, for your user;
 2. installs the skill `fresta`, where the program supports skills;
@@ -85,22 +85,25 @@ Each tool describes itself to the agent. The definitions are in
   agent created makes it yours, and ends the permissions given for that account.
 - A question card names the site on a line of its own. The names in it, of the agent, the session and the
   account, are what programs and agents chose.
-- Settings, **Agents**, chooses what is not asked: nothing (**Always ask**), signing in with any saved
+- Settings, **Agents**, **Account access**, chooses what is not asked: nothing (**Always ask**), signing in with
+  any saved
   account (**Sign in without asking**), or also creating accounts (**Sign in and create accounts without
   asking**). An agent that works with nobody around needs one of the last two, or an "always" you already
   gave. Whoever had **Always allow** in 1.1.0 is on **Sign in without asking**.
-- Every permission kept is listed in Settings, **Agents**, and removed there. After a removal the list
+- Every permission kept is listed in Settings, **Agents**, **Permissions given**, and removed there. After a
+  removal the list
   says whether something else still allows it. The edit form of an account shows who can use it.
 - Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
   for. One that also let a program create accounts on the site shows as two, removed one at a time.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file, you chose
-  **Always on this site** for that site, or Settings, **Agents**, says **Send without asking**. A missing file, a
+  **Always on this site** for that site, or Settings, **Agents**, **Files**, says **Send without asking**. A
+  missing file, a
   folder or a file with no read access is an error, with nothing asked.
 - Downloads go to `Downloads/Fresta` without a question. With **Downloading files** on **Always ask**,
   the file has no path until the person says yes: `wait_for_download` says it is still waiting, or that it
   was refused. Do not try another way to get a refused file.
 - What you allow with **Always on this site**, for sending or downloading, covers every agent and project on that
-  site, and is listed in Settings, **Agents**, where it can be removed.
+  site, and is listed in Settings, **Agents**, **Permissions given**, where it can be removed.
 - Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
   tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
   recent `default` window, and moving a tab between windows preserves agent routing).
@@ -109,4 +112,4 @@ Each tool describes itself to the agent. The definitions are in
   control (refusing password, OTP, payment and blocked-frame fields).
 - When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
   follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
-  optional sound toggle) in Settings, **Agents**.
+  optional sound toggle) in Settings, **Agents**, **Alerts**.

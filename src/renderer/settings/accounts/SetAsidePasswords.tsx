@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import type { LoginInfo } from '../shared/logins.ts'
-import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { EYE, EYE_OFF } from './icons.tsx'
-import { useText } from './text.ts'
-import { usePassword } from './usePassword.ts'
+import type { LoginInfo } from '../../../shared/logins.ts'
+import { ConfirmDialog } from '../../ConfirmDialog.tsx'
+import { EYE, EYE_OFF } from '../../icons.tsx'
+import { useText } from '../../text.ts'
+import { usePassword } from '../../usePassword.ts'
 
 /** One of them, seen only when asked for, after the same check as the password in use. */
 function SetAsideRow({ id, index }: { id: string; index: number }) {
@@ -41,16 +41,22 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
   /** The list the person is asked about, by its revision. */
   const [askedAt, setAskedAt] = useState<number | null>(null)
   const [isCleared, setCleared] = useState(false)
-  const [isFailed, setFailed] = useState(false)
+  /** The revision of the list that could not be cleared. */
+  const [failedAt, setFailedAt] = useState<number | null>(null)
   const done = useRef<HTMLParagraphElement>(null)
+  const clear = useRef<HTMLButtonElement>(null)
   const count = login.setAside ?? 0
   const revision = login.setAsideRevision ?? 0
-  // The question was about another list: it closes, and says so.
-  const isStale = askedAt !== null && askedAt !== revision
+  // The question was about another list, open or refused: it closes, and says so.
+  const isStale = [askedAt, failedAt].some((at) => at !== null && at !== revision)
   useEffect(() => {
     // The button that asked for it is gone with the list.
     if (isCleared && count === 0) done.current?.focus()
   }, [isCleared, count])
+  useEffect(() => {
+    // The question closed by itself and took the focus with it.
+    if (isStale && document.activeElement === document.body) clear.current?.focus()
+  }, [isStale])
   if (count === 0) {
     return isCleared ? (
       <p className="card set-aside-done" ref={done} tabIndex={-1} role="status">
@@ -73,15 +79,16 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
       </ul>
       <div className="setting">
         <span>
-          {(isFailed || isStale) && (
+          {(failedAt !== null || isStale) && (
             <small role="alert">{isStale ? words.changed : words.failed}</small>
           )}
         </span>
         <button
+          ref={clear}
           type="button"
           className="secondary compact"
           onClick={() => {
-            setFailed(false)
+            setFailedAt(null)
             setAskedAt(revision)
           }}
         >
@@ -98,7 +105,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
                 setCleared(true)
               },
               () => {
-                setFailed(true)
+                setFailedAt(revision)
               },
             )
           }}

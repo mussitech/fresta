@@ -938,7 +938,6 @@ form[data-draft] .address-trailing {
   padding: 0 12px;
   font-size: 12px;
 }
-.agent-dot,
 .tab-group .dot.loading {
   background: var(--agent);
   opacity: 1;
@@ -2390,12 +2389,49 @@ html.hud.compact-hud #root {
 .ask-card p.ask-site {
   margin-block: -4px;
   color: var(--text);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.ask-site small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+/* In a row or a card of its own, the name gives way and its last extension never does. */
+:is(.download-name, .ask-file-name) .file-name {
+  display: flex;
+  align-items: flex-end;
+}
+:is(.download-name, .ask-file-name) .file-head {
+  flex: 0 1 auto;
+  min-width: min(3ch, 100%);
+  max-height: 6lh;
+  overflow: hidden auto;
+  text-overflow: ellipsis;
+}
+/* On a card nothing is cut: an extension with no room beside the name goes under it, whole. */
+.ask-file-name .file-name {
+  flex-wrap: wrap;
+}
+/* Spaces before the extension stay, in a row of one line too. */
+.download-name .file-head {
+  white-space: pre;
+}
+:is(.download-name, .ask-file-name) .file-extension {
+  flex: none;
+  /* The start of the name keeps its room beside an extension as long as the line. */
+  max-width: calc(100% - 3ch);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* Spaces in a file name are all shown: a run of them is not one. */
+.ask-card .file-name {
+  white-space: pre-wrap;
+}
 /* The end of a host moves to the next line whole; only one longer than a line breaks. */
-.ask-site span {
+.ask-site-end {
   display: inline-block;
   max-width: 100%;
 }
@@ -2444,6 +2480,12 @@ html.hud.compact-hud #root {
 }
 .ask-card header > div {
   min-width: 0;
+}
+/* The whole folder: two projects can begin and end alike. */
+.ask-where {
+  max-height: 6lh;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
 }
 .ask-files {
   display: flex;
@@ -3101,99 +3143,6 @@ html.hud.compact-hud #root {
 .with-panel .settings {
   right: 320px;
 }
-.settings nav {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 20px;
-  width: 244px;
-  padding: 28px 14px;
-  border-right: 1px solid var(--border-subtle);
-  overflow: auto;
-}
-/* One highlight, which slides to the section that is open. */
-.settings nav::before {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow:
-    inset 0 1px 0 #ffffff0f,
-    inset 0 0 0 1px var(--border-subtle);
-  position-anchor: --open-section;
-  transition: inset var(--motion-drawer) var(--ease-out);
-}
-.settings nav section {
-  display: grid;
-  gap: 2px;
-}
-.settings nav button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 38px;
-  padding: 0 10px 0 6px;
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.settings nav button:not([aria-current]):hover {
-  background: #ffffff08;
-  color: var(--text);
-}
-.settings nav [aria-current] {
-  color: var(--text);
-  anchor-name: --open-section;
-}
-.settings nav .app-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-control);
-  background: #ffffff0b;
-}
-.settings nav .app-icon .glyph {
-  width: 15px;
-  height: 15px;
-}
-.settings nav button:not([aria-current]):hover .app-icon {
-  background: #ffffff12;
-  color: var(--text);
-}
-.settings nav .label {
-  flex: 1;
-}
-.settings nav .count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: #ffffff0c;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  opacity: 1;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.settings nav [aria-current] .count {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-}
 .glyph {
   flex: none;
   width: 18px;
@@ -3203,6 +3152,10 @@ html.hud.compact-hud #root {
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+/* A title takes the focus only when what had it is gone: it is read out, not framed. */
+.settings h1:focus {
+  outline: none;
 }
 .settings main {
   display: flex;
@@ -3214,6 +3167,8 @@ html.hud.compact-hud #root {
   /* Below, room for the card of an agent at work. */
   padding: 32px 32px 112px;
   overflow: auto;
+  /* With a scrollbar or without, the content starts at the same place. */
+  scrollbar-gutter: stable;
 }
 .settings main > * {
   flex: none;
@@ -3238,7 +3193,8 @@ html.hud.compact-hud #root {
 .settings main > header > .header-actions {
   grid-area: 1 / 2 / 3;
 }
-.settings :is(h1, h2, p, ul) {
+/* Only as strong as the screen: a class of its own on one of these wins. */
+.settings :where(h1, h2, p, ul) {
   margin: 0;
   padding: 0;
 }
@@ -3253,7 +3209,6 @@ html.hud.compact-hud #root {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-h2.group-label,
 h3.group-label {
   margin: 0;
   padding: 0 10px 6px;
@@ -3855,14 +3810,14 @@ button.chip {
   font-weight: 600;
   letter-spacing: 0.03em;
 }
-.settings .grants {
+.settings .grants:not(.card) {
   margin-top: -8px;
   border-radius: 12px;
   background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
   list-style: none;
 }
-.settings .site-rules {
+.settings .grants.site-rules {
   margin: 0 16px 16px;
 }
 .grants li {
@@ -4112,9 +4067,6 @@ button.chip {
   flex: 1;
   color: #ff9d93;
 }
-.may-title {
-  border-bottom: 1px solid var(--border-subtle);
-}
 .choices {
   display: grid;
   gap: 2px;
@@ -4200,7 +4152,6 @@ button.chip {
 .settings .record-note {
   display: flex;
   gap: 10px;
-  margin: 0 16px 16px;
   padding: 10px 12px;
   border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--warning) 10%, transparent);
@@ -4213,15 +4164,6 @@ button.chip {
   width: 16px;
   height: 16px;
   color: var(--warning);
-}
-.record > .setting {
-  padding-bottom: 12px;
-}
-.record-search {
-  padding: 0 16px 16px;
-}
-.settings .record .grants {
-  margin: 0 16px 12px;
 }
 .grants li.site-head {
   gap: 10px;
@@ -4288,29 +4230,6 @@ button.chip {
 .permission.removed strong {
   color: var(--text);
 }
-.record-empty {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  margin: 0 16px 16px;
-  padding: 28px 16px;
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-  color: var(--muted);
-  text-align: center;
-}
-.record-empty .glyph {
-  width: 28px;
-  height: 28px;
-  margin-bottom: 6px;
-  color: var(--accent);
-  stroke-width: 1.2;
-}
-.record-empty strong {
-  color: var(--text);
-  font-weight: 600;
-}
 .setting.quiet-link {
   flex-wrap: wrap;
   min-height: 0;
@@ -4321,6 +4240,11 @@ button.chip {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.access-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .settings .access-head h2 {
   font-size: 13px;
@@ -4392,9 +4316,6 @@ button.chip {
   }
 }
 @container (width < 560px) {
-  .settings .record .grants {
-    margin-inline: 8px;
-  }
   .grants li.permission {
     gap: 8px;
     padding-inline: 8px;
@@ -4414,37 +4335,11 @@ button.chip {
     margin: 2px 0 0;
     white-space: normal;
   }
-  .settings .record-note,
-  .record-search {
-    margin-inline: 8px;
-  }
-  .record-search {
-    padding-inline: 0;
-  }
   .settings .may .app-icon {
     display: none;
   }
-  .settings nav + main {
-    padding-inline: 12px;
-  }
 }
 @container (width < 760px) {
-  .settings nav {
-    gap: 12px;
-    width: 64px;
-    padding: 28px 10px;
-  }
-  .settings nav button {
-    justify-content: center;
-    padding: 0;
-  }
-  .settings nav :is(.group-label, .label, .count) {
-    display: none;
-  }
-  .settings nav section + section {
-    padding-top: 12px;
-    border-top: 1px solid var(--border-subtle);
-  }
   .settings main {
     padding: 32px 20px 112px;
   }
@@ -4453,6 +4348,12 @@ button.chip {
   .account-form {
     grid-template-columns: 1fr;
   }
+}
+/* By the width of the card, not of the window: the menu and the agents' panel take from it too. */
+.account-list {
+  container: account-list / inline-size;
+}
+@container account-list (width < 620px) {
   .account {
     flex-wrap: wrap;
     padding-left: 16px;
@@ -5323,10 +5224,10 @@ button.chip {
   min-width: 0;
   font-weight: 500;
 }
+/* Who downloaded it stays whole up to a part of the row; the rest of the room is for the name. */
 .download-agent {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 180px;
+  flex: none;
+  max-width: min(180px, 30%);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -5374,11 +5275,6 @@ button.chip {
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-.download-meta > * + *::before {
-  content: '·';
-  margin: 0 6px;
-  opacity: 0.6;
 }
 .download-time {
   flex: none;
@@ -5503,8 +5399,13 @@ button.chip {
   gap: 6px;
   line-height: 18px;
 }
+/* Too narrow for both, who downloaded it goes under the name. */
+.downloads-popover-row .download-title {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .downloads-popover-row .download-agent {
-  max-width: 108px;
+  max-width: min(108px, 100%);
   line-height: 16px;
 }
 .downloads-popover-row .download-meta {
@@ -5517,16 +5418,28 @@ button.chip {
 .downloads-popover-row .download-meta > * {
   flex: none;
 }
-.downloads-popover-row .download-meta > * + *::before {
-  margin: 0 5px;
-}
-.downloads-popover-row .download-meta > .download-host,
-.downloads-popover-row .download-meta > .download-status {
-  flex: 0 1 auto;
+/* The site only takes what is left over. */
+.downloads-popover-row .download-meta > .download-host {
+  flex: 1 1 0;
   min-width: 0;
   max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Short of room, the status stays: it says why a row has no file. */
+.downloads-popover-row .download-meta > .download-status,
+.downloads-popover-row .download-meta > .download-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.downloads-popover-row .download-meta > .download-status {
+  flex: 0 1 auto;
+}
+/* The date takes the leftover before the site does, up to its own width. */
+.downloads-popover-row .download-meta > .download-time {
+  flex: 1000 1 0;
+  max-width: max-content;
 }
 .downloads-popover-row .download-actions {
   gap: 2px;
@@ -5700,13 +5613,12 @@ button.chip {
 .import-notice-close:hover {
   color: var(--text);
 }
-@container (width < 560px) {
+@container (width < 820px) {
   .settings main > .accounts-header,
   .settings main > .extensions-header {
     grid-template-columns: 1fr;
   }
-  .accounts-header .header-actions,
-  .extensions-header .header-actions {
+  .settings main > :is(.accounts-header, .extensions-header) > .header-actions {
     grid-area: auto;
     flex-wrap: wrap;
     margin-top: 10px;
@@ -7182,10 +7094,19 @@ button.chip {
   font-size: 12px;
   line-height: 1.4;
 }
-.profile-card-meta > * + *::before {
+/* Every item carries its separator before it; the one that starts a line falls outside and is cut. */
+.download-meta,
+.profile-card-meta {
+  margin-left: -14px;
+  clip-path: inset(0 0 0 14px);
+}
+.download-meta > *::before,
+.profile-card-meta > *::before {
   content: '·';
-  margin: 0 7px;
-  opacity: 0.55;
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  opacity: 0.6;
 }
 .profile-windows.live {
   color: var(--accent);
@@ -7206,10 +7127,6 @@ button.chip {
   width: 14px;
   height: 14px;
 }
-.profile-edit-btn[aria-expanded='true'] {
-  background: #ffffff1e;
-  box-shadow: inset 0 0 0 1px var(--border-overlay);
-}
 .profile-delete-btn {
   width: 32px;
   height: 32px;
@@ -7224,9 +7141,7 @@ button.chip {
 .profile-inline-edit {
   display: grid;
   gap: 12px;
-  padding: 12px 16px 14px 66px;
-  border-top: 1px solid var(--border-subtle);
-  background: #ffffff04;
+  padding: 16px;
 }
 .profile-inline-fields {
   display: grid;
@@ -7661,9 +7576,6 @@ button.chip {
     width: 100%;
     justify-content: flex-end;
     padding-left: 50px;
-  }
-  .profile-inline-edit {
-    padding-left: 16px;
   }
   .profile-inline-fields {
     grid-template-columns: minmax(0, 1fr);

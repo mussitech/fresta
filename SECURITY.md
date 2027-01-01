@@ -27,15 +27,17 @@ reproduce it. Only the latest release gets fixes.
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
-  Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
+  Settings, **Privacy**, **Site permissions**, takes any answer back. What Fresta does not know how to ask for
+  is refused.
 - **Agents ask before they use an account.** "This time" is one sign-in or one new account, by the
   agent that asked, and "Change it" one password change. The card names the site on a line of its own,
   apart from the names that agents choose. **"Always on this site" is broad:** every program that
   connects, in every folder, with every account of that site, also ones saved later. It is kept in the
-  vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
+  vault, with the date it was given, and you can take it back in Settings, **Agents**, **Permissions given**,
+  which lists every
   permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
-  **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
+  **Agents**, **Account access**, can turn the question off on all sites, for signing in only or also for creating accounts.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.
@@ -48,7 +50,7 @@ reproduce it. Only the latest release gets fixes.
   file. **This time** is for one send of those files. Fresta makes one private copy of each for the
   question: **Show in folder** on the card shows it, marked on macOS and Windows as a downloaded file,
   and it is what is sent, whatever happens to the file meanwhile. **Always on this site** lets every agent and
-  project send any file to that site. Settings, **Agents**, can also turn the question off for all
+  project send any file to that site. Settings, **Agents**, **Files**, can also turn the question off for all
   sites; then a page that tricks an agent can take any file you can read. Without the question, the file
   goes from where it is, with no copy.
   Not covered: a public name, a tunnel, your router's public address that leads back to this computer
@@ -58,7 +60,8 @@ reproduce it. Only the latest release gets fixes.
   without a yes, or five minutes after a yes that no call used; the ones sent, when the profile closes
   (after a crash, when it opens again). Where the disk cannot mark the copy the card shows,
   that file is not sent.
-- **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
+- **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**, **Files**),
+  the
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
@@ -85,8 +88,9 @@ reproduce it. Only the latest release gets fixes.
   A file held for your yes is marked before it gets its name in `Downloads/Fresta`; one saved straight to
   its folder has its name there for a moment before the mark. A disk that cannot hold the mark keeps the
   file without it. Not marked: what is left of a download that did not finish. Linux has no such mark.
-- **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
-  you can remove it. Without a working vault, **Always on this site** cannot be kept and you are asked again.
+- **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, **Permissions
+  given**,
+  where you can remove it. Without a working vault, **Always on this site** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
   and agents download without asking: 1.1.0 has no such question.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.

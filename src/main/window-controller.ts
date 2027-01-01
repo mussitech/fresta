@@ -39,13 +39,16 @@ import {
   type ProfileSummary,
 } from '../shared/profiles.ts'
 import {
-  activeSettingsSection,
   normalizeAdBlockHost,
   parseAppSettings,
   SEARCH_ENGINES,
-  settingsSectionOf,
   siteHostOf,
 } from '../shared/settings.ts'
+import {
+  activeSettingsSection,
+  type SettingsSection,
+  settingsSectionOf,
+} from '../shared/settings-screens.ts'
 import {
   PANEL_WIDTH,
   TAB_ROW_HEIGHT,
@@ -703,7 +706,7 @@ export class WindowController {
               this.tabs.open(url)
             },
             openExtensionsSettings: () => {
-              void this.handleCommand({ type: 'open-settings', section: 'extensions' })
+              void this.handleCommand({ type: 'open-settings', section: 'browser/extensions' })
             },
             isPinnedTab: (tabId) => this.tabs.isPinned(tabId),
           },
@@ -991,7 +994,7 @@ export class WindowController {
       window: this.window,
       downloadsOpen: this.#downloadsOpen,
       settingsDownloadsActive:
-        this.#settingsTab?.active === true && this.#settingsTab.section === 'downloads',
+        this.#settingsTab?.active === true && this.#settingsTab.section === 'library/downloads',
     })
   }
 
@@ -1462,12 +1465,9 @@ export class WindowController {
       case 'open-settings':
         this.#dismissToolbarPopovers()
         this.filler.close()
-        this.#showSettings({
-          section: activeSettingsSection(
-            command.section ?? this.#settingsTab?.section ?? 'accounts',
-          ),
-          active: true,
-        })
+        this.#openSettings(
+          activeSettingsSection(command.section ?? this.#settingsTab?.section ?? 'accounts'),
+        )
         if (!HIDDEN && !this.window.isFocused()) {
           this.window.show()
           this.window.focus()
@@ -2399,7 +2399,7 @@ export class WindowController {
           this.#loginDraft() !== null
         ) {
           this.#beforeDraft = this.#settingsTab
-          this.#showSettings({ section: 'accounts', active: true })
+          this.#openSettings('accounts')
         }
         return
       }
@@ -2585,7 +2585,7 @@ export class WindowController {
         }
         if (command.type === 'navigate') {
           if (settingsSection) {
-            this.#showSettings({ section: settingsSection, active: true })
+            this.#openSettings(settingsSection)
             return
           }
           // The page behind the settings is not the one the person means to replace.
@@ -2818,6 +2818,11 @@ export class WindowController {
     this.#settingsTab = next
     this.tabs.setCovered(next?.active ?? false)
     if (!next && this.tabs.isEmpty) this.tabs.open()
+  }
+
+  #openSettings(section: SettingsSection): void {
+    const asked = (this.#settingsTab?.asked ?? 0) + 1
+    this.#showSettings({ section, active: true, asked })
   }
 
   #leaveSettings(): void {

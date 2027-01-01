@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   siteOf,
+  signInAccessOf,
+  type AccessScreen,
   conflictsOf,
   editedSignIn,
+  typedInto,
   type AccountField,
   type AgentPermission,
   type Edits as FieldEdits,
@@ -10,14 +13,16 @@ import {
   type LoginInfo,
   type ShownAccount,
   type SiteInfo,
-} from '../shared/logins.ts'
-import type { AgentAccounts } from '../shared/settings.ts'
-import { ORBIT } from './icons.tsx'
-import { messageOf } from './message-of.ts'
-import { Monogram } from './Monogram.tsx'
-import { SecretInput } from './SecretInput.tsx'
+} from '../../../shared/logins.ts'
+import type { AgentAccounts } from '../../../shared/settings.ts'
+import { visible } from '../../../shared/unseen.ts'
+import { ORBIT } from '../../icons.tsx'
+import { messageOf } from '../../message-of.ts'
+import { Monogram } from '../../Monogram.tsx'
+import { SecretInput } from '../../SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
-import { useText } from './text.ts'
+import { useText } from '../../text.ts'
+import { useSettingsTitles } from '../titles.ts'
 
 interface Props {
   start: LoginForm
@@ -36,46 +41,43 @@ interface Props {
 interface AccessProps {
   permissions: AgentPermission[]
   level: AgentAccounts
-  isByAgent: boolean
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>
 }
 
 /** Who gets in without asking. It only shows: permissions live in Settings, Agents. */
-function Access({ permissions, level, isByAgent }: AccessProps) {
+function Access({ permissions, level, login }: AccessProps) {
   const { accountForm, agents, locale } = useText()
   const words = accountForm.access
+  const titles = useSettingsTitles()
   const { record, may } = agents
   const dateOf = (at: number): string =>
     new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-  // Creating on a site covers signing in only to what agents created.
-  const covering = permissions
-    .filter(({ action }) => action === 'sign-in' || isByAgent)
-    .toSorted((one, other) => Number(one.action === 'create') - Number(other.action === 'create'))
-  const site = covering.find(({ agent }) => agent === null)
-  // A permission of one program to create accounts, from 1.1.0, signs in to none.
-  const own = new Map(
-    covering.flatMap(({ action, agent, at }) =>
-      action !== 'sign-in' || agent === null
-        ? []
-        : [[`${agent.name} in ${agent.folder}`, { ...agent, at }] as const],
-    ),
-  )
-  const isNobody = level === 'ask' && !site && own.size === 0
+  const { grants, screens } = signInAccessOf(permissions, login, level)
+  // With nothing that allows, the general choice is where to start.
+  const places: AccessScreen[] = screens.length > 0 ? screens : ['agents/accounts']
+  const [first = '', second] = places.map((place) => titles.screens[place])
+  const change = second === undefined ? words.change(first) : words.changeBoth(first, second)
   return (
     <>
       <div className="wide form-part access-head">
         <div>
           <h2>{words.title}</h2>
-          <small>{isNobody ? words.none : words.change}</small>
+          <small>{screens.length === 0 ? words.none : change}</small>
         </div>
-        <button
-          type="button"
-          className="secondary compact"
-          onClick={() => void window.browser.run({ type: 'open-settings', section: 'agents' })}
-        >
-          {words.open}
-        </button>
+        <div className="access-places">
+          {places.map((place) => (
+            <button
+              key={place}
+              type="button"
+              className="secondary compact"
+              onClick={() => void window.browser.run({ type: 'open-settings', section: place })}
+            >
+              {words.open(titles.screens[place])}
+            </button>
+          ))}
+        </div>
       </div>
-      {!isNobody && (
+      {screens.length > 0 && (
         <ul className="wide grants">
           {level !== 'ask' && (
             <li className="who-row">
@@ -87,28 +89,27 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
               <span className="chip">{words.general}</span>
             </li>
           )}
-          {site && (
-            <li className="who-row">
-              <span className="permission-icon">{ORBIT}</span>
+          {grants.map(({ id, action, agent, at }) => (
+            <li key={id} className="who-row">
+              {agent ? (
+                <Monogram host={agent.name} />
+              ) : (
+                <span className="permission-icon">{ORBIT}</span>
+              )}
               <span className="grant">
-                <strong>{record.allAgents}</strong>
-                <small>{site.at === null ? record.undated : words.since(dateOf(site.at))}</small>
+                <strong>{agent ? <bdi>{agent.name}</bdi> : record.allAgents}</strong>
+                {agent ? (
+                  <small>
+                    <bdi>{visible(agent.folder)}</bdi> · {at === null ? record.undated : dateOf(at)}
+                  </small>
+                ) : (
+                  <small>
+                    {action === 'create' && `${record.create} · `}
+                    {at === null ? record.undated : words.since(dateOf(at))}
+                  </small>
+                )}
               </span>
-              <span className="chip">{words.site}</span>
-            </li>
-          )}
-          {[...own].map(([key, { name, folder, at }]) => (
-            <li key={key} className="who-row">
-              <Monogram host={name} />
-              <span className="grant">
-                <strong>
-                  <bdi>{name}</bdi>
-                </strong>
-                <small>
-                  <bdi>{folder}</bdi> · {at === null ? record.undated : dateOf(at)}
-                </small>
-              </span>
-              <span className="chip">{words.account}</span>
+              <span className="chip">{agent ? words.account : words.site}</span>
             </li>
           ))}
         </ul>
@@ -239,21 +240,12 @@ export function AccountForm(props: Props) {
   const behind = (names: AccountField[]): AccountField[] =>
     names.includes('kind') || names.includes('password') ? [...names, 'kind', 'password'] : names
   const type = (field: AccountField, value: string, site?: string): void => {
-    setEdits((before) => {
-      const fields = new Map(before.fields)
-      const was = fields.get(field)?.was ?? now
-      // Back to what it showed is no change.
-      const isBack =
-        field === 'password' || field === 'code'
-          ? value === ''
-          : value === (field === 'domains' ? textOf(was).domains : was[field])
-      if (isBack) {
-        fields.delete(field)
-        // Back to signing in by email, which has no password field: what was typed goes with it.
-        if (field === 'kind' && value === 'email') fields.delete('password')
-      } else fields.set(field, { value, was })
-      return { fields, site: site ?? before.site }
-    })
+    const shows = (account: ShownAccount): string =>
+      field === 'domains' ? textOf(account).domains : String(account[field])
+    setEdits((before) => ({
+      fields: typedInto(before.fields, field, value, now, shows),
+      site: site ?? before.site,
+    }))
   }
   const field = (key: 'name' | 'username' | 'password' | 'code') => ({
     value: form[key],
@@ -359,9 +351,7 @@ export function AccountForm(props: Props) {
           }
         }}
       />
-      {start.id !== undefined && (
-        <Access permissions={permissions} level={level} isByAgent={saved?.byAgent === true} />
-      )}
+      {saved && <Access permissions={permissions} level={level} login={saved} />}
       {isAsked && (
         <label className="check wide">
           <input

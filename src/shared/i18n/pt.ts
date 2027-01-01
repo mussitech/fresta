@@ -186,19 +186,30 @@ export const pt: Texts = {
       `${path} tem um formato que este navegador não conhece, por isso não foi alterado`,
   },
   settings: {
-    groups: { access: 'Acesso', library: 'Biblioteca', browser: 'Navegador' },
-    browsing: 'Navegação',
+    library: 'Biblioteca',
+    browser: 'Navegador',
     privacy: 'Privacidade',
     about: 'Sobre',
+    files: 'Arquivos',
+    accountAccess: 'Acesso às contas',
+    permissions: 'Permissões dadas',
+    alerts: 'Alertas',
+    connect: 'Conectar programas',
+    appearance: 'Idioma e aparência',
+    start: 'Início e busca',
+    adBlocking: 'Bloqueio de anúncios',
+    sitePermissions: 'Permissões de sites',
+    clearData: 'Limpar dados',
     breadcrumb: 'Caminho',
   },
   agents: {
-    intro: 'Usam este navegador em segundo plano e o abrem quando está fechado.',
+    intro: 'Os agentes usam este navegador em segundo plano e o abrem quando está fechado.',
+    accountsIntro: 'O que os agentes deste perfil podem fazer com contas sem perguntar.',
+    filesIntro: 'O que os agentes deste perfil podem enviar e baixar sem perguntar.',
+    alertsIntro: 'Como o Fresta chama você quando um agente está esperando.',
     hereNow: 'Aqui agora',
     may: {
-      title: 'O que os agentes podem fazer',
-      hint: 'Para todos os agentes deste perfil.',
-      accounts: 'Contas',
+      accounts: 'Entrar e criar contas',
       account: {
         ask: {
           name: 'Sempre perguntar',
@@ -237,13 +248,12 @@ export const pt: Texts = {
       failed: 'Não foi possível mudar o que os agentes podem fazer. Tente de novo.',
     },
     record: {
-      title: 'Permissões que você deu',
       hint: 'Remova uma para retirá-la.',
       emptyHint: 'Cada “Sempre neste site” aparece aqui.',
       none: 'Nenhuma permissão ainda',
       noneHint: 'Os agentes perguntam antes, e você decide.',
       noneSaved: 'Nenhuma permissão guardada',
-      noneSavedHint: 'Pela escolha acima, ninguém precisa pedir.',
+      noneSavedHint: 'Pelas suas escolhas gerais, ninguém precisa pedir.',
       unreadableHint: 'O que você liberou para um site ou outro não pode ser mostrado nem usado.',
       search: 'Buscar permissões',
       searchHint: 'Buscar site, agente ou projeto',
@@ -258,13 +268,14 @@ export const pt: Texts = {
       inFolder: (agent, folder) => `${agent} em ${folder}`,
       undated: 'sem data registrada',
       covered: 'Já liberado para todos',
-      coveredNote: 'A escolha acima já libera as marcadas.',
+      coveredNote: 'Suas escolhas gerais já liberam as marcadas.',
       remove: (permission, site) => `Remover “${permission}” em ${site}`,
       removed: 'Removida. Os agentes vão perguntar de novo.',
       removedFor: (agent) => `Removida. ${agent} vai perguntar de novo.`,
+      removedOnly: 'Removida.',
       removedStill: 'Removida. Outra permissão ainda libera isso.',
       removedPartly: 'Removida. Parte disso continua liberada.',
-      removedCovered: 'Removida. A escolha acima continua liberando.',
+      removedCovered: 'Removida. Sua escolha geral continua liberando.',
       failed: 'Não foi possível remover a permissão. Tente de novo.',
     },
     attention: 'Quando um agente precisar de você',
@@ -345,10 +356,11 @@ export const pt: Texts = {
     remove: 'Remover da lista',
     byAgent: (agent) => `Por ${agent}`,
     unknownSize: 'Tamanho desconhecido',
+    notFoundHint: 'Tente parte do nome do arquivo ou do endereço.',
   },
   profiles: {
-    intro:
-      'Mantenha trabalho, pessoal e clientes separados. Cada perfil tem suas próprias abas, contas, favoritos, histórico e cookies.',
+    intro: 'Separe trabalho, pessoal e clientes, cada um com suas abas, contas e cookies.',
+    editIntro: 'Nome, cor e foto.',
     defaultBadge: 'Padrão',
     defaultAgentsBadge: 'Padrão · Agentes',
     isolatedBadge: 'Isolado',
@@ -417,6 +429,7 @@ export const pt: Texts = {
   },
   browsing: {
     intro: 'Com o que o navegador abre e para onde vão as pesquisas.',
+    appearanceIntro: 'O idioma do Fresta e o que fica abaixo da barra de endereço.',
     language: 'Idioma',
     languageHint: 'Do navegador. Cada site escolhe o seu',
     systemLanguage: 'O mesmo do sistema',
@@ -483,7 +496,6 @@ export const pt: Texts = {
     oldCopy: 'Uma cópia antiga destes dados continua no seu computador',
     oldCopyText: (files: string, folder: string): string =>
       `O Fresta manteve ou não conseguiu apagar estes arquivos de uma versão anterior: ${files}. Eles estão em ${folder}. Apague-os à mão se não precisar mais deles.`,
-    intro: 'O que os sites podem usar e o que guardam neste computador.',
     adBlock: 'Bloqueador de anúncios e rastreadores',
     adBlockHint: 'Bloqueia redes de anúncios e rastreadores conhecidos ao abrir páginas.',
     adBlockOn: 'Ativado',
@@ -495,6 +507,7 @@ export const pt: Texts = {
     data: 'Dados de navegação',
     dataHint:
       'Cookies, cache, histórico e o que os sites guardaram. Você sai de todos os sites. Contas salvas e permissões dos agentes ficam.',
+    clearIntro: 'Recomece do zero com o que os sites deixaram neste computador.',
     agentsLink: 'Permissões dos agentes ficam em Agentes.',
     openAgents: 'Abrir Agentes',
     clear: {
@@ -660,9 +673,11 @@ export const pt: Texts = {
     siteHint: 'Vale para todas as contas dele. Tudo aqui é opcional.',
     access: {
       title: 'Quem pode usar esta conta',
-      change: 'Para mudar, vá em Agentes.',
+      change: (screen) => `Para mudar, vá em ${screen}.`,
+      changeBoth: (one, other) =>
+        `Está liberado em dois lugares. Mude nos dois: ${one} e ${other}.`,
       none: 'Nenhum agente. Eles perguntam antes.',
-      open: 'Abrir Agentes',
+      open: (screen) => `Abrir ${screen}`,
       since: (date) => `desde ${date}`,
       site: 'Permissão do site',
       general: 'Escolha geral',
@@ -743,7 +758,6 @@ export const pt: Texts = {
     once: 'Só desta vez',
     systemBlocks: (name) =>
       `O sistema não está deixando o Fresta usar: ${name}. Libere em Ajustes do Sistema, Privacidade e Segurança.`,
-    title: 'O que cada site pode usar',
     hint: 'As respostas que você deu. Sem uma, o site precisa pedir.',
     none: 'Nenhum site pediu nada ainda.',
     answers: {
@@ -752,32 +766,33 @@ export const pt: Texts = {
       always: 'Sempre permitido',
     },
     forget: (name, site) => `Esquecer a resposta sobre ${name} em ${site}`,
+    noneHint: 'Um site pergunta quando precisa da câmera, da sua localização ou de algo assim.',
   },
   ask: {
-    use: (agent, site) => `${agent} quer entrar em ${site}`,
-    useWhy: (agent) => `${agent} poderá agir como esta conta, sem ver a senha.`,
+    use: (agent, site) => `“${agent}” quer entrar em ${site}`,
+    useWhy: 'Este agente poderá agir como esta conta, sem ver a senha.',
     useAlways: '“Sempre neste site” vale para todas as contas deste site e todos os seus agentes.',
     files: (agent, count, site) =>
-      `${agent} quer enviar ${count === 1 ? 'um arquivo' : `${count} arquivos`} para ${site}`,
+      `“${agent}” quer enviar ${count === 1 ? 'um arquivo' : `${count} arquivos`} para ${site}`,
     filesWhy: 'O site fica com uma cópia.',
     filesAlways:
       '“Sempre neste site” deixa todos os seus agentes enviarem qualquer arquivo para cá.',
     download: (agent, count, site) =>
-      `${agent} quer baixar ${count === 1 ? 'um arquivo' : `${count} arquivos`}${site && ` de ${site}`}`,
-    downloadWhy: (agent, count) =>
-      `${agent} poderá ler ${count === 1 ? 'o arquivo' : 'os arquivos'}.`,
+      `“${agent}” quer baixar ${count === 1 ? 'um arquivo' : `${count} arquivos`}${site && ` de ${site}`}`,
+    downloadWhy: (count) => `Este agente poderá ler ${count === 1 ? 'o arquivo' : 'os arquivos'}.`,
     downloadAlways:
       '“Sempre neste site” deixa todos os seus agentes baixarem qualquer arquivo daqui.',
-    add: (agent) => `${agent} precisa de uma conta`,
-    addWhy: (agent) =>
-      `Fica salva neste navegador. ${agent} pode entrar com ela desta vez, e nunca vê a senha.`,
-    new: (agent, site) => `${agent} quer criar uma conta em ${site}`,
+    add: (agent) => `“${agent}” precisa de uma conta`,
+    addWhy:
+      'Fica salva neste navegador. Este agente pode entrar com ela desta vez, e nunca vê a senha.',
+    new: (agent, site) => `“${agent}” quer criar uma conta em ${site}`,
     newAlways:
       '“Sempre neste site” deixa todos os seus agentes criarem contas aqui e entrarem nas criadas por agentes.',
-    newWhy: (agent) => `O Fresta cria e guarda a senha; ${agent} não a vê.`,
-    change: (agent) => `Deixar ${agent} trocar esta senha?`,
-    changeWhy: (agent) =>
-      `O navegador cria a nova; ${agent} nunca a vê. A antiga continua salva até o site aceitar a troca.`,
+    newWhy: 'O Fresta cria e guarda a senha; este agente não a vê.',
+    change: (agent) => `Deixar “${agent}” trocar esta senha?`,
+    changeWhy:
+      'O navegador cria a nova; este agente nunca a vê. A antiga continua salva até o site aceitar a troca.',
+    site: 'Site',
     alwaysHere: 'Sempre aqui',
     moreOptions: 'Mais opções',
     worksIn: (folder) => `Trabalha em ${folder}`,

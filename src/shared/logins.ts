@@ -72,13 +72,20 @@ export interface Choices {
   agentDownloads: Settings['agentDownloads']
 }
 
+/** The same, for what is done with accounts. */
+export const isAccountAllowedByChoice = (
+  action: 'sign-in' | 'create',
+  level: AgentAccounts,
+): boolean => (action === 'sign-in' ? level !== 'ask' : level === 'create')
+
 /** Whether the choice in Settings, Agents, for all agents allows this by itself. */
 export function isAllowedByChoice(
   action: AgentAction,
   { agentAccounts, agentUploads, agentDownloads }: Choices,
 ): boolean {
-  if (action === 'sign-in') return agentAccounts !== 'ask'
-  if (action === 'create') return agentAccounts === 'create'
+  if (action === 'sign-in' || action === 'create') {
+    return isAccountAllowedByChoice(action, agentAccounts)
+  }
   return (action === 'upload' ? agentUploads : agentDownloads) === 'any-site'
 }
 
@@ -104,6 +111,33 @@ export function permissionsToUse(
       origin === login.origin &&
       (account === null || account.id === login.id),
   )
+}
+
+/** What a permission of a whole site must be to sign in: creating covers what agents created. */
+export const signInSiteActions = (byAgent: boolean): readonly AgentAction[] =>
+  byAgent ? ['sign-in', 'create'] : ['sign-in']
+
+export type AccessScreen = 'agents/accounts' | 'agents/permissions'
+
+/**
+ * Everything that lets agents sign in to an account without asking, and each screen where one of
+ * those is taken back: what the person is shown, by the rule that decides for an agent.
+ */
+export function signInAccessOf(
+  permissions: readonly AgentPermission[],
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+  level: AgentAccounts,
+): { isChosen: boolean; grants: AgentPermission[]; screens: AccessScreen[] } {
+  const siteActions = signInSiteActions(login.byAgent)
+  // A permission of one program to create accounts, from 1.1.0, signs in to none.
+  const grants = permissionsToUse(permissions, login).filter(({ action, agent }) =>
+    agent === null ? siteActions.includes(action) : action === 'sign-in',
+  )
+  const isChosen = isAccountAllowedByChoice('sign-in', level)
+  const screens: AccessScreen[] = []
+  if (isChosen) screens.push('agents/accounts')
+  if (grants.length > 0) screens.push('agents/permissions')
+  return { isChosen, grants, screens }
 }
 
 /** The usual environments, in order; any other name works too. */
@@ -186,6 +220,30 @@ export function editedSignIn(
   return { kind, password: kind === 'password' ? (typed?.value ?? '') : '', shown }
 }
 
+/**
+ * The edits after the person typed or chose `value` in a field while the account is as `now`.
+ * `shows` is what that field holds for an account.
+ */
+export function typedInto(
+  edits: Edits,
+  field: AccountField,
+  value: string,
+  now: ShownAccount,
+  shows: (account: ShownAccount) => string,
+): Edits {
+  const fields = new Map(edits)
+  // A choice is made on what is on screen now; typing goes on from what it began with.
+  const was = field === 'kind' ? now : (fields.get(field)?.was ?? now)
+  // Back to what it showed is no change.
+  const isBack = field === 'password' || field === 'code' ? value === '' : value === shows(was)
+  if (isBack) {
+    fields.delete(field)
+    // Back to signing in by email, which has no password field: what was typed goes with it.
+    if (field === 'kind' && value === 'email') fields.delete('password')
+  } else fields.set(field, { value, was })
+  return fields
+}
+
 /** What the person changed in the editor. An empty secret keeps the saved one. */
 function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, boolean> {
   const { site } = form
@@ -221,9 +279,11 @@ export function conflictsOf(
   return FIELDS.flatMap((field) => {
     const isChanged = changed[field]
     const isElsewhere = String(now[field]) !== String(shown[field])
-    // A secret cannot be compared: any other change of it counts.
+    // A secret cannot be compared: any other change of it counts. Except that by email there is none.
     const isSame =
-      field !== 'password' && field !== 'code' && String(typed[field]) === String(now[field])
+      field === 'password'
+        ? form.kind === 'email' && now.kind === 'email'
+        : field !== 'code' && String(typed[field]) === String(now[field])
     return isChanged && isElsewhere && !isSame ? [field] : []
   })
 }
