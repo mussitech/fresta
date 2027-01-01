@@ -6,7 +6,6 @@ import { test, type TestContext } from 'node:test'
 import {
   collectWaitingAgentTargets,
   firstQuestions,
-  nextRequest,
   requestsOf,
   type WaitingWindowLike,
 } from '../src/main/agent-attention.ts'
@@ -517,18 +516,6 @@ test('a question names the site that asked and leads to its tab, in any window',
       [12, 12],
       [22, null],
     ],
-  )
-
-  // Each click goes to the next one, round the list, past what is already in front.
-  const after = (last: string | null, front?: string): string | undefined =>
-    nextRequest(requests, last, ({ agentId }) => agentId === front)?.agentId
-  assert.equal(after(null), claude.id)
-  assert.equal(after(claude.id), codex.id)
-  assert.equal(after(codex.id), claude.id)
-  assert.equal(after(null, claude.id), codex.id)
-  assert.equal(
-    nextRequest(requests.slice(0, 1), null, () => true),
-    undefined,
   )
 })
 

@@ -1082,6 +1082,15 @@ export function TabStrip({
     }
   }, [])
 
+  // By the tab, not by its group: the request stays open on a tab the agent let go of.
+  const askedIds = new Set(
+    agents.map((agent) =>
+      agent.connected && (agent.needs !== null || agent.question !== undefined)
+        ? agent.asked?.id
+        : undefined,
+    ),
+  )
+
   const groupedTabs: { group: [TabState, ...TabState[]]; startIndex: number }[] = []
   let nextSlot = 0
   for (const group of groupTabs(tabs)) {
@@ -1125,6 +1134,7 @@ export function TabStrip({
                   tab={tab}
                   active={tab.id === activeId}
                   busy={false}
+                  asked={askedIds.has(tab.id)}
                   arrived={tab.id === arrivedId}
                   entering={enteringTabIds.has(tab.id)}
                   presentation={presentationOfTab(tab.id, drag, activeSettling, effectiveTornOffId)}

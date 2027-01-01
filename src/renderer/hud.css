@@ -326,9 +326,23 @@ html.hud.compact-hud #root {
   color: var(--muted);
   font-size: 12px;
 }
-.hud-asked > .label {
+.hud-asked-page {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Two lines, as the account, which tells one tab from another, is often at the end. */
+.hud-asked-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* Never cut: the end of a host says whose site it is. */
+.hud-asked-site {
+  display: block;
+  font-size: 11px;
 }
 .hud-step {
   animation: arrive 0.35s ease-out;

@@ -14,6 +14,7 @@ import {
   hudLine,
   type HudLine,
 } from '../shared/hud.ts'
+import { hostOf, siteLabel } from '../shared/permissions.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
@@ -302,6 +303,8 @@ function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }
   const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
   const alertPulse = isWaiting && agentAttention !== 'quiet'
   const elsewhere = isWaiting && agent.asked?.id !== onScreenId ? agent.asked : undefined
+  // Said apart from the title, which is what the page wrote. A page with no host has none to say.
+  const site = elsewhere && hostOf(elsewhere.url) !== '' ? siteLabel(elsewhere.url) : null
   const cardClass = [
     'hud-card',
     isWaiting ? 'waiting' : isPaused ? 'paused' : '',
@@ -403,13 +406,16 @@ function Card({ agent, tab, watching, onScreenId, showCollapse, agentAttention }
           ) : (
             <Initials account={elsewhere.account} live={false} />
           )}
-          <span className="label" title={elsewhere.title}>
-            {elsewhere.title}
-          </span>
+          <div className="hud-asked-page">
+            <span className="hud-asked-title" title={elsewhere.title}>
+              {elsewhere.title}
+            </span>
+            {site !== null && <span className="hud-asked-site">{site}</span>}
+          </div>
           <button
             type="button"
             className="primary compact hud-action"
-            aria-label={`${words.goToTab}: ${elsewhere.title}`}
+            aria-label={[`${words.goToTab}: ${elsewhere.title}`, site].filter(Boolean).join(' · ')}
             onClick={() =>
               void run({ type: 'focus-waiting-agent', agentId: agent.id, fromCard: true })
             }

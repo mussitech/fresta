@@ -422,6 +422,7 @@
   background: color-mix(in srgb, var(--agent) 18%, var(--surface));
 }
 /* The tab a request came from, told from its sisters also when it is the one on screen. */
+.tab.asked,
 .tab-group .tab.asked {
   border-color: color-mix(in srgb, var(--warning) 72%, transparent);
   background: color-mix(in srgb, var(--warning) 22%, var(--surface));
