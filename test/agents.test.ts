@@ -4,6 +4,7 @@ import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.
 import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
+import { TOOLS } from '../src/shared/tools.ts'
 import { insideQuotes, visible } from '../src/shared/unseen.ts'
 import { bodyOfAgentPrompt } from '../src/main/vault/prompt-targets.ts'
 import { cleanName } from '../src/shared/profiles.ts'
@@ -232,4 +233,26 @@ void test('the name of an agent cannot close the quotes around it', () => {
   assert.equal(insideQuotes('\u3164\u030E \u202E'), '')
   // A mark with no letter under it can be drawn as a quote.
   assert.equal(insideQuotes('Claude \u030E x'), 'Claude  x')
+})
+
+void test('the nickname and the username an agent gives for an account are each one short line', () => {
+  for (const tool of [TOOLS.request_login, TOOLS.set_password]) {
+    const given = (account: string, username: string) => tool.input.safeParse({ account, username })
+    const trimmed = given(' منی‌پول \n', '\tана@shop.test ')
+    assert.deepEqual(trimmed.success && [trimmed.data.account, trimmed.data.username], [
+      'منی‌پول',
+      'ана@shop.test',
+    ])
+    assert.ok(given('a'.repeat(60), 'u'.repeat(320)).success)
+    for (const [account, username, told] of [
+      [' ', 'ana', /Give a nickname/],
+      ['a'.repeat(61), 'ana', /nickname takes at most 60 characters/],
+      ['admin', 'u'.repeat(321), /username takes at most 320 characters/],
+      ['ad\nmin', 'ana', /nickname must be one line/],
+      ['admin', 'ana\u2028bo', /username must be one line/],
+      ['admin', 'ana\u0000', /username must be one line/],
+    ] as const) {
+      assert.match(given(account, username).error?.message ?? 'accepted', told)
+    }
+  }
 })

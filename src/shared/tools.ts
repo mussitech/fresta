@@ -17,6 +17,19 @@ export interface ToolSpec {
   readonly openWorld?: boolean
 }
 
+/** What an agent names an account by, as the person will read it: one short line. */
+const oneLine = (what: 'nickname' | 'username', most: number) =>
+  z
+    .string()
+    .trim()
+    .max(most, `The ${what} takes at most ${most} characters: give a shorter one.`)
+    .refine(
+      (text) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text),
+      `The ${what} must be one line, with no line breaks, tabs or other control characters.`,
+    )
+const nickname = oneLine('nickname', 60).min(1, 'Give a nickname for the account.')
+const username = oneLine('username', 320)
+
 /** Every tool an agent can call. The connector lists them, the browser runs them. */
 export const TOOLS = {
   open_tab: {
@@ -64,9 +77,8 @@ export const TOOLS = {
     description:
       'Ask the person to save an account you need and that list_logins does not have. They fill it in inside the browser while this call waits. Never ask for a password in the chat.',
     input: z.object({
-      account: z.string().min(1).max(60).describe('A nickname for it, such as "admin".'),
-      username: z
-        .string()
+      account: nickname.describe('A nickname for it, such as "admin".'),
+      username: username
         .optional()
         .describe('The email or username, if you know it and the site asks for one.'),
       url: z.string().optional().describe('Defaults to the site of your tab.'),
@@ -77,20 +89,14 @@ export const TOOLS = {
     description:
       'Create an account on a site, or change the password of a saved one, without knowing the password. Fill in the other fields of the form first. The browser makes up a strong password, saves it in the vault and fills in the password fields, also the confirmation and the current password. You then send the form yourself and tell how it ended with confirm_password. The person may be asked to allow it.',
     input: z.object({
-      account: z
-        .string()
-        .trim()
-        .min(1)
-        .max(60)
-        .describe('The nickname: a new one, such as "buyer", or the saved account to change.'),
+      account: nickname.describe(
+        'The nickname: a new one, such as "buyer", or the saved account to change.',
+      ),
       change: z
         .boolean()
         .default(false)
         .describe('True to change the password of a saved account, false for a new account.'),
-      username: z
-        .string()
-        .trim()
-        .max(320)
+      username: username
         .optional()
         .describe(
           'Required for a new account: the email or username it will sign in with. Optional when change is true.',
