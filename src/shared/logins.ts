@@ -394,12 +394,16 @@ export type SavePrompt = AskedLogin &
         hasPassword: boolean
         /** When the question is read: how many accounts the host has, and those of the site. */
         saved?: number
-        accounts?: (ShownOwner & { agentMark: AgentMark | null })[]
+        accounts?: (ShownOwner & { hasSavedPassword: boolean; agentMark: AgentMark | null })[]
+        /** The account the card named changed before the press: a new one is saved. */
+        isCopy?: boolean
       }
     | {
         kind: 'update'
         username: string
         name: string
+        /** False for an account saved with an email only: saving replaces no password. */
+        hasSavedPassword: boolean
         agentMark?: AgentMark | null
         /** The account is no longer as the card took it: a new one is saved. */
         isCopy?: boolean
@@ -412,7 +416,8 @@ export const isAgentPrompt = (prompt: LoginPrompt): prompt is AgentPrompt =>
 
 export type LoginAnswer =
   | { type: 'no' }
-  | { type: 'now' }
+  /** `isCopy`: the card to update had said that a new account is saved. */
+  | { type: 'now'; isCopy?: boolean }
   | { type: 'always' }
   /** The account just used; without a nickname it gets one from its username. */
   /** `over` is the account the card said this changes: no other one is written over. */

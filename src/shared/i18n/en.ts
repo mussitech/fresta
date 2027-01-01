@@ -783,6 +783,8 @@ export const en = {
     byEmail: 'This site signs you in by email, without a password.',
     noUsername: 'The page did not say who signed in. Fill it in to find the account later.',
     asCopy: 'That account has changed or is gone: this saves a new one.',
+    replaces: 'Update replaces the saved password with this one.',
+    alreadySaved: (account: string) => `${account} is already saved: there is nothing new to keep.`,
     updateButton: 'Update',
     saveButton: 'Save',
   },

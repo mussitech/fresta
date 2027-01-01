@@ -2,16 +2,20 @@ import { useEffect, useState } from 'react'
 
 const READY_AFTER = 600
 
-/** A click meant for something else must not answer a question that has just appeared under it. */
-export function useReady(): boolean {
-  const [isReady, setReady] = useState(false)
+/**
+ * A click meant for something else must not answer a question that has just appeared under it.
+ * When `asked` changes, the card asks something else: the wait starts again.
+ */
+export function useReady(asked = false): boolean {
+  const [readyFor, setReadyFor] = useState<boolean | null>(null)
   useEffect(() => {
     const timer = setTimeout(() => {
-      setReady(true)
+      setReadyFor(asked)
     }, READY_AFTER)
     return () => {
       clearTimeout(timer)
+      setReadyFor(null)
     }
-  }, [])
-  return isReady
+  }, [asked])
+  return readyFor === asked
 }

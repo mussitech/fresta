@@ -1069,6 +1069,7 @@ export class Tabs {
       agentId: this.#owners.get(id) ?? null,
       account: this.isPrivate(id) ? null : (this.#accounts.get(id)?.name ?? null),
       isPrivate: this.isPrivate(id),
+      isTemporary: !this.isPrivate(id) && this.#accounts.get(id)?.isTemporary === true,
       icon: this.icons.versionOf(id),
       blocked: this.adBlock.countOf(id),
       adBlockPaused,
