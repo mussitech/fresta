@@ -54,16 +54,21 @@ function ProfilesPanel({
     }
   }, [])
 
+  // After the form closes, or after it failed and the name can be typed in again.
   useEffect(() => {
+    if (submitting) return
     if (creating) {
       nameInputRef.current?.focus()
       return
     }
     if (returnFocusToNewRef.current) {
       returnFocusToNewRef.current = false
-      newButtonRef.current?.focus()
+      const button = newButtonRef.current
+      // At the limit New is disabled: the first profile to switch to takes the focus.
+      if (button?.disabled === false) button.focus()
+      else listRef.current?.querySelector<HTMLButtonElement>('[data-profile-row]')?.focus()
     }
-  }, [creating])
+  }, [creating, submitting])
 
   useEffect(() => {
     const shell = shellRef.current
@@ -165,6 +170,7 @@ function ProfilesPanel({
     void run({ type: 'create-profile', name: trimmed, color })
       .then(() => {
         if (!mountedRef.current) return
+        returnFocusToNewRef.current = true
         setCreating(false)
         setName('')
       })

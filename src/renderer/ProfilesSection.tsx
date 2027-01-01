@@ -171,7 +171,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const { common, profiles: words } = useText()
   const { run } = window.browser
   const mountedRef = useRef(true)
-  const newButtonRef = useRef<HTMLButtonElement>(null)
   const createInputRef = useRef<HTMLInputElement>(null)
   const editInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -179,8 +178,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const fileSelectSeqRef = useRef(0)
   const isCreateOpenRef = useRef(false)
   const editingIdRef = useRef<string | null>(null)
-  const returnFocusToNewRef = useRef(false)
-  const lastEditRef = useRef<HTMLButtonElement>(null)
+  /** Where the focus goes once what is on the screen allows it. */
+  const focusNextRef = useRef<string | null>(null)
   const createCardId = useId()
   const createHeadingId = useId()
   const createColorLabelId = useId()
@@ -253,22 +252,24 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     }
   }, [confirmDeleteId, editingId, profiles])
 
-  // New is disabled during a mutation, so its focus comes back once that has ended.
+  // Buttons and fields are disabled during a mutation, so the focus comes back once that has ended.
   const hasInFlightMutation = creating || savingEdit || deletingId !== null
   const atLimit = profiles.length >= MAX_PROFILES
 
   useEffect(() => {
-    if (isCreateOpen) {
-      createInputRef.current?.focus()
-      return
-    }
-    if (returnFocusToNewRef.current && !hasInFlightMutation) {
-      returnFocusToNewRef.current = false
-      // At the limit New stays disabled: the last profile's Edit takes the focus.
-      const target = atLimit ? lastEditRef : newButtonRef
-      target.current?.focus()
-    }
-  }, [isCreateOpen, hasInFlightMutation, atLimit])
+    if (isCreateOpen) createInputRef.current?.focus()
+  }, [isCreateOpen])
+
+  useEffect(() => {
+    const next = focusNextRef.current
+    if (next === null || hasInFlightMutation) return
+    focusNextRef.current = null
+    document.querySelector<HTMLElement>(next)?.focus()
+  })
+
+  // At the limit New stays disabled: the last profile's Edit takes the focus.
+  const newOrLast = (): string =>
+    atLimit ? `[data-profile-edit="${profiles.at(-1)?.id ?? ''}"]` : '[data-profiles-settings-new]'
 
   useEffect(() => {
     if (editingId === null) return
@@ -324,7 +325,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const closeCreateSilently = (): void => {
     fileSelectSeqRef.current += 1
     isCreateOpenRef.current = false
-    returnFocusToNewRef.current = false
     setIsCreateOpen(false)
     setNewName('')
     setNewAvatar(null)
@@ -337,7 +337,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     fileSelectSeqRef.current += 1
     editingIdRef.current = null
     isCreateOpenRef.current = true
-    returnFocusToNewRef.current = false
     setEditingId(null)
     setEditAvatar(null)
     setEditAvatarDirty(false)
@@ -356,7 +355,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     if (creatingRef.current) return
     fileSelectSeqRef.current += 1
     isCreateOpenRef.current = false
-    returnFocusToNewRef.current = true
+    focusNextRef.current = newOrLast()
     setIsCreateOpen(false)
     setNewName('')
     setNewAvatar(null)
@@ -382,6 +381,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const cancelEdit = (): void => {
     if (creatingRef.current || savingEditRef.current || deletingRef.current) return
     fileSelectSeqRef.current += 1
+    if (editingIdRef.current !== null) {
+      focusNextRef.current = `[data-profile-edit="${editingIdRef.current}"]`
+    }
     editingIdRef.current = null
     setEditingId(null)
     setEditAvatar(null)
@@ -412,12 +414,14 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         if (!mountedRef.current) return
         fileSelectSeqRef.current += 1
         editingIdRef.current = null
+        focusNextRef.current = `[data-profile-edit="${profileId}"]`
         setEditingId(null)
         setEditAvatar(null)
         setEditAvatarDirty(false)
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return
+        focusNextRef.current = '[data-profile-edit-name]'
         setEditError(profileErrorMessage(err, words.errorUpdateFailed, words))
       })
       .finally(() => {
@@ -441,6 +445,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   const cancelDelete = (): void => {
     if (creatingRef.current || deletingRef.current || savingEditRef.current) return
+    if (confirmDeleteId !== null) {
+      focusNextRef.current = `[data-profile-delete="${confirmDeleteId}"]`
+    }
     setConfirmDeleteId(null)
     setDeleteError(null)
   }
@@ -450,13 +457,18 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     deletingRef.current = true
     setDeletingId(profileId)
     setDeleteError(null)
+    // The profile that takes its place in the list, or else the one before.
+    const at = profiles.findIndex((item) => item.id === profileId)
+    const neighbour = profiles[at + 1] ?? profiles[at - 1]
     void run({ type: 'delete-profile', profileId })
       .then(() => {
         if (!mountedRef.current) return
+        focusNextRef.current = `[data-profile-edit="${neighbour?.id ?? ''}"]`
         setConfirmDeleteId(null)
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return
+        focusNextRef.current = `[data-profile-delete-confirm-btn="${profileId}"]`
         setDeleteError(profileErrorMessage(err, words.errorDeleteFailed, words))
       })
       .finally(() => {
@@ -490,7 +502,11 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         if (!mountedRef.current) return
         fileSelectSeqRef.current += 1
         isCreateOpenRef.current = false
-        returnFocusToNewRef.current = true
+        // With this one the list may be full, and New disabled.
+        focusNextRef.current =
+          profiles.length + 1 >= MAX_PROFILES
+            ? '.profiles-settings-list li:last-child [data-profile-edit]'
+            : '[data-profiles-settings-new]'
         setIsCreateOpen(false)
         setNewName('')
         setNewAvatar(null)
@@ -499,6 +515,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return
+        focusNextRef.current = '[data-profiles-settings-name-input]'
         setCreateError(profileErrorMessage(err, words.errorCreateFailed, words))
       })
       .finally(() => {
@@ -530,7 +547,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
         <h1>{common.profiles}</h1>
         <p>{words.intro}</p>
         <button
-          ref={newButtonRef}
           type="button"
           className="primary profiles-header-new"
           data-profiles-settings-new=""
@@ -733,7 +749,6 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     </button>
                   )}
                   <button
-                    ref={item === profiles.at(-1) ? lastEditRef : undefined}
                     type="button"
                     className="secondary profile-edit-btn"
                     data-profile-edit={item.id}
