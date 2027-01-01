@@ -3,8 +3,19 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { Agent } from '../src/main/agents/agents.ts'
+import {
+  collectWaitingAgentTargets,
+  firstQuestions,
+  type WaitingWindowLike,
+} from '../src/main/agent-attention.ts'
+import { Agent, Agents } from '../src/main/agents/agents.ts'
+import {
+  Permissions,
+  type PermissionPageLike,
+  type PermissionSessionLike,
+} from '../src/main/permissions.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
+import { bodyOfAgentPrompt } from '../src/main/vault/prompt-targets.ts'
 import {
   clampHudPosition,
   HUD_COMPACT_SIZE,
@@ -18,6 +29,8 @@ import {
   type HudArea,
   type HudBounds,
 } from '../src/shared/hud.ts'
+import { texts } from '../src/main/language.ts'
+import { questionOf, siteOf } from '../src/shared/permissions.ts'
 import { HUD_CORNERS, parseSettings } from '../src/shared/settings.ts'
 import { PANEL_WIDTH, TOOLBAR_HEIGHT } from '../src/shared/types.ts'
 
@@ -292,4 +305,133 @@ test('an agent that leaves, even during a pause, is read until the end', async (
   assert.notEqual(agent.doing, null)
   t.mock.timers.tick(readingTime(LONG))
   assert.equal(agent.doing, null)
+})
+
+type Page = PermissionPageLike & { readonly id: number }
+
+test('a question names the site that asked and leads to its tab, in any window', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-hud-question-'))
+  const holder: {
+    ask: Parameters<PermissionSessionLike<Page>['setPermissionRequestHandler']>[0]
+  } = { ask: null }
+  const session: PermissionSessionLike<Page> = {
+    isPersistent: () => true,
+    setPermissionCheckHandler: () => undefined,
+    setPermissionRequestHandler: (handler) => {
+      holder.ask = handler
+    },
+  }
+  const permissions = new Permissions<Page>(
+    join(root, 'permissions.json'),
+    () => false,
+    () => undefined,
+  )
+  t.after(() => {
+    permissions.dispose()
+    rmSync(root, { recursive: true, force: true })
+  })
+  permissions.watch(session)
+  const agents = new Agents(() => undefined)
+  t.after(() => {
+    agents.dispose()
+  })
+  const claude = agents.connect('claude-code', '/work/one')
+  const codex = agents.connect('codex', '/work/two')
+
+  const windowOf = (id: number, tabs: Record<number, string>): WaitingWindowLike => ({
+    id,
+    profileId: 'default',
+    isDestroyed: () => false,
+    isClosing: () => false,
+    hasTab: (tabId) => tabId in tabs,
+    ownedTabIds: (agentId) =>
+      Object.keys(tabs)
+        .map(Number)
+        .filter((tabId) => tabs[tabId] === agentId),
+    ownerOfTab: (tabId) => tabs[tabId],
+  })
+  // The first agent asks from a tab that is not its last one; the second, from the other window.
+  const windows = [
+    windowOf(1, { 11: claude.id, 12: claude.id }),
+    windowOf(2, { 21: codex.id, 22: codex.id }),
+  ]
+  const ask = (id: number, url: string): void => {
+    holder.ask?.(
+      { id, session, isDestroyed: () => false, send: () => undefined, once: () => 0, off: () => 0 },
+      'geolocation',
+      () => undefined,
+      { requestingUrl: url },
+    )
+  }
+  ask(11, 'https://maps.example/here')
+  ask(21, 'https://shop.example/near')
+
+  const targets = collectWaitingAgentTargets({
+    profileId: 'default',
+    agents: agents.all(),
+    loginPrompts: [],
+    permissionEntries: permissions.pendingEntries().map((entry) => ({
+      id: entry.id,
+      pageId: entry.page.id,
+      body: questionOf(entry.permissions, texts(), entry.origin),
+    })),
+    windows,
+    byPageId: (pageId) => windows.find((win) => win.hasTab(pageId)) ?? null,
+    fallbackWindow: () => windows[0] ?? null,
+  })
+  const questions = firstQuestions(targets)
+  for (const agent of [claude, codex]) agent.setQuestion(questions.get(agent.id) ?? null)
+
+  assert.equal(said(claude), 'Let maps.example know your location?')
+  assert.equal(said(codex), 'Let shop.example know your location?')
+  assert.deepEqual(
+    targets.map(({ agentId, window, tabId }) => [agentId, window.id, tabId]),
+    [
+      [claude.id, 1, 11],
+      [codex.id, 2, 21],
+    ],
+  )
+})
+
+test('a question about an account names its site, and a long host keeps its end', () => {
+  const asked = { id: 1, origin: 'https://bank.example', agentId: 'agent-1', agent: 'Claude' }
+  for (const prompt of [
+    { ...asked, kind: 'use', folder: '~/a', name: 'work', env: '' },
+    { ...asked, kind: 'change', folder: '~/a', name: 'work', env: '' },
+    { ...asked, kind: 'add', name: 'work', username: 'me' },
+  ] as const) {
+    assert.match(bodyOfAgentPrompt(prompt), /bank\.example/)
+  }
+  const long = siteOf(`https://paypal.example.${'a'.repeat(60)}.evil.example`)
+  assert.equal(long.length, 40)
+  assert.ok(long.startsWith('…') && long.endsWith('.evil.example'))
+})
+
+test('a question during a pause does not take away what was not read yet', async (t) => {
+  const agent = startAgent(t)
+  agent.setPaused(true)
+  await say(agent, SAID)
+  agent.setQuestion('Let maps.example know your location?')
+  t.mock.timers.tick(60_000)
+  agent.setPaused(false)
+  assert.equal(said(agent), 'Let maps.example know your location?')
+  agent.setQuestion(null)
+  t.mock.timers.tick(0)
+  assert.equal(said(agent), SAID)
+  assert.notEqual(agent.doing, null)
+})
+
+test('an agent that leaves while quiet is still there to say goodbye', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+  const agents: Agents = new Agents(() => {
+    // As the window does on each change, for an agent with no tab left.
+    agents.prune(() => false)
+  })
+  const agent = agents.connect('claude-code', '/work/one')
+  agent.setPaused(true)
+  t.mock.timers.tick(60_000)
+  assert.equal(agent.doing, null)
+  agent.disconnect()
+  assert.deepEqual(agents.all(), [agent])
+  assert.notEqual(agent.doing, null)
 })

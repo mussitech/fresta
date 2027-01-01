@@ -23,7 +23,7 @@ export interface AgentState {
   doing: string | null
   /** What the agent is waiting for the person to do, if anything. */
   needs: string | null
-  /** The sign-in or permission question it is blocked on, in the language of the person. */
+  /** The sign-in or permission question it is blocked on, with its site, in the person's language. */
   question?: string
   entries: AgentEntry[]
 }

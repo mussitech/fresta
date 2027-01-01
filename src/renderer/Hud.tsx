@@ -310,13 +310,13 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         <button
           type="button"
           className="hud-who"
-          title={tab ? words.watch : words.openPanel}
+          title={tab || isWaiting ? words.watch : words.openPanel}
           onClick={() =>
             void run(
-              tab
-                ? { type: 'select-tab', id: tab.id }
-                : isWaiting
-                  ? { type: 'focus-waiting-agent', agentId: agent.id }
+              isWaiting
+                ? { type: 'focus-waiting-agent', agentId: agent.id }
+                : tab
+                  ? { type: 'select-tab', id: tab.id }
                   : { type: 'toggle-panel' },
             )
           }
@@ -358,7 +358,8 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
           </button>
         )}
       </header>
-      {tab && !watching && <p className="label hud-page">{tab.title}</p>}
+      {/* What waits may be in another tab than the last one, which is then not named. */}
+      {tab && !watching && !isWaiting && <p className="label hud-page">{tab.title}</p>}
       {line?.kind === 'needs' ? (
         <p className="hud-message">{line.text}</p>
       ) : line?.kind === 'paused' ? (

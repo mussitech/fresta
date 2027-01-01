@@ -1,5 +1,6 @@
 /** Which window and tab each question about accounts belongs to, with nothing of the desk's state. */
 import type { AgentPrompt } from '../../shared/logins.ts'
+import { siteOf } from '../../shared/permissions.ts'
 import { texts } from '../language.ts'
 
 /** Window/tab ownership hint carried by a pending login prompt or draft. */
@@ -14,20 +15,22 @@ export function hostOf(origin: string): string {
   return URL.canParse(origin) ? new URL(origin).host : origin
 }
 
+/** What is asked, naming its site: it is read away from the page that asked. */
 export function bodyOfAgentPrompt(prompt: AgentPrompt): string {
+  const site = siteOf(prompt.origin)
   switch (prompt.kind) {
     case 'use':
-      return texts().ask.notifyUse(prompt.name)
+      return texts().ask.notifyUse(prompt.name, site)
     case 'files':
-      return texts().ask.notifyFiles(hostOf(prompt.origin))
+      return texts().ask.notifyFiles(site)
     case 'download':
-      return texts().ask.notifyDownload(hostOf(prompt.origin))
+      return texts().ask.notifyDownload(site)
     case 'add':
-      return texts().ask.notifyAdd(prompt.name)
+      return texts().ask.notifyAdd(prompt.name, site)
     case 'new':
-      return texts().ask.notifyNew(hostOf(prompt.origin))
+      return texts().ask.notifyNew(site)
     case 'change':
-      return texts().ask.notifyChange(prompt.name)
+      return texts().ask.notifyChange(prompt.name, site)
   }
 }
 

@@ -122,7 +122,6 @@ export const es: Texts = {
     waiting: 'En espera',
     connected: 'Conectado',
     thinking: 'Pensando',
-    waitingForOk: 'Esperando tu OK',
     agentNeedsYou: (agent) => `${agent} te necesita`,
   },
   panel: {
@@ -648,6 +647,7 @@ export const es: Texts = {
   },
   permission: {
     question: (what) => `¿Dejar que este sitio pueda ${what}?`,
+    questionFrom: (site, what) => `¿Dejar que ${site} pueda ${what}?`,
     uses: {
       camera: 'usar tu cámara',
       microphone: 'usar tu micrófono',
@@ -734,12 +734,15 @@ export const es: Texts = {
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
-    notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,
+    notifyUse: (account, site) =>
+      `¿Puede usar la cuenta "${account}"${site === undefined ? '' : ` en ${site}`}?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
     notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
-    notifyAdd: (account) => `¿Puedes añadir la cuenta "${account}"?`,
+    notifyAdd: (account, site) =>
+      `¿Puedes añadir la cuenta "${account}"${site === undefined ? '' : ` de ${site}`}?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
-    notifyChange: (account) => `¿Puede cambiar la contraseña de "${account}"?`,
+    notifyChange: (account, site) =>
+      `¿Puede cambiar la contraseña de "${account}"${site === undefined ? '' : ` en ${site}`}?`,
   },
   vault: {
     notASite: 'Esa no es la dirección de un sitio.',

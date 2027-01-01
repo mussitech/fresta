@@ -60,7 +60,7 @@ import {
   type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
-import { collectWaitingAgentTargets } from './agent-attention.ts'
+import { collectWaitingAgentTargets, firstQuestions } from './agent-attention.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -996,26 +996,13 @@ export class WindowController {
   }
 
   getState(): BrowserState {
-    const { agents, bookmarks, desk, downloads, history, permissions, vault } = this.profile
+    const { agents, bookmarks, downloads, history, permissions, vault } = this.profile
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     const appSettings = this.#appContext.settings
-    // The first question of each agent, in the order that `focus-waiting-agent` takes them.
-    const questions = new Map<string, string>()
-    for (const { agentId, body } of desk.pendingAgentPrompts()) {
-      if (!questions.has(agentId)) questions.set(agentId, body)
-    }
-    for (const pending of permissions.pendingEntries()) {
-      const owner = this.#host.byPageId(pending.page.id)
-      if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
-        const agentId = owner.tabs.ownerOf(pending.page.id)
-        if (agentId !== undefined && !questions.has(agentId)) {
-          questions.set(agentId, questionOf(pending.permissions, texts()))
-        }
-      }
-    }
+    const questions = firstQuestions(this.#waitingTargets())
     for (const agent of agents.all()) {
-      agent.setQuestion(agent.connected ? (questions.get(agent.id) ?? null) : null)
+      agent.setQuestion(questions.get(agent.id) ?? null)
     }
     return {
       ...this.tabs.state,
@@ -1032,9 +1019,7 @@ export class WindowController {
       accountsOpen: vault.isOpen,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
-      agents: agents.state.map((agent) =>
-        agent.question === undefined ? agent : { ...agent, doing: texts().status.waitingForOk },
-      ),
+      agents: agents.state,
       suggestions: this.#suggested,
       fill: this.filler.offer,
       find: this.#finder.state,
@@ -2734,24 +2719,29 @@ export class WindowController {
     )
   }
 
-  #findWaitingAgentTarget(
-    preferredAgentId?: string,
-  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
+  /** Everything that waits for the person in this profile, in any of its windows. */
+  #waitingTargets(preferredAgentId?: string) {
     const { agents, desk, permissions } = this.profile
-    const [first] = collectWaitingAgentTargets({
+    return collectWaitingAgentTargets({
       profileId: this.profile.id,
       agents: agents.all(),
       loginPrompts: desk.pendingAgentPrompts(),
       permissionEntries: permissions.pendingEntries().map((entry) => ({
         id: entry.id,
         pageId: entry.page.id,
-        body: questionOf(entry.permissions, texts()),
+        body: questionOf(entry.permissions, texts(), entry.origin),
       })),
       windows: this.#host.windowsForProfile(this.profile.id),
       byPageId: (pageId) => this.#host.byPageId(pageId),
       fallbackWindow: () => this,
       ...(preferredAgentId !== undefined ? { preferredAgentId } : {}),
     })
+  }
+
+  #findWaitingAgentTarget(
+    preferredAgentId?: string,
+  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
+    const [first] = this.#waitingTargets(preferredAgentId)
     return first ? { window: first.window, tabId: first.tabId, openPanel: first.openPanel } : null
   }
 

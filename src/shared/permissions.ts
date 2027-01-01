@@ -84,8 +84,25 @@ export function askedBy(
   return isPermission(name) ? [name] : 'block'
 }
 
-export function questionOf(permissions: Permission[], { permission: words }: Texts): string {
+/** With `origin`, the site is named: for where its page is not in front of the person. */
+export function questionOf(
+  permissions: Permission[],
+  { permission: words }: Texts,
+  origin?: string,
+): string {
   const [first] = permissions
   if (!first) return ''
-  return words.question(permissions.length > 1 ? words.call : words.uses[first])
+  const what = permissions.length > 1 ? words.call : words.uses[first]
+  return origin === undefined ? words.question(what) : words.questionFrom(siteOf(origin), what)
+}
+
+const LONGEST_SITE = 40
+
+/**
+ * The host, as a question names it. A long one loses its start and never its end, which says whose
+ * it is.
+ */
+export function siteOf(origin: string): string {
+  const host = (URL.canParse(origin) && new URL(origin).host) || origin
+  return host.length > LONGEST_SITE ? `…${host.slice(1 - LONGEST_SITE)}` : host
 }

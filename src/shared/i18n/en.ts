@@ -159,7 +159,6 @@ export const en = {
     waiting: 'Waiting',
     connected: 'Connected',
     thinking: 'Thinking',
-    waitingForOk: 'Waiting for your OK',
     agentNeedsYou: (agent: string) => `${agent} needs you`,
   },
   panel: {
@@ -679,6 +678,7 @@ export const en = {
   },
   permission: {
     question: (what: string) => `Let this site ${what}?`,
+    questionFrom: (site: string, what: string) => `Let ${site} ${what}?`,
     uses: {
       camera: 'use your camera',
       microphone: 'use your microphone',
@@ -762,12 +762,15 @@ export const en = {
       new: 'Just this time',
       change: 'Change it',
     },
-    notifyUse: (account: string) => `Can it use the account "${account}"?`,
+    notifyUse: (account: string, site?: string) =>
+      `Can it use the account "${account}"${site === undefined ? '' : ` on ${site}`}?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
     notifyDownload: (host: string) => `Can it download a file from ${host}?`,
-    notifyAdd: (account: string) => `Can you add the account "${account}"?`,
+    notifyAdd: (account: string, site?: string) =>
+      `Can you add the account "${account}"${site === undefined ? '' : ` for ${site}`}?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
-    notifyChange: (account: string) => `Can it change the password of "${account}"?`,
+    notifyChange: (account: string, site?: string) =>
+      `Can it change the password of "${account}"${site === undefined ? '' : ` on ${site}`}?`,
   },
   vault: {
     notASite: 'That is not the address of a site.',
