@@ -21,7 +21,7 @@ import {
   formatScreenshotGeometry,
   formatTypeResult,
 } from './click-screenshot.ts'
-import { HUMAN_WAIT, mustBeYes } from './consent.ts'
+import { CLOSED, HUMAN_WAIT, mustBeYes } from './consent.ts'
 import { NewPasswords } from './new-passwords.ts'
 import type { SignIn } from './sign-in.ts'
 import { sleep } from '../sleep.ts'
@@ -438,6 +438,7 @@ export class ToolRunner {
     mustBeYes(
       await this.#desk.allow(agent, login, HUMAN_WAIT, this.#targetOf(tabId)),
       `use "${login.name}"`,
+      'account',
       `Nobody can see this hidden browser. The person has to allow "${login.name}" with its window open, or let agents sign in without asking in Settings, Agents.`,
     )
   }
@@ -450,19 +451,24 @@ export class ToolRunner {
         `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
       )
     }
-    let isComplete = false
     try {
-      const result = await this.#fillIn(agent, tabId, page, login)
-      // A code the browser has no key for is typed by hand: it had all it was going to get.
-      isComplete = ['done', 'email-sent', 'needs-code'].includes(result.end)
-      return result
+      return await this.#fillIn(agent, tabId, page, login, () => {
+        end(true)
+      })
     } finally {
-      end(isComplete)
+      end(false)
     }
   }
 
   /** Signs in, and learns which password the site has when a change was never confirmed. */
-  async #fillIn(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
+  async #fillIn(
+    agent: Agent,
+    tabId: number,
+    page: AgentPage,
+    login: LoginInfo,
+    /** The site had what it needed. */
+    spend: () => void,
+  ): Promise<SignIn> {
     const { username, password, next, isNextRefused, code } = this.#vault.reveal(login.id)
     const { domains } = this.#vault.siteFor(login.origin)
     const origins = [login.origin, ...domains]
@@ -491,19 +497,28 @@ export class ToolRunner {
           return value
         }
       : undefined
-    const enter = (secret: string): Promise<SignIn> => {
+    const enter = async (secret: string): Promise<SignIn> => {
       this.#given.add(secret, origins)
-      return page.signIn({
+      const result = await page.signIn({
         origins,
         username,
         password: secret,
         ...(getCode ? { getCode } : {}),
       })
+      // A code the browser has no key for is typed by hand: it had all it was going to get.
+      if (['done', 'email-sent', 'needs-code'].includes(result.end)) spend()
+      return result
     }
+    /** What a sign-in showed is worth keeping, not failing it for. */
+    const record = (write: Promise<void>): Promise<void> =>
+      write.catch((error: unknown) => {
+        const kind = error instanceof Error ? error.name : typeof error
+        console.error('A sign-in could not be recorded for account', login.id, kind)
+      })
     /** Signed in, or asked for a code: either way the site took the password it was given. */
     const learn = async (result: SignIn, typed: string, refused: string | null): Promise<void> => {
       if (result.end !== 'done' && result.end !== 'needs-code') return
-      if (!result.withoutPassword) await this.#desk.learned(login.id, typed, refused)
+      if (!result.withoutPassword) await record(this.#desk.learned(login.id, typed, refused))
     }
     // The one waiting goes first until the site refused it once; then the one in use does.
     let refused = isNextRefused ? next : null
@@ -515,7 +530,7 @@ export class ToolRunner {
     if (second === undefined || !isRefusal) return result
     if (first === next) {
       refused = next
-      await this.#vault.refuseNext(login.id, next)
+      await record(this.#vault.refuseNext(login.id, next))
     }
     const again = await enter(second)
     await learn(again, second, refused)
@@ -537,10 +552,12 @@ export class ToolRunner {
       HUMAN_WAIT,
       this.#targetOf(tabId),
     )
+    if (outcome === 'yes') return
     if (outcome === 'no') throw new AgentError('The person did not allow you to send that.')
     if (outcome === 'waiting') {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
+    throw new AgentError(CLOSED)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -693,6 +710,7 @@ export class ToolRunner {
         this.#targetOf(tabId),
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
+      if (outcome === 'closed') throw new AgentError(CLOSED)
       throw new AgentError(
         outcome === 'no'
           ? 'The person does not want to add that account now.'

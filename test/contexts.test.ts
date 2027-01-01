@@ -644,7 +644,7 @@ void test('LoginDesk.dispose settles awaiting prompts immediately as no and clos
   const outcome = profile.desk.allow(agent, login, 45_000)
   assert.ok(profile.desk.prompt !== null)
   profile.desk.dispose()
-  assert.equal(await outcome, 'no')
+  assert.equal(await outcome, 'closed')
   assert.equal(profile.desk.prompt, null)
   assert.equal(await profile.desk.allow(agent, login, 45_000), 'no')
   profile.desk.offer({

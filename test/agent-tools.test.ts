@@ -325,13 +325,15 @@ void test('every password set aside is kept and hidden, up to a limit that stops
   assert.deepEqual(vault.passwordsOf(site).passwords, all)
 })
 
-void test('a password the page got in part stays saved and waiting', async (t) => {
-  const { vault, level, call, done, web } = setup(t)
-  level.value = 'create'
+void test('a new account the page got nothing of is not kept, and the same yes serves again', async (t) => {
+  const { vault, call, done, web } = setup(t)
   await done('open_tab', { url: site })
-  web.fill = () => Promise.resolve(false)
-  assert.equal((await call('set_password', creating)).isError, true)
-  assert.equal(vault.list().length, 1)
+  web.fill = () => Promise.resolve(null)
+  const result = await call('set_password', creating, 'now')
+  assert.match(result.text, /nothing was filled in/)
+  assert.deepEqual(vault.list(), [])
+  web.fill = () => Promise.resolve(true)
+  await done('set_password', creating)
 })
 
 void test('a write of the person that fails leaves the agent its claim', async (t) => {
@@ -444,4 +446,34 @@ void test('a tab that did not open gives the "just this time" back', async (t) =
   assert.equal((await call('open_tab', { url: site, as: 'admin' }, 'now')).isError, true)
   web.openFails = false
   await done('open_tab', { url: site, as: 'admin' })
+})
+
+void test('a sign-in that cannot be recorded still signs in, and spends the one yes', async (t) => {
+  const { vault, level, call, web } = await withChange(t)
+  level.value = 'ask'
+  const typed: string[] = []
+  web.signIn = (password) => {
+    typed.push(password)
+    return Promise.resolve(password === own.password ? { end: 'done' } : refused)
+  }
+  t.mock.method(vault, 'refuseNext', () => Promise.reject(new Error('disk full')))
+  t.mock.method(vault, 'signedIn', () => Promise.reject(new Error('disk full')))
+  const first = await call('login', { account: 'admin' }, 'now')
+  assert.deepEqual([first.isError, first.asked, typed.at(-1)], [false, ['use'], own.password])
+  assert.deepEqual((await call('login', { account: 'admin' })).asked, ['use'])
+})
+
+void test('another username after a refused account gets a new password by itself', async (t) => {
+  const { vault, level, done } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  await done('set_password', creating)
+  const [made] = vault.list()
+  assert.ok(made)
+  const { password } = vault.reveal(made.id)
+  await done('confirm_password', { account: 'buyer', accepted: false })
+  await done('set_password', { ...creating, username: 'c@shop.test' })
+  const now = vault.reveal(made.id)
+  assert.deepEqual([now.username, now.discarded], ['c@shop.test', [password]])
+  assert.notEqual(now.password, password)
 })

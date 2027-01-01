@@ -603,7 +603,7 @@ void test('an agent that left gets no question, and one already open goes with i
   const open = desk.allow(leaving, login, 1000)
   leaving.connected = false
   desk.forget(leaving.id)
-  assert.equal(await open, 'no')
+  assert.equal(await open, 'closed')
   assert.equal(await desk.allow(leaving, login, 0), 'no', 'a call still running')
   assert.equal(await desk.allowNew(leaving, wanted, 0), 'no')
   assert.equal(desk.prompt, null)
@@ -630,4 +630,96 @@ void test('an agent that writes while the person does gets nowhere', async (t) =
   await person
   assert.equal(agent, null)
   assert.equal(vault.reveal(made.id).password, 'of the person')
+})
+
+/** A new account of the agent, and the card that offers to keep what the person then typed over it. */
+async function madeThenTyped(t: TestContext) {
+  const tools = setup(t)
+  const { vault, desk, level } = tools
+  level.value = 'create'
+  const claim = await desk.create(claude, newAccount)
+  assert.ok(claim)
+  desk.offer({ origin: site, username: wanted.username, password: 'of the person' })
+  const { prompt } = desk
+  assert.equal(prompt?.kind, 'update')
+  const update = (): Promise<boolean> => desk.answer(prompt.id, { type: 'now' })
+  const saved = (): string[] => vault.list().map(({ id }) => vault.reveal(id).password)
+  return { ...tools, claim, update, saved }
+}
+
+void test('a fill that got nothing leaves the account the person is writing', async (t) => {
+  const { desk, claim, update, saved } = await madeThenTyped(t)
+  const typed = update()
+  await desk.withdraw(claim)
+  await typed
+  assert.deepEqual(saved(), ['of the person'])
+})
+
+void test('what the person typed is not lost to an account being withdrawn', async (t) => {
+  const { desk, claim, update, saved } = await madeThenTyped(t)
+  const withdrawn = desk.withdraw(claim)
+  await update()
+  await withdrawn
+  assert.deepEqual(saved(), ['of the person'])
+})
+
+void test('an account withdrawn before the person answered is saved with what they typed', async (t) => {
+  const { vault, desk, claim, update, saved } = await madeThenTyped(t)
+  await desk.withdraw(claim)
+  await assert.rejects(vault.setPassword(claim.login.id, 'of the person'), /no longer there/)
+  await update()
+  assert.deepEqual(saved(), ['of the person'])
+})
+
+void test('a create grant taken back while the account is written gives no sign-in', async (t) => {
+  const { path } = setup(t)
+  await oldVault(path, true)
+  const { vault, desk } = setup(t, path)
+  await vault.ready
+  const grant = vault.permissions().find(({ action }) => action === 'create')
+  assert.ok(grant)
+  const making = desk.create(claude, newAccount)
+  await desk.removePermission(grant.id)
+  const claim = await making
+  assert.ok(claim)
+  assert.equal(vault.isAllowed(claim.login.id, claude), false)
+})
+
+void test('a change that could not be written leaves the claim as it was', async (t) => {
+  const { vault, desk, level } = setup(t)
+  level.value = 'create'
+  const made = await created(desk, claude, newAccount)
+  assert.ok(made)
+  t.mock.method(vault, 'setNext', () => Promise.reject(new Error('disk full')))
+  await assert.rejects(desk.change(claude, made.id, 'another'), /disk full/)
+  assert.deepEqual(desk.claimOf(claude, made.id), { isOwn: true, isNew: true })
+})
+
+void test('a refused account whose change the site took is not refused any more', async (t) => {
+  const { vault } = setup(t)
+  const { id } = await vault.save(newAccount, true)
+  await vault.setRefused(id, true)
+  await vault.setNext(id, 'another')
+  await vault.settleNext(id, true)
+  assert.equal(vault.find(id)?.isRefused, false)
+})
+
+void test('a question closed with its tab is not a refusal of the person', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const asked = desk.allow(claude, login, 1000, { tabId: 7 })
+  desk.dropForTab(7)
+  assert.equal(await asked, 'closed')
+})
+
+void test('a file of 1.1.0 says nothing of which accounts are still the agent’s', async (t) => {
+  const { path, vault } = setup(t)
+  await vault.save(newAccount, true)
+  const text = await cipher.decrypt(readFileSync(path))
+  const old = text.replace(',"permissions":[]', '')
+  assert.notEqual(old, text)
+  writeFileSync(path, await cipher.encrypt(old))
+  const restarted = setup(t, path)
+  await restarted.vault.ready
+  assert.equal(byName(restarted.vault, 'buyer').byAgent, false)
 })

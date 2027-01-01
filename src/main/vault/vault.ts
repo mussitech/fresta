@@ -123,7 +123,7 @@ const withoutRefusal = (login: Login): Login => {
 
 /** The one waiting takes the place of the one in use, which is kept. */
 const promoted = (login: Login, next: string): Login => ({
-  ...withoutNext(login),
+  ...withoutRefusal(withoutNext(login)),
   password: next,
   kind: 'password',
   discarded: setAside(login.discarded, login.password),
@@ -496,9 +496,49 @@ export class Vault {
     })
   }
 
-  /** For a password that never reached the page: there is nothing to keep. */
-  withdrawNext(id: string): Promise<void> {
-    return this.#edit(id, withoutNext)
+  /**
+   * Takes back a changed password that never reached the page, if it still is the one waiting and
+   * `isHeld` when this is written. False when it was left.
+   */
+  async withdrawNext(id: string, next: string, isHeld: () => boolean): Promise<boolean> {
+    let isWithdrawn = false
+    await this.#change((logins) => {
+      const edited = logins.map((login) => {
+        if (login.id !== id || login.next !== next || !isHeld()) return login
+        isWithdrawn = true
+        return withoutNext(login)
+      })
+      return { logins: isWithdrawn ? edited : logins }
+    })
+    return isWithdrawn
+  }
+
+  /**
+   * Takes back a new account the page got nothing of, if it still holds exactly what was saved and
+   * `isHeld` when this is written. False when it was left.
+   */
+  async withdrawNew(
+    { id, origin, name, username }: LoginInfo,
+    password: string,
+    isHeld: () => boolean,
+  ): Promise<boolean> {
+    let isWithdrawn = false
+    await this.#change((logins) => {
+      const left = logins.filter(
+        (login) =>
+          login.id !== id ||
+          login.origin !== origin ||
+          login.name !== name ||
+          login.username !== username ||
+          login.password !== password ||
+          login.next !== undefined ||
+          login.discarded !== undefined ||
+          !isHeld(),
+      )
+      isWithdrawn = left.length < logins.length
+      return { logins: isWithdrawn ? left : logins }
+    })
+    return isWithdrawn
   }
 
   /**
@@ -535,10 +575,14 @@ export class Vault {
     return this.#change((logins) => ({ logins: logins.filter((login) => login.id !== id) }))
   }
 
-  /** One account for one program in one folder: what an agent gets for what it creates. */
-  allow(id: string, { client, folder, name }: Asker): Promise<void> {
+  /**
+   * One account for one program in one folder: what an agent gets for what it creates. Nothing when
+   * what allows it no longer `stands` once this is written.
+   */
+  allow(id: string, { client, folder, name }: Asker, stands = () => true): Promise<void> {
     const label = `${name.replace(/ \d+$/, '')} in ${folder}`
     return this.#edit(id, (login) => {
+      if (!stands()) return login
       const others = login.grants.filter((one) => one.client !== client || one.folder !== folder)
       const before = login.grants.find((one) => !others.includes(one))
       // One given before dates were kept does not get one now.
@@ -666,6 +710,8 @@ export class Vault {
 
   #edit(id: string, edit: (login: Login) => Login): Promise<void> {
     return this.#change((logins) => {
+      // Removed meanwhile: saying nothing would pass for having written it.
+      if (!logins.some((login) => login.id === id)) throw new Error(texts().vault.gone)
       const edited = logins.map((login) => (login.id === id ? edit(login) : login))
       return { logins: edited.every((login, index) => login === logins[index]) ? logins : edited }
     })
@@ -675,15 +721,12 @@ export class Vault {
     if (!existsSync(this.#path)) return
     const text = await this.#cipher.decrypt(readFileSync(this.#path))
     const { logins, sites = [], permissions } = JSON.parse(text) as Contents
-    // Grants from before folders counted could be for any project with that name: asks again.
     const read = logins.map((login) => {
-      // One build before 1.1.1 kept a single password set aside.
-      const discarded: unknown = login.discarded
-      return {
-        ...login,
-        grants: login.grants.filter((grant) => 'folder' in grant),
-        ...(typeof discarded === 'string' && { discarded: [discarded] }),
-      }
+      // Grants from before folders counted could be for any project with that name: asks again.
+      const kept = { ...login, grants: login.grants.filter((grant) => 'folder' in grant) }
+      // 1.1.0 left `byAgent` on accounts the person took over: none of its files is believed.
+      if (permissions === undefined) delete kept.byAgent
+      return kept
     })
     this.#keep(read, sites, siteGrantsOf(permissions))
   }

@@ -5461,3 +5461,28 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   onSelectText = undefined
   assert.deepEqual(insertCalls, [])
 })
+
+void test('PageFrames never runs a fill of a new password twice', async () => {
+  let fills = 0
+  const frames = new PageFrames((method) => {
+    if (method === 'Page.getFrameTree') {
+      return Promise.resolve({
+        frameTree: { frame: { id: 'f1', securityOrigin: 'https://app.test' } },
+      })
+    }
+    if (method === 'Page.createIsolatedWorld') return Promise.resolve({ executionContextId: 1 })
+    if (method === 'Runtime.evaluate') {
+      fills++
+      // The page left after the fields were written: whether they were cannot be told.
+      return Promise.reject(new Error('Execution context was destroyed.'))
+    }
+    return Promise.resolve({})
+  })
+  await frames.all()
+  const frame = { id: 'f1', session: undefined }
+  await assert.rejects(
+    frames.call(frame, 'fillNewPassword', 'https://app.test', false, '', 'fresh'),
+    /destroyed/,
+  )
+  assert.equal(fills, 1)
+})

@@ -42,8 +42,11 @@ export interface TypedLogin {
   password: string
 }
 
-/** 'changed' is a question that no longer stands: the person changed or removed the account. */
-export type Outcome = 'yes' | 'no' | 'waiting' | 'changed'
+/**
+ * 'changed' is a question that no longer stands: the person changed or removed the account. 'closed'
+ * is one that went away unanswered, with its tab or window.
+ */
+export type Outcome = 'yes' | 'no' | 'waiting' | 'changed' | 'closed'
 type Agent = Asker & {
   readonly id: string
   readonly title: string
@@ -60,6 +63,8 @@ export interface Claim {
   readonly isNew: boolean
   /** The account as it was when the password was saved. */
   readonly login: LoginInfo
+  /** The one that fill saved. */
+  readonly password: string
 }
 
 /** Window/tab ownership hint carried by a pending login prompt or draft. */
@@ -575,7 +580,7 @@ export class LoginDesk {
       const { username, password } = this.#vault.reveal(id)
       const isSame = username === form.username.trim() && password === form.password
       if (!isSame && !this.mayReplace(id, false)) return null
-      held = { by: agent, isNew: true, login }
+      held = { by: agent, isNew: true, login, password: form.password }
     }
     const origin = this.#vault.homeOf(form.origin)
     const key = newKey(agent, origin, form.name, form.username)
@@ -596,12 +601,14 @@ export class LoginDesk {
     } finally {
       if (once) once.busy = false
     }
-    const claim: Claim = { by: agent, isNew: true, login }
+    const claim: Claim = { by: agent, isNew: true, login, password: form.password }
     if (this.#isDisposed()) return claim
     // The person took it over while it was being written.
     if (this.#writing.has(login.id) || (held && this.#claims.get(login.id) !== held)) return null
     this.#claims.set(login.id, claim)
-    if (once || isOld) await this.#vault.allow(login.id, agent)
+    // A grant taken back while the account was being written gives nothing.
+    const stands = once ? undefined : (): boolean => this.#vault.mayAdd(origin, agent)
+    if (once || isOld) await this.#vault.allow(login.id, agent, stands)
     this.#onChange()
     return claim
   }
@@ -617,25 +624,39 @@ export class LoginDesk {
     const held = this.claimOf(agent, id)
     if (held ? !held.isOwn : login.isChanging) return null
     // An account whose password is changed is on the site: it is no longer a new one.
-    const claim: Claim = { by: agent, isNew: false, login }
+    const claim: Claim = { by: agent, isNew: false, login, password: next }
+    const before = this.#claims.get(id)
     this.#claims.set(id, claim)
-    await this.#vault.setNext(id, next)
+    try {
+      await this.#vault.setNext(id, next)
+    } catch (error) {
+      if (this.#claims.get(id) === claim) {
+        if (before) this.#claims.set(id, before)
+        else this.#claims.delete(id)
+      }
+      throw error
+    }
     const isHeldStill = this.#claims.get(id) === claim && !this.#writing.has(id)
     return isHeldStill && this.#vault.reveal(id).next === next ? claim : null
   }
 
-  /** Takes back what a fill saved and the page did not get, unless another has gone on with it. */
+  /**
+   * Takes back what a fill saved and the page did not get, unless another has gone on with it or the
+   * person is writing the account, as seen when the vault gets to it.
+   */
   async withdraw(claim: Claim): Promise<void> {
     const { id } = claim.login
-    if (this.#isDisposed() || this.#claims.get(id) !== claim) return
+    const isHeld = (): boolean => this.#claims.get(id) === claim && !this.#writing.has(id)
+    if (this.#isDisposed() || !isHeld()) return
+    const isWithdrawn = claim.isNew
+      ? await this.#vault.withdrawNew(claim.login, claim.password, isHeld)
+      : await this.#vault.withdrawNext(id, claim.password, isHeld)
+    if (!isWithdrawn) return
     this.#claims.delete(id)
-    if (claim.isNew) {
-      await this.#vault.remove(id)
-      // The account was not created: the same yes serves the next try.
-      for (const once of this.#once.values()) {
-        if (once.created === id) delete once.created
-      }
-    } else await this.#vault.withdrawNext(id)
+    // The account was not created: the same yes serves the next try.
+    for (const once of this.#once.values()) {
+      if (once.created === id) delete once.created
+    }
     this.#onChange()
   }
 
@@ -774,12 +795,7 @@ export class LoginDesk {
     if (added()) return 'yes'
     const existingDraft = this.#draftByKey(key)
     if (existingDraft) {
-      return this.#until(
-        added,
-        waitMs,
-        () => existingDraft.dropped || this.#isRefused(key),
-        existingDraft.signal,
-      )
+      return this.#until(added, waitMs, key, existingDraft)
     }
     /** Saved by an answer whose permission could not be written. */
     let saved: string | undefined
@@ -803,12 +819,9 @@ export class LoginDesk {
         }
         const { username, password, allowAgents } = answer
         const id = saved !== undefined && this.#vault.find(saved) ? saved : undefined
-        const login = await this.#vault.save({
-          ...form,
-          ...(id !== undefined && { id }),
-          username,
-          password,
-        })
+        const write = (): Promise<LoginInfo> =>
+          this.#vault.save({ ...form, ...(id !== undefined && { id }), username, password })
+        const login = await (id === undefined ? write() : this.#byPerson(id, write))
         saved = login.id
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
@@ -973,7 +986,12 @@ export class LoginDesk {
       this.#add({
         key,
         prompt: { kind: 'update', origin, username, name: login.name },
-        answer: () => this.#setByPerson(login.id, password),
+        answer: async () => {
+          if (this.#vault.find(login.id)) return this.#setByPerson(login.id, password)
+          // Removed since the card came up: what they typed is kept all the same.
+          const name = this.#freeName(origin, login.name)
+          await this.#vault.save({ origin, name, username, kind, password, code: '' })
+        },
         target,
       })
       return
@@ -1207,36 +1225,31 @@ export class LoginDesk {
     }
     const deadline = Date.now() + waitMs
     await within(asked.done, waitMs)
-    if (this.#isDisposed()) return 'no'
     if (asked.changed) return 'changed'
-    if (asked.cancelled || this.#isRefused(refusal)) return 'no'
-    const activeDraft = this.#draftByKey(key)
-    return this.#until(
-      met,
-      Math.max(0, deadline - Date.now()),
-      () => this.#isRefused(refusal) || (activeDraft !== null && activeDraft.dropped),
-      activeDraft?.signal,
-    )
+    if (this.#isRefused(refusal)) return 'no'
+    if (asked.cancelled) return 'closed'
+    return this.#until(met, Math.max(0, deadline - Date.now()), refusal, this.#draftByKey(key))
   }
 
   async #until(
     met: () => boolean,
     waitMs: number,
-    stopped: () => boolean = () => false,
-    wakeSignal?: Promise<undefined>,
+    refusal: string,
+    draft: DraftEntry | null,
   ): Promise<Outcome> {
-    if (this.#isDisposed() || stopped()) return 'no'
+    const stopped = (): boolean =>
+      this.#isDisposed() || this.#isRefused(refusal) || draft?.dropped === true
     const deadline = Date.now() + waitMs
-    const signal =
-      wakeSignal !== undefined
-        ? Promise.race([this.#disposedSignal.promise, wakeSignal])
-        : this.#disposedSignal.promise
-    while (!this.#isDisposed() && !stopped() && !met()) {
+    const signal = draft
+      ? Promise.race([this.#disposedSignal.promise, draft.signal])
+      : this.#disposedSignal.promise
+    while (!stopped() && !met()) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return 'waiting'
       await within(signal, Math.min(200, remaining))
     }
-    return this.#isDisposed() || stopped() ? 'no' : 'yes'
+    if (this.#isRefused(refusal)) return 'no'
+    return stopped() ? 'closed' : 'yes'
   }
 
   #add({

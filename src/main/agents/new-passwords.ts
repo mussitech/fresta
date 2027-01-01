@@ -74,6 +74,7 @@ export class NewPasswords {
       mustBeYes(
         await this.#desk.allowChange(agent, login, HUMAN_WAIT, target),
         `change the password of "${login.name}"`,
+        'account',
         `Nobody can see this hidden browser. The person has to allow it with its window open.`,
       )
       return login
@@ -96,7 +97,7 @@ export class NewPasswords {
           `"${known.name}" already has a password waiting, for the username it was created with. If the site refused it, call confirm_password with accepted false, then set_password with the rules.`,
         )
       }
-      if (known && hasRules) this.#checkRoom(known)
+      if (known && (hasRules || isOther)) this.#checkRoom(known)
       return known ?? null
     }
     ownUnconfirmed()
@@ -108,6 +109,7 @@ export class NewPasswords {
     mustBeYes(
       await this.#desk.allowNew(agent, { origin, name, username }, HUMAN_WAIT, target),
       `create an account on ${origin}`,
+      'site',
       `Nobody can see this hidden browser. The person has to allow it with its window open, or let agents create accounts in Settings, Agents.`,
     )
     return ownUnconfirmed()
@@ -164,13 +166,18 @@ export class NewPasswords {
     return claim.login.name
   }
 
-  /** The one already tried, unless the agent gives rules for another. */
+  /**
+   * The one already tried, unless the agent gives rules for another, or signs up with another
+   * username after the site refused the account.
+   */
   #passwordFor(
-    { change, longest, length, symbols }: Wanted,
+    { change, longest, length, symbols, username = '' }: Wanted,
     known: LoginInfo | null,
     tried: string | null,
   ): string {
-    if (known && tried && length === undefined && symbols === undefined) {
+    const isOther = !change && username !== '' && username.trim() !== known?.username
+    const isAnew = isOther && known !== null && this.#desk.mayReplace(known.id, false)
+    if (known && tried && !isAnew && length === undefined && symbols === undefined) {
       if (!change && this.#desk.mayReplace(known.id, false)) {
         throw new AgentError(
           `The site refused "${known.name}" with that password. Read what it asks for and call set_password with its length and symbols.`,
