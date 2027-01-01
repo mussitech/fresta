@@ -917,33 +917,35 @@ void test(
   },
 )
 
-// Such a pop-up has no address yet, and nothing on it to lose.
+// Such a pop-up has no address yet, and nothing on it to lose. Where it goes cannot be told, so the
+// held page is of the plain site: a pop-up gets to the other only over a connection already open.
 void test(
   'a certificate taken back closes a pop-up that still waits for its first page',
   { timeout: 90_000 },
   async (context) => {
-    const { profile } = await drive(context, (_, response) => {
-      response.setHeader('content-type', 'text/html').end(PAGE)
-    })
     const held = Promise.withResolvers<ServerResponse>()
-    const secure = await untrusted(context, profile, (request, response) => {
-      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+    const { profile } = await drive(context, (request, response) => {
+      response.setHeader('content-type', 'text/html')
       if (request.url === '/held') held.resolve(response)
-      else response.end('<title>Let in</title>')
+      else response.end(PAGE)
+    })
+    const secure = await untrusted(context, profile, (_, response) => {
+      response.setHeader('content-type', 'text/html').end('<title>Let in</title>')
     })
     const { accept, takeBack } = certificates(context, profile)
     await accept(secure)
     await until(context.signal, 'the page let in', async () => {
       return (await tabAt(profile, secure))?.title === 'Let in'
     })
-    const from = `${await plainSite(profile)}from`
+    const plain = await plainSite(profile)
+    const from = `${plain}from`
     await run(profile, { type: 'new-tab', url: from })
     await until(context.signal, 'the opener', async () => {
       return (await tabAt(profile, from))?.title === 'Greeter'
     })
     const count = async (): Promise<number> => (await pages(profile)).length
     const before = await count()
-    await touch(profile, from, `window.open('${secure}held', '_blank', 'width=300,height=300')`)
+    await touch(profile, from, `window.open('${plain}held', '_blank', 'width=300,height=300')`)
     const response = await within(context.signal, 'the first request of the pop-up', held.promise)
     await until(context.signal, 'the pop-up', async () => (await count()) > before)
     await takeBack()
