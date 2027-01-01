@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { AgentError } from '../src/main/agents/agent-error.ts'
 import {
@@ -381,10 +381,87 @@ const strProp = (obj: object | undefined, key: string): string => {
   return typeof value === 'string' ? value : ''
 }
 
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+
+interface MockClock {
+  tick: (ms: number) => void
+  pending: () => number
+  onSchedule: (listener: () => void) => () => void
+}
+
+function enableMockClock(t: TestContext): MockClock {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const mockedSetTimeout = globalThis.setTimeout
+  const mockedClearTimeout = globalThis.clearTimeout
+  const active = new Set<unknown>()
+  const listeners = new Set<() => void>()
+
+  const notifyScheduled = (): void => {
+    for (const listener of [...listeners]) listener()
+  }
+
+  const wrappedSetTimeout = new Proxy(mockedSetTimeout, {
+    apply(target, thisArg: unknown, argArray: unknown[]): unknown {
+      const fn = argArray[0]
+      if (typeof fn !== 'function') {
+        const handle: unknown = Reflect.apply(target, thisArg, argArray)
+        active.add(handle)
+        notifyScheduled()
+        return handle
+      }
+      const wrapped = (...cbArgs: unknown[]): unknown => {
+        active.delete(handle)
+        const result: unknown = Reflect.apply(fn, undefined, cbArgs)
+        return result
+      }
+      const handle: unknown = Reflect.apply(target, thisArg, [wrapped, ...argArray.slice(1)])
+      active.add(handle)
+      notifyScheduled()
+      return handle
+    },
+  })
+
+  const wrappedClearTimeout = new Proxy(mockedClearTimeout, {
+    apply(target, thisArg: unknown, argArray: unknown[]): unknown {
+      active.delete(argArray[0])
+      const result: unknown = Reflect.apply(target, thisArg, argArray)
+      return result
+    },
+  })
+
+  globalThis.setTimeout = wrappedSetTimeout
+  globalThis.clearTimeout = wrappedClearTimeout
+
+  t.after(() => {
+    if (globalThis.setTimeout === wrappedSetTimeout) {
+      globalThis.setTimeout = mockedSetTimeout
+    }
+    if (globalThis.clearTimeout === wrappedClearTimeout) {
+      globalThis.clearTimeout = mockedClearTimeout
+    }
+    t.mock.timers.reset()
+  })
+
+  return {
+    tick: (ms: number) => {
+      t.mock.timers.tick(ms)
+    },
+    pending: () => active.size,
+    onSchedule: (listener: () => void) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}
+
 async function tickRun<T>(
-  timers: { tick: (ms: number) => void },
+  clock: MockClock,
   promise: Promise<T>,
   maxTicks = 200,
+  ioTimeoutMs = 5_000,
 ): Promise<T> {
   const state = { done: false }
   const isDone = () => state.done
@@ -398,11 +475,35 @@ async function tickRun<T>(
       return { ok: false as const, error }
     },
   )
-  for (let i = 0; !isDone() && i < maxTicks; i++) {
+  const ioDeadline = performance.now() + ioTimeoutMs
+  let ticks = 0
+  while (!isDone()) {
     await new Promise<void>((r) => void setImmediate(r))
-    if (!isDone()) timers.tick(50)
+    if (isDone()) break
+    if (clock.pending() > 0) {
+      if (ticks >= maxTicks) throw new Error('tickRun timed out')
+      ticks++
+      clock.tick(50)
+      continue
+    }
+    const remainingMs = ioDeadline - performance.now()
+    if (remainingMs <= 0) throw new Error('tickRun timed out waiting for async I/O')
+    // No fake timers are pending (e.g. real fs/promises.lstat is in flight on libuv):
+    // yield to the real poll phase instead of spinning setImmediate and burning fake ticks.
+    await new Promise<void>((resolve) => {
+      let finished = false
+      const wake = (): void => {
+        if (finished) return
+        finished = true
+        realClearTimeout(timer)
+        unwatch()
+        resolve()
+      }
+      const unwatch = clock.onSchedule(wake)
+      const timer = realSetTimeout(wake, remainingMs)
+      void settled.then(wake)
+    })
   }
-  if (!isDone()) throw new Error('tickRun timed out')
   const outcome = await settled
   if (!outcome.ok) throw outcome.error
   return outcome.value
@@ -1781,7 +1882,7 @@ void test('PageFrames avoids double-counting across session boundaries, interpol
 })
 
 void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts before truncation, isolates upload sessions, and disables OOPIF domains on rest()', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const clock = enableMockClock(t)
   const no = () => false
   const res = <T>(v: T) => Promise.resolve(v)
 
@@ -2087,7 +2188,7 @@ void test('AgentPage routes multi-frame refs, validates loaderId/detach, redacts
 
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
-  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise, 120)
+  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(clock, promise, 120)
 
   // Calling click before read_page MUST fail (no unsafe !#hasRead fallback)
   await assert.rejects(() => tickUntil(page.do(() => page.click(1))), AgentError)
@@ -3088,7 +3189,7 @@ void test('frameBoxIn projects transformed nested iframe quads into parent-local
 })
 
 void test('upload aborts immediately on Page.frameNavigated and never sends DOM.setFileInputFiles', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const clock = enableMockClock(t)
   const no = () => false
   const res = <T>(v: T) => Promise.resolve(v)
   let attached = false
@@ -3174,7 +3275,7 @@ void test('upload aborts immediately on Page.frameNavigated and never sends DOM.
   }
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   const page = new AgentPage(contents, new Agent(meta, () => undefined), no)
-  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise, 60)
+  const tickUntil = <T>(promise: Promise<T>): Promise<T> => tickRun(clock, promise, 60)
 
   await tickUntil(page.do(() => page.read()))
   onMouseReleased = () => {
@@ -4157,7 +4258,7 @@ void test('read_page exposes segmented role=spinbutton refs/values/ranges and fo
 })
 
 void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforces sensitive/CAPTCHA guards when ref is omitted', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const clock = enableMockClock(t)
   const no = () => false
   const yes = () => true
   const res = <T>(v: T) => Promise.resolve(v)
@@ -4324,7 +4425,7 @@ void test('AgentPage.type dispatches rapid keystrokes for spinbuttons and enforc
   const meta = { id: 't', name: 'Claude', folder: '~/f', color: '#5aa9ff', client: 'claude-code' }
   // Watched mode (yes) proves spinbutton keystrokes never insert TYPING_PAUSE or Input.insertText
   const page = new AgentPage(contents, new Agent(meta, () => undefined), yes)
-  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise)
+  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(clock, promise)
 
   await page.do(() => page.read())
 
@@ -4984,7 +5085,7 @@ void test('secret detection, veil, finite range bounds, focusedTarget hardening,
 })
 
 void test('AgentPage main-frame type(ref) throws when focusElement fails, and #typeFocused blocks closed shadow, TOCTOU shifts, offscreen, and reports fieldValue mismatch', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const clock = enableMockClock(t)
   const no = () => false
   const yes = () => true
   const res = <T>(v: T) => Promise.resolve(v)
@@ -5175,7 +5276,7 @@ void test('AgentPage main-frame type(ref) throws when focusElement fails, and #t
   const page = new AgentPage(contents, new Agent(meta, () => undefined), () =>
     watched ? yes() : no(),
   )
-  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(t.mock.timers, promise)
+  const run = <T>(promise: Promise<T>): Promise<T> => tickRun(clock, promise)
 
   await page.do(() => page.read())
 
