@@ -2307,10 +2307,12 @@ export class WindowController {
           partitions.map(async (partition) => {
             const own = session.fromPartition(partition)
             this.profile.siteCerts.forgetSession(own)
-            await own.clearData()
-            await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(
-              (error: unknown) => left.push(error),
-            )
+            const keep = (error: unknown): void => {
+              left.push(error)
+            }
+            await own.clearData().catch(keep)
+            // Also when the data stayed: the exceptions do not.
+            await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(keep)
           }),
         )
         if (this.#extensions) await this.#extensions.restartWorkers()
@@ -2319,7 +2321,7 @@ export class WindowController {
           win.tabs.forgetPast()
         }
         history.clear()
-        if (left.length > 0) throw new AggregateError(left, 'Certificate exceptions were left')
+        if (left.length > 0) throw new AggregateError(left, 'Not everything was erased')
         return
       }
       case 'answer-permission':
