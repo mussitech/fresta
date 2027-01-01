@@ -21,7 +21,7 @@ import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
-import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
+import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
@@ -64,12 +64,8 @@ interface Site {
   longest: number | null
   signIn: (password: string) => Promise<SignIn>
   fill: () => Promise<boolean | null>
-  /** What happens between a load of the agent and its request. */
-  loading: () => void
-  /** What the page says of its navigations. */
+  /** What Electron says of the tab. */
   events: EventEmitter
-  /** Whether the main frame is on its way somewhere. */
-  isLoading: boolean
   openFails: boolean
 }
 
@@ -87,8 +83,20 @@ function fakeTabs(web: Site) {
     loadURL: () => Promise.resolve(),
     isDestroyed: () => false,
     isLoading: () => false,
-    isLoadingMainFrame: () => web.isLoading,
-    once: () => undefined,
+    isLoadingMainFrame: () => false,
+    once: web.events.once.bind(web.events),
+    reload: () => undefined,
+    navigationHistory: {
+      canGoBack: () => true,
+      canGoForward: () => false,
+      getActiveIndex: () => 1,
+      getAllEntries: () => [
+        { url: `${site}/file`, title: '' },
+        { url: `${site}/`, title: '' },
+      ],
+      goBack: () => undefined,
+      goForward: () => undefined,
+    },
     on: web.events.on.bind(web.events),
     session: { fetch: () => Promise.reject(new Error('no network')) },
   }
@@ -135,9 +143,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     longest: null,
     signIn: () => Promise.resolve({ end: 'done' }),
     fill: () => Promise.resolve(true),
-    loading: () => undefined,
     events: new EventEmitter(),
-    isLoading: false,
     openFails: false,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
@@ -159,7 +165,6 @@ function setup(t: TestContext, { damaged = false } = {}) {
   )
   t.mock.method(AgentPage.prototype, 'navigate', (_url: string, starting?: () => void) => {
     starting?.()
-    web.loading()
     return Promise.resolve()
   })
   t.mock.method(AgentPage.prototype, 'signInSites', () =>
@@ -673,67 +678,6 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(99), undefined)
 })
 
-/** An agent's tab, and loads it starts that the page holds while the person presses in it. */
-async function loading(t: TestContext) {
-  const tools = setup(t)
-  const { done, runner, web } = tools
-  await done('open_tab', { url: site })
-  web.loading = () => {
-    web.isLoading = true
-    runner.touched(1)
-  }
-  const file = `${site}/file`
-  return {
-    ...tools,
-    file,
-    load: () => done('navigate', { to: `${file}#part` }),
-    /** What Electron says, and the time the browser takes to look at the tab after it. */
-    says: (event: string, details?: object): void => {
-      web.events.emit(event, details)
-      t.mock.timers.tick(100)
-    },
-    sender: () => runner.senderOf(1, file, 'mainFrame'),
-  }
-}
-
-const toAnother = { isMainFrame: true, isSameDocument: false }
-const inFrame = { isMainFrame: false, isSameDocument: false }
-
-void test('what an agent loads is its request, whatever the page does while it holds it', async (t) => {
-  const { file, load, says, sender, runner } = await loading(t)
-  await load()
-  assert.equal(runner.senderOf(1, `${site}/other`, 'mainFrame'), undefined)
-  // `history.replaceState` in `beforeunload`.
-  says('did-start-navigation', { url: `${site}/`, isMainFrame: true, isSameDocument: true })
-  says('did-navigate-in-page')
-  // A frame sent to that address, which fails.
-  says('did-start-navigation', { url: file, ...inFrame })
-  says('did-fail-load')
-  // The navigation itself begins once the page let it.
-  says('did-start-navigation', { url: file, ...toAnother })
-  assert.equal(sender(), 'agent-1')
-  assert.equal(sender(), undefined, 'one load, one request')
-})
-
-void test('a load of an agent ends with its navigation', async (t) => {
-  const { load, says, sender, web } = await loading(t)
-  // Stopped, or refused by the page: no request, and the main frame is still.
-  for (const event of ['did-stop-loading', 'did-fail-load']) {
-    await load()
-    web.isLoading = false
-    says(event)
-    assert.equal(sender(), undefined, event)
-  }
-  await load()
-  says('did-start-navigation', { url: `${site}/elsewhere`, ...toAnother })
-  assert.equal(sender(), undefined, 'another navigation took its place')
-  // A service worker's download: the tab stops just before Electron tells of it.
-  await load()
-  web.isLoading = false
-  web.events.emit('did-stop-loading')
-  assert.equal(sender(), 'agent-1')
-})
-
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
   const { done, popUp, runner } = setup(t)
   await done('open_tab', { url: site })
@@ -1211,8 +1155,15 @@ async function browser(t: TestContext) {
   let isForgotten = false
   let now = 0
   t.mock.method(Date, 'now', () => now)
-  const authorNow = (id: number) =>
-    authorOf(runner.driverOf(id), () => (isForgotten ? undefined : agent))
+  const find = () => (isForgotten ? undefined : agent)
+  const authorNow = (id: number) => authorOf(runner.driverOf(id), find)
+  const authors: PageAuthors = {
+    ofLoad: (id, url, initiator) => {
+      const by = runner.loadOf(id, url, initiator)
+      return by === undefined ? undefined : authorOf(by, find)
+    },
+    now: authorNow,
+  }
   return {
     agent,
     starts,
@@ -1261,7 +1212,8 @@ async function browser(t: TestContext) {
     /** As Electron tells it: no tab once it is gone, and no initiator for what Retry asks. */
     arrives: (names: string[], tab: number | null = 1, initiator = APP): string => {
       const from = tab === null ? undefined : page(tab)
-      const start = starts.startOf(names.map(addressOf), initiator, from, authorNow)
+      const asking = { initiator, hasUserGesture: false }
+      const start = starts.startOf(names.map(addressOf), asking, from, authors)
       return start.by === 'agent' && start.isRetry ? 'agent, by Retry' : start.by
     },
     retry: (name: string, isOfAgent = false) => {
@@ -1270,6 +1222,354 @@ async function browser(t: TestContext) {
     },
   }
 }
+
+/** What Electron says of one tab while an agent loads `/file` in it, as measured in Electron 45. */
+async function loadingTab(t: TestContext) {
+  const { done, runner, web, agent } = setup(t)
+  t.mock.method(AgentPage.prototype, 'move', (step: () => void) => {
+    step()
+    return Promise.resolve()
+  })
+  await done('open_tab', {})
+  const starts = new DownloadStarts()
+  const page: DownloadPage = { id: 1, isDestroyed: () => false, getURL: () => site }
+  const find = () => agent
+  const file = `${site}/file`
+  const say = (url: string, isSameDocument: boolean, isMainFrame: boolean, byPage: boolean) => {
+    const initiator = byPage ? {} : null
+    web.events.emit('did-start-navigation', { url, isSameDocument, isMainFrame, initiator })
+  }
+  const request = (url: string, initiator?: string, type = 'mainFrame'): void => {
+    const by = authorOf(runner.senderOf(1, url, type, initiator), find)
+    starts.requested(url, type, page, by)
+  }
+  const download = (url = file, initiator = '', hasUserGesture = false): string =>
+    starts.startOf([url], { initiator, hasUserGesture }, page, {
+      ofLoad: (id, address, from) => {
+        const by = runner.loadOf(id, address, from)
+        return by === undefined ? undefined : authorOf(by, find)
+      },
+      now: (id) => authorOf(runner.driverOf(id), find),
+    }).by
+  return {
+    file,
+    go: async (to = file): Promise<void> => {
+      await done('navigate', { to })
+      // The person pressed in the page since: only its load can still be the agent's.
+      runner.touched(1)
+    },
+    /** The browser's own navigation, as for `loadURL`, back and reload. */
+    browser: (url = file) => {
+      say(url, false, true, false)
+    },
+    browserInPage: (url = file) => {
+      say(url, true, true, false)
+    },
+    ofPage: (url = file) => {
+      say(url, false, true, true)
+    },
+    ofPageInPage: (url = file) => {
+      say(url, true, true, true)
+    },
+    frame: () => {
+      say('about:srcdoc', false, false, true)
+    },
+    commit: () => void web.events.emit('did-navigate'),
+    inPage: (isMainFrame = true) => {
+      web.events.emit('did-navigate-in-page', {}, file, isMainFrame)
+    },
+    destroyed: () => void web.events.emit('destroyed'),
+    person: () => {
+      runner.touched(1)
+    },
+    toolbar: () => {
+      runner.moved(1)
+    },
+    request,
+    download,
+    waiting: () => (runner.loadOf(1, file, '') === undefined ? 'person' : 'agent'),
+    /** A request, and the download that came of it. */
+    answered: (url = file, initiator?: string): string => {
+      request(url, initiator)
+      return download(url, initiator)
+    },
+  }
+}
+
+type Loading = Awaited<ReturnType<typeof loadingTab>>
+const LOADS: [what: string, by: 'agent' | 'person', story: (l: Loading) => Promise<string>][] = [
+  [
+    'its request, the person pressing while the page held it',
+    'agent',
+    async (l) => {
+      await l.go(`${l.file}#part`)
+      l.browser(`${l.file}#part`)
+      return l.answered()
+    },
+  ],
+  [
+    'no request seen: a service worker answers with a download',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.browser()
+      return l.download()
+    },
+  ],
+  [
+    'stopped or refused, which looks the same',
+    'agent',
+    async (l) => {
+      await l.go()
+      return l.download()
+    },
+  ],
+  [
+    'frames without end while the answer is held',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.browser()
+      for (let count = 0; count < 20; count++) l.frame()
+      return l.download()
+    },
+  ],
+  [
+    'an older request of the page for the same address, never answered',
+    'agent',
+    async (l) => {
+      l.person()
+      l.request(l.file, site, 'subFrame')
+      await l.go()
+      l.browser()
+      return l.download()
+    },
+  ],
+  [
+    'the page rewrites its address in beforeunload',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.ofPageInPage(`${site}/`)
+      l.inPage()
+      l.browser()
+      return l.answered()
+    },
+  ],
+  [
+    'the page rewrites its address while the answer is held',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.browser()
+      l.ofPageInPage()
+      l.inPage()
+      return l.download()
+    },
+  ],
+  [
+    'an earlier navigation commits before this one begins',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.commit()
+      l.browser()
+      return l.download()
+    },
+  ],
+  [
+    'a frame rewrites its address as this one moves inside its page',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.browserInPage()
+      l.inPage(false)
+      return l.download()
+    },
+  ],
+  [
+    'another address is not its request',
+    'person',
+    async (l) => {
+      await l.go()
+      l.browser()
+      return l.answered(`${site}/other`)
+    },
+  ],
+  [
+    'a frame that asks for the address does not take the load',
+    'agent',
+    async (l) => {
+      await l.go()
+      l.request(l.file, undefined, 'subFrame')
+      l.browser()
+      return l.answered()
+    },
+  ],
+  [
+    'one load, one answer',
+    'person',
+    async (l) => {
+      await l.go()
+      l.browser()
+      l.answered()
+      return l.answered()
+    },
+  ],
+  [
+    'a page that never stops loading committed, then the person submits a form there',
+    'person',
+    async (l) => {
+      await l.go()
+      l.browser()
+      l.commit()
+      return l.download()
+    },
+  ],
+  [
+    'it moved inside its page',
+    'person',
+    async (l) => {
+      await l.go(`${l.file}#part`)
+      l.browserInPage(`${l.file}#part`)
+      l.inPage()
+      return l.download()
+    },
+  ],
+  [
+    "a page's own navigation took its place and committed",
+    'person',
+    async (l) => {
+      await l.go()
+      l.browser()
+      l.ofPage(`${site}/elsewhere`)
+      l.commit()
+      return l.download()
+    },
+  ],
+  [
+    "the person's form or link to the same address",
+    'person',
+    async (l) => {
+      await l.go()
+      l.ofPage()
+      return l.answered(l.file, site)
+    },
+  ],
+  [
+    "the person's download link to the same address",
+    'person',
+    async (l) => {
+      await l.go()
+      return l.download(l.file, site, true)
+    },
+  ],
+  [
+    'a download a gesture is behind, though nothing names a page',
+    'person',
+    async (l) => {
+      await l.go()
+      return l.download(l.file, '', true)
+    },
+  ],
+  [
+    "the person's toolbar after a load that was refused",
+    'person',
+    async (l) => {
+      await l.go()
+      l.toolbar()
+      l.browser()
+      return l.answered()
+    },
+  ],
+  [
+    'its tab closed',
+    'person',
+    async (l) => {
+      await l.go()
+      l.destroyed()
+      return l.waiting()
+    },
+  ],
+  [
+    'reload of a page a link made: its request names the site',
+    'agent',
+    async (l) => {
+      await l.go('reload')
+      l.browser(`${site}/`)
+      l.frame()
+      return l.answered(`${site}/`, site)
+    },
+  ],
+  [
+    'reload, while the page rewrites its address in beforeunload',
+    'agent',
+    async (l) => {
+      await l.go('reload')
+      l.ofPageInPage(`${site}/`)
+      l.inPage()
+      l.browser(`${site}/`)
+      return l.answered(`${site}/`, site)
+    },
+  ],
+  [
+    'reload still held while the page rewrites its address',
+    'agent',
+    async (l) => {
+      await l.go('reload')
+      l.browser(`${site}/`)
+      l.ofPageInPage(`${site}/`)
+      l.inPage()
+      return l.download(`${site}/`, site)
+    },
+  ],
+  [
+    'reload that a service worker answers with a download',
+    'agent',
+    async (l) => {
+      await l.go('reload')
+      l.browser(`${site}/`)
+      return l.download(`${site}/`, site)
+    },
+  ],
+  [
+    'back that skips to another entry than the one before',
+    'agent',
+    async (l) => {
+      await l.go('back')
+      l.browser(`${site}/skipped`)
+      return l.answered(`${site}/skipped`, site)
+    },
+  ],
+  [
+    'back inside a single-page app on a page that keeps loading',
+    'person',
+    async (l) => {
+      await l.go('back')
+      l.browserInPage()
+      l.inPage()
+      return l.download()
+    },
+  ],
+  [
+    "the person's link during the agent's reload",
+    'person',
+    async (l) => {
+      await l.go('reload')
+      l.browser(`${site}/`)
+      l.ofPage(`${site}/`)
+      return l.answered(`${site}/`, site)
+    },
+  ],
+]
+
+void test("what answers an agent's load is the agent's, and nothing of the person's is", async (t) => {
+  for (const [what, by, story] of LOADS) {
+    await t.test(what, async (one) => {
+      assert.equal(await story(await loadingTab(one)), by)
+    })
+  }
+})
 
 type Browser = Awaited<ReturnType<typeof browser>>
 

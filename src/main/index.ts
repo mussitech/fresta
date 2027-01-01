@@ -750,14 +750,24 @@ function startApp(): void {
     pageId: number,
     url: string,
     resourceType: string,
+    initiator: string | undefined,
   ): Author =>
-    authorOf(target.tools?.senderOf(pageId, url, resourceType), (id) => target.agents.get(id))
+    authorOf(target.tools?.senderOf(pageId, url, resourceType, initiator), (id) =>
+      target.agents.get(id),
+    )
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {
     // A download with no request seen, as a service worker's answer: asked as for a request.
+    const find = (id: string): ReturnType<typeof target.agents.get> => target.agents.get(id)
     target.downloads.watch(
       own,
-      (pageId, url) => authorSending(target, pageId, url, 'mainFrame'),
+      {
+        ofLoad: (pageId, url, initiator) => {
+          const agent = target.tools?.loadOf(pageId, url, initiator)
+          return agent === undefined ? undefined : authorOf(agent, find)
+        },
+        now: (pageId) => authorOf(target.tools?.driverOf(pageId), find),
+      },
       partition,
     )
   }
@@ -797,8 +807,8 @@ function startApp(): void {
           }
           const page = details.webContents
           if (page) {
-            const { url, resourceType, id } = details
-            const author = authorSending(target, page.id, url, resourceType)
+            const { url, resourceType, id, initiatorOrigin } = details
+            const author = authorSending(target, page.id, url, resourceType, initiatorOrigin)
             target.downloads.requested(url, resourceType, page, author, id)
           }
           const decision = decideBeforeRequest({

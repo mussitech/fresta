@@ -8,7 +8,12 @@ import {
 } from 'electron'
 import { texts } from './language.ts'
 
-export function installContextMenu(page: WebContents, openTab: (url: string) => void): () => void {
+/** `moving` is said before the person sends the page back or reloads it. */
+export function installContextMenu(
+  page: WebContents,
+  openTab: (url: string) => void,
+  moving: () => void,
+): () => void {
   const onContextMenu = (_event: ElectronEvent, params: ContextMenuParams): void => {
     const { menu, toolbar } = texts()
     const separator: MenuItemConstructorOptions = { type: 'separator' }
@@ -43,12 +48,14 @@ export function installContextMenu(page: WebContents, openTab: (url: string) => 
         label: toolbar.back,
         enabled: page.navigationHistory.canGoBack(),
         click: () => {
+          moving()
           page.navigationHistory.goBack()
         },
       },
       {
         label: toolbar.reload,
         click: () => {
+          moving()
           page.reload()
         },
       },

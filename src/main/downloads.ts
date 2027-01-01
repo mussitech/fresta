@@ -21,7 +21,14 @@ import {
 import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
 import { isUnmarked, markDownload, markDownloadNow, markWaitingNow } from './agents/quarantine.ts'
-import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
+import {
+  DownloadStarts,
+  type Asking,
+  type Author,
+  type ByAgent,
+  type PageAuthors,
+  type Start,
+} from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
@@ -68,6 +75,7 @@ export interface LiveDownload {
   getInitiatorOrigin: () => string
   /** The addresses it went through, the first one first. */
   getURLChain?: () => string[]
+  hasUserGesture?: () => boolean
   isPaused: () => boolean
   canResume: () => boolean
   pause: () => void
@@ -170,6 +178,11 @@ const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.is
 
 const nonNegativeNumber = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+
+const askingOf = (item: LiveDownload): Asking => ({
+  initiator: item.getInitiatorOrigin(),
+  hasUserGesture: item.hasUserGesture?.() ?? false,
+})
 
 const originOf = (raw: string): string => {
   const clean = sanitizeDownloadUrl(raw)
@@ -320,11 +333,7 @@ export class Downloads {
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
-  watch(
-    session: DownloadSession,
-    authorOf: (pageId: number, url: string) => Author,
-    partition?: string,
-  ): void {
+  watch(session: DownloadSession, authors: PageAuthors, partition?: string): void {
     if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
@@ -338,7 +347,7 @@ export class Downloads {
         if (WATCHERS.get(session) === this) this.#handleAfterClose(item, page)
         return
       }
-      this.#handleDownload(item, page, authorOf, session, isPrivate, persistedPartition)
+      this.#handleDownload(item, page, authors, session, isPrivate, persistedPartition)
     })
   }
 
@@ -647,10 +656,10 @@ export class Downloads {
     const chain = (item.getURLChain?.() ?? []).map(sanitizeDownloadUrl)
     const start = this.#starts.startOf(
       [...chain, sanitizeDownloadUrl(item.getURL())],
-      item.getInitiatorOrigin(),
+      askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
-      // Who drives a page went with the profile.
-      () => ({ by: 'unknown' }),
+      // Who drives a page, and what an agent was loading, went with the profile.
+      { ofLoad: () => undefined, now: () => ({ by: 'unknown' }) },
     )
     if (start.by !== 'person') {
       item.cancel()
@@ -682,7 +691,7 @@ export class Downloads {
   #handleDownload(
     item: LiveDownload,
     page: DownloadPage | null | undefined,
-    authorOf: (pageId: number, url: string) => Author,
+    authors: PageAuthors,
     session: DownloadSession,
     isPrivate: boolean,
     partition: string | null,
@@ -701,7 +710,7 @@ export class Downloads {
       ),
     )
     const initiator = item.getInitiatorOrigin()
-    const start = this.#starts.startOf([...chain, url], initiator, livePage, authorOf)
+    const start = this.#starts.startOf([...chain, url], askingOf(item), livePage, authors)
     const agent = start.by === 'agent' ? start.agent : undefined
     // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =

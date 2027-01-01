@@ -4,8 +4,9 @@
  *
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
  *   windows are pages alike. A redirect does not ask again: one request id has one author.
- * - The request of an address an agent loads is the agent's, whoever pressed in the page meanwhile:
- *   `AgentLoads` says for how long.
+ * - What answers the address an agent loads is the agent's, whoever pressed in the page meanwhile:
+ *   `AgentLoads` says which request or download that is. A download that a person's gesture is
+ *   behind never is.
  * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever sends that address
  *   from the live page the file comes from, as above.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
@@ -59,60 +60,70 @@ export function authorOf(
   return agent ? { by: 'agent', agent } : { by: 'unknown' }
 }
 
-/**
- * How long after the main frame stopped a download with no request may still say it began: Electron
- * tells that a tab stopped loading just before it tells of a download a service worker answered with.
- */
-const SETTLES = 100
+/** What follows `#` does not ask for another file. */
+const bare = (url: string): string => url.split('#', 1)[0] ?? ''
 
 interface Load {
   url: string
   agent: string
-  /** Of the main frame, and of nothing else in the page. */
-  isLoading: () => boolean
+  /** Back, forward or reload: the page asked for again may carry the site that first asked for it. */
+  isHistory: boolean
+  /** The main frame's navigation: this load's, to a new document or inside one, or a page's own. */
+  going?: 'new' | 'same' | 'page'
+}
+
+/** What Electron says of a navigation of the main frame. A page that starts one is its initiator. */
+export interface Going {
+  url: string
+  isSameDocument: boolean
+  initiator?: object | null
 }
 
 /**
- * The address an agent is loading in each tab. The one rule for the life of a load: it begins when
- * the agent starts the navigation, and it is over when that navigation sends its request or begins
- * its download, when a navigation to another address takes its place, or when the main frame is no
- * longer loading. Events only say when to look at the main frame: what a page does to itself, or a
- * frame in it, leaves the main frame loading, and a navigation that is refused or stopped does not.
+ * The address an agent is loading in each tab. The rule, which hangs on no clock and no loading state:
+ *
+ * - It owns the first request, or with none seen the first download, of its address that no page
+ *   started (no initiator). Back, forward and reload also own one that names the site which first
+ *   asked for the page, until a page starts a navigation of its own.
+ * - It is over then, when a new document or its own same-document navigation commits, when the
+ *   person moves the tab with the browser's controls, at the agent's next load, and with the tab.
+ * - Nothing else ends it. A load that was stopped or refused looks the same as one a service worker
+ *   is about to answer with a download, so it stays the agent's.
  */
 export class AgentLoads {
   readonly #loads = new Map<number, Load>()
 
-  started(tab: number, url: string, agent: string, isLoading: () => boolean): void {
-    if (!URL.canParse(url)) return
-    this.#loads.set(tab, { url: new URL(url).href, agent, isLoading })
-    // Some steps navigate nowhere, and say nothing of it.
-    this.look(tab)
+  started(tab: number, url: string, agent: string, isHistory: boolean): void {
+    if (URL.canParse(url)) this.#loads.set(tab, { url: new URL(url).href, agent, isHistory })
   }
 
-  /** The agent whose load this request is. One load, one request. */
-  sent(tab: number, url: string, resourceType: string): string | undefined {
-    const load = resourceType === 'mainFrame' ? this.#loads.get(tab) : undefined
+  navigating(tab: number, { url, isSameDocument, initiator }: Going): void {
+    const load = this.#loads.get(tab)
+    if (!load) return
+    if (initiator) {
+      if (!isSameDocument) load.going = 'page'
+      return
+    }
+    // Back may skip entries of a page: the browser says where it really goes.
+    if (load.isHistory) load.url = url
+    load.going = isSameDocument ? 'same' : 'new'
+  }
+
+  committed(tab: number, isSameDocument: boolean): void {
+    const going = this.#loads.get(tab)?.going
+    if (going !== undefined && (going === 'same') === isSameDocument) this.#loads.delete(tab)
+  }
+
+  /** The agent whose load asks for this. One load, one answer. */
+  claim(tab: number, url: string, initiator: string | undefined): string | undefined {
+    const load = this.#loads.get(tab)
     if (!load || bare(load.url) !== bare(url)) return undefined
+    if (initiator && (!load.isHistory || load.going === 'page')) return undefined
     this.#loads.delete(tab)
     return load.agent
   }
 
-  /** The main frame began to go to a new document. */
-  replaced(tab: number, url: string): void {
-    const load = this.#loads.get(tab)
-    if (load && bare(load.url) !== bare(url)) this.#loads.delete(tab)
-  }
-
-  /** Something happened in the tab, which may be the end of its load. */
-  look(tab: number): void {
-    const load = this.#loads.get(tab)
-    if (!load) return
-    setTimeout(() => {
-      if (this.#loads.get(tab) === load && !load.isLoading()) this.#loads.delete(tab)
-    }, SETTLES)
-  }
-
-  /** The tab is gone. */
+  /** The tab is gone, or the person moved it. */
   closed(tab: number): void {
     this.#loads.delete(tab)
   }
@@ -126,6 +137,21 @@ export class AgentLoads {
 export interface ByAgent {
   readonly agent: DownloadAgent
   readonly page: Tab | undefined
+}
+
+/** What Electron says is behind a download. */
+export interface Asking {
+  /** The origin of the page that started it, empty for the browser itself. */
+  initiator: string
+  hasUserGesture: boolean
+}
+
+/** Who a download of a live page is from, when none of its requests was seen. */
+export interface PageAuthors {
+  /** The agent whose load this is, which takes it. */
+  ofLoad: (pageId: number, url: string, initiator: string) => Author | undefined
+  /** Who drives the page. */
+  now: (pageId: number) => Author
 }
 
 export type Start =
@@ -161,9 +187,6 @@ interface Retry {
   /** The site of the first time: a retry has none of its own. */
   origin: string
 }
-
-/** What follows `#` does not ask for another file. */
-const bare = (url: string): string => url.split('#', 1)[0] ?? ''
 
 const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
   author.by === 'agent' ? { by: 'agent', agent: author.agent, page, isRetry: false } : author
@@ -258,26 +281,28 @@ export class DownloadStarts {
   }
 
   /**
-   * `chain` is the addresses of the download, the first one first; `initiator` the origin of what
-   * started it, empty for the browser itself. `page` is the live page it comes from, and `authorNow`
-   * says who drives that now.
+   * `chain` is the addresses of the download, the first one first. `page` is the live page it comes
+   * from.
    */
   startOf(
     chain: readonly string[],
-    initiator: string,
+    { initiator, hasUserGesture }: Asking,
     page: DownloadPage | undefined,
-    authorNow: (pageId: number, url: string) => Author,
+    authors: PageAuthors,
   ): Start {
     this.#forgetOld()
     const addresses = chain.map(bare)
     const [first = ''] = addresses
     if (page) {
       const tab = tabOf(page)
+      // Before the requests: an older one of the same address must not speak for the load.
+      const loaded = hasUserGesture ? undefined : authors.ofLoad(tab.id, first, initiator)
+      if (loaded) return byRequest({ author: loaded, page: tab })
       const request = this.#requests.findLast((one) => one.url === first && one.page.id === tab.id)
       if (request) return byRequest(take(this.#requests, request))
       const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
       if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
-      return byRequest({ author: authorNow(tab.id, first), page: tab })
+      return byRequest({ author: authors.now(tab.id), page: tab })
     }
     if (initiator === '') {
       // The last press: one before it that never started does not speak for it.

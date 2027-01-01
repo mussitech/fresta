@@ -732,6 +732,9 @@ export class WindowController {
       this.profile.desk.dropForTab(popup)
       this.profile.tools?.closed(popup)
     }
+    this.tabs.onTabMoved = (tab) => {
+      this.profile.tools?.moved(tab)
+    }
     this.tabs.onTabInput = (tab) => {
       const tools = this.profile.tools
       if (!tools || tools.isActing(tab)) return
@@ -2595,7 +2598,7 @@ export class WindowController {
           if (this.#settingsTab?.active) this.tabs.run({ type: 'new-tab' })
         }
         if (PERSON_MOVES.includes(command.type) && this.tabs.activeId !== null) {
-          this.profile.tools?.touched(this.tabs.activeId)
+          this.profile.tools?.moved(this.tabs.activeId)
         }
         if (LEAVE_SETTINGS.includes(command.type)) this.#leaveSettings()
         // Going back, reloading or zooming is for the page on screen, not for one behind.

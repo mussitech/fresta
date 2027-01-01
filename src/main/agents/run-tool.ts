@@ -4,7 +4,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
-import { AgentLoads } from '../download-starts.ts'
+import { AgentLoads, type Going } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
@@ -43,22 +43,22 @@ type Handlers = {
 }
 
 /** What Electron says of a navigation as it begins. */
-interface Navigation {
-  url: string
-  isMainFrame: boolean
-  isSameDocument: boolean
-}
+type Navigation = Going & { isMainFrame: boolean }
 
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
   on(event: 'did-start-navigation', listener: (details: Navigation) => void): unknown
+  on(event: 'did-navigate', listener: () => void): unknown
   on(
-    event: 'did-stop-loading' | 'did-fail-load' | 'did-navigate-in-page' | 'did-frame-finish-load',
-    listener: () => void,
+    event: 'did-navigate-in-page',
+    listener: (event: unknown, url: string, isMainFrame: boolean) => void,
   ): unknown
   readonly mainFrame?: WebFrameMain
-  readonly navigationHistory?: WebContents['navigationHistory']
+  readonly navigationHistory?: Pick<
+    WebContents['navigationHistory'],
+    'canGoBack' | 'canGoForward' | 'getAllEntries' | 'getActiveIndex' | 'goBack' | 'goForward'
+  >
   reload?(): void
   readonly session: Pick<WebContents['session'], 'fetch'>
 }
@@ -302,8 +302,25 @@ export class ToolRunner {
   }
 
   /** Who sends a request of a tab. */
-  senderOf(tab: number, url: string, resourceType: string): string | undefined {
-    return this.#loads.sent(tab, url, resourceType) ?? this.driverOf(tab)
+  senderOf(
+    tab: number,
+    url: string,
+    resourceType: string,
+    initiator: string | undefined,
+  ): string | undefined {
+    const loading = resourceType === 'mainFrame' ? this.loadOf(tab, url, initiator) : undefined
+    return loading ?? this.driverOf(tab)
+  }
+
+  /** The agent whose load of the tab asks for this, which takes the load. */
+  loadOf(tab: number, url: string, initiator: string | undefined): string | undefined {
+    return this.#loads.claim(tab, url, initiator)
+  }
+
+  /** The person moved the tab with the browser's controls: what it loads now is not the agent's. */
+  moved(tab: number): void {
+    this.touched(tab)
+    this.#loads.closed(tab)
   }
 
   /** The tab stops being the agent's, for good. */
@@ -720,16 +737,14 @@ export class ToolRunner {
     )
     this.#pages.set(id, page)
     contents.on('did-start-navigation', (details: Navigation) => {
-      if (details.isMainFrame && !details.isSameDocument) this.#loads.replaced(id, details.url)
+      if (details.isMainFrame) this.#loads.navigating(id, details)
     })
-    const look = (): void => {
-      this.#loads.look(id)
-    }
-    contents.on('did-stop-loading', look)
-    // A page that never stops loading says no more than this of a load that is over.
-    contents.on('did-fail-load', look)
-    contents.on('did-navigate-in-page', look)
-    contents.on('did-frame-finish-load', look)
+    contents.on('did-navigate', () => {
+      this.#loads.committed(id, false)
+    })
+    contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) this.#loads.committed(id, true)
+    })
     contents.once('destroyed', () => {
       this.#pages.delete(id)
       this.#loads.closed(id)
@@ -739,10 +754,8 @@ export class ToolRunner {
     return page
   }
 
-  #load(id: number, url: string, agent: Agent): void {
-    const contents = this.#tabs.contentsOf(id)
-    if (!contents) return
-    this.#loads.started(id, url, agent.id, () => contents.isLoadingMainFrame())
+  #load(id: number, url: string, agent: Agent, isHistory = false): void {
+    this.#loads.started(id, url, agent.id, isHistory)
   }
 
   /** Puts up the certificate screen instead of going there, which acts on the tab too. */
@@ -979,7 +992,7 @@ export class ToolRunner {
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#isBlocked(page, id, target.url)) {
             await page.move(() => {
-              if (target) this.#load(id, target.url, agent)
+              if (target) this.#load(id, target.url, agent, true)
               if (to === 'back') history?.goBack()
               else history?.goForward()
             })
@@ -991,7 +1004,7 @@ export class ToolRunner {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#isBlocked(page, id, currentUrl)) {
             await page.move(() => {
-              this.#load(id, currentUrl, agent)
+              this.#load(id, currentUrl, agent, true)
               this.#tabs.contentsOf(id)?.reload?.()
             })
           }

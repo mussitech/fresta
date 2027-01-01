@@ -201,6 +201,8 @@ export class Tabs {
   overlays: WebContentsView[] = []
   /** Called when input reaches a tab, from the person or from an agent. */
   onTabInput: (id: number) => void = () => undefined
+  /** Called when the person moves a tab from its menu. */
+  onTabMoved: (id: number) => void = () => undefined
   /** Called when a page opened, and again when it says another title. */
   onVisit: (id: number, url: string, title: string) => void = () => undefined
   onTitle: (id: number, url: string, title: string) => void = () => undefined
@@ -1335,9 +1337,15 @@ export class Tabs {
 
     cleanups.push(this.icons.watch(id, page))
     cleanups.push(
-      installContextMenu(page, (link) => {
-        this.open(link, account)
-      }),
+      installContextMenu(
+        page,
+        (link) => {
+          this.open(link, account)
+        },
+        () => {
+          this.onTabMoved(id)
+        },
+      ),
     )
     cleanups.push(this.#guard(page, account, id))
   }

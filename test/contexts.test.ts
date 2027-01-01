@@ -1136,7 +1136,7 @@ void test('Downloads.dispose and History.dispose stay disposed even if flush thr
     isPersistent: () => true,
     downloadURL: () => undefined,
   }
-  downloads.watch(dlSession, () => ({ by: 'person' }))
+  downloads.watch(dlSession, { ofLoad: () => undefined, now: () => ({ by: 'person' }) })
   const item: LiveDownload = {
     on: () => undefined,
     once: () => undefined,
