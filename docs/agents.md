@@ -56,9 +56,10 @@ Each tool describes itself to the agent. The definitions are in
 ## Codes sent by email
 
 Ask for it: "get the code in Gmail". The agent opens the message as any site, and `fill_code` takes the
-code from it and types it in the code field. It never goes into a password or payment field. With more
-than one code there, nothing is filled until the agent says which. For an SMS, a captcha, or a message it
-cannot open, the agent uses `ask_human`.
+code from it and types it in the code field. It never goes into a password or card field. With more than
+one code there, the agent says with `near` which words the message shows beside the right one. When
+`fill_code` cannot find the code or does not know the field, the agent may type the code with `type_text`,
+as you asked for it. For an SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
 not out of what it can read.

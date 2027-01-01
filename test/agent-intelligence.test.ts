@@ -344,6 +344,7 @@ type SandboxTools = Pick<
   | 'viewLogin'
   | 'fillLogin'
   | 'loginButton'
+  | 'codeField'
   | 'veil'
   | 'unveil'
 >
@@ -369,6 +370,7 @@ const isPageTools = (value: unknown): value is SandboxTools =>
     'viewLogin',
     'fillLogin',
     'loginButton',
+    'codeField',
     'veil',
     'unveil',
   ].every((name) => typeof Reflect.get(value, name) === 'function')
@@ -5486,3 +5488,43 @@ void test('PageFrames never runs a fill of a new password twice', async () => {
   )
   assert.equal(fills, 1)
 })
+
+const codeFields: [
+  what: string,
+  words: string,
+  attrs: Record<string, string>,
+  takes: boolean,
+  type?: string,
+][] = [
+  ['a card security code', 'Confirm your payment', { 'aria-label': 'Security code' }, false],
+  ['a CVV2 code', 'Confirm', { 'aria-label': 'CVV2 code' }, false],
+  ['a security code with no words around', 'Confirm', { 'aria-label': 'Security code' }, false],
+  ['a security code to sign in', 'Check your email to sign in', { name: 'security_code' }, true],
+  [
+    'a security code for one time',
+    'Confirm',
+    { 'aria-label': 'Security code', autocomplete: 'one-time-code' },
+    true,
+  ],
+  ['a one-time password', 'Sign in', { 'aria-label': 'One-time password' }, true],
+  ['a senha de uso único', 'Entrar', { 'aria-label': 'Senha de uso único' }, true],
+  ['autocomplete one-time-code', 'Sign in', { autocomplete: 'one-time-code' }, true, 'password'],
+  ['a password', 'Enter your code', { 'aria-label': 'Password' }, false, 'password'],
+  ['a masked field', 'Enter your code', { 'aria-label': 'Code' }, false, 'password'],
+]
+
+for (const [what, words, attrs, takes, type = 'text'] of codeFields) {
+  void test(`a code from a message and ${what}`, () => {
+    const { doc, el } = makeDoc()
+    const other = el('input', { type: 'text', attrs: { 'aria-label': 'Verification code' } })
+    const input = el('input', { type, attrs })
+    // The field given is not the first code field of the page.
+    doc.documentElement = el('html').append(
+      el('form').append(other),
+      el('form', { text: words }).append(input),
+    )
+    const tools = makeSandbox(doc, 'https://app.test/verify')
+    tools.read()
+    assert.equal(typeof tools.codeField(2) === 'object', takes)
+  })
+}

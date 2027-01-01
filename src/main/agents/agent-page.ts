@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
-import { findCodes } from '../../shared/find-codes.ts'
+import { findCodes, showsWords } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
 import { AgentError, PersonHasControl } from './agent-error.ts'
 import {
@@ -27,8 +27,10 @@ import {
   type FramePolicyConfig,
   type OwnerInfo,
 } from './page-frames.ts'
+import { ROW_MARK } from './page-script.ts'
 import type {
   ActionContext,
+  CodeShape,
   FocusedTarget,
   FrameReadLine,
   FrameReadOptions,
@@ -81,6 +83,8 @@ export interface AgentWebContents {
 }
 
 export interface AgentReadOptions extends ReadOptions {
+  /** See `FrameReadOptions.plain`. */
+  plain?: boolean
   /** Redacts secrets BEFORE whole-line character truncation so partial secrets never leak. */
   hideSecrets?: (text: string) => string
 }
@@ -230,6 +234,21 @@ function effectOfCommand(method: string, params: object): Effect {
   if (method === 'DOM.setFileInputFiles') return 'acts'
   if (!method.startsWith('Input.')) return 'reads'
   return RELEASES.has(Reflect.get(params, 'type')) ? 'ends' : 'acts'
+}
+
+/** The last way on when the browser cannot do it. Not for password or card fields. */
+export const TYPE_IT =
+  'As the person asked you for this code, you may type it with type_text. Otherwise use ask_human.'
+
+function codeRefusal(ref: number, why: 'forbidden' | 'not-a-code-field'): AgentError {
+  if (why === 'forbidden') {
+    return new AgentError(
+      `[${ref}] is a password or card field: a code from a message never goes there, and nothing was filled. Give \`into\` the code field, or use ask_human.`,
+    )
+  }
+  return new AgentError(
+    `[${ref}] is not a code field that the browser knows, and nothing was filled. Give \`into\` the code field, or the first of its boxes. If [${ref}] is the field that asks for the code: ${TYPE_IT}`,
+  )
 }
 
 function staleRefError(ref: number): AgentError {
@@ -553,6 +572,7 @@ export class AgentPage {
         scope: depth === 0 ? (options?.scope ?? 'auto') : 'page',
         includeUrls: options?.includeUrls ?? false,
         preserveRefs,
+        plain: options?.plain === true,
         startRef,
         deferFrames: true,
         frameNonce: nonce,
@@ -1065,47 +1085,81 @@ export class AgentPage {
   }
 
   /**
-   * The codes in what read_page shows here; with `ref`, those in the nearest box around it that has
-   * one. The [ref] numbers of the last read stay as they were.
+   * The codes that fit the field, in what the page shows. A row of a list of messages counts only
+   * with `near`, and only when the rest of the page does not show those words: an old code of the
+   * list must not go in place of the one of the open message. The [ref] numbers of the last read
+   * stay as they were.
    */
-  async codes(ref: number | undefined, hideSecrets: (text: string) => string): Promise<string[]> {
-    const read = await this.read({ preserveRefs: true, hideSecrets })
-    const shown = findCodes(read.replace(/\[\d+\]/g, ' '))
-    if (ref === undefined) return shown
-    const { entry, frame } = await this.#resolveRef(ref)
-    for (const text of await this.#frames.call(frame, 'textsAround', entry.localRef)) {
-      const near = findCodes(text).filter((code) => shown.includes(code))
-      if (near.length > 0) return near
+  async codes(
+    near: string | undefined,
+    shape: CodeShape,
+    hideSecrets: (text: string) => string,
+  ): Promise<{ codes: string[]; onlyInList: boolean }> {
+    const read = await this.read({ preserveRefs: true, plain: true, scope: 'page', hideSecrets })
+    // Lines of the browser, not of the page: an address of a frame has digits too.
+    const lines = read
+      .split('\n')
+      .filter((line) => !/^\s*\[\/?(frame|captcha|page|MODAL)/.test(line))
+    const message = lines.filter((line) => !line.includes(ROW_MARK)).join('\n')
+    const list = lines
+      .filter((line) => line.includes(ROW_MARK))
+      .join('\n')
+      .replaceAll(ROW_MARK, '')
+    const fits = (code: string): boolean =>
+      (shape.boxes > 1 ? code.length === shape.boxes : true) &&
+      (shape.longest < 0 || code.length <= shape.longest) &&
+      (!shape.digits || /^\d+$/.test(code))
+    const codes = findCodes(message, { near, fits })
+    if (near !== undefined && !showsWords(message, near)) {
+      return { codes: findCodes(list, { near, fits }), onlyInList: false }
     }
-    return []
+    const onlyInList = near === undefined && codes.length === 0
+    return { codes, onlyInList: onlyInList && findCodes(list, { fits }).length > 0 }
   }
 
-  /** Fills a code in without saying it: no error of this quotes what was sent to the page. */
-  async fillCode(ref: number, code: string, { submit = false } = {}): Promise<void> {
+  /** What the field `ref` takes, or why no code from a message goes there. */
+  async codeField(ref: number): Promise<CodeShape> {
+    const { resolved } = await this.#locateTarget(ref)
+    const field = await this.#frames.call(resolved.frame, 'codeField', resolved.entry.localRef)
+    if (typeof field === 'string') throw codeRefusal(ref, field)
+    return field
+  }
+
+  /**
+   * Fills a code in without saying it: no error of this quotes what was sent to the page. Answers
+   * with the site that got it, and whether Enter was pressed.
+   */
+  async fillCode(
+    ref: number,
+    code: string,
+    { submit = false } = {},
+  ): Promise<{ site: string; submitted: boolean }> {
     const { target, resolved } = await this.#locateTarget(ref)
+    const origin = resolved.policy.effectiveOrigin
     await this.#glide(target)
     const end = await this.act(() =>
       this.#frames.call(resolved.frame, 'fillCode', resolved.entry.localRef, code),
     ).catch(() => {
       this.#mustDrive()
-      throw new AgentError('The page did not take the code: call read_page again.')
+      throw new AgentError(`The page did not take the code: call read_page again. ${TYPE_IT}`)
     })
-    if (end === 'not-a-code-field') {
-      throw new AgentError(
-        `[${ref}] is not a code field. Give \`into\` the code field, or the first of its boxes. A code from a message never goes into a password or payment field.`,
-      )
-    }
     if (end === 'wrong-length') {
-      throw new AgentError('The code in the message does not fit that field. Nothing was filled.')
+      throw new AgentError(`The code does not fit that field. Nothing was filled. ${TYPE_IT}`)
     }
     if (end === 'not-taken') {
-      throw new AgentError('The field did not take the whole code: read the page.')
+      throw new AgentError(`The field did not take the whole code: read the page. ${TYPE_IT}`)
     }
-    if (!submit) return
+    if (end !== 'filled') throw codeRefusal(ref, end)
+    const site = isWebOrigin(origin) ? new URL(origin).host : 'a frame that names no site'
+    if (!submit) return { site, submitted: false }
+    // A page may send the code by itself, and what has the focus then must not get Enter.
+    const hasFocus = await this.#frames.call(resolved.frame, 'codeHasFocus').catch(() => false)
+    if (!hasFocus) return { site, submitted: false }
     // The keys go to the frame that was last clicked.
     if (resolved.frame.parent) await this.clickAt(target.x, target.y, { settleMs: 30 })
     await this.press('Enter')
     await this.settle()
+    return { site, submitted: true }
   }
 
   async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {

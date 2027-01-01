@@ -12,6 +12,7 @@ import {
   createPageTools,
   type ActionContext,
   type Box,
+  type CodeShape,
   type FocusedTarget,
   type FrameReadLine,
   type FrameReadResult,
@@ -122,7 +123,8 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   toggleState: 'reads',
   fieldValue: 'reads',
   viewLogin: 'reads',
-  textsAround: 'reads',
+  codeField: 'reads',
+  codeHasFocus: 'reads',
   viewNewPassword: 'reads',
   veil: 'reads',
   unveil: 'reads',
@@ -711,6 +713,16 @@ function parseNewPasswordViewOrNull(value: unknown): NewPasswordView | null {
   return { origin, current, longest }
 }
 
+function parseCodeField(value: unknown): CodeShape | 'forbidden' | 'not-a-code-field' {
+  const boxes = getField(value, 'boxes')
+  const longest = getField(value, 'longest')
+  const digits = getField(value, 'digits')
+  if (typeof boxes === 'number' && typeof longest === 'number' && typeof digits === 'boolean') {
+    return { boxes, longest, digits }
+  }
+  return value === 'forbidden' ? value : 'not-a-code-field'
+}
+
 type ToolParsers = {
   [Name in keyof PageTools]: (value: unknown) => ReturnType<PageTools[Name]>
 }
@@ -741,12 +753,12 @@ const TOOL_PARSERS: ToolParsers = {
   viewLogin: parseLoginView,
   loginField: parsePointOrNull,
   fillLogin: (value) => value === true,
+  codeField: parseCodeField,
   fillCode: (value) =>
-    value === 'filled' || value === 'wrong-length' || value === 'not-taken'
+    value === 'filled' || value === 'wrong-length' || value === 'not-taken' || value === 'forbidden'
       ? value
       : 'not-a-code-field',
-  textsAround: (value) =>
-    Array.isArray(value) ? value.filter((text) => typeof text === 'string') : [],
+  codeHasFocus: (value) => value === true,
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,

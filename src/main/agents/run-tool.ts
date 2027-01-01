@@ -16,7 +16,7 @@ import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
-import { AgentPage, type AgentWebContents } from './agent-page.ts'
+import { AgentPage, TYPE_IT, type AgentWebContents } from './agent-page.ts'
 import { ApprovedFiles, contentStamp, fileToSend, saveAs, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
@@ -1110,30 +1110,56 @@ export class ToolRunner {
           shown: texts().log.dragged(result.fromLabel, result.toLabel),
         }
       }),
-    fill_code: async (agent, { into, from_tab: fromTab, from, submit, tab }) => {
+    fill_code: async (agent, { into, from_tab: fromTab, near, submit, tab }) => {
       const id = this.#tabOf(agent, tab)
       const source = this.#tabOf(agent, fromTab)
       // The tab of the field stays the one used last, also when there is no code.
       this.#lastTab.set(agent.id, id)
+      if (id === source) {
+        throw new AgentError(
+          `Tab ${id} is the tab of the message. Give \`tab\`: your tab with the code field.`,
+        )
+      }
+      const field = this.#pageOf(agent, id)
+      const shape = await field.do(() => field.codeField(into))
       const mail = this.#pageOf(agent, source)
-      const codes = await mail.do(() => mail.codes(from, (raw) => this.#asShown(agent, raw)))
+      const { codes, onlyInList } = await mail.do(() =>
+        mail.codes(near, shape, (raw) => this.#asShown(agent, raw)),
+      )
       const [code, another] = codes
       if (code === undefined) {
+        if (onlyInList) {
+          throw new AgentError(
+            `The only code in tab ${source} is in a list of messages, so nothing was filled: open the message and call fill_code again, or give \`near\`. ${TYPE_IT}`,
+          )
+        }
         throw new AgentError(
-          `No code found in tab ${source}. Open the message that has it, then call fill_code again; if you cannot, use ask_human.`,
+          near === undefined
+            ? `No code that fits that field is in tab ${source}. Open the message that has it and call fill_code again, or give \`near\`: a few words that it shows beside the code. ${TYPE_IT}`
+            : `No code that fits that field is beside the words of \`near\` in tab ${source}, and nothing was filled. Give other words that it shows beside the code. ${TYPE_IT}`,
         )
       }
       if (another !== undefined) {
+        const way =
+          near === undefined
+            ? 'Give `near`: a few words that the message shows beside the right one.'
+            : `The words of \`near\` are beside each: give words that are beside the right one only. ${TYPE_IT}`
         throw new AgentError(
-          `There are ${codes.length} different codes there, and nothing was filled. Give \`from\` the [ref] of something next to the right one.`,
+          `There are ${codes.length} different codes in tab ${source}, and nothing was filled. ${way}`,
         )
       }
+      let told = ''
       const answer = await this.#act(agent, id, async (page) => {
-        await page.fillCode(into, code, { submit })
-        return { told: 'Filled in the code from the message', shown: texts().log.filledCode }
+        const { site, submitted } = await page.fillCode(into, code, { submit })
+        told = `Filled in the code on ${site}`
+        if (submit && !submitted) {
+          told += '. Enter was not pressed, as the field lost the focus: read the page'
+        }
+        return { told, shown: texts().log.filledCode }
       })
-      // A page may put it in its address or its title once it has it.
-      return answer.replaceAll(code, '••••')
+      // A page may put it in its address or its title once it has it, written in its own way.
+      const written = new RegExp(Array.from(code).join('(?:[\\s._-]|%20|\\+)*'), 'gi')
+      return answer.replace(written, '••••')
     },
     type_text: (agent, { ref, text, submit, tab }) =>
       // The text itself is not shown: it can be private.

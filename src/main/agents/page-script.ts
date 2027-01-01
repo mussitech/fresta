@@ -27,7 +27,14 @@ export interface FrameReadOptions extends ReadOptions {
   deferFrames?: boolean
   frameNonce?: string
   maxNodes?: number
+  /**
+   * The text alone, as it shows on screen, to find a code in it: no marks, and `<br>` breaks the
+   * line. A line from a row of a list of messages starts with `ROW_MARK`.
+   */
+  plain?: boolean
 }
+
+export const ROW_MARK = '\u0001'
 
 export interface FrameReadLine {
   text: string
@@ -112,7 +119,15 @@ export interface NewPasswordView {
   longest: number | null
 }
 export type LoginField = 'username' | 'password' | 'code'
-export type CodeFill = 'filled' | 'not-a-code-field' | 'wrong-length' | 'not-taken'
+/** What a code field takes: how many boxes, the longest value (-1: any), digits alone. */
+export interface CodeShape {
+  boxes: number
+  longest: number
+  digits: boolean
+}
+/** `forbidden`: a field for a password or a card. */
+export type NotACodeField = 'forbidden' | 'not-a-code-field'
+export type CodeFill = 'filled' | 'wrong-length' | 'not-taken' | NotACodeField
 export type LoginStep = LoginField | 'use-password'
 
 export interface PageTools extends CursorTools {
@@ -141,10 +156,12 @@ export interface PageTools extends CursorTools {
   loginField: (field: LoginField) => Point | null
   /** Fills a field only if the page is still of that site. */
   fillLogin: (origin: string, field: LoginField, value: string) => boolean
-  /** Fills in a code, only where `ref` is the code field of the page or the first of its boxes. */
+  /** Whether `ref` is a code field, or the first of its boxes. */
+  codeField: (ref: number) => CodeShape | NotACodeField
+  /** Fills in a code, only where `codeField` says there is a field for it. */
   fillCode: (ref: number, code: string) => CodeFill
-  /** The text of that element, then of each box around it, from the nearest out. */
-  textsAround: (ref: number) => string[]
+  /** Whether a field of the last code filled in is still there and has the focus. */
+  codeHasFocus: () => boolean
   /** The button of that step; null while there is none that works. */
   loginButton: (step: LoginStep) => Point | null
   /** The form to create an account or, for a change, to replace its password. */
@@ -172,6 +189,8 @@ export function createPageTools(
   cursor: CursorTools,
   isMfaLocation: (location: string) => boolean,
 ): PageTools {
+  /** `ROW_MARK`, which this script cannot see from here. */
+  const ROW = '\u0001'
   const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'SVG'])
   const MAX_SCAN_NODES = 6000
   const MAX_SHADOW_DEPTH = 6
@@ -380,8 +399,9 @@ export function createPageTools(
   const SENSITIVE_PASSWORD_NAME = /\b(password|passwd|senha|contrase[nñ]a|passcode|passphrase)\b/i
   const SENSITIVE_MFA_FACTOR = /\b(two\s*factor|second\s*factor|dois\s*fatores|segundo\s*fator)\b/i
   const SENSITIVE_PIN_NAME = /\b(pin|pin\s*code)\b/i
-  const SENSITIVE_PAYMENT_NAME =
-    /\b(cvv\s*2?|cvc\s*2?|cvn|csc|ccn|cc\s*(?:cvv|cvc|pin|code|csc|number|num|exp|name)|card\s*(?:number|num|no|code|pin|cvv|cvc|csc|security|expir\w*)|credit\s*card|debit\s*card|payment\s*card|n[uú]mero\s+do\s+cart[aã]o|cart[aã]o\s+de\s+cr[eé]dito|tarjeta\s+de\s+cr[eé]dito|security\s*code|cardholder)\b/i
+  const CARD_NAME =
+    /\b(cvv\s*2?|cvc\s*2?|cvn|csc|ccn|cc\s*(?:cvv|cvc|pin|code|csc|number|num|exp|name)|card\s*(?:number|num|no|code|pin|cvv|cvc|csc|security|expir\w*)|credit\s*card|debit\s*card|payment\s*card|n[uú]mero\s+do\s+cart[aã]o|cart[aã]o\s+de\s+cr[eé]dito|tarjeta\s+de\s+cr[eé]dito|cardholder)\b/i
+  const SENSITIVE_PAYMENT_NAME = new RegExp(`${CARD_NAME.source}|\\bsecurity\\s*code\\b`, 'i')
   const NON_SENSITIVE_PIN_CONTEXT = /\b(?:postal|zip|area|country)\b/i
 
   const normalizeSensitiveCandidate = (raw: string | null | undefined): string =>
@@ -501,8 +521,9 @@ export function createPageTools(
     return out
   }
 
-  function hasSensitiveName(element: Element): boolean {
-    const candidates: (string | null | undefined)[] = [
+  /** Everything that names a field. */
+  function namesOf(element: Element): (string | null | undefined)[] {
+    return [
       element.getAttribute('name'),
       element.id || element.getAttribute('id'),
       element.getAttribute('placeholder'),
@@ -514,7 +535,10 @@ export function createPageTools(
       ...sensitiveLabelTexts(element),
       ...sensitiveGroupTexts(element),
     ]
-    return candidates.some(isSensitiveNameText)
+  }
+
+  function hasSensitiveName(element: Element): boolean {
+    return namesOf(element).some(isSensitiveNameText)
   }
 
   const isSecretInput = (element: HTMLInputElement): boolean => {
@@ -1731,6 +1755,8 @@ export function createPageTools(
       const deferFrames = options?.deferFrames === true
       const frameNonce = options?.frameNonce ?? ''
       const maxNodes = options?.maxNodes ?? MAX_SCAN_NODES
+      const plain = options?.plain === true
+      let rows = 0
       const nextRefs: Element[] | null = options?.preserveRefs === true ? null : []
       if (nextRefs !== null) refs = nextRefs
       let refCount = 0
@@ -1754,7 +1780,7 @@ export function createPageTools(
       }
       const flush = (): void => {
         const cleaned = clean(line)
-        if (cleaned) pushLine(cleaned, [], true)
+        if (cleaned) pushLine(rows > 0 ? `${ROW}${cleaned}` : cleaned, [], true)
         line = ''
       }
       const activeModal = scope === 'page' ? null : findActiveModal()
@@ -1974,7 +2000,10 @@ export function createPageTools(
       ): void => {
         if (visited >= maxNodes) return
         if (node.nodeType === Node.TEXT_NODE) {
-          if (!textHidden && zeroClip === 'none') line += node.nodeValue ?? ''
+          if (!textHidden && zeroClip === 'none') {
+            const text = node.nodeValue ?? ''
+            line += plain ? text.replaceAll(ROW, '') : text
+          }
           return
         }
         if (!isElement(node)) return
@@ -1985,6 +2014,12 @@ export function createPageTools(
         if (isTag(element, 'input') && inputTypeOf(element) === 'hidden') return
         const style = styleOf(element)
         if (style.display === 'none' || style.contentVisibility === 'hidden') return
+        if (plain) {
+          if (element.localName === 'br') flush()
+          // What a field holds is not text of the message.
+          if (['br', 'input', 'textarea', 'select'].includes(element.localName)) return
+          if (isCustomTextbox(element) && isSecretCustomTextbox(element)) return
+        }
 
         const overlayInput = isOverlayStyledInput(element)
         const rawOpacity = Number.parseFloat(style.opacity || '1')
@@ -2089,7 +2124,8 @@ export function createPageTools(
         ) {
           return
         }
-        const isInteractive = rawInteractive && !suppressedByAriaHidden && !suppressedBySize
+        const isInteractive =
+          !plain && rawInteractive && !suppressedByAriaHidden && !suppressedBySize
 
         if (
           element.getAttribute('aria-hidden') === 'true' &&
@@ -2117,6 +2153,12 @@ export function createPageTools(
           !selfHiddenByVisOrClip &&
           !style.display.startsWith('inline') &&
           style.display !== 'contents'
+        // shortcut: rows of a list are known by these; add what another webmail uses.
+        const isRow = plain && safeMatches(element, '[role="row"],[role="option"],li a[href]')
+        if (isRow) {
+          flush()
+          rows++
+        }
         let shouldWalkChildren = true
         if (isInteractive) {
           flush()
@@ -2145,7 +2187,9 @@ export function createPageTools(
           if (nextZeroClip === 'all') {
             emitVisibleOverlayInputs(element, ariaHidden)
           } else {
-            if (!selfHiddenByVisOrClip) {
+            if (plain) {
+              if (style.display === 'table-cell') line += ' '
+            } else if (!selfHiddenByVisOrClip) {
               if (/^H[1-6]$/.test(element.tagName)) {
                 line += `${'#'.repeat(Number(element.tagName[1]))} `
               }
@@ -2172,6 +2216,10 @@ export function createPageTools(
             }
           }
           if (block && style.display !== 'table-cell') flush()
+        }
+        if (isRow) {
+          flush()
+          rows--
         }
 
         if (enteringAlert) {
@@ -3696,66 +3744,155 @@ export function createPageTools(
   }
 
   /** One value in one field, or one character in each of the boxes. */
-  function fillInputs(inputs: HTMLInputElement[], value: string, isSecret: boolean): boolean {
+  function fillInputs(
+    inputs: HTMLInputElement[],
+    value: string,
+    isSecret: boolean,
+    shows: (shown: string, sent: string) => boolean = (shown, sent) => shown === sent,
+  ): boolean {
     let allMatched = true
     inputs.forEach((input, index) => {
       if (isSecret) filled.add(input)
       const expected = inputs.length > 1 ? (value[index] ?? '') : value
       setValue(input, expected, isSecret)
       const matched =
-        input.value === expected ||
+        shows(input.value, expected) ||
         (!isSecret && input.type === 'email' && input.value === expected.trim())
       if (!matched) allMatched = false
     })
     return allMatched
   }
 
-  const PAYMENT_FIELD =
-    /\b(card ?(number|num|no)|credit ?card|debit ?card|cvv|cvc|n[uú]mero (do cart[aã]o|de (la )?tarjeta))\b/i
-  const NOT_FOR_A_CODE =
-    /\b(password|passwd|senha|contrase[nñ]a|passphrase|card|cart[aã]o|tarjeta)\b/i
+  const ONE_TIME =
+    /\b(one ?time ?(password|passcode|code|pin)|senha de uso [uú]nico|contrase[nñ]a de un solo uso)\b/gi
+  const PASSWORD_WORD = /\b(password|passwd|senha|contrase[nñ]a|passphrase)\b/i
+  const CARD_WORD = /\b(card|cart[aã]o|tarjeta)\b/i
+  /** What sites call the code of a card, and also a code to sign in. */
+  const SECURITY_CODE = /\b(security ?code|c[oó]digo de (seguran[cç]a|seguridad))\b/i
+  const SIGNING_IN =
+    /\b(sign(ing)? ?in|log(ging)? ?in|two[- ]?(factor|step)|2fa|authenticat\w+|verify (your|it'?s)|(sent|emailed|texted) (you|to|a|the)|check your (e-?mail|inbox|phone)|entrar|iniciar sesi[oó]n|enviamos)\b/i
+  const PAYING =
+    /\b(card|cart[aã]o|tarjeta|cvv|cvc|visa|mastercard|amex|payment|checkout|billing|pay now|pagamento|pagar)\b/i
+
+  const namedAs = (input: Element): string =>
+    namesOf(input).map(normalizeSensitiveCandidate).join(' | ')
 
   const isCardInput = (input: Element): boolean =>
     isTag(input, 'input') &&
     (autocompleteTokens(input).some((token) => token.startsWith('cc-')) ||
-      PAYMENT_FIELD.test(hintOf(input)))
+      CARD_NAME.test(namedAs(input)))
 
-  /** A field that may also be for a password or a card takes no code from a message. */
-  const isForbiddenForCode = (input: HTMLInputElement): boolean =>
-    input.type === 'password' ||
-    hasAutocomplete(input, 'current-password') ||
-    hasAutocomplete(input, 'new-password') ||
-    NOT_FOR_A_CODE.test(hintOf(input)) ||
-    // A card's security code looks like any other code: the fields around it tell.
-    [...(contextScopeOf(input) ?? document).querySelectorAll('input')].some(isCardInput)
-
-  function fillCode(ref: number, code: string): CodeFill {
-    const inputs = loginFields().code
-    const [first] = inputs
-    if (!first || refs[ref - 1] !== first || inputs.some(isForbiddenForCode)) {
-      return 'not-a-code-field'
-    }
-    const fits =
-      inputs.length > 1
-        ? code.length === inputs.length
-        : first.maxLength < 0 || code.length <= first.maxLength
-    if (!fits) return 'wrong-length'
-    // Kept in `filled`: read_page and screenshot hide what these hold.
-    return fillInputs(inputs, code, true) ? 'filled' : 'not-taken'
-  }
-
-  function textsAround(ref: number): string[] {
-    const texts: string[] = []
-    let element: Element | null = refs[ref - 1] ?? null
-    while (element?.isConnected && element !== document.documentElement) {
-      const text: unknown = Reflect.get(element, 'innerText')
-      if (typeof text === 'string') {
-        if (text.length > 8000) break
-        texts.push(text)
-      }
+  /** The text of the largest short box around the field. */
+  function wordsAround(input: Element): string {
+    let words = ''
+    let element = parentAcrossShadow(input)
+    while (element && element !== document.documentElement) {
+      const inner: unknown = Reflect.get(element, 'innerText')
+      const text = clean(typeof inner === 'string' ? inner : element.textContent)
+      if (text.length > 600) break
+      words = text
       element = parentAcrossShadow(element)
     }
-    return texts
+    return words
+  }
+
+  /** Why a field found for a code must not take one from a message; null when it may. */
+  function refusalOf(input: HTMLInputElement, boxes: number): NotACodeField | null {
+    const names = namedAs(input)
+    const isOneTime = hasAutocomplete(input, 'one-time-code')
+    if (
+      isCardInput(input) ||
+      CARD_WORD.test(names) ||
+      hasAutocomplete(input, 'current-password') ||
+      hasAutocomplete(input, 'new-password') ||
+      // A card's security code looks like any other code: the fields around it tell.
+      [...(contextScopeOf(input) ?? document).querySelectorAll('input')].some(isCardInput)
+    ) {
+      return 'forbidden'
+    }
+    if (isOneTime) return null
+    if (PASSWORD_WORD.test(names.replace(ONE_TIME, ' '))) return 'forbidden'
+    if (input.type === 'password') {
+      const words = wordsAround(input).replace(ONE_TIME, ' code ')
+      const isCodeBoxes =
+        boxes > 1 &&
+        isSingleCharInput(input) &&
+        CODE.test(words) &&
+        !PASSWORD_WORD.test(words) &&
+        !SENSITIVE_PIN_NAME.test(words)
+      if (!isCodeBoxes) return 'forbidden'
+    }
+    if (!SECURITY_CODE.test(names)) return null
+    const words = wordsAround(input)
+    if (PAYING.test(words)) return 'forbidden'
+    return SIGNING_IN.test(words) ? null : 'not-a-code-field'
+  }
+
+  /** The field or boxes that start at `element`, wherever the page has them. */
+  function codeInputsAt(element: Element | undefined): HTMLInputElement[] | NotACodeField {
+    const inputs = visibleLoginInputs(false)
+    const own = inputs.find((input) => input === element)
+    if (!own) return 'not-a-code-field'
+    let found: HTMLInputElement[] = []
+    let rest = inputs
+    while (!found.includes(own)) {
+      found = findCodeInputs(rest)
+      if (found.length === 0) break
+      rest = rest.filter((input) => !found.includes(input))
+    }
+    if (!found.includes(own)) {
+      const isNamed = hasAutocomplete(own, 'one-time-code') || namedAs(own).search(ONE_TIME) !== -1
+      found = isNamed ? [own] : []
+    }
+    // A password or card field is said to be one, also when nothing else makes it a code field.
+    if (found[0] !== own)
+      return refusalOf(own, 1) === 'forbidden' ? 'forbidden' : 'not-a-code-field'
+    for (const input of found) {
+      const refusal = refusalOf(input, found.length)
+      if (refusal) return refusal
+    }
+    return found
+  }
+
+  const takesDigitsOnly = (input: HTMLInputElement): boolean =>
+    input.type === 'number' ||
+    ['numeric', 'decimal'].includes(input.getAttribute('inputmode')?.toLowerCase() ?? '') ||
+    /^(\\d|\[0-9\]|[*+]|\{[\d,]+\})+$/.test(input.getAttribute('pattern') ?? '')
+
+  function shapeOf(inputs: HTMLInputElement[]): CodeShape {
+    return {
+      boxes: inputs.length,
+      longest: inputs.length > 1 ? inputs.length : (inputs[0]?.maxLength ?? -1),
+      digits: inputs.some(takesDigitsOnly),
+    }
+  }
+
+  function codeField(ref: number): CodeShape | NotACodeField {
+    const inputs = codeInputsAt(refs[ref - 1])
+    return typeof inputs === 'string' ? inputs : shapeOf(inputs)
+  }
+
+  let codeFilled: HTMLInputElement[] = []
+
+  /** A field that shows "483 920" took "483920". */
+  const bare = (code: string): string => code.replace(/[\s-]/g, '').toUpperCase()
+
+  function fillCode(ref: number, code: string): CodeFill {
+    const inputs = codeInputsAt(refs[ref - 1])
+    if (typeof inputs === 'string') return inputs
+    const { boxes, longest, digits } = shapeOf(inputs)
+    const fits = boxes > 1 ? code.length === boxes : longest < 0 || code.length <= longest
+    if (!fits || (digits && !/^\d+$/.test(code))) return 'wrong-length'
+    codeFilled = inputs
+    // Kept in `filled`: read_page and screenshot hide what these hold.
+    const isTaken = fillInputs(inputs, code, true, (shown, sent) => bare(shown) === bare(sent))
+    return isTaken ? 'filled' : 'not-taken'
+  }
+
+  function codeHasFocus(): boolean {
+    return codeFilled.some(
+      (input) => input.isConnected && Reflect.get(input.getRootNode(), 'activeElement') === input,
+    )
   }
 
   function loginButton(step: LoginStep): Point | null {
@@ -3983,8 +4120,9 @@ export function createPageTools(
     viewLogin,
     loginField,
     fillLogin,
+    codeField,
     fillCode,
-    textsAround,
+    codeHasFocus,
     loginButton,
     viewNewPassword,
     newPasswordField,
