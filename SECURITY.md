@@ -72,7 +72,7 @@ reproduce it. Only the latest release gets fixes.
     and waiting are not acting), or you once you click, type or use a button of Fresta that loads a page.
   - What an agent's address, Back, Forward or Reload brings is the agent's, though you click meanwhile.
   - If you and an agent asked for the same address in one tab, Fresta cannot always tell the two files
-    apart, and then both count as yours.
+    apart, and then both can count as yours. Tabs you have closed are looked at together, as if one.
   - **Retry** of an agent's file stays the agent's while it is connected, asked about only with **Always
     ask**.
 
@@ -82,7 +82,8 @@ reproduce it. Only the latest release gets fixes.
     of Fresta before the agent's page begins to load;
   - you press a button of Fresta that loads nothing, such as Back with nowhere to go, and later the page
     moves by itself, even if the agent has clicked or typed there since;
-  - you asked for the same address in that tab, and your request still waits or ended within a second;
+  - you asked for the same address there too (in that tab or, once closed, in any closed tab), and one of
+    those requests, yours or the agent's, still waits or ended within a second;
   - a tab closes just as a download starts.
 
   A page made to trick can bring these about.
@@ -90,6 +91,8 @@ reproduce it. Only the latest release gets fixes.
   Your file can be taken for the agent's if:
 
   - the agent acts after your click and before the file is asked for;
+  - you press Download in a PDF or media viewer while the agent's Back, Forward or Reload of that file
+    has not yet reached the site, where a script the site keeps in the background can hold it;
   - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
     you have not used Back, Forward, Reload or the address bar since;
   - a tab closes as a download starts and you press **Retry** for the same address.
