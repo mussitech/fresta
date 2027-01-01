@@ -455,6 +455,23 @@ void test('an agent cannot ask for an account that reads as another of the site'
   assert.equal(desk.prompt, null)
 })
 
+void test('the system prompt keeps a username from passing for the site', async () => {
+  const vault = new Vault(newPath(), cipher)
+  const plain = { ...form, origin: 'http://shop.test', username: 'ana) on bank.test (' }
+  const { id } = await vault.save(plain)
+  let named = ''
+  const viewer = new PasswordViewer(
+    vault,
+    { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() },
+    (account) => {
+      named = account
+      return Promise.resolve(false)
+    },
+  )
+  await viewer.see(id)
+  assert.equal(named, '“admin” (“ana) on bank.test (”) on http://shop.test')
+})
+
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
   const vault = new Vault(newPath(), cipher)
   const login = await vault.save(form)
@@ -656,7 +673,7 @@ void test('the system is asked about a password by a name that hides nothing', a
     return Promise.resolve(false)
   })
   await viewer.see(id)
-  assert.equal(named, `“admin⟨U+202E⟩” (${form.username}) on shop.test`)
+  assert.equal(named, `“admin⟨U+202E⟩” (“${form.username}”) on shop.test`)
 })
 
 void test('a password is seen by its owner only, and leaves the clipboard', async (t) => {

@@ -16,12 +16,19 @@ const shortened = (text: string): string => {
   return all.length <= 32 ? text : `${all.slice(0, 20).join('')}…${all.slice(-11).join('')}`
 }
 
-/** Which account the system asks the person about. */
+/** Letters written right to left, which would move what stands around them. */
+const RIGHT_TO_LEFT =
+  /[\p{sc=Hebrew}\p{sc=Arabic}\p{sc=Syriac}\p{sc=Thaana}\p{sc=Nko}\p{sc=Adlam}]/u
+
+/** One value of a sentence, its direction kept to itself. */
+const apart = (text: string): string => (RIGHT_TO_LEFT.test(text) ? `\u2068${text}\u2069` : text)
+
+/** Which account the system asks the person about. One without encryption shows it. */
 const namedFor = ({ origin, name, username }: LoginInfo): string =>
   texts().personCheck.account(
-    shortened(quotedName(name, hostOf(origin))),
-    shortened(quotedName(username, '')),
-    siteLabel(origin),
+    apart(shortened(quotedName(name, hostOf(origin)))),
+    apart(shortened(quotedName(username, ''))),
+    `${origin.startsWith('http://') ? 'http://' : ''}${siteLabel(origin)}`,
   )
 
 /** Gives a saved password to its owner, and to nobody else at this computer. */
