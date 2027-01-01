@@ -550,7 +550,7 @@ void test(
   },
 )
 
-// The viewer asks for the file with no gesture and, here, no page named: only its request tells whose.
+// The viewer asks for the file with no gesture, as what answers a Reload does: only its request tells.
 void test(
   'what a person saves from the PDF viewer, in a tab an agent reloaded, downloads as theirs',
   { timeout: 90_000 },
