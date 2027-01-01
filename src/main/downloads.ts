@@ -320,7 +320,11 @@ export class Downloads {
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
-  watch(session: DownloadSession, authorOf: (pageId: number) => Author, partition?: string): void {
+  watch(
+    session: DownloadSession,
+    authorOf: (pageId: number, url: string) => Author,
+    partition?: string,
+  ): void {
     if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
@@ -554,7 +558,7 @@ export class Downloads {
     try {
       // What arrived is not lost: marked now, and on the list as completed, as far as the time to
       // close allows.
-      markWaitingNow()
+      markWaitingNow(this)
       for (const end of [...this.#marking.values()]) end()
       for (const item of this.#items) {
         if (!this.#held.has(item.id)) continue
@@ -574,6 +578,10 @@ export class Downloads {
       }
       // Each removes its own folder: the whole one may hold what a profile opened again is saving.
       for (const end of [...this.#held.values()]) end()
+      // Nothing resumes these now, and what is on the disk keeps its name anyway.
+      for (const live of this.#live.values()) {
+        if (live.isPaused() || live.canResume()) RESERVED.delete(live.getSavePath())
+      }
       this.#getters.clear()
       this.#live.clear()
       this.#sessions.clear()
@@ -660,6 +668,10 @@ export class Downloads {
         console.error('Could not prepare download path:', codeOf(error))
       }
     }
+    // Nobody is there to resume it.
+    item.on('updated', (_event, state) => {
+      if (state === 'interrupted' && reservedPath !== null) RESERVED.delete(reservedPath)
+    })
     item.once('done', (_event, state) => {
       if (reservedPath !== null) RESERVED.delete(reservedPath)
       // The browser may be quitting: it cannot wait.
@@ -670,7 +682,7 @@ export class Downloads {
   #handleDownload(
     item: LiveDownload,
     page: DownloadPage | null | undefined,
-    authorOf: (pageId: number) => Author,
+    authorOf: (pageId: number, url: string) => Author,
     session: DownloadSession,
     isPrivate: boolean,
     partition: string | null,
@@ -767,7 +779,10 @@ export class Downloads {
     }
 
     item.on('updated', (_event, state) => {
-      if (this.#disposed) return
+      if (this.#disposed) {
+        if (state === 'interrupted' && reservedPath !== null) RESERVED.delete(reservedPath)
+        return
+      }
       const nextPath = heldFolder === null ? item.getSavePath() : ''
       if (nextPath !== '') notifyHumanStart()
       if (!this.#items.includes(entry)) return
@@ -876,7 +891,7 @@ export class Downloads {
         settle('interrupted', '', why, bytes)
       }
       this.#marking.set(id, end)
-      void markDownload(finalPath).then(end)
+      void markDownload(finalPath, this).then(end)
     }
 
     if (heldFolder !== null && verdict !== true) {
@@ -963,7 +978,7 @@ export class Downloads {
       })
       try {
         // Marked while nothing can reach it: a move keeps the mark.
-        await markDownload(held)
+        await markDownload(held, this)
         this.#marking.delete(id)
         if (this.#held.has(id) && !isUnmarked(held)) {
           path = await this.#moveToAgent(held, () => this.#held.has(id))
@@ -1030,7 +1045,7 @@ export class Downloads {
     const part = join(folder, `.${randomUUID()}.part`)
     try {
       await copyFile(held, part, constants.COPYFILE_EXCL)
-      await markDownload(part)
+      await markDownload(part, this)
       if (!isWanted() || isUnmarked(part)) return ''
       const name = freePath(folder, parse(held).base, RESERVED)
       renameSync(part, name)

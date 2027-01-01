@@ -1435,6 +1435,13 @@ function asking(t: TestContext, page: DownloadPage | null = null) {
   }
 }
 
+const silent = {
+  title: 'Claude',
+  log: () => undefined,
+  addDownload: () => undefined,
+  refuseDownload: () => undefined,
+}
+
 const agentPage: DownloadPage = { id: 7, isDestroyed: () => false, getURL: () => 'https://a.test/' }
 
 void test('C2 C3 C8 C9: the file is out of reach until the yes, and nothing opens it', async (t) => {
@@ -2047,6 +2054,32 @@ void test('a file whose mark does not fit in the time to close is not handed ove
   assert.equal(existsSync(held.savePath), false)
   assert.deepEqual(got, isMarking ? [] : [join(agentFolder, 'a.csv')])
   assert.deepEqual(refused, isMarking ? ['a.csv'] : [])
+})
+
+void test('a redirect to the same address keeps who sent it, though the person pressed', (t) => {
+  const { downloads, start, asked } = asking(t, agentPage)
+  const url = 'https://files.test/a.csv'
+  const agent = authorOf('agent-1', () => ({ ...claude, id: 'agent-1', ...silent }))
+  downloads.requested(url, 'mainFrame', personPage, agent, 5)
+  downloads.requested(url, 'mainFrame', personPage, person, 5)
+  start(personPage)
+  assert.equal(asked.length, 1)
+})
+
+void test('closing one profile leaves the files of an open one as they were', async (t) => {
+  const closing = asking(t, agentPage)
+  const staying = asking(t, agentPage)
+  const other = staying.start(personPage)
+  const mine = closing.start(personPage)
+  other.finish('completed')
+  mine.finish('completed')
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => (now += 10_000))
+  closing.downloads.dispose()
+  assert.equal(staying.downloads.list()[0]?.state, 'progressing', 'still waiting for its own mark')
+  await marked()
+  assert.equal(staying.downloads.list()[0]?.state, 'completed')
+  assert.match(markOf(other.savePath), MARKED)
 })
 
 void test('a file for the agent is marked before it gets its name', async (t) => {

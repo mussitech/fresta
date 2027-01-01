@@ -1,6 +1,7 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import fs, {
   mkdirSync,
   mkdtempSync,
@@ -65,6 +66,8 @@ interface Site {
   fill: () => Promise<boolean | null>
   /** What happens between a load of the agent and its request. */
   loading: () => void
+  /** What the page says of its navigations. */
+  events: EventEmitter
   openFails: boolean
 }
 
@@ -84,6 +87,7 @@ function fakeTabs(web: Site) {
     isLoading: () => false,
     isLoadingMainFrame: () => false,
     once: () => undefined,
+    on: web.events.on.bind(web.events),
     session: { fetch: () => Promise.reject(new Error('no network')) },
   }
   const add = (owner: string): number => {
@@ -130,6 +134,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     signIn: () => Promise.resolve({ end: 'done' }),
     fill: () => Promise.resolve(true),
     loading: () => undefined,
+    events: new EventEmitter(),
     openFails: false,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
@@ -676,6 +681,10 @@ void test('what an agent loads is its request, though the person pressed before 
   assert.equal(runner.senderOf(1, `${site}/other`, 'mainFrame'), undefined)
   assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), 'agent-1')
   assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), undefined, 'one load, one request')
+  // The page refused to be left: what asks for that address next is the person's.
+  await done('navigate', { to: `${site}/file` })
+  web.events.emit('did-fail-load', {}, -3, 'ERR_ABORTED', `${site}/file`)
+  assert.equal(runner.senderOf(1, `${site}/file`, 'mainFrame'), undefined)
 })
 
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {

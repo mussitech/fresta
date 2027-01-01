@@ -745,11 +745,21 @@ function startApp(): void {
   }
 
   // Who last drove it, not the owner of the tab: what the person does in it is theirs.
-  const profileAuthorOf = (target: ProfileContext, pageId: number): Author =>
-    authorOf(target.tools?.driverOf(pageId), (id) => target.agents.get(id))
+  const authorSending = (
+    target: ProfileContext,
+    pageId: number,
+    url: string,
+    resourceType: string,
+  ): Author =>
+    authorOf(target.tools?.senderOf(pageId, url, resourceType), (id) => target.agents.get(id))
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {
-    target.downloads.watch(own, (pageId) => profileAuthorOf(target, pageId), partition)
+    // A download with no request seen, as a service worker's answer: asked as for a request.
+    target.downloads.watch(
+      own,
+      (pageId, url) => authorSending(target, pageId, url, 'mainFrame'),
+      partition,
+    )
   }
 
   const attachSession = (
@@ -788,8 +798,7 @@ function startApp(): void {
           const page = details.webContents
           if (page) {
             const { url, resourceType, id } = details
-            const sender = target.tools?.senderOf(page.id, url, resourceType)
-            const author = authorOf(sender, (agent) => target.agents.get(agent))
+            const author = authorSending(target, page.id, url, resourceType)
             target.downloads.requested(url, resourceType, page, author, id)
           }
           const decision = decideBeforeRequest({

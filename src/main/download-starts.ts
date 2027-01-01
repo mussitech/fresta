@@ -3,9 +3,11 @@
  * the page, the tab or the agent still being there when the file arrives.
  *
  * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
- *   windows are pages alike. The request of an address an agent loads is the agent's, whoever pressed
- *   in the page meanwhile.
- * - No request seen (`blob:`, `data:`): whoever drives the live page the file comes from.
+ *   windows are pages alike. A redirect does not ask again: one request id has one author.
+ * - The request of an address an agent loads is the agent's, whoever pressed in the page meanwhile.
+ *   `AgentLoads` holds it until that navigation sends its request or ends without one.
+ * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever sends that address
+ *   from the live page the file comes from, as above.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
  *   got the file, if it is still connected when the file comes; else the person.
  * - No page, but a site that started it: a page that is gone. A link or a script of it goes on without
@@ -57,6 +59,35 @@ export function authorOf(
   return agent ? { by: 'agent', agent } : { by: 'unknown' }
 }
 
+/** The address an agent is loading in each tab, until its request is sent. */
+export class AgentLoads {
+  readonly #loads = new Map<number, { url: string; agent: string }>()
+
+  started(tab: number, url: string, agent: string): void {
+    if (URL.canParse(url)) this.#loads.set(tab, { url: new URL(url).href, agent })
+  }
+
+  /** The agent whose load this request is. One load, one request. */
+  sent(tab: number, url: string, resourceType: string): string | undefined {
+    const load = resourceType === 'mainFrame' ? this.#loads.get(tab) : undefined
+    if (!load || bare(load.url) !== bare(url)) return undefined
+    this.#loads.delete(tab)
+    return load.agent
+  }
+
+  /**
+   * It sends no request any more. With no `url`, the tab got a page; with one, that address failed,
+   * as when the page refuses to be left, or was reached inside the page.
+   */
+  ended(tab: number, url?: string): void {
+    if (url === undefined || this.#loads.get(tab)?.url === url) this.#loads.delete(tab)
+  }
+
+  clear(): void {
+    this.#loads.clear()
+  }
+}
+
 /** An agent and the tab it started the download in, or none: the person. */
 export interface ByAgent {
   readonly agent: DownloadAgent
@@ -98,7 +129,7 @@ interface Retry {
 }
 
 /** What follows `#` does not ask for another file. */
-export const bare = (url: string): string => url.split('#', 1)[0] ?? ''
+const bare = (url: string): string => url.split('#', 1)[0] ?? ''
 
 const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
   author.by === 'agent' ? { by: 'agent', agent: author.agent, page, isRetry: false } : author
@@ -135,9 +166,18 @@ export class DownloadStarts {
   ): void {
     const url = bare(sanitizeDownloadUrl(address))
     if (url === '' || !MAY_BE_DOWNLOADED.has(resourceType)) return
+    // A redirect: the author of the first address stays.
+    if (id !== undefined && this.#knows(id)) return
     const outlivesPage = resourceType === OUTLIVES_ITS_PAGE
     this.#requests.push({ id, url, page: tabOf(page), author, outlivesPage })
     if (this.#requests.length > MOST_KEPT) this.#drop()
+  }
+
+  #knows(id: number): boolean {
+    return (
+      [...this.#requests, ...this.#lost].some((one) => one.id === id) ||
+      [...this.#overflowed.values()].some(({ pending }) => pending.has(id))
+    )
   }
 
   ended(id: number, pageId: number | undefined): void {
@@ -192,7 +232,7 @@ export class DownloadStarts {
     chain: readonly string[],
     initiator: string,
     page: DownloadPage | undefined,
-    authorNow: (pageId: number) => Author,
+    authorNow: (pageId: number, url: string) => Author,
   ): Start {
     this.#forgetOld()
     const addresses = chain.map(bare)
@@ -203,7 +243,7 @@ export class DownloadStarts {
       if (request) return byRequest(take(this.#requests, request))
       const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
       if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
-      return byRequest({ author: authorNow(tab.id), page: tab })
+      return byRequest({ author: authorNow(tab.id, first), page: tab })
     }
     if (initiator === '') {
       // The last press: one before it that never started does not speak for it.

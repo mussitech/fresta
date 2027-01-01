@@ -67,9 +67,11 @@ reproduce it. Only the latest release gets fixes.
   agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
   acting), or your
   click, key or toolbar. An address an agent loads stays its own, though you press in the page before
-  the request leaves. It stays so if the tab closes or changes hands before the file comes, and then
-  the card shows in the window in front. What you download is not asked about. In a tab an agent is
-  driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
+  the request leaves, and through its redirects. What a page does after an agent's click or other input
+  is not such an address: if you press in the page before its request leaves, it counts as yours. It
+  stays so if the tab closes or changes hands before the file comes, and then the card shows in the
+  window in front. What you download is not asked about. In a tab an agent is driving, a page that starts
+  a download by itself counts as the agent's. Where a closed tab of an agent
   and one of yours both still wait for the same address, a link or script goes before a page that was
   loading; between two of a kind Fresta takes the agent and asks. A download
   that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that

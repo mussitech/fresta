@@ -4,7 +4,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
-import { bare } from '../download-starts.ts'
+import { AgentLoads } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
@@ -35,8 +35,6 @@ import { GivenPasswords } from './given.ts'
 const BACK_WITHIN = 45_000
 /** Of a problem of the page: some carry a whole program. */
 const LONGEST = 400
-/** What an agent loads is asked for at once, or when the page it leaves is done holding it back. */
-const LOAD_SENDS_WITHIN = 5000
 const SHORTEST_PASSWORD = 8
 
 type Input<Name extends ToolName> = z.output<(typeof TOOLS)[Name]['input']>
@@ -47,6 +45,12 @@ type Handlers = {
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
+  on(event: 'did-navigate', listener: () => void): unknown
+  on(event: 'did-navigate-in-page', listener: (event: unknown, url: string) => void): unknown
+  on(
+    event: 'did-fail-load',
+    listener: (event: unknown, code: number, why: string, url: string) => void,
+  ): unknown
   readonly mainFrame?: WebFrameMain
   readonly navigationHistory?: WebContents['navigationHistory']
   reload?(): void
@@ -155,8 +159,7 @@ export class ToolRunner {
   readonly #taken = new Set<number>()
   /** Who last drove each tab: an agent, or null once the person used it after that. */
   readonly #drivers = new Map<number, string | null>()
-  /** The address an agent is loading in a tab, until its request is sent. */
-  readonly #loads = new Map<number, { url: string; agent: string; at: number }>()
+  readonly #loads = new AgentLoads()
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
@@ -292,21 +295,9 @@ export class ToolRunner {
     return opener === undefined ? this.#tabs.ownerOf(tab) : this.driverOf(opener)
   }
 
-  /**
-   * Who sends a request of a tab. A page may hold back what an agent loads, as with a slow
-   * `beforeunload`, and the person press in it meanwhile: the load is still the agent's.
-   */
+  /** Who sends a request of a tab. */
   senderOf(tab: number, url: string, resourceType: string): string | undefined {
-    const load = resourceType === 'mainFrame' ? this.#loads.get(tab) : undefined
-    if (load?.url !== bare(url)) return this.driverOf(tab)
-    this.#loads.delete(tab)
-    // A page may also refuse to be left: what asks for that address much later is not that load.
-    return Date.now() - load.at < LOAD_SENDS_WITHIN ? load.agent : this.driverOf(tab)
-  }
-
-  #loading(tab: number, url: string, agent: Agent): void {
-    if (!URL.canParse(url)) return
-    this.#loads.set(tab, { url: bare(new URL(url).href), agent: agent.id, at: Date.now() })
+    return this.#loads.sent(tab, url, resourceType) ?? this.driverOf(tab)
   }
 
   /** The tab stops being the agent's, for good. */
@@ -722,9 +713,18 @@ export class ToolRunner {
       },
     )
     this.#pages.set(id, page)
+    contents.on('did-navigate', () => {
+      this.#loads.ended(id)
+    })
+    contents.on('did-navigate-in-page', (_event: unknown, url: string) => {
+      this.#loads.ended(id, url)
+    })
+    contents.on('did-fail-load', (_event: unknown, _code: number, _why: string, url: string) => {
+      this.#loads.ended(id, url)
+    })
     contents.once('destroyed', () => {
       this.#pages.delete(id)
-      this.#loads.delete(id)
+      this.#loads.ended(id)
       this.#kept.delete(id)
       this.#taken.delete(id)
     })
@@ -815,7 +815,7 @@ export class ToolRunner {
         const { host } = new URL(target)
         if (!this.#isBlocked(page, id, target)) {
           await page.navigate(target, () => {
-            this.#loading(id, target, agent)
+            this.#loads.started(id, target, agent.id)
           })
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
@@ -965,7 +965,7 @@ export class ToolRunner {
           const target = history?.getAllEntries()[history.getActiveIndex() + step]
           if (!target || !this.#isBlocked(page, id, target.url)) {
             await page.move(() => {
-              if (target) this.#loading(id, target.url, agent)
+              if (target) this.#loads.started(id, target.url, agent.id)
               if (to === 'back') history?.goBack()
               else history?.goForward()
             })
@@ -977,7 +977,7 @@ export class ToolRunner {
           const currentUrl = this.#tabs.stateOf(id)?.url ?? ''
           if (currentUrl === '' || !this.#isBlocked(page, id, currentUrl)) {
             await page.move(() => {
-              this.#loading(id, currentUrl, agent)
+              this.#loads.started(id, currentUrl, agent.id)
               this.#tabs.contentsOf(id)?.reload?.()
             })
           }
@@ -987,7 +987,7 @@ export class ToolRunner {
         const { host } = new URL(url)
         if (!this.#isBlocked(page, id, url)) {
           await page.navigate(url, () => {
-            this.#loading(id, url, agent)
+            this.#loads.started(id, url, agent.id)
           })
         }
         return { told: `Went to ${host}`, shown: texts().log.wentTo(host) }
