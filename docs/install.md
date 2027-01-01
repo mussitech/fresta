@@ -1,12 +1,59 @@
 # Install Fresta
 
-Get the file for your system from the [releases](https://github.com/mussitech/fresta/releases). To
-check it, compare its SHA-256 with `SHA256SUMS.txt` in the same release.
+Use a [script](#install-with-a-script), or get the file for your system from the
+[releases](https://github.com/mussitech/fresta/releases). To check a file that you downloaded yourself,
+compare its SHA-256 with `SHA256SUMS.txt` in the same release.
 
 The installers are built in public by [this workflow](../.github/workflows/release.yml), but they are
 not signed by Apple or Microsoft. That is why the first start asks for a confirmation.
 
+## Install with a script
+
+[install.sh](../install.sh) for macOS and Linux, and [install.ps1](../install.ps1) for Windows, download
+the latest release from this repository and check it. They are short. To read one before you run it:
+
+```sh
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mussitech/fresta/main/install.sh -o install.sh
+less install.sh
+sh install.sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/mussitech/fresta/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
+```
+
+| System         | What the script does                                                             |
+| -------------- | -------------------------------------------------------------------------------- |
+| macOS          | Puts Fresta in `/Applications`, or in `~/Applications` if you cannot write there |
+| Windows        | Runs the installer, which installs for your user                                 |
+| Debian, Ubuntu | Saves the `.deb` in `~/Downloads` and shows the `sudo` command that installs it  |
+| Other Linux    | Puts the AppImage in `~/.local/bin`. Agents [cannot connect to it](#linux)       |
+
+None of them asks for `sudo` or an administrator, and none touches your data. Quit Fresta first; on
+Windows, also the agents connected to it. Run the script again to update.
+
+These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1.0 sh`, or
+`$env:FRESTA_VERSION = '1.1.0'` before `irm`:
+
+| Variable             | What it sets                                     |
+| -------------------- | ------------------------------------------------ |
+| `FRESTA_VERSION`     | A release, instead of the latest                 |
+| `FRESTA_INSTALL_DIR` | macOS and Linux: the folder, as an absolute path |
+| `FRESTA_PACKAGE`     | Linux: `appimage` or `deb`                       |
+
+**What the check protects.** The script compares the file with `SHA256SUMS.txt` before it opens or runs
+it. That stops a damaged or cut download, and a file that does not match the list of its release. It does
+**not** protect you from a compromised release or repository: whoever can change the installers can
+change the list and these scripts too, and no signature of Apple or Microsoft stands behind them.
+
+The scripts leave the protections of your system on. They mark what they download as coming from the
+internet, as a browser does, so the first start asks for the same confirmation as below.
+
 ## macOS
+
+With the script, Fresta is already in place: start at step 2.
 
 1. Open the `.dmg`: `arm64` for Apple silicon, `x64` for Intel. Drag Fresta to Applications.
 2. Open it. macOS says that it could not verify the app: press **Done**.
@@ -15,6 +62,8 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
    you install a new version.
 
 ## Windows
+
+With the script, the installer runs by itself: only step 2 is yours.
 
 1. Run the `.exe`.
 2. If SmartScreen appears, press **More info** and **Run anyway**.
