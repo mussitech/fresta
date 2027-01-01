@@ -215,11 +215,8 @@ export class Tabs {
   onSession: (session: Session, partition: string) => void = () => undefined
   /** Called when an ephemeral private session is erased after its last tab closes. */
   onSessionEnd: (session: Session) => void = () => undefined
-  /**
-   * Called when the page of a tab opens another tab, before that one loads anything. `popup` is the
-   * page of a pop-up window, which is no tab to ask for by its id.
-   */
-  onOpened: (id: number, openerId: number, popup?: WebContents) => void = () => undefined
+  /** Called when the page of a tab opens another tab, before that one loads anything. */
+  onOpened: (id: number, openerId: number) => void = () => undefined
   /** A pop-up window that `onOpened` told of is gone. */
   onPopupClosed: (id: number) => void = () => undefined
   /** Called when a human tab (or another pop-up) opens a real pop-up window. */
@@ -1935,7 +1932,7 @@ export class Tabs {
         this.#retainPrivateSession(popupPage.session)
         this.#privateHolds.set(popupId, popupPage.session)
       }
-      if (tab !== undefined) this.onOpened(popupId, tab, popupPage)
+      if (tab !== undefined) this.onOpened(popupId, tab)
       // The person's click or key in it is theirs, as in a tab.
       popupPage.on('before-mouse-event', (_event, { type }) => {
         if (type === 'mouseDown') this.onTabInput(popupId)

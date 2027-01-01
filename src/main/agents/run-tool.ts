@@ -4,7 +4,7 @@ import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
-import { AgentMoves, type Asking, type Tab } from '../download-starts.ts'
+import { AgentMoves, type Asking } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
@@ -42,18 +42,9 @@ type Handlers = {
   [Name in ToolName]: (agent: Agent, input: Input<Name>) => Promise<string | ToolResult>
 }
 
-/** A new document begins to load in a tab: who drives it, and whether the person's control asked. */
-export type OnLoad = (
-  url: string,
-  page: Tab,
-  driver: string | undefined,
-  isPersonsMove: boolean,
-) => void
-
 /** What the tools need of the page of a tab. */
 export type ToolPage = AgentWebContents & {
   once(event: 'destroyed', listener: () => void): unknown
-  isDestroyed(): boolean
   on(
     event: 'did-start-navigation',
     listener: (details: {
@@ -180,7 +171,6 @@ export class ToolRunner {
    * agent acted in the tab since.
    */
   readonly #leavingByPerson = new Map<number, boolean>()
-  readonly #onLoad: OnLoad
   readonly #watched = new Set<number>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
@@ -203,7 +193,6 @@ export class ToolRunner {
       showFile = () => undefined,
       onClockSkew = () => undefined,
       isAdBlockEnabled = () => true,
-      onLoad = () => undefined,
     }: {
       vault: Vault
       desk: LoginDesk
@@ -213,7 +202,6 @@ export class ToolRunner {
       showFile?: (path: string) => void
       onClockSkew?: (warning: ClockWarning | null) => void
       isAdBlockEnabled?: () => boolean
-      onLoad?: OnLoad
     },
     notify: (agent: Agent, request: string, tab: number | null) => void,
   ) {
@@ -224,7 +212,6 @@ export class ToolRunner {
     this.#showFile = showFile
     this.#onClockSkew = onClockSkew
     this.#isAdBlockEnabled = isAdBlockEnabled
-    this.#onLoad = onLoad
     this.#newPasswords = new NewPasswords(vault, desk, this.#given)
     this.#notify = notify
   }
@@ -291,10 +278,8 @@ export class ToolRunner {
   }
 
   /** A tab opened by another: what it does comes from who drove that one when it opened. */
-  opened(tab: number, opener: number, popup?: ToolPage): void {
-    if (this.#disposed) return
-    if (popup) this.#watch(tab, popup)
-    this.#drive(tab, this.driverOf(opener) ?? null)
+  opened(tab: number, opener: number): void {
+    if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
   }
 
   /** A pop-up window is gone: it is no tab, so nothing else says so. */
@@ -309,7 +294,8 @@ export class ToolRunner {
   }
 
   /** Hears what begins to load in a tab, and forgets it with the tab. */
-  #watch(tab: number, contents = this.#tabs.contentsOf(tab)): void {
+  #watch(tab: number): void {
+    const contents = this.#tabs.contentsOf(tab)
     if (!contents || this.#watched.has(tab)) return
     this.#watched.add(tab)
     contents.on('did-start-navigation', ({ url, isMainFrame, isSameDocument, initiator }) => {
@@ -328,8 +314,6 @@ export class ToolRunner {
         // A frame that loads leaves the main one as it was, with what an agent asked of it.
         if (isMainFrame) this.#moves.forget(tab)
       } else this.#moves.began(tab, url, isBrowsers, isMainFrame)
-      const page = { id: tab, isDestroyed: () => contents.isDestroyed() }
-      this.#onLoad(url, page, this.driverOf(tab), isPersons && isMainFrame)
     })
     contents.once('destroyed', () => {
       this.#watched.delete(tab)

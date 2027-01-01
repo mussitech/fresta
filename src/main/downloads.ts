@@ -28,7 +28,6 @@ import {
   type ByAgent,
   type PageAuthors,
   type Start,
-  type Tab,
 } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
@@ -326,11 +325,6 @@ export class Downloads {
     requestId?: number,
   ): void {
     if (!this.#disposed) this.#starts.requested(url, resourceType, page, author, requestId)
-  }
-
-  /** A new document begins to load in a tab: a service worker may answer it with no request. */
-  began(url: string, page: Tab, author: Author, isPersonsMove: boolean): void {
-    if (!this.#disposed) this.#starts.began(url, page, author, isPersonsMove)
   }
 
   /** A request is over: one that did not become a download by now does not answer for another. */

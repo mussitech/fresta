@@ -2,15 +2,13 @@
  * Who started each download. The one rule: it is fixed when the download starts, and never depends on
  * the page, the tab or the agent still being there when the file arrives.
  *
- * - A request of a page: whoever drove it when it was sent, an agent or the person. Tabs and pop-up
- *   windows are pages alike. A redirect does not ask again: one request id has one author.
+ * - A request of a page: whoever drove it when it was sent, an agent or the person, and who drives it
+ *   later changes nothing. Tabs and pop-up windows are pages alike. A redirect does not ask again:
+ *   one request id has one author.
  * - In a tab that an agent was the last to send somewhere from the browser's side, what answers that
  *   move is the agent's, whoever pressed in the page since: `AgentMoves`.
- * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever sends that address
- *   from the live page the file comes from, as above.
- * - A load that a service worker answers sends none: it is from whoever drove the page when it began.
- * - An agent's load of an address with no request sent yet takes the person's requests of it in that
- *   tab, as they cannot be told apart. Whatever else an agent does there leaves them as they are.
+ * - No request seen (`blob:`, `data:`, or a service worker answered it): whoever drives the live
+ *   page the file comes from when it arrives, unless a move says otherwise, as above.
  * - Several requests of one page for one address: an agent's comes first, then an unknown one.
  * - No page and no site that started it: a Retry, which only the person presses. It is the agent that
  *   got the file, if it is still connected when the file comes; else the person.
@@ -31,9 +29,6 @@ const MAY_BE_DOWNLOADED: ReadonlySet<string> = new Set(['mainFrame', 'subFrame',
 // shortcut: the last ones only; an older request whose tab closed is unknown. Key by request if
 // Electron ever tells which one a download comes from.
 const MOST_KEPT = 500
-// shortcut: past this an agent's oldest load makes its tab unknown until closed; expire by frame if a
-// real tab ever gets there.
-const MOST_LOADS = 2000
 /** A download begins before its request ends, or just after: a small file is there at once. */
 const ENDED_LASTS = 5000
 /** What Electron calls a download a page asks for by itself: it goes on after the page is gone. */
@@ -173,17 +168,6 @@ interface Request {
 const isOld = ({ endedAt }: Pick<Request, 'endedAt'>): boolean =>
   endedAt !== undefined && Date.now() - endedAt > ENDED_LASTS
 
-/** A document that began to load in a tab, which a service worker may answer with no request. */
-interface Load {
-  url: string
-  page: Tab
-  author: Author
-  /** Its request was seen, which stands for it from then on. */
-  isSent: boolean
-}
-
-const keyOf = (page: number, url: string): string => `${page} ${url}`
-
 /** A page with requests there was no room left to remember. */
 interface Overflow {
   tab: Tab
@@ -207,9 +191,7 @@ const byRequest = ({ author, page }: Pick<Request, 'author' | 'page'>): Start =>
 const byRetry = ({ from, origin }: Retry): Start =>
   from?.agent.connected ? { by: 'agent', ...from, isRetry: true, origin } : { by: 'person' }
 
-const firstToAnswer = <Item extends { author: Author }>(
-  requests: readonly Item[],
-): Item | undefined =>
+const firstToAnswer = (requests: readonly Request[]): Request | undefined =>
   requests.find(({ author }) => author.by === 'agent') ??
   requests.find(({ author }) => author.by === 'unknown') ??
   requests[0]
@@ -225,44 +207,8 @@ export class DownloadStarts {
   #retries: Retry[] = []
   /** Requests of agents dropped to keep the list short, which may still turn into a download. */
   #lost: Request[] = []
-  /** By page and address. An agent's stays over a later one of the person's. */
-  readonly #loads = new Map<string, Load>()
   /** What is not seen from these pages is unknown, until the requests forgotten are long over. */
   readonly #overflowed = new Map<number, Overflow>()
-
-  /**
-   * A new document begins to load in a tab, in any frame. `isPersonsMove` says that a control of the
-   * person asked for it in the main frame: what began before it is over.
-   */
-  began(address: string, page: Tab, author: Author, isPersonsMove: boolean): void {
-    if (isPersonsMove) {
-      for (const [key, load] of this.#loads) if (load.page.id === page.id) this.#loads.delete(key)
-    }
-    const url = bare(sanitizeDownloadUrl(address))
-    if (url === '') return
-    const key = keyOf(page.id, url)
-    const before = this.#loads.get(key)
-    if (author.by === 'person' && before && before.author.by !== 'person') return
-    this.#loads.delete(key)
-    this.#loads.set(key, { url, page, author, isSent: false })
-    if (author.by !== 'person') {
-      for (const request of this.#requests) {
-        const isSame = request.url === url && request.page.id === page.id
-        if (isSame && request.author.by === 'person') request.author = author
-      }
-    }
-    if (this.#loads.size > MOST_LOADS) this.#dropLoad()
-  }
-
-  /** The person's go first: what no longer says so is from who drives the page. */
-  #dropLoad(): void {
-    const all = [...this.#loads]
-    const dropped = all.find(([, { author }]) => author.by === 'person') ?? all[0]
-    if (!dropped) return
-    const [key, { author, page }] = dropped
-    this.#loads.delete(key)
-    if (author.by !== 'person') this.#overflow({ id: undefined, page })
-  }
 
   requested(
     address: string,
@@ -276,11 +222,7 @@ export class DownloadStarts {
     // A redirect: the author of the first address stays.
     if (id !== undefined && this.#knows(id)) return
     const outlivesPage = resourceType === OUTLIVES_ITS_PAGE
-    const load = this.#loads.get(keyOf(page.id, url))
-    let from = author
-    if (load && author.by !== 'person') load.isSent = true
-    else if (load && !load.isSent) from = load.author
-    this.#requests.push({ id, url, page: tabOf(page), author: from, outlivesPage })
+    this.#requests.push({ id, url, page: tabOf(page), author, outlivesPage })
     if (this.#requests.length > MOST_KEPT) this.#drop()
   }
 
@@ -322,7 +264,7 @@ export class DownloadStarts {
     else this.#overflow(dropped)
   }
 
-  #overflow({ id, page, endedAt }: Pick<Request, 'id' | 'page' | 'endedAt'>): void {
+  #overflow({ id, page, endedAt }: Request): void {
     const overflow = this.#overflowed.get(page.id) ?? { tab: page, pending: new Set(), endedAt: 0 }
     if (endedAt === undefined) overflow.pending.add(id)
     else overflow.endedAt = Math.max(overflow.endedAt, endedAt)
@@ -367,8 +309,7 @@ export class DownloadStarts {
       }
       const isLost = this.#lost.some((one) => one.url === first && one.page.id === tab.id)
       if (isLost || this.#overflowed.has(tab.id)) return { by: 'unknown' }
-      const load = this.#loads.get(keyOf(tab.id, first))
-      return byRequest(load ?? { author: authors.now(tab.id), page: tab })
+      return byRequest({ author: authors.now(tab.id), page: tab })
     }
     if (initiator === '') {
       // The last press: one before it that never started does not speak for it.
@@ -377,18 +318,12 @@ export class DownloadStarts {
     }
     const gone = this.#requests.filter((one) => one.url === first && one.page.isDestroyed())
     const outliving = gone.filter((one) => one.outlivesPage)
-    const loads = [...this.#loads.values()].filter(
-      (one) => one.url === first && !one.isSent && one.page.isDestroyed(),
-    )
-    const found = firstToAnswer([...(outliving.length > 0 ? outliving : gone), ...loads])
+    const request = firstToAnswer(outliving.length > 0 ? outliving : gone)
     // The dropped one may be an agent's, whatever is left of the others.
     const mayBeLost =
       this.#lost.some((one) => one.url === first) ||
       [...this.#overflowed.values()].some(({ tab }) => tab.isDestroyed())
-    if (found?.author.by !== 'agent' && mayBeLost) return { by: 'unknown' }
-    if (!found) return { by: 'unknown' }
-    if ('isSent' in found) this.#loads.delete(keyOf(found.page.id, found.url))
-    else take(this.#requests, found)
-    return byRequest(found)
+    if (request?.author.by !== 'agent' && mayBeLost) return { by: 'unknown' }
+    return request ? byRequest(take(this.#requests, request)) : { by: 'unknown' }
   }
 }

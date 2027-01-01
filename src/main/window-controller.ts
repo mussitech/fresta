@@ -734,8 +734,8 @@ export class WindowController {
         this.profile.history.setTitle(url, title, this.#agentOf(tab)?.title ?? null)
       }
     }
-    this.tabs.onOpened = (tab, opener, popup) => {
-      this.profile.tools?.opened(tab, opener, popup)
+    this.tabs.onOpened = (tab, opener) => {
+      this.profile.tools?.opened(tab, opener)
     }
     this.tabs.onPopupClosed = (popup) => {
       // As with a tab: what waits for an answer on its behalf goes with it.

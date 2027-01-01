@@ -1240,10 +1240,6 @@ function startApp(): void {
         }
       },
       isAdBlockEnabled: () => profile.settings.adBlock,
-      onLoad: (url, page, driver, isPersonsMove) => {
-        const author = authorOf(driver, (id) => profile.agents.get(id))
-        profile.downloads.began(url, page, author, isPersonsMove)
-      },
     },
     () => {
       syncAttention()

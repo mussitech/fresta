@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
-import type { OnLoad, ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
+import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
 import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
@@ -67,8 +67,6 @@ interface Site {
   /** What Electron says of the tab. */
   events: EventEmitter
   openFails: boolean
-  /** Who hears what begins to load, as the downloads do. */
-  onLoad: OnLoad
 }
 
 /** Tabs with no page in them. A pop-up is a tab that another one opened. */
@@ -114,7 +112,7 @@ function fakeTabs(web: Site) {
     accountOf: () => undefined,
     openerOf: (id) => openers.get(id),
     stateOf: () => ({ url: web.url, title: 'Shop', account: null, error: null, loading: false }),
-    contentsOf: (id) => (windows.has(id) ? undefined : page),
+    contentsOf: () => page,
     isOnScreen: () => false,
     isLastSeen: () => false,
     isAdBlockHostAllowed: () => false,
@@ -124,21 +122,12 @@ function fakeTabs(web: Site) {
     release: (id) => void owners.delete(id),
     blockAgentCertificate: () => false,
   }
-  const windows = new Set<number>()
   const popUp = (opener: number): number => {
     const id = add(owners.get(opener) ?? '')
     openers.set(id, opener)
     return id
   }
-  /** A pop-up window is no tab: only who opened it has its page, with events of its own. */
-  const popUpWindow = (opener: number) => {
-    const id = popUp(opener)
-    windows.add(id)
-    const events = new EventEmitter()
-    const its = { ...page, on: events.on.bind(events), once: events.once.bind(events) }
-    return { id, page: its, events }
-  }
-  return { tabs, popUp, popUpWindow }
+  return { tabs, popUp }
 }
 
 function setup(t: TestContext, { damaged = false } = {}) {
@@ -157,7 +146,6 @@ function setup(t: TestContext, { damaged = false } = {}) {
     fill: () => Promise.resolve(true),
     events: new EventEmitter(),
     openFails: false,
-    onLoad: () => undefined,
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
   const desk: LoginDesk = new LoginDesk(
@@ -190,7 +178,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     Promise.resolve({ origin: here(), longest: web.longest }),
   )
   t.mock.method(AgentPage.prototype, 'fillNewPassword', () => web.fill())
-  const { tabs, popUp, popUpWindow } = fakeTabs(web)
+  const { tabs, popUp } = fakeTabs(web)
   const shownFiles: string[] = []
   const runner = new ToolRunner(
     tabs,
@@ -199,9 +187,6 @@ function setup(t: TestContext, { damaged = false } = {}) {
       desk,
       approvedFolder: join(dir, 'approved'),
       showFile: (path) => void shownFiles.push(path),
-      onLoad: (...load) => {
-        web.onLoad(...load)
-      },
     },
     () => undefined,
   )
@@ -252,7 +237,6 @@ function setup(t: TestContext, { damaged = false } = {}) {
     done,
     web,
     popUp,
-    popUpWindow,
     agent,
     other,
     runner,
@@ -1156,7 +1140,7 @@ const addressOf = (name: string): string => `${APP}/${name}`
 
 /** One tab an agent opened, the requests its pages send, and the downloads that come of them. */
 async function browser(t: TestContext) {
-  const { done, popUp, popUpWindow, runner, web, agent, stepped } = setup(t)
+  const { done, popUp, runner, agent, stepped } = setup(t)
   // The real steps and keys: they are what says who drives a tab.
   t.mock.timers.reset()
   stepped.mock.restore()
@@ -1174,9 +1158,6 @@ async function browser(t: TestContext) {
   t.mock.method(Date, 'now', () => now)
   const find = () => (isForgotten ? undefined : agent)
   const authorNow = (id: number) => authorOf(runner.driverOf(id), find)
-  web.onLoad = (url, tab, driver, isPersonsMove) => {
-    starts.began(url, page(tab.id), authorOf(driver, find), isPersonsMove)
-  }
   const authors: PageAuthors = {
     ofMove: (id, url, asking) => {
       const by = runner.moveOf(id, url, asking)
@@ -1203,31 +1184,10 @@ async function browser(t: TestContext) {
       agent.disconnect()
       isForgotten = true
     },
-    /** A new document begins to load: by a page, as its link does, or by the browser itself. */
-    loads: (name: string, by: 'page' | 'browser' = 'page', isMainFrame = true) => {
-      const initiator = by === 'page' ? {} : null
-      const url = addressOf(name)
-      const details = { url, isSameDocument: false, isMainFrame, initiator }
-      web.events.emit('did-start-navigation', details)
-    },
-    toolbar: () => {
-      runner.moved(1)
-    },
     popUpOf: (opener: number): number => {
       const child = popUp(opener)
       runner.opened(child, opener)
       return child
-    },
-    /** One that is no tab: `loads` is then of its page. */
-    popUpWindow: (opener: number) => {
-      const child = popUpWindow(opener)
-      runner.opened(child.id, opener, child.page)
-      const loads = (name: string): void => {
-        const url = addressOf(name)
-        const details = { url, isSameDocument: false, isMainFrame: true, initiator: {} }
-        child.events.emit('did-start-navigation', details)
-      }
-      return { id: child.id, loads }
     },
     asks: (name: string, type = 'mainFrame', tab = 1, id?: number) => {
       const author = authorOf(runner.senderOf(tab, addressOf(name), type), find)
@@ -1282,9 +1242,6 @@ async function movedTab(t: TestContext) {
   const find = () => agent
   let now = 0
   t.mock.method(Date, 'now', () => now)
-  web.onLoad = (url, tab, driver, isPersonsMove) => {
-    starts.began(url, tab, authorOf(driver, find), isPersonsMove)
-  }
   const file = `${site}/file`
   /** With no initiator, as what answers an address, unless a page is said to have started it. */
   const download = (url = file, initiator = '', hasUserGesture = false): string =>
@@ -1565,30 +1522,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.person()
       b.asks('a', 'subFrame')
       await b.key()
-      b.loads('elsewhere')
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the agent's link to it, which a service worker answers, over the person's older request",
-    'agent',
-    async (b) => {
-      b.person()
-      b.asks('a', 'subFrame')
-      await b.key()
-      b.loads('a')
-      b.person()
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the person's request sent after the agent's load of it, with no request seen yet",
-    'agent',
-    async (b) => {
-      await b.key()
-      b.loads('a')
-      b.person()
-      b.asks('a', 'subFrame')
       return b.arrives(['a'])
     },
   ],
@@ -1602,85 +1535,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
       b.asks('a', 'other')
       b.arrives(['a'])
       return b.arrives(['a'])
-    },
-  ],
-  [
-    "the person's later request of what the agent's load had asked with its own",
-    'person',
-    async (b) => {
-      await b.key()
-      b.loads('a')
-      b.asks('a')
-      b.arrives(['a'])
-      b.person()
-      b.asks('a', 'other')
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "a load a service worker answers is from who drove when it began: the person's",
-    'person',
-    async (b) => {
-      b.person()
-      b.loads('a')
-      await b.key()
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "and the agent's, whoever presses before the file comes",
-    'agent',
-    async (b) => {
-      await b.key()
-      b.loads('a')
-      b.person()
-      b.loads('a')
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the agent's load, over once a control of the person loads something",
-    'person',
-    async (b) => {
-      await b.key()
-      b.loads('a')
-      b.toolbar()
-      b.loads('b', 'browser')
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    'not over for a control that moves only a frame',
-    'agent',
-    async (b) => {
-      await b.key()
-      b.loads('a')
-      b.toolbar()
-      b.loads('b', 'browser', false)
-      return b.arrives(['a'])
-    },
-  ],
-  [
-    "the agent's load in a pop-up window, the person pressing before the file comes",
-    'agent',
-    async (b) => {
-      await b.key()
-      const child = b.popUpWindow(1)
-      child.loads('a')
-      b.person(child.id)
-      return b.arrives(['a'], child.id)
-    },
-  ],
-  [
-    "the agent's load, its tab closed as the download began",
-    'agent',
-    async (b) => {
-      b.person()
-      b.asks('a', 'other')
-      await b.key()
-      b.loads('a')
-      b.close()
-      return b.arrives(['a'], null)
     },
   ],
   [
@@ -1864,16 +1718,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     async (b) => {
       await b.key()
       b.asks('a')
-      b.close()
-      return b.arrives(['a'], null, '')
-    },
-  ],
-  [
-    "the person's typed address, its tab closed as the download began",
-    'person',
-    (b) => {
-      b.person()
-      b.loads('a', 'browser')
       b.close()
       return b.arrives(['a'], null, '')
     },
