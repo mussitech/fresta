@@ -71,6 +71,7 @@ export function SettingsScreen(props: Props) {
     'agents/permissions': () => (
       <PermissionsScreen
         permissions={props.agentPermissions}
+        logins={logins}
         settings={settings}
         isOpen={props.accountsOpen}
         isReadable={props.accountsReadable}

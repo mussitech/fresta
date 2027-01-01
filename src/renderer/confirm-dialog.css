@@ -24,6 +24,8 @@
   backdrop-filter: blur(3px);
 }
 .confirm > div {
+  /* A name or an email of one long word breaks instead of leaving the dialog. */
+  overflow-wrap: anywhere;
   display: grid;
   justify-items: center;
   gap: 8px;
@@ -60,4 +62,10 @@
 }
 .destructive:hover {
   background: #f0776c;
+}
+/* A long username, or one shown as codes, scrolls: the question and its buttons stay in sight. */
+.confirm-account {
+  display: block;
+  max-height: 4.5em;
+  overflow-y: auto;
 }

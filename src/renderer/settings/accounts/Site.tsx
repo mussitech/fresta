@@ -1,4 +1,10 @@
-import type { LoginForm, LoginInfo, SiteInfo } from '../../../shared/logins.ts'
+import {
+  saysMadeByAgent,
+  type LoginForm,
+  type LoginInfo,
+  type SiteInfo,
+} from '../../../shared/logins.ts'
+import { siteNameOf } from '../../../shared/permissions.ts'
 import { PLUS, SLIDERS } from '../../icons.tsx'
 import { Monogram } from '../../Monogram.tsx'
 import { useText } from '../../text.ts'
@@ -8,21 +14,24 @@ import { EMPTY, hostOf } from './login-form.ts'
 interface SiteProps {
   site: SiteInfo
   accounts: LoginInfo[]
+  /** Every saved account, those a search leaves out too. */
+  logins: LoginInfo[]
   onEdit: (form: LoginForm) => void
   onConfigure: () => void
 }
 
-export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
+export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps) {
   const { accounts: words } = useText()
   const { origin, env, domains } = site
   const host = hostOf(origin)
+  const named = siteNameOf(origin)
   return (
     <section className="card site-card">
       <div className="site">
         <Monogram host={host} />
         <div className="site-meta">
           <h2>
-            <span className="label">{host}</span>
+            <span className="label">{named}</span>
             {env && <span className="chip env">{env}</span>}
           </h2>
           {domains.length > 0 && (
@@ -34,7 +43,7 @@ export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
             type="button"
             className="icon small site-action"
             data-opens={`site ${origin}`}
-            aria-label={words.editSite(host)}
+            aria-label={words.editSite(named)}
             title={words.editSiteHint}
             onClick={onConfigure}
           >
@@ -44,7 +53,7 @@ export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
             type="button"
             className="icon small site-action"
             data-opens={`add ${origin}`}
-            aria-label={words.addAnotherFor(host)}
+            aria-label={words.addAnotherFor(named)}
             title={words.addAnother}
             onClick={() => {
               onEdit({ ...EMPTY, origin })
@@ -60,6 +69,7 @@ export function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
             key={login.id}
             login={login}
             host={host}
+            isByAgent={saysMadeByAgent(login, logins)}
             onEdit={() => {
               const { id, name, username, kind } = login
               onEdit({ ...EMPTY, id, origin, name, username, kind })

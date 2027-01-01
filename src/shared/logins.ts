@@ -1,4 +1,4 @@
-import { brandNameOf, isLocalHost } from './address.ts'
+import { brandNameOf, hostOf, isLocalHost } from './address.ts'
 import type { AgentAccounts, Settings } from './settings.ts'
 
 /** How a site lets this account in. */
@@ -314,6 +314,8 @@ export interface FillOffer {
   kind: FieldKind
   logins: LoginInfo[]
   chosen: number
+  /** Those of `logins`, by id, that `saysMadeByAgent`. */
+  madeByAgent: string[]
 }
 /** What goes into the page once the person chose; empty for what it does not get. */
 export interface Fill {
@@ -327,20 +329,27 @@ interface AskedLogin {
   id: number
   origin: string
 }
+/** The saved account a question is about, as the person tells it from others. */
+interface AskedAbout {
+  name: string
+  username: string
+  /** Set as `saysMadeByAgent` says. */
+  madeByAgent?: boolean
+}
 /** What an agent asks for, and waits for. */
 export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
-    | { kind: 'use'; folder: string; name: string; env: string }
+    | ({ kind: 'use'; folder: string; env: string } & AskedAbout)
     | { kind: 'files'; paths: string[] }
     | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
-    | { kind: 'change'; folder: string; name: string; env: string }
+    | ({ kind: 'change'; folder: string; env: string } & AskedAbout)
     | { kind: 'add'; name: string; username: string }
   )
 /** What the browser offers after the person signed in by hand. */
 export type SavePrompt = AskedLogin &
   (
     | { kind: 'save'; username: string; hasPassword: boolean }
-    | { kind: 'update'; username: string; name: string }
+    | { kind: 'update'; username: string; name: string; madeByAgent: boolean }
   )
 export type LoginPrompt = AgentPrompt | SavePrompt
 
@@ -355,6 +364,41 @@ export type LoginAnswer =
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
   | { type: 'fill'; username: string; password: string; allowAgents: boolean }
+
+/** How a name reads at a glance, whatever its letter forms, case, spaces and unseen signs are. */
+const readingOf = (text: string): string =>
+  text
+    .normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase()
+
+/** The one of these accounts that a new one with this name would pass for. */
+export const twinOf = <Account extends { name: string }>(
+  accounts: readonly Account[],
+  name: string,
+): Account | undefined => accounts.find((other) => readingOf(other.name) === readingOf(name))
+
+/** Said to the agent that chose such a name. */
+export const readsAsAnother = (name: string, other: string): string =>
+  `"${name}" reads the same as "${other}", already saved for this site. Choose another nickname: one that differs in more than spaces, letter case or letter forms.`
+
+/** The other accounts of the host: http and https of one read alike to the person. */
+export const othersOnHost = <Account extends Pick<LoginInfo, 'id' | 'origin'>>(
+  login: Pick<LoginInfo, 'id' | 'origin'>,
+  accounts: readonly Account[],
+): Account[] =>
+  accounts.filter((other) => other.id !== login.id && hostOf(other.origin) === hostOf(login.origin))
+
+/**
+ * Whether the screens say that an agent created this account: wherever the host has another that it
+ * could be taken for, whatever their names. An account alone there is listed with no such label.
+ */
+export const saysMadeByAgent = (
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+  accounts: readonly Pick<LoginInfo, 'id' | 'origin'>[],
+): boolean => login.byAgent && othersOnHost(login, accounts).length > 0
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>

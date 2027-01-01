@@ -5,6 +5,7 @@ import { Agent } from '../src/main/agents/agents.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { nameAgent } from '../src/shared/agents.ts'
 import { insideQuotes, visible } from '../src/shared/unseen.ts'
+import { bodyOfAgentPrompt } from '../src/main/vault/prompt-targets.ts'
 import { cleanName } from '../src/shared/profiles.ts'
 
 void test('agents get a short name, and a number when it is taken', () => {
@@ -163,12 +164,33 @@ void test('names written in any script stay whole', () => {
     'น้ำที่ปลื้ม.txt', // Thai
     'בְּרֵאשִׁ֖ית שָּׁ֣\u05BD.txt', // Hebrew with points and accents
     '👨\u200D👩\u200D👧 🏳️\u200D⚧️ 👍🏽 ❤️\u200D🔥 1️⃣.png',
+    '葛\u{E0100}城 ❤\uFE0E.png', // a variant of an ideograph, and a sign asked to be text
   ]) {
     assert.equal(visible(name), name)
   }
   assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
   assert.equal(visible('ا\u200C\u200Cب'), 'ا⟨U+200C⟩⟨U+200C⟩ب')
   assert.equal(visible('اب\u200C.exe'), 'اب⟨U+200C⟩.exe')
+})
+
+void test('a notification does not pass one account for another, nor let its name close quotes', () => {
+  const asked = (name: string): string =>
+    bodyOfAgentPrompt({
+      kind: 'use',
+      agentId: 'agent-1',
+      agent: 'Claude',
+      id: 1,
+      folder: '~/x',
+      name,
+      username: '',
+      origin: 'https://github.com',
+      env: '',
+    })
+  // The site comes first: no name can push it out of sight. A loose accent is shown, not erased.
+  assert.equal(
+    asked('admin\u200B" \u0301'),
+    'On github.com: can it use the account "admin⟨U+200B⟩\' ⟨U+0301⟩"?',
+  )
 })
 
 void test('the name of an agent cannot close the quotes around it', () => {
@@ -196,7 +218,14 @@ void test('the name of an agent cannot close the quotes around it', () => {
   for (const marks of ['`', '\u226B', 'ߴߵ', '\u0374\uA78B', 'ᑊᛌ', 'a\u0315\u0315', 'ʼ\u0301ʼ']) {
     assert.match(insideQuotes(`Claude${marks} x`), /^Claudea?' x$/u, JSON.stringify(marks))
   }
+  // The Japanese and Hebrew marks are quotes only outside their own script, even two in a row.
+  for (const marks of ['\u3099', '\u05F2', '\u05F2\u05F2', '\u05F2\u05B4']) {
+    assert.equal(insideQuotes(`Claude${marks} x`), "Claude' x", JSON.stringify(marks))
+  }
   for (const name of ['Ana’s agent', 'deploy → prod', 'Loja • Admin', '★ N° 2 × ✓ …']) {
+    assert.equal(insideQuotes(name), name)
+  }
+  for (const name of ['か\u3099', 'ײַנגל', 'דײ']) {
     assert.equal(insideQuotes(name), name)
   }
   // Cleaned first, so that a name with nothing to read in it is left empty, for who asks to name.

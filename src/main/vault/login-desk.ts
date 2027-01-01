@@ -2,6 +2,9 @@ import {
   isAgentPrompt,
   isAllowedByChoice,
   isFileAction,
+  saysMadeByAgent,
+  readsAsAnother,
+  twinOf,
   nicknameOf,
   type AgentPermission,
   type StillAllowed,
@@ -17,13 +20,12 @@ import {
   type SiteInfo,
 } from '../../shared/logins.ts'
 import type { AgentAccounts, Settings } from '../../shared/settings.ts'
-import { texts } from '../language.ts'
+import { AgentError } from '../agents/agent-error.ts'
 import {
   addTarget,
   bodyOfAgentPrompt,
   canAnswerTargets,
   hasAnyTarget,
-  hostOf,
   makeTargets,
   ownerWindowOfTargets,
   type AnswerLoginOptions,
@@ -204,7 +206,8 @@ const filesKey = (agent: Agent, { origin, paths, stamps = [] }: FilesToSend): st
 export class LoginDesk {
   readonly #vault: Vault
   readonly #onChange: () => void
-  readonly #notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void
+  /** A new question waits for the person. */
+  readonly #notify: () => void
   readonly #level: () => AgentAccounts
   readonly #files: () => FileLevels
   readonly #once = new Map<string, Once>()
@@ -225,7 +228,7 @@ export class LoginDesk {
   constructor(
     vault: Vault,
     onChange: () => void,
-    notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void,
+    notify: () => void,
     /** What the person chose that agents need not ask for. */
     level: () => AgentAccounts,
     files: () => FileLevels,
@@ -388,17 +391,20 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        name: login.name,
+        ...this.#which(login),
         origin: login.origin,
         env,
       },
       account: login.id,
       answer: ({ type }) =>
         this.#grant(type, key, { agent: agent.id, account: login.id }, login.origin, 'sign-in'),
-      notify: () => {
-        this.#notify(agent, texts().ask.notifyUse(login.name), target)
-      },
     })
+  }
+
+  /** What tells the person which account a question is about. */
+  #which(login: LoginInfo): { name: string; username: string; madeByAgent: boolean } {
+    const { name, username } = login
+    return { name, username, madeByAgent: saysMadeByAgent(login, this.#vault.list()) }
   }
 
   /**
@@ -482,9 +488,6 @@ export class LoginDesk {
         origin,
       },
       answer: ({ type }) => this.#grant(type, key, { agent: agent.id, origin }, origin, 'create'),
-      notify: () => {
-        this.#notify(agent, texts().ask.notifyNew(new URL(origin).host), target)
-      },
     })
   }
 
@@ -505,7 +508,8 @@ export class LoginDesk {
     const allowed = (): boolean => this.#mayChange(agent, login)
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
-    const { name, origin } = login
+    const { origin } = login
+    const which = this.#which(login)
     return this.#ask(key, allowed, waitMs, {
       agent,
       target,
@@ -515,7 +519,7 @@ export class LoginDesk {
         agentId: agent.id,
         agent: agent.title,
         folder: agent.folder,
-        name,
+        ...which,
         origin,
         env,
       },
@@ -523,9 +527,6 @@ export class LoginDesk {
       answer: () => {
         this.#allowOnce(key, { agent: agent.id, account: login.id })
         return Promise.resolve()
-      },
-      notify: () => {
-        this.#notify(agent, texts().ask.notifyChange(name), target)
       },
     })
   }
@@ -776,7 +777,7 @@ export class LoginDesk {
     card.total++
     // A new card for a longer list: a click meant for the shorter one is not taken for it.
     this.#list(card, isNew ? pending.prompt.id : this.#nextId++)
-    if (isNew) this.#notify(agent, texts().ask.notifyDownload(hostOf(origin)), target)
+    if (isNew) this.#notify()
     const added = card
     signal?.addEventListener('abort', () => {
       this.#withdraw(added, (one) => one === wanted)
@@ -888,7 +889,7 @@ export class LoginDesk {
       prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
       answer: ({ type }) => this.#grant(type, key, { agent: agent.id }, origin, 'upload'),
       // Only for a card just made: one already up has its own files.
-      notify: () => {
+      onNewCard: () => {
         const card = this.#pending.find((pending) => pending.key === key)
         if (card && files) {
           // The card of a question asked again may show the same copies: its own end says when they go.
@@ -900,7 +901,6 @@ export class LoginDesk {
             else this.#uncollected.set(key, setTimeout(files.discard, ONCE_LASTS).unref())
           })
         }
-        this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
       },
     })
     if (outcome !== 'yes') return outcome
@@ -937,6 +937,10 @@ export class LoginDesk {
         : outcome
     if (added()) return told('yes')
     if (existingDraft) return told(await this.#until(added, waitMs, key, existingDraft))
+    // As for one the agent creates, and before the person is asked. A card already up was checked.
+    const isUp = this.#pending.some((pending) => pending.key === key)
+    const twin = isUp ? undefined : twinOf(this.#vault.list(form.origin), form.name)
+    if (twin) throw new AgentError(readsAsAnother(form.name, twin.name))
     const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,
@@ -962,9 +966,6 @@ export class LoginDesk {
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
         record.name = login.name
-      },
-      notify: () => {
-        this.#notify(agent, texts().ask.notifyAdd(form.name), target)
       },
     })
     return told(outcome)
@@ -1123,7 +1124,13 @@ export class LoginDesk {
       const seen = this.#seen(login)
       this.#add({
         key,
-        prompt: { kind: 'update', origin, username, name: login.name },
+        prompt: {
+          kind: 'update',
+          origin,
+          username,
+          name: login.name,
+          madeByAgent: saysMadeByAgent(login, this.#vault.list()),
+        },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
           const { name } = seen
@@ -1409,7 +1416,7 @@ export class LoginDesk {
     key: string,
     met: () => boolean,
     waitMs: number,
-    { agent, notify, ...question }: Ask,
+    { agent, onNewCard, ...question }: Ask,
   ): Promise<Outcome> {
     const { target, refusal = key } = question
     // A call still running after its agent left gets no card, and nothing is stored for it.
@@ -1417,7 +1424,8 @@ export class LoginDesk {
     let asked = this.#pending.find((pending) => pending.key === key)
     if (!asked) {
       asked = this.#add({ ...question, key })
-      notify()
+      onNewCard?.()
+      this.#notify()
     } else if (addTarget(asked.targets, target)) {
       this.#onChange()
     }
@@ -1530,7 +1538,7 @@ interface Card {
   refusal?: string
 }
 /** A card an agent waits on. */
-type Ask = Omit<Card, 'key'> & { agent: Agent; notify: () => void; covered: () => boolean }
+type Ask = Omit<Card, 'key'> & { agent: Agent; onNewCard?: () => void; covered: () => boolean }
 type WithoutId<Prompt> = Prompt extends unknown ? Omit<Prompt, 'id'> : never
 type Question = WithoutId<LoginPrompt>
 

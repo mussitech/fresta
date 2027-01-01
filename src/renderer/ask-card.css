@@ -121,6 +121,8 @@
 }
 /* Which account it is, whole: the title names the site only. */
 .ask-account div .label {
+  max-height: 4.5em;
+  overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: normal;
 }

@@ -561,6 +561,7 @@ export const pt: Texts = {
     notFoundHint: 'Tente um site, usuário, apelido ou grupo.',
     emailCode: 'Código por e-mail',
     noUsername: 'Sem usuário',
+    madeByAgent: 'Criada por um agente',
     openHint: 'Abrir o site em uma aba com o login próprio desta conta',
     passwordOf: (name) => `Senha de ${name}`,
     showPassword: 'Mostrar senha',
@@ -650,6 +651,7 @@ export const pt: Texts = {
       `O sandbox mantém as páginas da web longe do seu computador, e ele está desligado por: ${options}\n\nUm atalho de menu criado por uma versão antiga do Fresta acrescenta --no-sandbox. Apague o atalho, abra o próprio arquivo do Fresta e adicione-o ao menu de novo.\n\nSem esse atalho, tire o que está indicado acima de onde o Fresta é aberto. O --no-sandbox também pode vir da variável ELECTRON_DISABLE_SANDBOX.\n\nSe ainda assim não abrir, no Ubuntu ou Debian use o .deb: github.com/mussitech/fresta/releases`,
   },
   personCheck: {
+    account: (name, username, site) => `“${name}”${username && ` (${username})`} em ${site}`,
     reason: (account) => `mostrar a senha de ${account}`,
     question: (account) => `Mostrar a senha de ${account}?`,
     unprotected:
@@ -808,15 +810,12 @@ export const pt: Texts = {
       new: 'Só desta vez',
       change: 'Trocar',
     },
-    notifyUse: (account, site) =>
-      `Pode usar a conta "${account}"${site === undefined ? '' : ` em ${site}`}?`,
+    notifyUse: (account, site) => `Em ${site}: pode usar a conta "${account}"?`,
     notifyFiles: (host) => `Pode enviar um arquivo para ${host}?`,
     notifyDownload: (host) => `Pode baixar um arquivo de ${host}?`,
-    notifyAdd: (account, site) =>
-      `Você pode adicionar a conta "${account}"${site === undefined ? '' : ` de ${site}`}?`,
+    notifyAdd: (account, site) => `Para ${site}: você pode adicionar a conta "${account}"?`,
     notifyNew: (host) => `Pode criar uma conta em ${host}?`,
-    notifyChange: (account, site) =>
-      `Pode trocar a senha de "${account}"${site === undefined ? '' : ` em ${site}`}?`,
+    notifyChange: (account, site) => `Em ${site}: pode trocar a senha de "${account}"?`,
   },
   vault: {
     notASite: 'Isso não é o endereço de um site.',
