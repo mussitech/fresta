@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -39,6 +40,7 @@ import {
   downloadsPopoverBounds,
   sanitizeDownloadUrl,
 } from '../src/shared/downloads.ts'
+import { MARKED, markOf } from './mark.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import { formatCompactTime, formatFullDateTime } from '../src/renderer/time.ts'
 import { DEFAULT_SETTINGS, parseSettings, settingsSectionOf } from '../src/shared/settings.ts'
@@ -1878,4 +1880,81 @@ void test('n5: the limit of a card does not refuse a Retry of the person', (t) =
   profile.downloads.retry(profile.downloads.list().at(-1)?.id ?? 0, () => session)
   start(null)
   assert.equal(names().length, 10)
+})
+
+const personPage: DownloadPage = {
+  id: 8,
+  isDestroyed: () => false,
+  getURL: () => 'https://a.test/',
+}
+
+void test('every finished download is marked as from outside, its bytes untouched', async (t) => {
+  const { downloads, start, answer, got, folder } = asking(t, agentPage)
+  const mine = start(personPage)
+  mine.finish('completed')
+  assert.match(markOf(mine.savePath), MARKED)
+  assert.equal(readFileSync(mine.savePath, 'utf8'), 'data')
+
+  const held = start()
+  held.finish('completed')
+  await answer(true)
+  assert.deepEqual(got, [join(folder, 'Fresta', 'a.csv')])
+  assert.match(markOf(got[0] ?? ''), MARKED)
+  assert.equal(readFileSync(got[0] ?? '', 'utf8'), 'data')
+
+  // Still on its way as the profile closes.
+  const late = start(personPage)
+  downloads.dispose()
+  late.finish('completed')
+  assert.match(markOf(late.savePath), MARKED)
+})
+
+void test("an agent's download that was not asked about is marked before the agent has it", (t) => {
+  const { session, downloads, folder } = asking(t, agentPage)
+  const marks: string[] = []
+  const agent: DownloadAgent = {
+    id: 'agent-2',
+    ...claude,
+    title: 'Claude',
+    log: () => undefined,
+    addDownload: (path) => void marks.push(markOf(path)),
+    refuseDownload: () => assert.fail('refused'),
+  }
+  const direct = new Downloads(join(folder, 'direct.json'), () => undefined, {
+    ...makeDeps(join(folder, 'direct'), { userDownloadsFolder: folder }).deps,
+  })
+  const other = new FakeSession()
+  direct.watch(other, () => ({ by: 'agent', agent }))
+  const item = new FakeDownload({ filename: 'b.csv', url: 'https://files.test/b.csv' })
+  other.emit(item, agentPage)
+  writeFileSync(item.savePath, 'data')
+  item.finish('completed')
+  assert.equal(marks.length, 1)
+  assert.match(marks[0] ?? '', MARKED)
+  assert.deepEqual([session.downloadedUrls, downloads.list()], [[], []])
+  // Now: it saves into the folder that goes when the test ends.
+  direct.dispose()
+})
+
+void test('a disk that cannot hold the mark keeps the download and hands it over', async (t) => {
+  const { downloads, start, answer, got } = asking(t, agentPage)
+  const fail = (): never => {
+    throw Object.assign(new Error('no attributes here'), { code: 'ENOTSUP' })
+  }
+  const { writeFileSync: write } = fs
+  t.mock.method(childProcess, 'execFileSync', fail)
+  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
+    if (String(args[0]).endsWith(':Zone.Identifier')) fail()
+    write(...args)
+  })
+  t.mock.method(console, 'error', () => undefined)
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  start().finish('completed')
+  await answer(true)
+  assert.equal(readFileSync(got[0] ?? '', 'utf8'), 'data')
+  assert.equal(downloads.list()[0]?.state, 'completed')
 })

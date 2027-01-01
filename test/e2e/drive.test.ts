@@ -18,6 +18,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { z } from 'zod'
 import { socketPathFor } from '../../src/main/agents/address.ts'
 import { SANDBOX_REFUSED } from '../../src/shared/tools.ts'
+import { MARKED, markOf } from '../mark.ts'
 
 const mac = `dist/mac${process.arch === 'arm64' ? '-arm64' : ''}/Fresta.app/Contents/MacOS/Fresta`
 const packaged =
@@ -384,5 +385,38 @@ test(
     })
     context.diagnostic(stderr)
     assert.equal(status, 2, stderr)
+  },
+)
+
+void test(
+  'a download is marked as from outside, the one of the agent and the one of the person',
+  { timeout: 90_000 },
+  async (context) => {
+    const { call, press, refOf, profile } = await drive(context, (request, response) => {
+      if (request.url === '/file') {
+        response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
+        return
+      }
+      response.setHeader('content-type', 'text/html').end('<a href="/file" download>Get file</a>')
+    })
+    const marked = async (path: string): Promise<void> => {
+      while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
+      // There once the file has its name; listed as done only after the mark.
+      await until(context.signal, async () => (await downloads(profile)).includes('"completed"'))
+      const mark = markOf(path)
+      context.diagnostic(`${path}: ${mark.trim()}`)
+      assert.match(mark, MARKED)
+      assert.equal(await readFile(path, 'utf8'), 'a,b')
+    }
+    await call('click', { ref: refOf(await call('read_page'), 'Get file') })
+    await marked(join(profile, 'got', 'Fresta', 'e2e.csv'))
+    await press('a[href="/file"]')
+    const mine = join(profile, 'got', 'e2e.csv')
+    while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
+    await until(context.signal, async () => {
+      const done = (await downloads(profile)).split('"completed"').length - 1
+      return done === 2
+    })
+    await marked(mine)
   },
 )

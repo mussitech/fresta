@@ -1,7 +1,7 @@
 /** What an agent gets through its tools: the real desk and vault, with no page behind them. */
 import assert from 'node:assert/strict'
-import childProcess, { execFileSync } from 'node:child_process'
-import {
+import childProcess from 'node:child_process'
+import fs, {
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -12,7 +12,6 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import fsPromises from 'node:fs/promises'
 import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +26,7 @@ import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
+import { MARKED, markOf } from './mark.ts'
 
 // The tools ask Electron whether the browser is hidden: here it is not, and there is no Electron.
 registerHooks({
@@ -716,16 +716,6 @@ void test('S2: the card shows the private copy that is sent, and a no removes it
   assert.equal(given.length, 1)
 })
 
-const MARKED =
-  process.platform === 'darwin' ? /;Fresta;/ : process.platform === 'win32' ? /ZoneId=3/ : /^$/
-
-/** What the system was told of where the file came from. */
-function markOf(path: string): string {
-  if (process.platform === 'win32') return readFileSync(`${path}:Zone.Identifier`, 'utf8')
-  if (process.platform !== 'darwin') return ''
-  return execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', path], { encoding: 'utf8' })
-}
-
 void test('n3: no copy stays when the page does not take the file', async (t) => {
   const { call, approved } = setup(t)
   const path = join(folder(t), 'cv.pdf')
@@ -872,21 +862,23 @@ void test('a copy the disk cannot mark is not sent, and the error names no priva
   const fail = (): never => {
     throw Object.assign(new Error(`ENOTSUP: ${approved}`), { code: 'ENOTSUP' })
   }
-  // Replaced whole: a mock keeps the promise form of the real one.
-  const { execFile } = childProcess
-  Reflect.set(childProcess, 'execFile', fail)
-  t.mock.method(fsPromises, 'writeFile', fail)
+  const { writeFileSync: write } = fs
+  t.mock.method(childProcess, 'execFileSync', fail)
+  t.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof write>) => {
+    if (String(args[0]).endsWith(':Zone.Identifier')) fail()
+    write(...args)
+  })
   syncBuiltinESMExports()
   t.after(() => {
     t.mock.restoreAll()
-    Reflect.set(childProcess, 'execFile', execFile)
     syncBuiltinESMExports()
   })
   await call('open_tab', { url: site })
   const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
-  if (process.platform === 'linux') return
-  assert.equal(result.isError, true)
-  assert.match(result.text, /"cv.pdf" was not sent/)
+  // Linux has no mark to write, so there is none to fail.
+  const isMarking = process.platform !== 'linux'
+  assert.equal(result.isError, isMarking, result.text)
+  assert.equal(/"cv.pdf" was not sent/.test(result.text), isMarking, result.text)
   assert.equal(result.text.includes(approved), false, result.text)
 })
 
@@ -922,6 +914,121 @@ void test('copies whose yes no call collects are removed when the yes ends', asy
   }
 })
 
+void test('the end of an uncollected yes leaves the copies a later card shows', async (t) => {
+  const { call, desk, approved } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  // No call waits for an answer: each gives up at once, with its card up.
+  t.mock.method(desk, 'allowFiles', (...asked: Parameters<LoginDesk['allowFiles']>) => {
+    const [agent, files, , target, card] = asked
+    const waiting = LoginDesk.prototype.allowFiles.call(desk, agent, files, 0, target, card)
+    t.mock.timers.tick(0)
+    return waiting
+  })
+  const upload = async (): Promise<string> => {
+    let text: string | undefined
+    void call('upload_files', { ref: 1, paths: [path] }, 'later').then((done) => {
+      text = done.text
+    })
+    while (text === undefined) {
+      await new Promise(setImmediate)
+      t.mock.timers.tick(1)
+    }
+    return text
+  }
+  assert.match(await upload(), /not answered yet/)
+  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
+  await new Promise(setImmediate)
+  // The yes is too old to serve, and its timer has yet to run: the question goes up again.
+  const later = Date.now() + 5 * 60_000
+  t.mock.method(Date, 'now', () => later)
+  assert.match(await upload(), /not answered yet/)
+  const discarded = t.mock.method(ApprovedFiles.prototype, 'discard')
+  t.mock.timers.tick(5 * 60_000)
+  assert.equal(desk.prompt?.kind, 'files')
+  assert.equal(discarded.mock.callCount(), 0)
+  assert.equal(readdirSync(approved).length, 1)
+})
+
+void test('what a tab does as its agent closes it is the agent doing', async (t) => {
+  const { done, runner } = setup(t)
+  await done('open_tab', { url: site })
+  runner.touched(1)
+  await done('close_tab', { tab: 1 })
+  assert.equal(runner.driverOf(1), 'agent-1')
+})
+
+/** A watched page whose person presses in it, and so takes it, when `isPress` says. */
+function takenAt(isPress: (method: string, params: string) => boolean) {
+  const did: string[] = []
+  const driver = { title: 'Claude', color: '#5aa9ff', paused: false, doing: null }
+  const page = new AgentPage(
+    {
+      debugger: {
+        on: () => undefined,
+        attach: () => undefined,
+        isAttached: () => true,
+        sendCommand: (method, params) => {
+          const script = JSON.stringify(params)
+          if (method.startsWith('Input.')) did.push('input')
+          if (!driver.paused && isPress(method, script)) {
+            driver.paused = true
+            did.push('person')
+          }
+          if (method === 'Page.getFrameTree') {
+            return Promise.resolve({ frameTree: { frame: { id: 'm', securityOrigin: site } } })
+          }
+          if (method === 'Page.createIsolatedWorld') {
+            return Promise.resolve({ executionContextId: 1 })
+          }
+          const size = { width: 800, height: 600 }
+          if (method === 'Page.getLayoutMetrics') {
+            return Promise.resolve({ cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } })
+          }
+          return Promise.resolve({ result: { value: script.includes('.locate(') ? size : 0 } })
+        },
+      },
+      loadURL: () => Promise.resolve(),
+      isDestroyed: () => false,
+      isLoading: () => false,
+      isLoadingMainFrame: () => false,
+    },
+    driver,
+    () => true,
+    {},
+    () => void did.push('agent'),
+  )
+  const after = (): string[] => did.slice(did.indexOf('person') + 1)
+  return { page, after }
+}
+
+void test("the person's press during the cursor's glide keeps the page theirs", async () => {
+  const { page, after } = takenAt((_method, script) => script.includes('.moveCursor('))
+  await assert.rejects(
+    page.do(() => page.clickAt(1, 1)),
+    /has control/,
+  )
+  assert.deepEqual(after(), [])
+})
+
+void test("the person's press during an animated scroll stops it", async () => {
+  const { page, after } = takenAt((method) => method === 'Input.dispatchMouseEvent')
+  await assert.rejects(
+    page.do(() => page.scroll(600)),
+    /has control/,
+  )
+  assert.deepEqual(after(), [])
+})
+
+void test('input still on its way when the person takes the page does not take it back', async () => {
+  const { page, after } = takenAt((_method, script) => script.includes('mousePressed'))
+  await page.do(() => page.clickAt(1, 1))
+  // The button is released, and the page stays the person's.
+  assert.deepEqual(after(), ['input'])
+})
+
 const APP = 'https://a.test'
 const addressOf = (name: string): string => `${APP}/${name}`
 
@@ -941,6 +1048,8 @@ async function browser(t: TestContext) {
     getURL: () => APP,
   })
   let isForgotten = false
+  let now = 0
+  t.mock.method(Date, 'now', () => now)
   const authorNow = (id: number) =>
     authorOf(runner.driverOf(id), () => (isForgotten ? undefined : agent))
   return {
@@ -967,8 +1076,16 @@ async function browser(t: TestContext) {
       runner.opened(child, opener)
       return child
     },
-    asks: (name: string, type = 'mainFrame', tab = 1) => {
-      starts.requested(addressOf(name), type, page(tab), authorNow(tab))
+    asks: (name: string, type = 'mainFrame', tab = 1, id?: number) => {
+      starts.requested(addressOf(name), type, page(tab), authorNow(tab), id)
+    },
+    /** The request is over, and long enough ago that no download comes of it any more. */
+    endedLongAgo: (id: number, tab = 1) => {
+      starts.ended(id, tab)
+      now += 60_000
+    },
+    ends: (id: number, tab = 1) => {
+      starts.ended(id, tab)
     },
     close: (tab = 1) => {
       closed.add(tab)
@@ -1226,6 +1343,72 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   ['a Retry nobody pressed', 'unknown', (b) => b.arrives(['a'], null, '')],
+  [
+    'Retry pressed after one of an agent file that never started',
+    'person',
+    (b) => {
+      b.retry('a', true)
+      b.retry('a')
+      return b.arrives(['a'], null, '')
+    },
+  ],
+  [
+    "a navigation of the person's that had just ended, its tab closed",
+    'person',
+    (b) => {
+      b.person()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.ends(1)
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "an old navigation of the person's, and a closed tab whose request was not seen",
+    'unknown',
+    (b) => {
+      b.person()
+      b.asks('a', 'mainFrame', 1, 1)
+      b.endedLongAgo(1)
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    "a request of the agent's that ended with no download, the person in the tab since",
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'other', 1, 1)
+      b.endedLongAgo(1)
+      b.person()
+      return b.arrives(['a'])
+    },
+  ],
+  [
+    "the person's, after a dropped request of the agent's ended with no download",
+    'person',
+    async (b) => {
+      await b.key()
+      b.asks('a', 'mainFrame', 1, 1)
+      for (let index = 0; index < 500; index++) b.asks(`other-${index}`)
+      b.endedLongAgo(1)
+      b.person()
+      b.asks('a')
+      b.close()
+      return b.arrives(['a'], null)
+    },
+  ],
+  [
+    'what no request tells of, in a tab whose requests were too many to remember',
+    'unknown',
+    async (b) => {
+      await b.key()
+      for (let index = 0; index < 1001; index++) b.asks(`other-${index}`)
+      b.person()
+      return b.arrives(['a'])
+    },
+  ],
 ]
 
 void test('who started a download', async (t) => {
