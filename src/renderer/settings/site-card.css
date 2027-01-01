@@ -5,9 +5,6 @@
   box-shadow: inset 0 0 0 1px var(--border-subtle);
   list-style: none;
 }
-.settings .grants.site-rules {
-  margin: 0 16px 16px;
-}
 .grants li {
   display: flex;
   align-items: center;
@@ -78,6 +75,9 @@
 .settings .permission small.permission-error {
   color: var(--danger-text);
 }
+.grants li > button.secondary {
+  flex: none;
+}
 .permission.removed {
   color: var(--muted);
 }
@@ -86,12 +86,6 @@
 }
 .permission.removed strong {
   color: var(--text);
-}
-@container (width < 360px) {
-  .settings .site-rules .grant .label {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 @container (width < 560px) {
   .grants li.permission {
