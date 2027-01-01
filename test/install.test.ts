@@ -312,7 +312,7 @@ void test(
       assert.match(box.calls(), /v9\.9\.9[\s\S]*ran \[ZoneTransfer\] ZoneId=3/, shell)
     }
     assert.equal(run({ FAKE_RUNNING: 'other' }), 0, "another person's Fresta")
-    assert.equal(run({ FAKE_ALREADY: '1' }), 0, 'the same version again')
+    assert.notEqual(run({ FAKE_RUNNING: 'elsewhere' }), 0, 'yours, in another session')
     assert.notEqual(run({ FAKE_CANCELLED: '1' }), 0, 'not installed')
     assert.notEqual(run({ FAKE_RUNNING: 'late' }), 0, 'opened during the download')
     assert.doesNotMatch(box.calls(), /ran/)

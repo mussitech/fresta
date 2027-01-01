@@ -58,10 +58,17 @@ test(
         env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
       }),
     )
-    // Only now, so that the agent has already looked for a browser that was closed.
+    // Only now, so that the agent has already looked for a browser that was closed. The feature is
+    // one that people set, and does not touch the sandbox: it starts as ever.
     const browser = spawn(
       program,
-      ['--hidden', '--use-mock-keychain', '--quiet', `--user-data-dir=${profile}`],
+      [
+        '--enable-features=WaylandWindowDecorations',
+        '--hidden',
+        '--use-mock-keychain',
+        '--quiet',
+        `--user-data-dir=${profile}`,
+      ],
       { stdio: 'inherit' },
     )
     after(async () => {
@@ -95,6 +102,7 @@ for (const [how, args, env] of [
   ['--no-sandbox', ['--no-sandbox'], {}],
   ['ELECTRON_DISABLE_SANDBOX', [], { ELECTRON_DISABLE_SANDBOX: '1' }],
   ['--in-process-gpu', ['--in-process-gpu'], {}],
+  ['a feature that removes a wall', ['--disable-features=AudioServiceSandbox'], {}],
 ] as const) {
   void test(`with ${how} it does not run, and leaves the profile unopened`, async () => {
     const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
@@ -105,6 +113,7 @@ for (const [how, args, env] of [
     )
     assert.equal(status, SANDBOX_REFUSED, stderr)
     assert.match(stderr, /does not run without its sandbox/)
+    // `Singleton*` is the lock file of macOS and Linux: that it was not taken is proved there only.
     const left = await readdir(profile)
     assert.deepEqual(
       left.filter((name) => name === 'profiles' || name.startsWith('Singleton')),

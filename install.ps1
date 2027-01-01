@@ -55,11 +55,19 @@ function Test-Elevated {
 
 function Get-LocalFolder { [Environment]::GetFolderPath('LocalApplicationData') }
 
+# Windows names the owner of another person's process only to an administrator.
+function Get-OwnerSid([int] $Id) {
+    (Get-CimInstance Win32_Process -Filter "ProcessId = $Id" -ErrorAction SilentlyContinue |
+        Invoke-CimMethod -MethodName GetOwnerSid -ErrorAction SilentlyContinue).Sid
+}
+
 # The installer closes a running Fresta, and the connections of its agents with it.
 function Assert-NotRunning {
-    # Only of this session: other people of the computer have their own copy.
+    # Yours, in this session or in another: other people of the computer have their own copy.
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    if (Get-Process -Name Fresta -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) {
+    $you = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if (Get-Process -Name Fresta -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $session -or (Get-OwnerSid $_.Id) -eq $you }) {
         throw 'Fresta is running. Quit it, and the agents connected to it, then run this again.'
     }
 }

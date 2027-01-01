@@ -115,7 +115,7 @@ function startBrowser(): () => string | null {
     if (status === 0) return
     failed =
       status === SANDBOX_REFUSED
-        ? 'Fresta does not run without its sandbox: remove --no-sandbox, or ELECTRON_DISABLE_SANDBOX, from how it is started.'
+        ? 'Fresta does not run without its sandbox: remove the option that turns it off, such as --no-sandbox, or the variable ELECTRON_DISABLE_SANDBOX, from how it is started.'
         : 'The browser ended with an error as soon as it started.'
   })
   child.unref()

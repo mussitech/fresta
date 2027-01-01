@@ -583,7 +583,7 @@ export const en = {
     title: 'Fresta cannot run without its sandbox',
     text: 'The sandbox keeps web pages away from your computer, and it is turned off.\n\nRemove the option that turns it off, such as --no-sandbox, from how Fresta is started.',
     linux:
-      'The sandbox keeps web pages away from your computer, and it is turned off.\n\nA menu entry made by an older version of Fresta turns it off (--no-sandbox). Remove that entry, open the Fresta file itself and add it to the menu again.\n\nIf it still does not open, on Ubuntu or Debian use the .deb: github.com/mussitech/fresta/releases',
+      'The sandbox keeps web pages away from your computer, and it is turned off.\n\nA menu entry made by an older version of Fresta turns it off (--no-sandbox). Remove that entry, open the Fresta file itself and add it to the menu again.\n\nWith no such entry, remove the option, or the variable ELECTRON_DISABLE_SANDBOX, that turns it off.\n\nIf it still does not open, on Ubuntu or Debian use the .deb: github.com/mussitech/fresta/releases',
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {

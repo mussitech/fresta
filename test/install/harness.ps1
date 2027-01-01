@@ -22,13 +22,16 @@ function Get-LatestUrl([string] $Repository) { "$Repository/releases/tag/v9.9.9"
 # The runners of CI are elevated, and their LocalApplicationData cannot be moved.
 function Test-Elevated { [bool] $env:FAKE_ELEVATED }
 function Get-LocalFolder { $env:FAKE_LOCAL }
-# 'late' is a Fresta that was opened while the installer was downloading, and 'other' is the one
-# of another person, in a session of its own.
+# 'late' is a Fresta that was opened while the installer was downloading. In a session of its own,
+# 'other' is the one of another person and 'elsewhere' is yours.
 function Get-Process {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    if ($env:FAKE_RUNNING -eq 'other') { $session++ }
+    if ($env:FAKE_RUNNING -in 'other', 'elsewhere') { $session++ }
     elseif ($env:FAKE_RUNNING -ne 'late' -or -not (Test-Path -LiteralPath $env:CALLS)) { return }
-    [pscustomobject] @{ SessionId = $session }
+    [pscustomobject] @{ Id = 1; SessionId = $session }
+}
+function Get-OwnerSid {
+    if ($env:FAKE_RUNNING -eq 'elsewhere') { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
 }
 function Invoke-Installer([string] $Path) {
     $mark = Get-Content -LiteralPath $Path -Stream Zone.Identifier
@@ -36,7 +39,7 @@ function Invoke-Installer([string] $Path) {
 }
 function Test-Installed {
     $ran = (Test-Path -LiteralPath $env:CALLS) -and (Select-String -LiteralPath $env:CALLS -Pattern '^ran ' -Quiet)
-    $env:FAKE_ALREADY -or ($ran -and -not $env:FAKE_CANCELLED)
+    $ran -and -not $env:FAKE_CANCELLED
 }
 
 Install-Fresta

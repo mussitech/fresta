@@ -48,7 +48,8 @@ These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1
 | `FRESTA_INSTALL_DIR` | macOS and Linux: the folder, as an absolute path |
 | `FRESTA_PACKAGE`     | Linux: `appimage` or `deb`                       |
 
-An older version updates itself again (see [Update](#update)) and may not read what a newer one saved.
+On Windows and Linux an older version updates itself again; on macOS it only offers the download (see
+[Update](#update)). It may not read what a newer one saved.
 
 If Fresta is gone after a power cut on macOS, run the script again.
 
