@@ -894,7 +894,9 @@ void test(
         response.setHeader('cache-control', kept ? 'max-age=3600' : 'no-store')
         const title = kept ? 'Kept' : isGood ? 'Good' : 'Let in'
         const script = isGood && !kept ? `<script>${busy}</script>` : ''
-        response.end(`<title>${title}</title><script src="/s.js"></script>${script}`)
+        // After the removal, the next page asks for no script: Back is the first to ask for it.
+        const shared = isGood && request.url === '/next' ? '' : '<script src="/s.js"></script>'
+        response.end(`<title>${title}</title>${shared}${script}`)
       },
     )
     const { accept, takeBack } = certificates(context, profile)
@@ -918,8 +920,8 @@ void test(
     site.setSecureContext(good)
     site.setTicketKeys(randomBytes(48))
     await takeBack()
-    await waitFor(context.signal, 'the good page', shown('Good by good', 'secure', next))
-    // Back to a page that was let in brings it, and its script, from the site again.
+    await waitFor(context.signal, 'the good page', shown('Good', 'secure', next))
+    // Back asks the site for the page let in and, first since the removal, for its script.
     await touch(profile, next, 'history.back()')
     await waitFor(context.signal, 'Back, to the good page', shown('Good by good', 'secure'))
     // Opened a second time, the page comes from the cache: nothing of the removed exception is in it.
