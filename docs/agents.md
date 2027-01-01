@@ -72,4 +72,12 @@ Each tool describes itself to the agent. The definitions are in
   they saved themselves is asked every time. The old password stays until the site takes the new one.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file or you chose
   **Always here** for that site (which you can take back in Settings, **Privacy**).
-- For an SMS code or a captcha, the agent calls the person and waits.
+- Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
+  tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
+  recent `default` window, and moving a tab between windows preserves agent routing).
+- `read_page` exposes `spinbutton` and `slider` controls with their values and ranges; `type_text` uses
+  rapid keystrokes for segmented controls and accepts an omitted `ref` to type into the currently focused
+  control (refusing password, OTP, payment and blocked-frame fields).
+- When an agent calls `ask_human`, triggers a site permission prompt or calls `request_login`, Fresta
+  follows your **When an agent needs you** setting (**Quiet**, **Alert** or **Bring to front**, with an
+  optional sound toggle) in Settings, **Agents**.

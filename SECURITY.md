@@ -34,6 +34,13 @@ reproduce it. Only the latest release gets fixes.
 - **A site sees only the screen, window or tab you pick**, and asks again each time.
 - **Web pages cannot reach the agent connection.** It is a socket or pipe of your own user, not a network
   port. Pages run in a sandbox, apart from the browser's own screens.
+- **Profiles stay isolated from one another.** Each profile keeps its own vault, cookies and session
+  partitions (`persist:default` and `persist:account-*` for the default profile; `persist:profile-<id>` and
+  `persist:p-<id>-account-*` for others), permissions, history, bookmarks, downloads and settings. The
+  agent socket (`agents.sock` / `agents.pipe`) binds strictly to the `default` profile and never crosses
+  into other profiles. Uploaded profile avatars are validated by PNG/WebP magic bytes and dimension caps,
+  re-encoded into sanitized PNG files with symlink checks, and custom profile colors accept only CSS-safe
+  presets or 6-digit `#rrggbb` hex values.
 - **Built-in ad and tracker blocker stays local.** Common ad networks and trackers are blocked using a
   curated list built into the app, with no remote filter fetches and no telemetry. Pausing blocking for a
   site in a private tab lives in memory only and ends when that private session closes.
@@ -67,7 +74,7 @@ reproduce it. Only the latest release gets fixes.
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.
 - **History, bookmarks, downloads (`downloads.json`) and open tabs**, with the pages each tab can go back
-  to, are plain files in your data folder. History and open tabs of private tabs are never written there;
-  downloads started in a private tab still record entries in `downloads.json` marked private.
+  to, are plain files in each profile's folder. History and open tabs of private tabs are never written
+  there; downloads started in a private tab still record entries in `downloads.json` marked private.
 
 Fresta has not had an independent security review.

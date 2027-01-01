@@ -18,9 +18,18 @@
 _Fresta_ is Portuguese for the narrow opening that lets light in. You browse as in any other
 browser, and your agents work beside you in their own tabs, without an extension.
 
-- **It never gets in your way.** Agents do not take your mouse, your keyboard or the focus of a window.
+- **It never gets in your way.** Agents do not take your mouse, your keyboard or the focus of a window
+  (unless you opt into **Bring to front** alerts).
 - **You can watch.** See who is connected, what each agent is doing and its pointer moving, or collapse the
   agent HUD into a compact pill draggable to any of the four corners. Click its page to take over.
+- **Configurable attention alerts.** Choose **Quiet**, **Alert** (OS notification, dock/taskbar cue and
+  optional soft chime) or **Bring to front** in Settings when an agent calls `ask_human`, asks for a site
+  permission or requests a login.
+- **Multiple windows and live tab tear-off.** Open as many windows as you need and drag tabs out into a new
+  window or across windows of the same profile with zero reload.
+- **Isolated browser profiles.** Keep work, personal and client browsing apart with separate vaults,
+  cookies, history, bookmarks, downloads and permissions—each with a custom hex color or cropped photo
+  avatar.
 - **Sign-ins without sharing passwords.** Accounts live in an encrypted vault with local CSV import,
   iframe/popup and modern login/OTP detection, and a 2FA clock-skew notice when your system clock drifts.
   The browser types the password and 2FA code only for accounts you allowed, and autofills for you when you
@@ -72,23 +81,23 @@ Then start a new agent session and ask: _"Open example.com in Fresta and tell me
 
 ## Keyboard shortcuts
 
-| Action                   | macOS               | Windows / Linux                      |
-| ------------------------ | ------------------- | ------------------------------------ |
-| New tab / private tab    | `⌘T` / `⇧⌘N`        | `Ctrl+T` / `Ctrl+Shift+N`            |
-| Reopen / close tab       | `⇧⌘T` / `⌘W`        | `Ctrl+Shift+T` / `Ctrl+W`            |
-| Focus address bar        | `⌘L`                | `Ctrl+L`                             |
-| Back / forward           | `⌘[` / `⌘]`         | `Ctrl+[` / `Ctrl+]`                  |
-| Reload / without cache   | `⌘R` / `⇧⌘R`        | `Ctrl+R` / `Ctrl+Shift+R`            |
-| Next / previous tab      | `⌃Tab` / `⌃⇧Tab`    | `Ctrl+Tab` / `Ctrl+Shift+Tab`        |
-| Switch to tab 1–8 / last | `⌘1`–`⌘8` / `⌘9`    | `Ctrl+1`–`Ctrl+8` / `Ctrl+9`         |
-| Bookmark page / bar      | `⌘D` / `⇧⌘B`        | `Ctrl+D` / `Ctrl+Shift+B`            |
-| Bookmarks / History      | `⌥⌘B` / `⌘Y`        | `Ctrl+Shift+O` / `Ctrl+H`            |
-| Downloads                | `⌥⌘L`               | `Ctrl+J`                             |
-| Find / next / previous   | `⌘F` / `⌘G` / `⇧⌘G` | `Ctrl+F` / `Ctrl+G` / `Ctrl+Shift+G` |
-| Zoom in / out / reset    | `⌘=` / `⌘-` / `⌘0`  | `Ctrl+=` / `Ctrl+-` / `Ctrl+0`       |
-| Full screen / Print      | `⌃⌘F` / `⌘P`        | `F11` / `Ctrl+P`                     |
-| Developer tools          | `⌥⌘I`               | `Ctrl+Shift+I`                       |
-| Settings / Quit          | `⌘,` / `⌘Q`         | `Ctrl+,` / `Alt+F4`                  |
+| Action                         | macOS               | Windows / Linux                      |
+| ------------------------------ | ------------------- | ------------------------------------ |
+| New tab / window / private tab | `⌘T` / `⌘N` / `⇧⌘N` | `Ctrl+T` / `Ctrl+N` / `Ctrl+Shift+N` |
+| Reopen / close tab             | `⇧⌘T` / `⌘W`        | `Ctrl+Shift+T` / `Ctrl+W`            |
+| Focus address bar              | `⌘L`                | `Ctrl+L`                             |
+| Back / forward                 | `⌘[` / `⌘]`         | `Ctrl+[` / `Ctrl+]`                  |
+| Reload / without cache         | `⌘R` / `⇧⌘R`        | `Ctrl+R` / `Ctrl+Shift+R`            |
+| Next / previous tab            | `⌃Tab` / `⌃⇧Tab`    | `Ctrl+Tab` / `Ctrl+Shift+Tab`        |
+| Switch to tab 1–8 / last       | `⌘1`–`⌘8` / `⌘9`    | `Ctrl+1`–`Ctrl+8` / `Ctrl+9`         |
+| Bookmark page / bar            | `⌘D` / `⇧⌘B`        | `Ctrl+D` / `Ctrl+Shift+B`            |
+| Bookmarks / History            | `⌥⌘B` / `⌘Y`        | `Ctrl+Shift+O` / `Ctrl+H`            |
+| Downloads                      | `⌥⌘L`               | `Ctrl+J`                             |
+| Find / next / previous         | `⌘F` / `⌘G` / `⇧⌘G` | `Ctrl+F` / `Ctrl+G` / `Ctrl+Shift+G` |
+| Zoom in / out / reset          | `⌘=` / `⌘-` / `⌘0`  | `Ctrl+=` / `Ctrl+-` / `Ctrl+0`       |
+| Full screen / Print            | `⌃⌘F` / `⌘P`        | `F11` / `Ctrl+P`                     |
+| Developer tools                | `⌥⌘I`               | `Ctrl+Shift+I`                       |
+| Settings / Quit                | `⌘,` / `⌘Q`         | `Ctrl+,` / `Alt+F4`                  |
 
 ## Status
 

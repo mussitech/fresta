@@ -5,19 +5,21 @@ description: Drive a real desktop browser in the background, with the person's s
 
 # Fresta
 
-Use the `fresta` MCP tools. The browser opens by itself on the first call and never takes the person's
-mouse, keyboard or focus. They can watch you work and take over at any time.
+Use the `fresta` MCP tools. The browser opens by itself on the first call, connects to the person's
+`default` profile across all its windows, and never takes their mouse, keyboard or focus unless they enable
+**Bring to front** alerts. They can watch you work and take over at any time.
 
 ## Work on a page
 
 1. `open_tab` with the address (or reuse your current tab with `navigate` — URL, `"back"`, `"forward"`,
-   `"reload"`), then `read_page`: interactive elements get a number in `[brackets]`.
+   `"reload"`), then `read_page`: interactive elements (including `spinbutton` and `slider` controls with
+   their values and ranges) get a number in `[brackets]`.
    - `read_page` auto-focuses on the topmost open modal (pass `scope: "page"` for the background, or
      `scope: "modal"` explicitly). Pass `include_urls: true` on any read to show link paths inline.
-2. Act by `[ref]` with `click`, `type_text` (`""` clears; works on `spinbutton` segments and accepts
-   an omitted `ref` to type into the currently focused control), `select_option`, `drag`,
-   `press_key` and `scroll` (positive goes down; pass `ref` to scroll a container). Read again after
-   the page changes: numbers change on every `read_page`.
+2. Act by `[ref]` with `click`, `type_text` (`""` clears; dispatches rapid keystrokes on `spinbutton` and
+   segmented widgets and accepts an omitted `ref` to type into the currently focused control),
+   `select_option`, `drag`, `press_key` and `scroll` (positive goes down; pass `ref` to scroll a
+   container). Read again after the page changes: numbers change on every `read_page`.
    - Use `select_option` on native `<select>` lists only. On a `combobox` (`pick from list`), type to
      filter, then `read_page` and `click` an option.
    - `drag` accepts `from_ref`/`to_ref` or CSS viewport coords (`from_x`/`from_y`, `to_x`/`to_y`), with
@@ -47,7 +49,8 @@ mouse, keyboard or focus. They can watch you work and take over at any time.
   exclusive): its cookies stay separate and vanish when the browser closes.
 - Site emailed a code or link: read it yourself from a test inbox if you can.
 - Only the person can continue (SMS code, captcha): call `ask_human` (waits up to 45 s); call
-  `wait_for_human` only if it times out.
+  `wait_for_human` only if it times out. Fresta alerts the person according to their attention setting
+  (**Quiet**, **Alert** or **Bring to front**) on `ask_human`, site permissions and `request_login`.
 
 ## Files
 
