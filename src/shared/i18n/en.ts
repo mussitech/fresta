@@ -684,6 +684,8 @@ export const en = {
   },
   /** The system asks who is at the computer before a password is shown. */
   personCheck: {
+    account: (name: string, username: string, site: string) =>
+      `“${name}”${username && ` (${username})`} on ${site}`,
     /** macOS completes it: "Fresta" is trying to … */
     reason: (account: string) => `show the password of ${account}`,
     question: (account: string) => `Show the password of ${account}?`,

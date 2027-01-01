@@ -656,7 +656,7 @@ void test('the system is asked about a password by a name that hides nothing', a
     return Promise.resolve(false)
   })
   await viewer.see(id)
-  assert.equal(named, 'admin⟨U+202E⟩')
+  assert.equal(named, `“admin⟨U+202E⟩” (${form.username}) on shop.test`)
 })
 
 void test('a password is seen by its owner only, and leaves the clipboard', async (t) => {

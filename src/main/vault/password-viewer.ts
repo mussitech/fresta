@@ -1,5 +1,6 @@
-import { SECRET_SHOWN_FOR, type SeenPassword } from '../../shared/logins.ts'
+import { SECRET_SHOWN_FOR, type LoginInfo, type SeenPassword } from '../../shared/logins.ts'
 import { hostOf } from '../../shared/address.ts'
+import { siteLabel } from '../../shared/permissions.ts'
 import { quotedName } from '../../shared/unseen.ts'
 import { texts } from '../language.ts'
 import type { Vault } from './vault.ts'
@@ -8,6 +9,20 @@ export interface ClipboardLike {
   readText: () => Promise<string>
   writeText: (text: string) => Promise<void>
 }
+
+/** Both ends of a long name or username: the system's prompt has room for little. */
+const shortened = (text: string): string => {
+  const all = Array.from(text)
+  return all.length <= 32 ? text : `${all.slice(0, 20).join('')}…${all.slice(-11).join('')}`
+}
+
+/** Which account the system asks the person about. */
+const namedFor = ({ origin, name, username }: LoginInfo): string =>
+  texts().personCheck.account(
+    shortened(quotedName(name, hostOf(origin))),
+    shortened(quotedName(username, '')),
+    siteLabel(origin),
+  )
 
 /** Gives a saved password to its owner, and to nobody else at this computer. */
 export class PasswordViewer<Target = unknown> {
@@ -44,8 +59,7 @@ export class PasswordViewer<Target = unknown> {
     if (!login) throw new Error(texts().vault.gone)
     const isKnown = this.#confirmed.id === id && Date.now() < this.#confirmed.until
     if (!isKnown) {
-      const name = quotedName(login.name, hostOf(login.origin))
-      if (!(await this.#isOwner(name, target))) return null
+      if (!(await this.#isOwner(namedFor(login), target))) return null
       if (this.#isDisposed()) return null
     }
     const { password, next, discarded } = this.#vault.reveal(id)
