@@ -71,12 +71,12 @@ export function DownloadsSection({ settings, version, summary, active = true }: 
             {browsing.askWhereToSave}
             <small>{browsing.askWhereToSaveHint}</small>
           </span>
-          <Segments<'off' | 'on'>
+          <Segments<'on' | 'off'>
             label={browsing.askWhereToSave}
             name="ask-where-to-save"
             options={[
-              { value: 'off', text: browsing.askWhereToSaveOff },
               { value: 'on', text: browsing.askWhereToSaveOn },
+              { value: 'off', text: browsing.askWhereToSaveOff },
             ]}
             value={settings.askWhereToSave ? 'on' : 'off'}
             onPick={(value) => {
