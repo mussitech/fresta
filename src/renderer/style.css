@@ -1975,7 +1975,7 @@ html.hud.compact-hud #root {
     border-color: color-mix(in srgb, var(--warning) 94%, #2a2a33);
     box-shadow:
       0 0 0 2px color-mix(in srgb, var(--warning) 36%, transparent),
-      0 0 12px color-mix(in srgb, var(--warning) 36%, transparent),
+      0 0 10px color-mix(in srgb, var(--warning) 36%, transparent),
       var(--shadow-overlay);
   }
 }
@@ -6219,6 +6219,11 @@ button.chip {
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
+}
+@media (max-width: 720px) {
+  .dock .profile-pill {
+    height: 24px;
+  }
 }
 @media (max-width: 680px) {
   .profile-pill-name {
