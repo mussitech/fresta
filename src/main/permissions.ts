@@ -13,12 +13,16 @@ import {
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
 
+/** After any of these nobody waits for an answer. */
+const GONE = ['did-navigate', 'destroyed', 'render-process-gone'] as const
+type PageGone = (typeof GONE)[number]
+
 export interface PermissionPageLike {
   readonly session: object
   isDestroyed(): boolean
   send(channel: string): void
-  once(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
-  off(event: 'did-navigate' | 'destroyed', listener: () => void): unknown
+  once(event: PageGone, listener: () => void): unknown
+  off(event: PageGone, listener: () => void): unknown
 }
 
 export interface PermissionSessionLike<P extends PermissionPageLike = PermissionPageLike> {
@@ -79,10 +83,14 @@ export interface PermissionAgentRef {
   readonly title: string
 }
 
+type Settle = (allowed: boolean) => void
+
 interface Pending<P> extends Asked {
   id: number
   page: P
-  settle: (allowed: boolean) => void
+  settle: Settle
+  /** Who else waits for the same answer. */
+  also: Settle[]
 }
 
 const schemeOf = (url = ''): string => (URL.canParse(url) ? new URL(url).protocol : '')
@@ -93,12 +101,13 @@ const keyOf = (rule: Omit<SiteRule, 'answer'>, scope = ''): string =>
 function parse(value: unknown): SiteRule[] {
   if (!Array.isArray(value)) return []
   return (value as unknown[]).flatMap((entry) => {
-    const raw: { origin?: unknown; permission?: unknown; app?: unknown } =
+    const raw: { origin?: unknown; permission?: unknown; app?: unknown; answer?: unknown } =
       typeof entry === 'object' && entry !== null ? entry : {}
     const { origin, permission, app } = raw
     if (typeof origin !== 'string' || originOf(origin) !== origin) return []
     if (typeof permission !== 'string' || !isRuleSubject(permission)) return []
-    return [{ origin, permission, app: typeof app === 'string' ? app : '', answer: 'always' }]
+    const answer = permission === 'local-network' && raw.answer === 'no' ? 'no' : 'always'
+    return [{ origin, permission, app: typeof app === 'string' ? app : '', answer }]
   })
 }
 
@@ -155,6 +164,30 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     const known = this.#known({ origin, permissions: [name], app: '', scope })
     if (known === undefined) return 'prompt'
     return known ? 'granted' : 'denied'
+  }
+
+  /** What was answered about `origin` reaching the local network; undefined when nothing was. */
+  localNetworkAnswer(session: object, origin: string): boolean | undefined {
+    const scope = this.#scopes.get(session)
+    if (this.#disposed || scope === undefined) return false
+    return this.#known({ origin, permissions: ['local-network'], app: '', scope })
+  }
+
+  /** One question for a page and a site, however many requests wait for its answer. */
+  askLocalNetwork(page: P, origin: string, settle: Settle): void {
+    const scope = this.#scopes.get(page.session)
+    if (this.#disposed || scope === undefined) {
+      settle(false)
+      return
+    }
+    const waiting = this.#pending.find(
+      (pending) =>
+        pending.page === page &&
+        pending.origin === origin &&
+        pending.permissions[0] === 'local-network',
+    )
+    if (waiting) waiting.also.push(settle)
+    else this.#ask({ origin, permissions: ['local-network'], app: '', scope }, page, settle)
   }
 
   /** Pages may be showing what they were told before. */
@@ -381,7 +414,11 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
   #save(rules: readonly SiteRule[] = [...this.#rules.values()]): void {
     writeJson(
       this.#path,
-      rules.filter(({ answer }) => answer === 'always'),
+      // A no to the local network is kept too: sites that probe would ask again and again.
+      rules.filter(
+        ({ permission, answer }) =>
+          answer === 'always' || (permission === 'local-network' && answer === 'no'),
+      ),
     )
   }
 
@@ -415,7 +452,7 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     if (!this.#disposed) this.#onChange()
   }
 
-  #ask(asked: Asked, page: P, settle: (allowed: boolean) => void): void {
+  #ask(asked: Asked, page: P, settle: Settle): void {
     if (this.#disposed || this.#scopes.get(page.session) !== asked.scope) {
       settle(false)
       return
@@ -430,20 +467,19 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     const drop = (): void => {
       this.#settle((pending) => (pending.id === id ? false : undefined))
     }
-    page.once('did-navigate', drop)
-    page.once('destroyed', drop)
+    for (const gone of GONE) page.once(gone, drop)
+    const also: Settle[] = []
     const finish = (allowed: boolean): void => {
       if (!page.isDestroyed()) {
-        page.off('did-navigate', drop)
-        page.off('destroyed', drop)
+        for (const gone of GONE) page.off(gone, drop)
       }
-      settle(allowed)
+      for (const one of [settle, ...also]) one(allowed)
     }
     // Asked only for what is not known yet.
     const permissions = asked.permissions.filter(
       (permission) => this.#known({ ...asked, permissions: [permission] }) === undefined,
     )
-    this.#pending.push({ ...asked, permissions, id, page, settle: finish })
+    this.#pending.push({ ...asked, permissions, id, page, settle: finish, also })
     this.#onChange()
   }
 }

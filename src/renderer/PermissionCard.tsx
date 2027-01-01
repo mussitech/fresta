@@ -4,11 +4,12 @@ import type { TabState } from '../shared/types.ts'
 import {
   isShare,
   questionOf,
+  siteLabel,
   type Permission,
   type PermissionAnswer,
   type PermissionPrompt,
 } from '../shared/permissions.ts'
-import { BELL, CAMERA, COPY, MICROPHONE, PIN, SCREEN, WINDOW } from './icons.tsx'
+import { BELL, CAMERA, COPY, MICROPHONE, NETWORK, PIN, SCREEN, WINDOW } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
 import { useText } from './text.ts'
@@ -22,6 +23,7 @@ const ICONS: Record<Permission, typeof CAMERA> = {
   'clipboard-read': COPY,
   openExternal: WINDOW,
   'display-capture': SCREEN,
+  'local-network': NETWORK,
 }
 
 /** What a site asks for, in the same card as what agents ask. */
@@ -48,7 +50,9 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
       {label}
     </button>
   )
-  const hasDescription = isSharing || prompt.canKeep
+  const isNetwork = first === 'local-network'
+  const why = [isNetwork && words.reachesWhy, prompt.canKeep && words.why].filter(Boolean).join(' ')
+  const hasDescription = isSharing || why !== ''
   return (
     <section
       className="overlay-surface ask-card"
@@ -58,7 +62,11 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
     >
       <header>
         <span className="ask-key">{first && ICONS[first]}</span>
-        <h1 id="ask">{questionOf(prompt.permissions, texts)}</h1>
+        <h1 id="ask">
+          {isNetwork
+            ? words.reaches(siteLabel(prompt.origin))
+            : questionOf(prompt.permissions, texts)}
+        </h1>
       </header>
       <div className="ask-account">
         <Monogram host={host} />
@@ -67,7 +75,7 @@ export function PermissionCard({ prompt, tabs }: { prompt: PermissionPrompt; tab
           {prompt.app && <span className="label">{prompt.app}</span>}
         </div>
       </div>
-      {!isSharing && prompt.canKeep && <p id="why">{words.why}</p>}
+      {!isSharing && why !== '' && <p id="why">{why}</p>}
       {isSharing && (
         <ShareChoices id={prompt.id} tabs={tabs} isReady={isReady} onError={setError} />
       )}

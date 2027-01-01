@@ -1,4 +1,5 @@
 import type { Event as ElectronEvent, WebContents } from 'electron'
+import { isFromOutsideIn } from './local-network.ts'
 
 const MAX_BYTES = 256 * 1024
 const TIMEOUT = 10_000
@@ -67,7 +68,8 @@ export class SiteIcons {
     const onFavicon = (_event: ElectronEvent, urls: string[]): void => {
       if (this.#disposed) return
       const url = urls.find((one) => /^(https?|data):/i.test(one))
-      if (url === undefined) return
+      // The browser fetches it by itself: a page may not send it into this computer or its network.
+      if (url === undefined || isFromOutsideIn(page.getURL(), url)) return
       const { origin } = page.mainFrame
       readImage(page, url)
         .then((image) => {

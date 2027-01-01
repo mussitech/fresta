@@ -763,9 +763,11 @@ export const pt: Texts = {
       'clipboard-read': 'ler o que você copiou',
       openExternal: 'abrir outro aplicativo',
       'display-capture': 'ver sua tela',
+      'local-network': 'acessar aparelhos da sua rede',
     },
     call: 'usar sua câmera e seu microfone',
     names: {
+      'local-network': 'Rede local',
       camera: 'Câmera',
       microphone: 'Microfone',
       geolocation: 'Localização',
@@ -776,6 +778,8 @@ export const pt: Texts = {
       'display-capture': 'Tela',
     },
     why: 'Você pode mudar isso depois em Ajustes, Privacidade.',
+    reaches: (site) => `${site} quer acessar aparelhos da sua rede`,
+    reachesWhy: 'Isso inclui este computador, o roteador e outros aparelhos da rede.',
     share: {
       what: 'O que mostrar',
       kinds: { tab: 'Aba', window: 'Janela', screen: 'Tela inteira' },
@@ -796,6 +800,7 @@ export const pt: Texts = {
       now: 'Permitido até fechar o Fresta',
       always: 'Sempre permitido',
     },
+    alwaysBlocked: 'Sempre bloqueado',
     forget: (name, site) => `Esquecer a resposta sobre ${name} em ${site}`,
     noneHint: 'O que você permitir ou bloquear em um site aparece aqui.',
   },

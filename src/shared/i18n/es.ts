@@ -768,9 +768,11 @@ export const es: Texts = {
       'clipboard-read': 'leer lo que copiaste',
       openExternal: 'abrir otra aplicación',
       'display-capture': 'ver tu pantalla',
+      'local-network': 'acceder a aparatos de tu red',
     },
     call: 'usar tu cámara y tu micrófono',
     names: {
+      'local-network': 'Red local',
       camera: 'Cámara',
       microphone: 'Micrófono',
       geolocation: 'Ubicación',
@@ -781,6 +783,8 @@ export const es: Texts = {
       'display-capture': 'Pantalla',
     },
     why: 'Puedes cambiarlo después en Ajustes, Privacidad.',
+    reaches: (site) => `${site} quiere acceder a aparatos de tu red`,
+    reachesWhy: 'Esto incluye este equipo, el router y otros aparatos de tu red.',
     share: {
       what: 'Qué mostrar',
       kinds: { tab: 'Pestaña', window: 'Ventana', screen: 'Toda la pantalla' },
@@ -802,6 +806,7 @@ export const es: Texts = {
       now: 'Permitido hasta cerrar Fresta',
       always: 'Siempre permitido',
     },
+    alwaysBlocked: 'Siempre bloqueado',
     forget: (name, site) => `Olvidar la respuesta sobre ${name} en ${site}`,
     noneHint: 'Lo que permitas o bloquees en un sitio aparece aquí.',
   },

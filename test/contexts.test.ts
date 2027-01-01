@@ -58,9 +58,10 @@ function makeSession(persistent = true): FakeSession {
 
 function makePage(session: FakeSession): FakePage {
   const sent: string[] = []
-  const listeners: Record<'did-navigate' | 'destroyed', Set<() => void>> = {
+  const listeners: Record<'did-navigate' | 'destroyed' | 'render-process-gone', Set<() => void>> = {
     'did-navigate': new Set(),
     destroyed: new Set(),
+    'render-process-gone': new Set(),
   }
   return {
     session,
