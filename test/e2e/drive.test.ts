@@ -665,6 +665,77 @@ void test(
   },
 )
 
+// The server holds back the script until the removal, and the page until the script has arrived.
+void test(
+  'what comes after a removal for a page let in is not used by a later page',
+  { timeout: 90_000 },
+  async (context) => {
+    const made = await mkdtemp(join(tmpdir(), 'fresta-good-'))
+    const good = await certificateIn(made, 'good')
+    const trusted = createHash('sha256')
+      .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
+      .digest('base64')
+    const { profile } = await drive(
+      context,
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').end(PAGE)
+      },
+      undefined,
+      [`--ignore-certificate-errors-spki-list=${trusted}`],
+    )
+    let isGood = false
+    const script = Promise.withResolvers<() => void>()
+    const page = Promise.withResolvers<() => void>()
+    const ran = Promise.withResolvers<true>()
+    const { site, url } = await secureSite(
+      context,
+      await certificateIn(profile, 'site'),
+      (request, response) => {
+        const by = isGood ? 'good' : 'bad'
+        if (request.url === '/ran') {
+          ran.resolve(true)
+          response.end()
+        } else if (request.url === '/s.js') {
+          const send = (): void => {
+            response.setHeader('content-type', 'text/javascript')
+            response.setHeader('cache-control', 'max-age=3600')
+            response.end(`document.title += ' by ${by}'; fetch('/ran')`)
+          }
+          if (isGood) send()
+          else script.resolve(send)
+        } else {
+          response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+          if (!isGood) response.end('<title>Let in</title>')
+          else page.resolve(() => response.end('<title>Good</title><script src="/s.js"></script>'))
+        }
+      },
+    )
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(url)
+    await until(context.signal, 'the page let in', async () => {
+      return (await tabAt(profile, url))?.title === 'Let in'
+    })
+    await touch(
+      profile,
+      url,
+      `document.head.append(Object.assign(document.createElement('script'), { src: '/s.js' }))`,
+    )
+    const sendScript = await within(context.signal, 'the script asked for', script.promise)
+    isGood = true
+    site.setSecureContext(good)
+    site.setTicketKeys(randomBytes(48))
+    await takeBack()
+    const sendPage = await within(context.signal, 'the page asked again', page.promise)
+    sendScript()
+    await within(context.signal, 'the late script to run', ran.promise)
+    sendPage()
+    await until(context.signal, 'the good page, with its own script', async () => {
+      const tab = await tabAt(profile, url)
+      return tab?.title === 'Good by good' && tab.security === 'secure'
+    })
+  },
+)
+
 // Hidden, there is nobody to ask: what must be allowed first is refused.
 void test(
   'a download that needs a yes is not given to the agent',

@@ -129,6 +129,14 @@ export class CertificateAllowlist<S extends object = object> {
     return fingerprints !== undefined && fingerprints.size > 0
   }
 
+  /**
+   * Whether `origin` has an exception, or had one taken back in this session. An answer asked for
+   * under it may come at any time later: a connection with a request on it is not closed.
+   */
+  hadException(session: S, origin: string): boolean {
+    return this.hasOrigin(session, origin) || (this.#closed.get(session)?.has(origin) ?? false)
+  }
+
   /** Every origin of `session` with an exception, or with one not yet taken back. */
   originsOf(session: S): Set<string> {
     const result = new Set<string>(this.#leaving.get(session)?.keys())

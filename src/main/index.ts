@@ -771,7 +771,7 @@ function startApp(): void {
     if (seen.has(own)) return
     seen.add(own)
     target.permissions.watch(own)
-    watchResponseHeaders(own, (url) => target.certificates.hasOrigin(own, certOriginOf(url)))
+    watchResponseHeaders(own, (url) => target.certificates.hadException(own, certOriginOf(url)))
     watchDownloadsSession(target, own, partition)
     own.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },

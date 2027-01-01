@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CertificateAllowlist } from '../src/main/certificates.ts'
+import { watchResponseHeaders } from '../src/main/passkeys.ts'
 
 const SITE = 'https://meet.example.com'
 
@@ -79,4 +80,21 @@ test('a site stays closed to agents until the connections of its exception are g
   await allowlist.takeBack(own, new Set([SITE]), () => Promise.resolve())
   assert.equal(allowlist.hasOrigin(own, SITE), false)
   assert.deepEqual(allowlist.listed(), [])
+})
+
+test('headers of a response with nothing to change are left as they came', () => {
+  const answers: object[] = []
+  watchResponseHeaders(
+    {
+      webRequest: {
+        onHeadersReceived: (_, listener) => {
+          const responseHeaders = { 'content-disposition': ['attachment'] }
+          const url = 'https://site.test/file'
+          listener({ url, resourceType: 'xhr', responseHeaders }, (answer) => answers.push(answer))
+        },
+      },
+    },
+    () => false,
+  )
+  assert.deepEqual(answers, [{}])
 })

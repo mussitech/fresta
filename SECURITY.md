@@ -141,20 +141,19 @@ reproduce it. Only the latest release gets fixes.
   Settings, **Privacy**, **Site permissions**, or with **Clear data**. Neither of the last two reaches private
   tabs or the separate sessions of agents' tabs: there, use the card, or close the tabs.
   Taking it back closes the connections and asks again for your tabs on that site, at their address: what
-  a form had answered is not sent again, though one at an address with a `#` may stay. A tab on its way to
-  a page is left to get there. **A page may refuse to be reloaded, so closing the tab is the sure way.** A
-  page that stays, or was already on its way, is said to have a certificate that is not trusted, until a
-  web address of the site is brought by a request made after the connections were closed. A system clock
-  set back keeps that mark. Pop-ups stay as they are, and have no security mark, and a page still open
-  from before can write into one of the same site that it opened or that opened it, and what a pop-up
-  left open writes into the reloaded tab is shown as secure: close them all, then reload. The site
-  inside a frame of another page is not asked again, and that page shows only its own security. While
-  there is an exception, what the site sends is marked not to be stored, so that no later page uses a
-  copy of it: Chromium's cache on disk keeps nothing of such a site, but without that mark a tab reused
-  the scripts and images it held in memory. Chromium gives such a site no service worker. What an open
-  page already holds, and the cookies and other data the site stored, stay: reload or close the page,
-  and use **Clear data**. Agent tabs are strictly blocked from loading any origin with an active
-  invalid-certificate exception.
+  a form had answered is not sent again, though one at an address with a `#` may stay. A connection still
+  waiting for an answer stays open, and that answer may arrive later. A tab on its way to a page is left to
+  get there. **A page may refuse to be reloaded, so closing the tab is the sure way.** A page that stays,
+  or was already on its way, is said to have a certificate that is not trusted, until a web address of the
+  site is brought by a request made after the connections were closed. A system clock set back keeps that
+  mark. Pop-ups stay as they are, and have no security mark, and a page still open from before can write
+  into one of the same site that it opened or that opened it, and what a pop-up left open writes into the
+  reloaded tab is shown as secure. The site inside a frame of another page is not asked again, and that
+  page shows only its own security. While there is an exception, and then until the session ends, what the
+  site sends is marked not to be stored: without that mark a later page reused the scripts and images held
+  in memory. What an open page already holds, and the cookies and other data the site stored, stay. To be
+  rid of them, **close every page of the site first, pop-ups too, then use Clear data**. Agent tabs are
+  strictly blocked from loading any origin with an active invalid-certificate exception.
 - **CSV password import stays on this computer.** Imports accept files up to 10 MB, keep only `http` and
   `https` web URLs, and warn you to delete the plain-text CSV file once imported.
 - **Updates come from this repository's releases**, over HTTPS, and are installed only if they match the

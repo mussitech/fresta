@@ -1,6 +1,19 @@
-import type { Session } from 'electron'
+import type { OnHeadersReceivedListenerDetails } from 'electron'
 
 const POLICY = 'publickey-credentials-get=(), publickey-credentials-create=()'
+
+/** What of a session is used here. */
+interface HeadersSession {
+  webRequest: {
+    onHeadersReceived(
+      filter: { urls: string[] },
+      listener: (
+        details: Pick<OnHeadersReceivedListenerDetails, 'url' | 'resourceType' | 'responseHeaders'>,
+        callback: (response: { responseHeaders?: Record<string, string[]> }) => void,
+      ) => void,
+    ): void
+  }
+}
 
 /**
  * A session has one listener for the headers of responses, so it does both things done with them.
@@ -10,20 +23,31 @@ const POLICY = 'publickey-credentials-get=(), publickey-credentials-create=()'
  *
  * What `isExcepted` says came by a certificate exception is not to be kept: a renderer reuses what
  * it holds in memory, and would show it in a page that came after the exception was taken back.
+ *
+ * Headers with nothing to change are left as they came.
  */
-export function watchResponseHeaders(session: Session, isExcepted: (url: string) => boolean): void {
+export function watchResponseHeaders(
+  session: HeadersSession,
+  isExcepted: (url: string) => boolean,
+): void {
   session.webRequest.onHeadersReceived(
     { urls: ['http://*/*', 'https://*/*'] },
     ({ url, resourceType, responseHeaders = {} }, callback) => {
+      const isFrame = resourceType === 'mainFrame' || resourceType === 'subFrame'
+      const isNotKept = isExcepted(url)
+      if (!isFrame && !isNotKept) {
+        callback({})
+        return
+      }
       const headers = { ...responseHeaders }
       const nameOf = (wanted: string): string =>
         Object.keys(headers).find((key) => key.toLowerCase() === wanted.toLowerCase()) ?? wanted
-      if (resourceType === 'mainFrame' || resourceType === 'subFrame') {
+      if (isFrame) {
         const name = nameOf('Permissions-Policy')
         // The last value of a directive wins, so ours goes after the site's own.
         headers[name] = [[...(headers[name] ?? []), POLICY].join(', ')]
       }
-      if (isExcepted(url)) headers[nameOf('Cache-Control')] = ['no-store']
+      if (isNotKept) headers[nameOf('Cache-Control')] = ['no-store']
       callback({ responseHeaders: headers })
     },
   )
