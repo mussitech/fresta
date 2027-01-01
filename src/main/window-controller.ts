@@ -1023,6 +1023,7 @@ export class WindowController {
       agentPermissions: vault.permissions(),
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
+      accountsReadable: vault.isReadable,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) =>
@@ -2466,6 +2467,11 @@ export class WindowController {
         }
         return
       }
+      case 'clear-set-aside-passwords':
+        await vault.clearSetAside(command.id)
+        this.#erased(command.type)
+        this.#host.publishProfile(this.profile.id)
+        return
       case 'remove-agent-permission':
         await desk.removePermission(command.id)
         this.#erased(command.type)

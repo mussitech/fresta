@@ -198,6 +198,12 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
  */
 const hasNoRoom = ({ discarded = [] }: Login): boolean => discarded.length >= MOST_SET_ASIDE - 1
 
+const withoutSetAside = (login: Login): Login => {
+  const rest = { ...login }
+  delete rest.discarded
+  return rest
+}
+
 /** Without any secret. */
 const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInfo => ({
   id,
@@ -209,6 +215,7 @@ const infoOf = ({ id, origin, name, username, kind, ...login }: Login): LoginInf
   byAgent: login.byAgent === true,
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
+  ...(login.discarded && { setAside: login.discarded.length }),
 })
 
 /** One entry for each thing allowed, however many grants say it. */
@@ -577,14 +584,17 @@ export class Vault {
    */
   async withdrawNext(id: string, next: string, isHeld: () => boolean): Promise<boolean> {
     let isWithdrawn = false
-    await this.#change((logins) => {
-      const edited = logins.map((login) => {
-        if (login.id !== id || login.next !== next || !isHeld()) return login
-        isWithdrawn = true
-        return withoutNext(login)
-      })
-      return { logins: isWithdrawn ? edited : logins }
-    }, next)
+    await this.#change(
+      (logins) => {
+        const edited = logins.map((login) => {
+          if (login.id !== id || login.next !== next || !isHeld()) return login
+          isWithdrawn = true
+          return withoutNext(login)
+        })
+        return { logins: isWithdrawn ? edited : logins }
+      },
+      { neverSent: next },
+    )
     return isWithdrawn
   }
 
@@ -644,6 +654,23 @@ export class Vault {
       return proven
     })
     return outcome
+  }
+
+  /**
+   * The person throws away the passwords set aside for an account: the only write that loses one of
+   * them with the account still there. The one in use and the one waiting stay.
+   */
+  clearSetAside(id: string): Promise<void> {
+    return this.#change(
+      (logins) => {
+        if (!logins.some((login) => login.id === id)) throw new Error(texts().vault.gone)
+        const cleared = logins.map((login) =>
+          login.id === id && login.discarded ? withoutSetAside(login) : login,
+        )
+        return { logins: cleared.every((one, index) => one === logins[index]) ? logins : cleared }
+      },
+      { cleared: id },
+    )
   }
 
   remove(id: string): Promise<void> {
@@ -834,7 +861,7 @@ export class Vault {
   /** Every write goes through here. */
   #change(
     change: (logins: Login[]) => Omit<Contents, 'version'>,
-    neverSent?: string,
+    { neverSent, cleared }: { neverSent?: string; cleared?: string } = {},
   ): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
@@ -852,7 +879,8 @@ export class Vault {
       const logins = written.map((login) => {
         const before = this.#accounts.get(login.id)?.login
         if (before === undefined || before === login) return login
-        return keepingPasswords(before, login, neverSent)
+        const held = login.id === cleared ? withoutSetAside(before) : before
+        return keepingPasswords(held, login, neverSent)
       })
       // A site goes with its last account: nobody could see what it still claims.
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))

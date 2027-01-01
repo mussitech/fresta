@@ -30,6 +30,8 @@ export interface LoginInfo {
   isChanging: boolean
   /** The agent that created it said the site did not. */
   isRefused: boolean
+  /** How many passwords are set aside for it; missing when there is none. */
+  setAside?: number
 }
 
 export type AgentAction = 'sign-in' | 'create' | FileAction

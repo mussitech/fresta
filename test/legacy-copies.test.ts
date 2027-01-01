@@ -221,6 +221,7 @@ void test('each removal reports its old file when it is not a proven copy', (t) 
   const reports: [BrowserCommand['type'], string][] = [
     ['remove-login', 'accounts'],
     ['remove-agent-permission', 'accounts'],
+    ['clear-set-aside-passwords', 'accounts'],
     ['remove-download', 'downloads.json'],
     ['clear-downloads', 'downloads.json'],
     ['forget-permission', 'permissions.json'],

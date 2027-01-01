@@ -180,6 +180,8 @@ export interface BrowserState extends TabsState {
   sites: SiteInfo[]
   /** False while the system has not let the browser read the accounts. */
   accountsOpen: boolean
+  /** False when the saved accounts are there and could not be read. */
+  accountsReadable: boolean
   loginPrompt: LoginPrompt | null
   /** An account an agent asked for, for the person to fill in. */
   loginDraft: LoginForm | null
@@ -408,6 +410,8 @@ export type BrowserCommand =
   /** `address` moves the site, with its accounts, when it is another one. */
   | { type: 'save-site'; site: SiteInfo; address: string }
   | { type: 'remove-login'; id: string }
+  /** The person throws away the passwords set aside for one account. */
+  | { type: 'clear-set-aside-passwords'; id: string }
   /** `id` of an `AgentPermission`. */
   | { type: 'remove-agent-permission'; id: string }
   | { type: 'open-login'; id: string }

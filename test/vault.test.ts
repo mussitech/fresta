@@ -175,10 +175,11 @@ void test('no write loses a password that may be the only copy', async () => {
     ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
     'reveal',
   ]
-  // `remove` is the person deleting the account, passwords and all.
+  // `remove` is the person deleting the account, passwords and all; `clearSetAside`, the person
+  // throwing away those set aside. Both have a test of their own.
   assert.deepEqual(
     Object.getOwnPropertyNames(Vault.prototype).sort(),
-    [...Object.keys(writes), ...readers, 'remove'].sort(),
+    [...Object.keys(writes), ...readers, 'remove', 'clearSetAside'].sort(),
     'a new write belongs in the table',
   )
 
@@ -594,4 +595,25 @@ void test('a password is seen by its owner only, and leaves the clipboard', asyn
   copied = 'something of the person'
   await viewer.clear()
   assert.equal(copied, 'something of the person')
+})
+
+void test('clearing the passwords set aside takes those of one account and nothing else', async () => {
+  const path = newPath()
+  const vault = new Vault(path, cipher)
+  const one = await vault.save(form, true)
+  const two = await vault.save({ ...form, name: 'other' }, true)
+  for (const { id } of [one, two]) {
+    await vault.setNext(id, 'refused by the site')
+    await vault.settleNext(id, true)
+    await vault.setNext(id, 'waiting')
+  }
+  assert.equal(vault.find(one.id)?.setAside, 1)
+  await vault.clearSetAside(one.id)
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.equal(again.find(one.id)?.setAside, undefined)
+  const { password, next, discarded } = again.reveal(one.id)
+  assert.deepEqual([password, next, discarded], ['refused by the site', 'waiting', []])
+  assert.deepEqual(again.reveal(two.id).discarded, [form.password])
+  await assert.rejects(again.clearSetAside('no-such-account'), /no longer/)
 })

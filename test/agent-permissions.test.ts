@@ -405,7 +405,11 @@ void test('a site moved to another address keeps its permissions, and they outla
   assert.equal(vault.isSiteAllowed('https://store.test', 'sign-in'), true)
   assert.equal(vault.isSiteAllowed(site, 'sign-in'), false)
   await desk.remove(login.id)
-  assert.equal(vault.permissions().length, 1)
+  const [left] = vault.permissions()
+  assert.ok(left)
+  // Nothing of the site is saved any more, and the person can still take it back.
+  await desk.removePermission(left.id)
+  assert.deepEqual(vault.permissions(), [])
 })
 
 void test('D2: removing a permission works at once and ends what was for now', async (t) => {
