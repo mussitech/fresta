@@ -52,10 +52,10 @@ function tellName(socket: Socket): void {
 
 async function join(path: string): Promise<Socket> {
   if (connection) return connection
-  // Fails while the browser is closed, before there is a connection to keep: the next call tries again.
-  const address = addressIn(path)
+  // What throws here, with the browser closed or its address not yet written, leaves no connection
+  // to keep: the next call tries again. Kept, it would have no `close` to clear it.
+  const socket = connect(addressIn(path))
   connection = new Promise<Socket>((resolve, reject) => {
-    const socket = connect(address)
     socket.on('error', reject)
     socket.on('connect', () => {
       send(socket, {
