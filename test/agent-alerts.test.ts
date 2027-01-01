@@ -498,7 +498,7 @@ void test('Auto focus mode preserves active LoginDesk Settings draft while expli
     vault,
     () => undefined,
     () => undefined,
-    () => false,
+    () => 'ask',
     {
       takesFiles: () => false,
       takeFiles: () => undefined,

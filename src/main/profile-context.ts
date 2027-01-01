@@ -291,7 +291,7 @@ export class ProfileContext<
       (agent, request, target) => {
         this.#host.callPerson(agent, request, target?.tabId)
       },
-      () => this.#settings.agentAccounts === 'allow',
+      () => this.#settings.agentAccounts,
       this.permissions,
     )
     this.typedLogins = new TypedLogins(

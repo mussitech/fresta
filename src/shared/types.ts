@@ -22,6 +22,7 @@ import type {
   FillOffer,
   LoginAnswer,
   LoginForm,
+  AgentPermission,
   LoginInfo,
   LoginPrompt,
   SiteInfo,
@@ -174,6 +175,8 @@ export interface BrowserState extends TabsState {
   prompt: PermissionPrompt | null
   siteRules: SiteRule[]
   logins: LoginInfo[]
+  /** Every "always" given to agents in this profile. */
+  agentPermissions: AgentPermission[]
   sites: SiteInfo[]
   /** False while the system has not let the browser read the accounts. */
   accountsOpen: boolean
@@ -403,7 +406,8 @@ export type BrowserCommand =
   /** `address` moves the site, with its accounts, when it is another one. */
   | { type: 'save-site'; site: SiteInfo; address: string }
   | { type: 'remove-login'; id: string }
-  | { type: 'revoke-login'; id: string; agent: string }
+  /** `id` of an `AgentPermission`. */
+  | { type: 'remove-agent-permission'; id: string }
   | { type: 'open-login'; id: string }
   | { type: 'switch-profile'; profileId: string }
   | { type: 'create-profile'; name: string; color: ProfileColor; avatar?: string | null }

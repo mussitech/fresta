@@ -1007,6 +1007,7 @@ export class WindowController {
       prompt: this.#permissionPrompt(),
       siteRules: permissions.rules,
       logins: vault.list(),
+      agentPermissions: vault.permissions(),
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
       loginPrompt: this.#loginPrompt(),
@@ -2445,8 +2446,8 @@ export class WindowController {
         }
         return
       }
-      case 'revoke-login':
-        await desk.revoke(command.id, command.agent)
+      case 'remove-agent-permission':
+        await desk.removePermission(command.id)
         this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return

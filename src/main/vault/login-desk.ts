@@ -1,6 +1,7 @@
 import {
   isAgentPrompt,
   nicknameOf,
+  type AgentAction,
   type AgentPrompt,
   type LoginAnswer,
   type LoginForm,
@@ -8,11 +9,23 @@ import {
   type LoginKind,
   type LoginPrompt,
 } from '../../shared/logins.ts'
+import type { AgentAccounts } from '../../shared/settings.ts'
 import { texts } from '../language.ts'
 import type { Asker, Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
 const NO_LASTS = 5 * 60_000
+/** How long a "just this time" may wait for what it was given for, or for a retry of it. */
+const ONCE_LASTS = 5 * 60_000
+
+/** One "just this time": one sign-in, one new account or one password change. */
+interface Once {
+  until: number
+  /** It is being used right now: a second use at the same time asks again. */
+  busy: boolean
+  /** The account being created with it: it serves no other. */
+  account?: string
+}
 
 export interface TypedLogin {
   origin: string
@@ -27,6 +40,8 @@ type Agent = Asker & { readonly id: string; readonly title: string }
 export interface LoginPromptTarget {
   readonly tabId?: number | undefined
   readonly windowId?: number | undefined
+  /** Nothing new about the site is kept on disk for a private tab. */
+  readonly isPrivate?: boolean | undefined
 }
 
 /** Pending agent-initiated login/file prompt metadata for attention routing and cross-window jump. */
@@ -91,6 +106,8 @@ interface Pending {
   key: string
   targets: PendingTargets
   cancelled: boolean
+  /** Whether what was decided since then answers it. */
+  covered: () => boolean
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   /** Resolves once the person decided. */
   done: Promise<void>
@@ -192,12 +209,10 @@ export class LoginDesk {
   readonly #vault: Vault
   readonly #onChange: () => void
   readonly #notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void
-  readonly #allowsAll: () => boolean
+  readonly #level: () => AgentAccounts
   readonly #fileRules: FileRules
-  readonly #now = new Set<string>()
+  readonly #once = new Map<string, Once>()
   readonly #refused = new Map<string, number>()
-  /** Where an agent may go on creating accounts, for the ones it creates to say so. */
-  readonly #addsAlways = new Set<string>()
   /** The accounts an agent created and that the site may still refuse, with that agent. */
   readonly #unproven = new Map<string, string>()
   #pending: Pending[] = []
@@ -210,12 +225,12 @@ export class LoginDesk {
     vault: Vault,
     onChange: () => void,
     notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void,
-    /** The person chose that agents need not ask to use any account. */
-    allowsAll: () => boolean,
+    /** What the person chose that agents need not ask for. */
+    level: () => AgentAccounts,
     fileRules: FileRules,
   ) {
     this.#fileRules = fileRules
-    this.#allowsAll = allowsAll
+    this.#level = level
     this.#notify = notify
     this.#vault = vault
     this.#onChange = onChange
@@ -310,6 +325,8 @@ export class LoginDesk {
       return false
     }
     this.#close(asked)
+    // "Always" also answers what others wait for on the same site.
+    this.settle()
     return true
   }
 
@@ -322,12 +339,13 @@ export class LoginDesk {
   ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     const key = `use ${agent.id} ${login.id}`
-    const allowed = (): boolean =>
-      this.#allowsAll() || this.#now.has(key) || this.#vault.isAllowed(login.id, agent)
+    const covered = (): boolean => this.#may(agent, { action: 'sign-in', login })
+    const allowed = (): boolean => covered() || this.#onceFor(key) !== null
     if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     return this.#ask(key, allowed, waitMs, {
       target,
+      covered,
       prompt: {
         kind: 'use',
         agentId: agent.id,
@@ -337,14 +355,29 @@ export class LoginDesk {
         origin: login.origin,
         env,
       },
-      answer: async ({ type }) => {
-        if (type === 'always') await this.#vault.allow(login.id, agent)
-        else if (!this.#isDisposed()) this.#now.add(key)
-      },
+      answer: ({ type }) => this.#grant(type, key, login.origin, 'sign-in', target),
       notify: () => {
         this.#notify(agent, texts().ask.notifyUse(login.name), target)
       },
     })
+  }
+
+  /**
+   * Starts one sign-in, and returns what ends it: complete once the site has what it needed, or not,
+   * so that trying again does not ask again. Null when the permission is gone or in use.
+   */
+  startSignIn(agent: Agent, login: LoginInfo): ((isComplete: boolean) => void) | null {
+    if (this.#isDisposed()) return null
+    if (this.#may(agent, { action: 'sign-in', login })) return () => undefined
+    const key = `use ${agent.id} ${login.id}`
+    const once = this.#onceFor(key)
+    if (!once || once.busy) return null
+    once.busy = true
+    return (isComplete) => {
+      if (this.#once.get(key) !== once) return
+      if (isComplete) this.#once.delete(key)
+      else once.busy = false
+    }
   }
 
   /** Whether the agent may create accounts on that site, with passwords the browser makes up. */
@@ -357,11 +390,20 @@ export class LoginDesk {
     if (this.#isDisposed()) return 'no'
     const origin = this.#vault.homeOf(page)
     const key = `new ${agent.id} ${origin}`
-    const allowed = (): boolean =>
-      this.#allowsAll() || this.#now.has(key) || this.#vault.mayAdd(origin, agent)
+    const covered = (): boolean => this.#may(agent, { action: 'create', origin })
+    const allowed = (): boolean => {
+      if (covered()) return true
+      const once = this.#onceFor(key)
+      if (!once) return false
+      const named = this.#vault
+        .list(origin)
+        .find((login) => login.name.toLowerCase() === name.toLowerCase())
+      return once.account === undefined || once.account === named?.id
+    }
     if (allowed()) return 'yes'
     return this.#ask(key, allowed, waitMs, {
       target,
+      covered,
       prompt: {
         kind: 'new',
         agentId: agent.id,
@@ -371,13 +413,7 @@ export class LoginDesk {
         username,
         origin,
       },
-      answer: ({ type }) => {
-        if (!this.#isDisposed()) {
-          this.#now.add(key)
-          if (type === 'always') this.#addsAlways.add(key)
-        }
-        return Promise.resolve()
-      },
+      answer: ({ type }) => this.#grant(type, key, origin, 'create', target),
       notify: () => {
         this.#notify(agent, texts().ask.notifyNew(new URL(origin).host), target)
       },
@@ -394,11 +430,13 @@ export class LoginDesk {
     if (this.#isDisposed()) return 'no'
     if (login.byAgent) return this.allow(agent, login, waitMs, target)
     const key = `change ${agent.id} ${login.id}`
-    if (this.#now.has(key)) return 'yes'
+    const allowed = (): boolean => this.#onceFor(key) !== null
+    if (allowed()) return 'yes'
     const { env } = this.#vault.siteFor(login.origin)
     const { name, origin } = login
-    return this.#ask(key, () => this.#now.has(key), waitMs, {
+    return this.#ask(key, allowed, waitMs, {
       target,
+      covered: () => false,
       prompt: {
         kind: 'change',
         agentId: agent.id,
@@ -409,7 +447,7 @@ export class LoginDesk {
         env,
       },
       answer: () => {
-        if (!this.#isDisposed()) this.#now.add(key)
+        this.#allowOnce(key)
         return Promise.resolve()
       },
       notify: () => {
@@ -418,14 +456,30 @@ export class LoginDesk {
     })
   }
 
-  /** Keeps an account the agent is creating, before the site gets its password. */
-  async create(agent: Agent, form: LoginForm): Promise<LoginInfo> {
+  /**
+   * Keeps an account the agent is creating, before the site gets its password. Null when it may not:
+   * a "just this time" makes one account.
+   */
+  async create(agent: Agent, form: LoginForm): Promise<LoginInfo | null> {
     if (this.#isDisposed()) throw new Error('LoginDesk is disposed')
-    const login = await this.#vault.save(form, true)
+    const origin = this.#vault.homeOf(form.origin)
+    let once: Once | null = null
+    if (!this.#may(agent, { action: 'create', origin })) {
+      once = this.#onceFor(`new ${agent.id} ${origin}`)
+      const isFree = once?.account === undefined || once.account === form.id
+      if (!once || once.busy || !isFree) return null
+      once.busy = true
+    }
+    let login: LoginInfo
+    try {
+      login = await this.#vault.save(form, true)
+      if (once) once.account = login.id
+    } finally {
+      if (once) once.busy = false
+    }
     if (this.#isDisposed()) return login
     this.#unproven.set(login.id, agent.id)
-    const always = this.#addsAlways.has(`new ${agent.id} ${login.origin}`)
-    await this.#vault.allow(login.id, agent, always)
+    await this.#vault.allow(login.id, agent)
     return login
   }
 
@@ -441,18 +495,23 @@ export class LoginDesk {
     else if (login.isChanging) await this.#vault.settleNext(login.id, accepted)
     if (this.#isDisposed()) return
     this.#unproven.delete(login.id)
-    this.#now.delete(`change ${agent.id} ${login.id}`)
+    const key = `new ${agent.id} ${login.origin}`
+    const once = this.#once.get(key)
+    // An account the site refused was not created: the same yes serves the next try.
+    if (once?.account === login.id) {
+      if (accepted) this.#once.delete(key)
+      else delete once.account
+    }
+    this.#once.delete(`change ${agent.id} ${login.id}`)
+    // Changing the password of an account it created is the use it was allowed.
+    if (login.isChanging) this.#once.delete(`use ${agent.id} ${login.id}`)
     this.#onChange()
   }
 
   /** Takes away the questions that the person has answered for good. */
   settle(): void {
     if (this.#isDisposed()) return
-    const settled = this.#pending.filter(({ prompt: { kind, origin } }) => {
-      if (kind === 'files') return this.maySend(origin)
-      return this.#allowsAll() && (kind === 'use' || kind === 'new')
-    })
-    for (const pending of settled) {
+    for (const pending of this.#pending.filter(({ covered }) => covered())) {
       this.#close(pending)
     }
   }
@@ -473,23 +532,22 @@ export class LoginDesk {
     if (this.#isDisposed()) return 'no'
     if (this.maySend(origin)) return 'yes'
     const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
-    const allowed = (): boolean => this.#now.has(key) || this.maySend(origin)
+    const allowed = (): boolean => this.#onceFor(key) !== null || this.maySend(origin)
     const outcome = await this.#ask(key, allowed, waitMs, {
       target,
+      covered: () => this.maySend(origin),
       prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
       answer: ({ type }) => {
         if (this.#isDisposed()) return Promise.resolve()
-        if (type === 'always') {
-          this.#fileRules.takeFiles(origin)
-          this.settle()
-        } else this.#now.add(key)
+        if (type === 'always') this.#fileRules.takeFiles(origin)
+        else this.#allowOnce(key)
         return Promise.resolve()
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
       },
     })
-    this.#now.delete(key)
+    this.#once.delete(key)
     return outcome
   }
 
@@ -519,6 +577,7 @@ export class LoginDesk {
     }
     return this.#ask(key, added, waitMs, {
       target,
+      covered: () => false,
       prompt: {
         kind: 'add',
         agentId: agent.id,
@@ -556,10 +615,10 @@ export class LoginDesk {
           }
           return
         }
-        const { username, password } = answer
+        const { username, password, allowAgents } = answer
         const login = await this.#vault.save({ ...form, username, password })
         if (this.#isDisposed() || !context.isActive()) return
-        await this.#vault.allow(login.id, agent)
+        await this.#letSignIn(agent, login, allowAgents, target)
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyAdd(form.name), target)
@@ -569,7 +628,8 @@ export class LoginDesk {
 
   async save(
     form: LoginForm,
-    allowAgent: boolean,
+    /** Every agent may go on signing in on that site, not only the one that asked, this time. */
+    allowAgents: boolean,
     options?: { readonly consumeDraft?: boolean; readonly windowId?: number },
   ): Promise<boolean> {
     if (this.#isDisposed()) return false
@@ -584,9 +644,9 @@ export class LoginDesk {
     if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
       this.#drafts.delete(draft.windowId)
       consumed = true
-      if (allowAgent && login.origin === draft.form.origin) {
+      if (login.origin === draft.form.origin) {
         try {
-          await this.#vault.allow(login.id, draft.agent)
+          await this.#letSignIn(draft.agent, login, allowAgents, draft.target)
         } catch (error) {
           draft.dropped = true
           draft.wake()
@@ -599,6 +659,7 @@ export class LoginDesk {
       }
       draft.wake()
     }
+    this.settle()
     this.#onChange()
     return consumed
   }
@@ -714,22 +775,95 @@ export class LoginDesk {
     )
   }
 
-  /** Also ends what was allowed "for now" on the account, or the agent would go on using it. */
-  async revoke(id: string, agent: string): Promise<void> {
+  /** Also ends the "just this time" it covered, or the agent would go on with it. */
+  async removePermission(id: string): Promise<void> {
     if (this.#isDisposed()) return
-    await this.#vault.revoke(id, agent)
-    this.#endNow(id)
+    const removed = this.#vault.permissions().find((permission) => permission.id === id)
+    await this.#vault.removePermission(id)
+    if (!removed) return
+    const { origin, account } = removed
+    const ids = account ? [account.id] : this.#vault.list(origin).map((login) => login.id)
+    for (const login of ids) this.#endNow(login)
+    this.#endNow(origin)
+    this.#onChange()
   }
 
-  #endNow(id: string): void {
-    for (const key of this.#now) if (key.endsWith(` ${id}`)) this.#now.delete(key)
+  #endNow(subject: string): void {
+    for (const key of this.#once.keys()) {
+      if (key.endsWith(` ${subject}`)) this.#once.delete(key)
+    }
+  }
+
+  /** The one place that says what an agent may do without being asked. */
+  #may(
+    agent: Agent,
+    deed: { action: 'sign-in'; login: LoginInfo } | { action: 'create'; origin: string },
+  ): boolean {
+    const level = this.#level()
+    if (deed.action === 'create') {
+      const { origin } = deed
+      return (
+        level === 'create' ||
+        this.#vault.isSiteAllowed(origin, 'create') ||
+        this.#vault.mayAdd(origin, agent)
+      )
+    }
+    const { id, origin, byAgent } = deed.login
+    return (
+      level !== 'ask' ||
+      this.#vault.isSiteAllowed(origin, 'sign-in') ||
+      (byAgent && this.#vault.isSiteAllowed(origin, 'create')) ||
+      this.#vault.isAllowed(id, agent)
+    )
+  }
+
+  #onceFor(key: string): Once | null {
+    const once = this.#once.get(key)
+    if (!once) return null
+    if (once.busy || once.until > Date.now()) return once
+    this.#once.delete(key)
+    return null
+  }
+
+  #allowOnce(key: string): void {
+    if (this.#isDisposed()) return
+    this.#once.set(key, { until: Date.now() + ONCE_LASTS, busy: false })
+  }
+
+  /** What "just this time" or "always on this site" gives. */
+  async #grant(
+    type: LoginAnswer['type'],
+    key: string,
+    origin: string,
+    action: AgentAction,
+    target: LoginPromptTarget | undefined,
+  ): Promise<void> {
+    if (type === 'always' && target?.isPrivate !== true) {
+      await this.#vault.allowSite(origin, action)
+    } else this.#allowOnce(key)
+  }
+
+  /** For the account the person saved because an agent asked for it. */
+  #letSignIn(
+    agent: Agent,
+    login: LoginInfo,
+    allowAgents: boolean,
+    target: LoginPromptTarget | undefined,
+  ): Promise<void> {
+    return this.#grant(
+      allowAgents ? 'always' : 'now',
+      `use ${agent.id} ${login.id}`,
+      login.origin,
+      'sign-in',
+      target,
+    )
   }
 
   /** "For now" ends when the agent leaves, and so do its questions and active drafts. */
   forget(agentId: string): void {
     if (this.#isDisposed()) return
-    for (const keys of [this.#now, this.#addsAlways]) {
-      for (const key of keys) if (key.split(' ')[1] === agentId) keys.delete(key)
+    for (const key of this.#once.keys()) {
+      if (key.split(' ')[1] === agentId) this.#once.delete(key)
     }
     for (const [id, agent] of this.#unproven) if (agent === agentId) this.#unproven.delete(id)
     for (const pending of this.#pending.filter(({ key }) => key.split(' ')[1] === agentId)) {
@@ -747,8 +881,7 @@ export class LoginDesk {
     this.#pending = []
     const drafts = [...this.#drafts.values()]
     this.#drafts.clear()
-    this.#now.clear()
-    this.#addsAlways.clear()
+    this.#once.clear()
     this.#unproven.clear()
     this.#refused.clear()
     for (const draft of drafts) {
@@ -781,12 +914,12 @@ export class LoginDesk {
     key: string,
     met: () => boolean,
     waitMs: number,
-    { prompt, answer, notify, target }: Ask,
+    { prompt, answer, notify, target, covered }: Ask,
   ): Promise<Outcome> {
     if (this.#isDisposed() || this.#isRefused(key)) return 'no'
     let asked = this.#pending.find((pending) => pending.key === key)
     if (!asked) {
-      asked = this.#add(key, prompt, answer, target)
+      asked = this.#add(key, prompt, answer, target, covered)
       notify()
     } else if (addTarget(asked.targets, target)) {
       this.#onChange()
@@ -828,12 +961,14 @@ export class LoginDesk {
     prompt: Question,
     answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>,
     target?: LoginPromptTarget,
+    covered: () => boolean = () => false,
   ): Pending {
     const { promise, resolve } = Promise.withResolvers<undefined>()
     const pending: Pending = {
       key,
       targets: makeTargets(target),
       cancelled: false,
+      covered,
       answer,
       prompt: { ...prompt, id: this.#nextId++ },
       done: promise,
@@ -881,6 +1016,7 @@ interface Ask {
   prompt: Question
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   notify: () => void
+  covered: () => boolean
   target?: LoginPromptTarget | undefined
 }
 type WithoutId<Prompt> = Prompt extends unknown ? Omit<Prompt, 'id'> : never

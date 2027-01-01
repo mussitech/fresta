@@ -27,13 +27,13 @@ function wordsOf(
 ): { title: string; why: string } {
   switch (prompt.kind) {
     case 'use':
-      return { title: ask.use(agent), why: ask.useWhy(agent) }
+      return { title: ask.use(agent), why: `${ask.useWhy(agent)} ${ask.useAlways}` }
     case 'files':
       return { title: ask.files(agent, prompt.paths.length), why: ask.filesWhy }
     case 'add':
       return { title: ask.add(agent), why: ask.addWhy(agent) }
     case 'new':
-      return { title: ask.new(agent), why: ask.newWhy(agent) }
+      return { title: ask.new(agent), why: `${ask.newWhy(agent)} ${ask.newAlways}` }
     case 'change':
       return { title: ask.change(agent), why: ask.changeWhy(agent) }
   }
@@ -118,8 +118,8 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       ) : (
         <footer>
           {button(ask.deny, 'no')}
-          {prompt.kind === 'use' && button(ask.always, 'always')}
-          {(prompt.kind === 'new' || prompt.kind === 'files') && button(ask.alwaysHere, 'always')}
+          {(prompt.kind === 'use' || prompt.kind === 'new') && button(ask.always, 'always')}
+          {prompt.kind === 'files' && button(ask.alwaysHere, 'always')}
           {button(ask.yes[prompt.kind], 'now', 'primary')}
         </footer>
       )}

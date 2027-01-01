@@ -25,9 +25,13 @@ reproduce it. Only the latest release gets fixes.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
-- **Permission is per account, program and project folder.** Another folder with the same name asks again.
-  You can turn the question off for all accounts in Settings, **Agents**. Then any program that connects
-  can sign in with any of them.
+- **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
+  password change, by the agent that asked. **"Always on this site" is broad:** every program that
+  connects, in every folder, with every account of that site, also ones saved later. It is kept in the
+  vault, dated, and you can take it back; one given in a private tab is not kept. Permissions from 1.1.0
+  stay with their account, program and folder. Settings, **Agents**, can turn the question off on all
+  sites, for signing in only or also for creating accounts. Changing the password of an account you saved
+  yourself is always asked.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
   file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
   file, until you take that back in Settings, **Privacy**.

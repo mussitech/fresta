@@ -6,6 +6,8 @@ import {
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
+  permissionsToUse,
+  type AgentPermission,
 } from '../shared/logins.ts'
 import type { ImportPasswordsResult } from '../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
@@ -334,12 +336,14 @@ function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
 interface Props {
   isOpen: boolean
   logins: LoginInfo[]
+  permissions: AgentPermission[]
+  isOpenToAll: boolean
   sites: SiteInfo[]
   /** An account an agent asked for. */
   draft: LoginForm | null
 }
 
-export function Accounts({ isOpen, logins, sites, draft }: Props) {
+export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAll }: Props) {
   const { accounts: words, common, siteForm } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
@@ -423,7 +427,8 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
           key={`${form.origin} ${form.name}`}
           start={form}
           sites={sites}
-          allowed={saved?.allowed ?? []}
+          permissions={saved ? permissionsToUse(permissions, saved) : []}
+          isOpenToAll={isOpenToAll}
           isAsked={draft !== null}
           onClose={close}
         />

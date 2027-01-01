@@ -13,6 +13,7 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
   const isReady = useReady()
   const [username, setUsername] = useState(prompt.username)
   const [password, setPassword] = useState('')
+  const [allowAgents, setAllowAgents] = useState(false)
   const [error, setError] = useState('')
   const answer = (given: { type: 'no' | 'now' } | { type: 'fill' }): void => {
     if (!isReady) return
@@ -20,7 +21,7 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
       .run({
         type: 'answer-login',
         id: prompt.id,
-        answer: given.type === 'fill' ? { type: 'fill', username, password } : given,
+        answer: given.type === 'fill' ? { type: 'fill', username, password, allowAgents } : given,
       })
       .catch((failure: unknown) => {
         setError(messageOf(failure))
@@ -56,6 +57,16 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
           setPassword(event.target.value)
         }}
       />
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={allowAgents}
+          onChange={(event) => {
+            setAllowAgents(event.target.checked)
+          }}
+        />
+        {words.allowAgents}
+      </label>
       {error && <p role="alert">{error}</p>}
       <footer>
         <button

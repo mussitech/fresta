@@ -14,8 +14,12 @@ export type SearchEngine = keyof typeof SEARCH_ENGINES
 /** The tabs of last time, or the home page. */
 export type StartWith = 'tabs' | 'home'
 
-/** Whether an agent has to ask before it uses a saved account for the first time. */
-export type AgentAccounts = 'ask' | 'allow'
+/**
+ * What agents do with accounts without asking: nothing, signing in, or also creating accounts. The
+ * open levels have names that 1.1.0 does not know, so that going back to it asks again.
+ */
+export const AGENT_ACCOUNT_LEVELS = ['ask', 'sign-in', 'create'] as const
+export type AgentAccounts = (typeof AGENT_ACCOUNT_LEVELS)[number]
 
 /** Whether the browser looks for new versions by itself. */
 export type UpdateCheck = 'auto' | 'manual'
@@ -180,6 +184,10 @@ const isHudCorner = (value: unknown): value is HudCorner =>
 export const isAgentAttentionMode = (value: unknown): value is AgentAttentionMode =>
   AGENT_ATTENTION_MODES.some((mode) => mode === value)
 
+/** 'allow' is what 1.1.0 stored, and its screen only spoke of signing in. Anything unknown asks. */
+const agentAccountsOf = (value: unknown): AgentAccounts =>
+  value === 'allow' ? 'sign-in' : (AGENT_ACCOUNT_LEVELS.find((level) => level === value) ?? 'ask')
+
 /** Reads global app settings from an untrusted value, falling back field by field. */
 export function parseAppSettings(
   value: unknown,
@@ -226,9 +234,7 @@ export function parseProfileSettings(
       raw.startWith === 'tabs' || raw.startWith === 'home' ? raw.startWith : fallback.startWith,
     homePage: typeof raw.homePage === 'string' ? raw.homePage.trim() : fallback.homePage,
     agentAccounts:
-      raw.agentAccounts === 'ask' || raw.agentAccounts === 'allow'
-        ? raw.agentAccounts
-        : fallback.agentAccounts,
+      raw.agentAccounts === undefined ? fallback.agentAccounts : agentAccountsOf(raw.agentAccounts),
     adBlock: typeof raw.adBlock === 'boolean' ? raw.adBlock : fallback.adBlock,
     adBlockAllow: Array.isArray(raw.adBlockAllow)
       ? parseAdBlockAllow(raw.adBlockAllow)

@@ -1,6 +1,6 @@
 import type { LoginInfo } from '../../shared/logins.ts'
 import { generatePassword } from '../vault/generate-password.ts'
-import type { LoginDesk } from '../vault/login-desk.ts'
+import type { LoginDesk, LoginPromptTarget } from '../vault/login-desk.ts'
 import type { Vault } from '../vault/vault.ts'
 import { AgentError } from './agent-error.ts'
 import type { AgentPage } from './agent-page.ts'
@@ -50,9 +50,8 @@ export class NewPasswords {
     agent: Agent,
     { origin, account: name, username = '' }: Wanted,
     login: LoginInfo | null,
-    tabId?: number,
+    target?: LoginPromptTarget,
   ): Promise<LoginInfo | null> {
-    const target = tabId !== undefined ? { tabId } : undefined
     if (login) {
       mustBeYes(
         await this.#desk.allowChange(agent, login, HUMAN_WAIT, target),
@@ -76,7 +75,7 @@ export class NewPasswords {
     mustBeYes(
       await this.#desk.allowNew(agent, { origin, name, username }, HUMAN_WAIT, target),
       `create an account on ${origin}`,
-      `Nobody can see this hidden browser. The person has to allow it once with its window open, or all accounts in Settings, Agents.`,
+      `Nobody can see this hidden browser. The person has to allow it with its window open, or let agents create accounts in Settings, Agents.`,
     )
     return known
   }
@@ -109,7 +108,11 @@ export class NewPasswords {
         code: '',
       })
     }
-    if (!login) throw new AgentError('The account is no longer there.')
+    if (!login) {
+      throw new AgentError(
+        'The person allowed one account, and it is not this one. Call set_password again to ask.',
+      )
+    }
     const current = change ? (before?.password ?? '') : ''
     if (current !== '') this.#given.add(current, origins)
     const password: NewPassword = { isChange: change, origins, current, fresh }

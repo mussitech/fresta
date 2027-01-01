@@ -3,7 +3,7 @@ import type { AgentState } from '../shared/agents.ts'
 import type { BookmarkItem } from '../shared/bookmarks.ts'
 import type { DownloadsSummary } from '../shared/downloads.ts'
 import { EXTENSIONS_ENABLED } from '../shared/extensions.ts'
-import type { LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
+import type { AgentPermission, LoginForm, LoginInfo, SiteInfo } from '../shared/logins.ts'
 import type { ProfileSummary } from '../shared/profiles.ts'
 import {
   activeSettingsSection,
@@ -45,6 +45,7 @@ interface Props {
   logins: LoginInfo[]
   sites: SiteInfo[]
   siteRules: SiteRule[]
+  agentPermissions: AgentPermission[]
   /** An account an agent asked for: shown first, whatever was open. */
   draft: LoginForm | null
   agents: AgentState[]
@@ -74,6 +75,7 @@ export function SettingsScreen({
   hidden,
   section,
   siteRules,
+  agentPermissions,
   settings,
   accountsOpen,
   logins,
@@ -99,7 +101,16 @@ export function SettingsScreen({
       title: common.accounts,
       icon: KEY,
       count: logins.length,
-      show: () => <Accounts isOpen={accountsOpen} logins={logins} sites={sites} draft={draft} />,
+      show: () => (
+        <Accounts
+          isOpen={accountsOpen}
+          logins={logins}
+          sites={sites}
+          draft={draft}
+          permissions={agentPermissions}
+          isOpenToAll={settings.agentAccounts !== 'ask'}
+        />
+      ),
     },
     agents: {
       group: 'access',

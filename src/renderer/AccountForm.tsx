@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { siteOf, type LoginForm, type SiteInfo } from '../shared/logins.ts'
+import { siteOf, type AgentPermission, type LoginForm, type SiteInfo } from '../shared/logins.ts'
 import { CLOSE } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -10,34 +10,38 @@ import { useText } from './text.ts'
 interface Props {
   start: LoginForm
   sites: SiteInfo[]
-  /** The agents that use it without asking. */
-  allowed: string[]
+  /** What lets agents use it without asking. */
+  permissions: AgentPermission[]
+  /** Settings, Agents, lets every agent sign in without asking. */
+  isOpenToAll: boolean
   /** Whether an agent is waiting for this account. */
   isAsked: boolean
   onClose: () => void
 }
 
 /** Takes effect at once: it does not wait for the form to be saved. */
-function Grants({ id, allowed }: { id: string; allowed: string[] }) {
+function Grants({ permissions }: { permissions: AgentPermission[] }) {
   const { accountForm: words } = useText()
-  if (allowed.length === 0) return null
+  if (permissions.length === 0) return null
   return (
     <ul className="wide grants">
-      {allowed.map((agent) => {
-        const [name = agent, ...project] = agent.split(' in ')
+      {permissions.map(({ id, action, agent }) => {
+        const [name = '', ...project] = (agent ?? words.allAgents).split(' in ')
+        const covers = action === 'create' ? words.mayCreate : words.anyAccount
+        const detail = agent === null ? covers : project.join(' in ')
         return (
-          <li key={agent}>
+          <li key={id}>
             <Monogram host={name} />
             <span className="grant">
-              <strong className="label">{name}</strong>
-              <small className="label">{project.join(' in ')}</small>
+              <strong className="label">{agent === null ? words.allAgents : name}</strong>
+              <small className="label">{detail}</small>
             </span>
             <button
               type="button"
               className="icon remove"
-              aria-label={words.revoke(name)}
+              aria-label={words.revoke(agent === null ? words.allAgents : name)}
               title={words.revokeHint}
-              onClick={() => void window.browser.run({ type: 'revoke-login', id, agent })}
+              onClick={() => void window.browser.run({ type: 'remove-agent-permission', id })}
             >
               {CLOSE}
             </button>
@@ -49,7 +53,7 @@ function Grants({ id, allowed }: { id: string; allowed: string[] }) {
 }
 
 /** Adds an account, or edits the one whose id is in `start`. */
-export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) {
+export function AccountForm({ start, sites, permissions, isOpenToAll, isAsked, onClose }: Props) {
   const { accountForm: words, common } = useText()
   const [form, setForm] = useState(start)
   const origin = siteOf(form.origin) ?? ''
@@ -57,7 +61,7 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
   // What was typed is for one site: with the address of another, that one's details show instead.
   const [typed, setTyped] = useState<{ site: string | undefined; text: SiteText } | null>(null)
   const siteText = typed && typed.site === known?.origin ? typed.text : null
-  const [allowAgent, setAllowAgent] = useState(true)
+  const [allowAgent, setAllowAgent] = useState(false)
   const [error, setError] = useState('')
   const isEdit = start.id !== undefined
   const kept = isEdit ? words.keepSaved : ''
@@ -162,9 +166,15 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
         <>
           <div className="wide form-part">
             <h2>{words.agentAccess}</h2>
-            <small>{allowed.length > 0 ? words.someAllowed : words.noneAllowed}</small>
+            <small>
+              {isOpenToAll
+                ? words.openToAll
+                : permissions.length > 0
+                  ? words.someAllowed
+                  : words.noneAllowed}
+            </small>
           </div>
-          <Grants id={start.id} allowed={allowed} />
+          <Grants permissions={permissions} />
         </>
       )}
       {isAsked && (
@@ -176,7 +186,7 @@ export function AccountForm({ start, sites, allowed, isAsked, onClose }: Props) 
               setAllowAgent(event.target.checked)
             }}
           />
-          {words.allowAsker}
+          {words.allowAgents}
         </label>
       )}
       <div className="actions wide">

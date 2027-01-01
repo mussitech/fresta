@@ -1,0 +1,470 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import { Vault, type Cipher } from '../src/main/vault/vault.ts'
+import { permissionsToUse, type AgentPermission, type LoginInfo } from '../src/shared/logins.ts'
+import { parseProfileSettings, type AgentAccounts } from '../src/shared/settings.ts'
+
+/** Stands in for the system's keystore. */
+const cipher: Cipher = {
+  problem: () => Promise.resolve(null),
+  encrypt: (text) => Promise.resolve(Buffer.from(Buffer.from(text).map((byte) => byte ^ 0x5a))),
+  decrypt: (data) => Promise.resolve(Buffer.from(data.map((byte) => byte ^ 0x5a)).toString()),
+}
+const site = 'https://shop.test'
+const form = {
+  origin: site,
+  name: 'admin',
+  username: 'ana@shop.test',
+  kind: 'password' as const,
+  password: 'correct horse',
+  code: 'gezd gnbv gy3t qojq',
+}
+const claude = {
+  id: 'agent-1',
+  client: 'claude-code',
+  folder: '~/shop',
+  name: 'Claude',
+  title: 'Claude',
+}
+const codex = { id: 'agent-2', client: 'codex', folder: '~/other', name: 'Codex', title: 'Codex' }
+const wanted = { origin: site, name: 'buyer', username: 'b@shop.test' }
+const newAccount = { ...form, ...wanted, password: 'made up secret', code: '' }
+const NOW = Date.UTC(2027, 0, 1)
+/** Long enough for any "just this time" to be over. */
+const LATER = 60 * 60_000
+
+interface Setup {
+  path: string
+  vault: Vault
+  desk: LoginDesk
+  level: { value: AgentAccounts }
+}
+
+function setup(t: TestContext, path?: string): Setup {
+  let own = path
+  if (own === undefined) {
+    const dir = mkdtempSync(join(tmpdir(), 'fresta-perm-'))
+    t.after(() => {
+      rmSync(dir, { recursive: true, force: true })
+    })
+    own = join(dir, 'accounts')
+  }
+  const vault = new Vault(own, cipher)
+  const level: Setup['level'] = { value: 'ask' }
+  const desk = new LoginDesk(
+    vault,
+    () => undefined,
+    () => undefined,
+    () => level.value,
+    { takesFiles: () => false, takeFiles: () => undefined },
+  )
+  t.after(() => {
+    desk.dispose()
+  })
+  return { path: own, vault, desk, level }
+}
+
+/** Answers the question on screen. */
+async function answer(desk: LoginDesk, type: 'no' | 'now' | 'always'): Promise<void> {
+  const { prompt } = desk
+  assert.ok(prompt, 'there is a question')
+  await desk.answer(prompt.id, { type })
+}
+
+/** Whether a sign-in may start without a question, leaving no question behind. */
+async function asks(desk: LoginDesk, agent: typeof claude, login: LoginInfo): Promise<boolean> {
+  return (await desk.allow(agent, login, 0)) === 'waiting'
+}
+
+function signIn(desk: LoginDesk, agent: typeof claude, login: LoginInfo, isComplete = true): void {
+  const end = desk.startSignIn(agent, login)
+  assert.ok(end, 'the sign-in may start')
+  end(isComplete)
+}
+
+const withoutId = ({
+  origin,
+  action,
+  agent,
+  account,
+  at,
+}: AgentPermission): Omit<AgentPermission, 'id'> => ({ origin, action, agent, account, at })
+
+const byName = (vault: Vault, name: string): LoginInfo => {
+  const login = vault.list().find((one) => one.name === name)
+  assert.ok(login, name)
+  return login
+}
+
+void test('A1 A5: nothing may start before a yes, and a no gives no sign-in', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  assert.equal(await desk.allow(claude, login, 0), 'waiting')
+  assert.equal(desk.startSignIn(claude, login), null)
+  await answer(desk, 'no')
+  assert.equal(await desk.allow(claude, login, 0), 'no')
+  assert.equal(desk.startSignIn(claude, login), null)
+  // Unanswered is not a yes either, and it can be asked again.
+  assert.equal(await desk.allow(codex, login, 0), 'waiting')
+  assert.equal(await desk.allow(codex, login, 0), 'waiting')
+})
+
+void test('A2: "just this time" is one complete sign-in, retries included', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW })
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  assert.equal(await desk.allow(claude, login, 0), 'waiting')
+  await answer(desk, 'now')
+  assert.equal(await desk.allow(claude, login, 0), 'yes')
+  assert.ok(await asks(desk, codex, login), 'only the agent that asked')
+  await answer(desk, 'no')
+
+  const first = desk.startSignIn(claude, login)
+  assert.ok(first)
+  assert.equal(desk.startSignIn(claude, login), null, 'not two sign-ins at once')
+  first(false)
+  assert.equal(await desk.allow(claude, login, 0), 'yes', 'a retry does not ask twice')
+  signIn(desk, claude, login)
+  assert.equal(desk.startSignIn(claude, login), null)
+  assert.ok(await asks(desk, claude, login), 'the next sign-in asks')
+})
+
+void test('A2: a "just this time" that never completes runs out', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW })
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  await desk.allow(claude, login, 0)
+  await answer(desk, 'now')
+  signIn(desk, claude, login, false)
+  t.mock.timers.setTime(NOW + LATER)
+  assert.equal(desk.startSignIn(claude, login), null)
+  assert.ok(await asks(desk, claude, login))
+})
+
+void test('A3 A4 D1: "always" is the site: every agent and project, later accounts too', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW })
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  await vault.saveSite({ origin: site, group: '', env: '', domains: ['auth.shop.test'] })
+  await desk.allow(claude, login, 0)
+  await answer(desk, 'always')
+  const later = await vault.save({ ...form, name: 'later', username: 'l@shop.test' })
+  assert.equal(await desk.allow(codex, later, 0), 'yes')
+  signIn(desk, codex, later)
+  signIn(desk, codex, later)
+  assert.equal(vault.isSiteAllowed('https://auth.shop.test', 'sign-in'), true)
+  assert.equal(vault.isSiteAllowed(site, 'create'), false, 'signing in is not creating')
+  for (const origin of ['https://other.test', 'https://x.shop.test', 'http://shop.test']) {
+    const other = await vault.save({ ...form, origin })
+    assert.ok(await asks(desk, claude, other), origin)
+    await answer(desk, 'no')
+  }
+  assert.deepEqual(vault.permissions().map(withoutId), [
+    { origin: site, action: 'sign-in', agent: null, account: null, at: NOW },
+  ])
+})
+
+void test('A6 A7 D3 D4: each level covers what it says, and releases only that', async (t) => {
+  const { vault, desk, level } = setup(t)
+  const login = await vault.save(form)
+  const use = desk.allow(claude, login, 1000)
+  const create = desk.allowNew(claude, wanted, 1000)
+  const change = desk.allowChange(claude, login, 1000)
+  level.value = 'sign-in'
+  desk.settle()
+  assert.equal(await use, 'yes')
+  assert.deepEqual(
+    desk.pendingAgentPrompts().length,
+    2,
+    'creating and changing the password still ask',
+  )
+  level.value = 'create'
+  desk.settle()
+  assert.equal(await create, 'yes')
+  assert.equal(desk.prompt?.kind, 'change', 'A10: at every level')
+  await answer(desk, 'no')
+  assert.equal(await change, 'no')
+  assert.ok(await desk.create(claude, newAccount))
+  level.value = 'ask'
+  desk.settle()
+  assert.equal(desk.startSignIn(claude, login), null, 'lowering asks at the next use')
+  assert.ok(await asks(desk, claude, login))
+})
+
+void test('A8: "just this time" creates one account, and that agent signs in to it', async (t) => {
+  const { vault, desk } = setup(t)
+  assert.equal(await desk.create(claude, newAccount), null, 'not before a yes')
+  await desk.allowNew(claude, wanted, 0)
+  await answer(desk, 'now')
+  const login = await desk.create(claude, newAccount)
+  assert.ok(login)
+  // The site refuses it: it was not created, so trying again does not ask.
+  await desk.settlePassword(claude, login, false)
+  assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
+  const again = await desk.create(claude, newAccount)
+  assert.ok(again)
+  const second = { ...newAccount, name: 'second' }
+  assert.equal(await desk.create(claude, second), null, 'one account only')
+  await desk.settlePassword(claude, again, true)
+  assert.equal(await desk.allowNew(claude, { ...wanted, name: 'second' }, 0), 'waiting')
+  await answer(desk, 'no')
+  assert.equal(await desk.allow(claude, again, 0), 'yes')
+  assert.ok(await asks(desk, codex, byName(vault, 'buyer')))
+})
+
+void test('A8: two accounts at once do not fit in one "just this time"', async (t) => {
+  const { vault, desk } = setup(t)
+  await desk.allowNew(claude, wanted, 0)
+  await answer(desk, 'now')
+  const both = await Promise.all([
+    desk.create(claude, newAccount),
+    desk.create(claude, { ...newAccount, name: 'second' }),
+  ])
+  assert.equal(both[1], null)
+  assert.equal(vault.list().length, 1)
+})
+
+void test('A9: the create grant covers every agent, and only the accounts agents created', async (t) => {
+  const { vault, desk } = setup(t)
+  const own = await vault.save(form)
+  await desk.allowNew(claude, wanted, 0)
+  await answer(desk, 'always')
+  assert.ok(await desk.create(claude, newAccount))
+  assert.ok(await desk.create(codex, { ...newAccount, name: 'second' }))
+  const theirs = byName(vault, 'buyer')
+  assert.equal(await desk.allow(codex, theirs, 0), 'yes')
+  assert.equal(await desk.allowChange(codex, theirs, 0), 'yes', 'A11: follows signing in')
+  assert.ok(await asks(desk, claude, own), "the person's account still asks")
+  assert.equal(await desk.allowNew(claude, { ...wanted, origin: 'https://b.test' }, 0), 'waiting')
+  // With the password typed again, or another username, it is the person's.
+  await vault.save({ ...newAccount, id: theirs.id, password: '', username: 'mine@shop.test' })
+  assert.equal(byName(vault, 'buyer').byAgent, false)
+  assert.ok(await asks(desk, codex, byName(vault, 'buyer')))
+})
+
+void test('A10 A11: a password change asks for the person, and follows signing in for an agent', async (t) => {
+  const { vault, desk, level } = setup(t)
+  level.value = 'create'
+  const own = await vault.save(form)
+  await vault.allowSite(site, 'sign-in')
+  assert.equal(await desk.allowChange(claude, own, 0), 'waiting')
+  await answer(desk, 'now')
+  assert.equal(await desk.allowChange(claude, own, 0), 'yes')
+  await desk.settlePassword(claude, own, true)
+  assert.equal(await desk.allowChange(claude, own, 0), 'waiting', 'one change')
+  await answer(desk, 'no')
+  const made = await desk.create(claude, newAccount)
+  assert.ok(made)
+  assert.equal(await desk.allowChange(codex, made, 0), 'yes')
+})
+
+void test('A11: "just this time" on an agent account is spent by the change', async (t) => {
+  const { vault, desk } = setup(t)
+  const made = await vault.save(newAccount, true)
+  assert.equal(await desk.allowChange(claude, made, 0), 'waiting')
+  await answer(desk, 'now')
+  await vault.setNext(made.id, 'another secret')
+  await desk.settlePassword(claude, byName(vault, 'buyer'), true)
+  assert.ok(await asks(desk, claude, byName(vault, 'buyer')))
+})
+
+void test('A12: the account the person saves for an agent, for all agents or this time', async (t) => {
+  const { vault, desk } = setup(t)
+  const fill = async (name: string, origin: string, allowAgents: boolean): Promise<LoginInfo> => {
+    const asked = desk.request(claude, { ...form, origin, name, password: '' }, 1000)
+    const { prompt } = desk
+    assert.ok(prompt)
+    await desk.answer(prompt.id, {
+      type: 'fill',
+      username: 'u@shop.test',
+      password: 'typed',
+      allowAgents,
+    })
+    assert.equal(await asked, 'yes')
+    return byName(vault, name)
+  }
+  const once = await fill('once', 'https://once.test', false)
+  assert.ok(await asks(desk, codex, once))
+  await answer(desk, 'no')
+  signIn(desk, claude, once)
+  assert.ok(await asks(desk, claude, once))
+  await answer(desk, 'no')
+
+  const all = await fill('all', site, true)
+  assert.equal(await desk.allow(codex, all, 0), 'yes')
+
+  // The same choice on the full form, which Settings shows.
+  const asked = desk.request(claude, { ...form, origin: 'https://form.test', password: '' }, 1000)
+  await answer(desk, 'now')
+  await desk.save({ ...form, origin: 'https://form.test' }, false, { windowId: 0 })
+  assert.equal(await asked, 'yes')
+  const saved = vault.list('https://form.test')[0]
+  assert.ok(saved)
+  assert.equal(await desk.allow(claude, saved, 0), 'yes')
+  assert.equal(vault.isSiteAllowed('https://form.test', 'sign-in'), false)
+})
+
+void test('D5: "always" settles the others waiting, "just this time" only its own', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const first = desk.allow(claude, login, 1000)
+  const second = desk.allow(codex, login, 0)
+  await answer(desk, 'now')
+  assert.equal(await first, 'yes')
+  assert.equal(await second, 'waiting')
+  const third = desk.allow({ ...claude, id: 'agent-3' }, login, 1000)
+  await answer(desk, 'always')
+  assert.equal(await third, 'yes')
+  assert.equal(desk.prompt, null)
+})
+
+void test('D10: "always" from a private tab is not written to disk', async (t) => {
+  const { path, vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const before = readFileSync(path)
+  await desk.allow(claude, login, 0, { tabId: 7, isPrivate: true })
+  await answer(desk, 'always')
+  assert.deepEqual(readFileSync(path), before)
+  assert.equal(await desk.allow(claude, login, 0), 'yes', 'it counts as this time')
+})
+
+void test('D2: removing a permission works at once and ends what was for now', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  await desk.allow(claude, login, 0)
+  await answer(desk, 'now')
+  await vault.allowSite(site, 'sign-in')
+  const [permission] = vault.permissions()
+  assert.ok(permission)
+  await desk.removePermission(permission.id)
+  assert.deepEqual(vault.permissions(), [])
+  assert.equal(desk.startSignIn(claude, login), null)
+  assert.ok(await asks(desk, claude, login))
+})
+
+/** A vault as 1.1.0 wrote it: grants per account, program and folder, with no date. */
+async function oldVault(path: string, canAdd: boolean): Promise<void> {
+  const label = 'Claude in ~/shop'
+  const grant = { client: claude.client, folder: claude.folder, label, ...(canAdd && { canAdd }) }
+  const login = { ...form, id: 'old-1', code: '', grants: [grant] }
+  writeFileSync(path, await cipher.encrypt(JSON.stringify({ version: 1, logins: [login] })))
+}
+
+void test('E2: an old grant keeps covering that account, program and folder only, undated', async (t) => {
+  const { path } = setup(t)
+  await oldVault(path, false)
+  const { vault, desk } = setup(t, path)
+  await vault.ready
+  const login = byName(vault, 'admin')
+  const other = await vault.save({ ...form, name: 'two', username: 't@shop.test' })
+  assert.equal(await desk.allow(claude, login, 0), 'yes')
+  assert.ok(await asks(desk, { ...claude, folder: '~/else' }, login))
+  assert.ok(await asks(desk, { ...claude, client: 'codex' }, login))
+  assert.ok(await asks(desk, claude, other))
+  assert.equal(await desk.allowNew(claude, wanted, 0), 'waiting')
+  assert.deepEqual(vault.permissions().map(withoutId), [
+    {
+      origin: site,
+      action: 'sign-in',
+      agent: 'Claude in ~/shop',
+      account: { id: 'old-1', name: 'admin' },
+      at: null,
+    },
+  ])
+})
+
+void test('E3: an old create grant keeps covering that program and folder only', async (t) => {
+  const { path } = setup(t)
+  await oldVault(path, true)
+  const { vault, desk } = setup(t, path)
+  await vault.ready
+  assert.equal(await desk.allowNew(claude, wanted, 0), 'yes')
+  assert.equal(await desk.allowNew(codex, wanted, 0), 'waiting')
+  const made = await desk.create(claude, newAccount)
+  assert.ok(made)
+  assert.ok(await asks(desk, codex, made), 'not widened to the site')
+  const create = vault.permissions().find(({ action }) => action === 'create')
+  assert.ok(create)
+  await desk.removePermission(create.id)
+  assert.equal(vault.isAllowed('old-1', claude), true, 'signing in stays')
+  assert.equal(await desk.allowNew(claude, { ...wanted, name: 'third' }, 0), 'waiting')
+})
+
+void test('E5: the vault stays in the shape 1.1.0 reads, with the site grants apart', async (t) => {
+  const { path, vault } = setup(t)
+  await vault.save(form)
+  await vault.allowSite(site, 'sign-in')
+  const stored: unknown = JSON.parse(await cipher.decrypt(readFileSync(path)))
+  assert.ok(typeof stored === 'object' && stored !== null && 'version' in stored)
+  assert.equal(stored.version, 1)
+  assert.ok('logins' in stored && Array.isArray(stored.logins))
+  // 1.1.0 reads only per-account grants: with none of them, going back asks.
+  assert.match(JSON.stringify(stored.logins), /"grants":\[\]/)
+})
+
+void test('E1 E5 E6: old, new and damaged levels', () => {
+  const level = (agentAccounts: unknown): AgentAccounts =>
+    parseProfileSettings({ agentAccounts }).agentAccounts
+  assert.equal(level('allow'), 'sign-in')
+  assert.equal(level('sign-in'), 'sign-in')
+  assert.equal(level('create'), 'create')
+  for (const damaged of ['all', '', 7, null, {}]) assert.equal(level(damaged), 'ask')
+})
+
+void test('E7: "always" survives a restart, "just this time" does not', async (t) => {
+  const { path, vault, desk } = setup(t)
+  const login = await vault.save(form)
+  const other = await vault.save({ ...form, origin: 'https://b.test' })
+  await desk.allow(claude, login, 0)
+  await answer(desk, 'always')
+  await desk.allow(claude, other, 0)
+  await answer(desk, 'now')
+  const restarted = setup(t, path)
+  await restarted.vault.ready
+  assert.equal(await restarted.desk.allow(codex, login, 0), 'yes')
+  assert.ok(await asks(restarted.desk, claude, other))
+})
+
+void test('A13: a vault that cannot be read signs nobody in and keeps the permissions', async (t) => {
+  const { path, vault } = setup(t)
+  await vault.save(form)
+  await vault.allowSite(site, 'sign-in')
+  const before = readFileSync(path)
+  const locked = new Vault(path, {
+    ...cipher,
+    decrypt: () => Promise.reject(new Error('Keychain denied')),
+  })
+  t.mock.method(console, 'error', () => undefined)
+  await locked.ready
+  assert.equal(locked.isReadable, false)
+  assert.deepEqual(locked.list(), [])
+  await assert.rejects(locked.allowSite(site, 'create'))
+  assert.deepEqual(readFileSync(path), before)
+})
+
+void test('A14: the list of permissions holds no username, password or 2FA key', async (t) => {
+  const { vault, desk } = setup(t)
+  const own = await vault.save(form)
+  await vault.allow(own.id, claude)
+  await vault.allowSite(site, 'create')
+  await desk.create(claude, newAccount)
+  const listed = JSON.stringify(vault.permissions())
+  for (const secret of ['correct horse', 'made up secret', 'gezd', 'ana@', 'b@shop']) {
+    assert.ok(!listed.includes(secret), secret)
+  }
+})
+
+void test('the account editor shows what covers that account', async (t) => {
+  const { vault } = setup(t)
+  const own = await vault.save(form)
+  const other = await vault.save({ ...form, name: 'two' })
+  await vault.allow(other.id, claude)
+  await vault.allowSite(site, 'create')
+  assert.deepEqual(permissionsToUse(vault.permissions(), own), [])
+  assert.equal(permissionsToUse(vault.permissions(), other).length, 1)
+  assert.equal(permissionsToUse(vault.permissions(), { ...own, byAgent: true }).length, 1)
+})

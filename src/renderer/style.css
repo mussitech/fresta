@@ -2486,6 +2486,16 @@ html.hud.compact-hud #root {
   color: var(--text);
   font-size: 14px;
 }
+.ask-fields label.check {
+  display: flex;
+  align-items: flex-start;
+}
+.ask-fields label.check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
 .ask-fields input:focus {
   box-shadow: inset 0 0 0 1.5px var(--agent);
 }

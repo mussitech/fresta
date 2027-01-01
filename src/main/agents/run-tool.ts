@@ -8,7 +8,7 @@ import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
 import type { LoginInfo } from '../../shared/logins.ts'
 import type { ClockWarning } from '../../shared/types.ts'
-import type { LoginDesk, TypedLogin } from '../vault/login-desk.ts'
+import type { LoginDesk, LoginPromptTarget, TypedLogin } from '../vault/login-desk.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
@@ -351,6 +351,11 @@ export class ToolRunner {
   /** The system may first ask the person whether this app can read the accounts. */
   async #unlock(): Promise<void> {
     await Promise.race([this.#vault.ready, sleep(HUMAN_WAIT)])
+    if (this.#vault.isOpen && !this.#vault.isReadable) {
+      throw new AgentError(
+        'The saved accounts cannot be read: the system did not give the browser its key, or the file is damaged. No account can be used or saved. Tell the person.',
+      )
+    }
     if (this.#vault.isOpen) return
     throw new AgentError(
       'The accounts are still locked: the system is asking the person to let the browser read them. Tell them, then try again.',
@@ -379,17 +384,40 @@ export class ToolRunner {
     return [`Accounts for ${origin}${about && ` (${about})`}:`, ...lines]
   }
 
+  /** Where a question about this tab goes, and whether the tab is private. */
+  #targetOf(tabId: number | undefined): LoginPromptTarget | undefined {
+    return tabId === undefined ? undefined : { tabId, isPrivate: this.#tabs.isPrivate(tabId) }
+  }
+
   /** Goes on only if the person lets this agent use the account. */
   async #mayUse(agent: Agent, login: LoginInfo, tabId?: number): Promise<void> {
     mustBeYes(
-      await this.#desk.allow(agent, login, HUMAN_WAIT, tabId !== undefined ? { tabId } : undefined),
+      await this.#desk.allow(agent, login, HUMAN_WAIT, this.#targetOf(tabId)),
       `use "${login.name}"`,
-      `Nobody can see this hidden browser. The person has to allow "${login.name}" once with its window open, or all accounts in Settings, Agents.`,
+      `Nobody can see this hidden browser. The person has to allow "${login.name}" with its window open, or let agents sign in without asking in Settings, Agents.`,
     )
   }
 
-  /** Signs in, and learns which password the site has when a change was never confirmed. */
+  /** One use of the permission: over once the site has what it needed. */
   async #signInAs(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
+    const end = this.#desk.startSignIn(agent, login)
+    if (!end) {
+      throw new AgentError(
+        `The permission to use "${login.name}" ended, or another sign-in is using it: call login again.`,
+      )
+    }
+    let isComplete = false
+    try {
+      const result = await this.#fillIn(agent, tabId, page, login)
+      isComplete = result.end === 'done' || result.end === 'email-sent'
+      return result
+    } finally {
+      end(isComplete)
+    }
+  }
+
+  /** Signs in, and learns which password the site has when a change was never confirmed. */
+  async #fillIn(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
     const { username, password, next, code } = this.#vault.reveal(login.id)
     const { domains } = this.#vault.siteFor(login.origin)
     const origins = [login.origin, ...domains]
@@ -595,7 +623,7 @@ export class ToolRunner {
         agent,
         { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },
         HUMAN_WAIT,
-        tabId !== undefined ? { tabId } : undefined,
+        this.#targetOf(tabId),
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
       throw new AgentError(
@@ -629,7 +657,7 @@ export class ToolRunner {
       }
       const known = change ? this.#findLogin([origin], input.account) : null
       const wanted = { ...input, origin, length }
-      const login = await this.#newPasswords.allow(agent, wanted, known, id)
+      const login = await this.#newPasswords.allow(agent, wanted, known, this.#targetOf(id))
       return this.#act(agent, id, async () => {
         const name = await this.#newPasswords.fill(agent, page, wanted, login)
         const saved = change

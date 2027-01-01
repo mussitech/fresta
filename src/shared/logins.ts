@@ -26,8 +26,36 @@ export interface LoginInfo {
   byAgent: boolean
   /** A new password waits until the site takes it; the old one is still in use. */
   isChanging: boolean
-  /** The agents that use it without asking, as "Claude in ~/my-project". */
-  allowed: string[]
+}
+
+export type AgentAction = 'sign-in' | 'create'
+
+/** Something the person said agents may go on doing. It never holds a username or a secret. */
+export interface AgentPermission {
+  /** What `remove-agent-permission` takes. */
+  id: string
+  origin: string
+  action: AgentAction
+  /** Null for every agent; otherwise the one program and folder, as "Claude in ~/my-project". */
+  agent: string | null
+  /** The account it is limited to; null for the whole site. */
+  account: { id: string; name: string } | null
+  /** When it was given; null for one from before dates were kept. */
+  at: number | null
+}
+
+/** The permissions that let some agent sign in to this account without asking. */
+export function permissionsToUse(
+  permissions: readonly AgentPermission[],
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+): AgentPermission[] {
+  return permissions.filter(
+    ({ origin, action, agent, account }) =>
+      origin === login.origin &&
+      (action === 'sign-in'
+        ? account === null || account.id === login.id
+        : login.byAgent && agent === null),
+  )
 }
 
 /** The usual environments, in order; any other name works too. */
@@ -105,7 +133,7 @@ export type LoginAnswer =
   /** The account just used; without a nickname it gets one from its username. */
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
-  | { type: 'fill'; username: string; password: string }
+  | { type: 'fill'; username: string; password: string; allowAgents: boolean }
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>

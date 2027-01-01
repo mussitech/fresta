@@ -4,6 +4,8 @@ import {
   ENVIRONMENTS,
   nicknameOf,
   siteOf,
+  type AgentAction,
+  type AgentPermission,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
@@ -32,8 +34,17 @@ interface Grant {
   client: string
   folder: string
   label: string
-  /** It may also create other accounts on this site. */
+  /** It may also create other accounts on this site. Only grants from 1.1.0 and before have it. */
   canAdd?: boolean
+  /** Missing in grants from before dates were kept. */
+  at?: number
+}
+
+/** "Always on this site": for every agent and every account of the site. */
+interface SiteGrant {
+  origin: string
+  action: AgentAction
+  at: number
 }
 
 interface Login extends LoginForm {
@@ -49,6 +60,8 @@ interface Contents {
   logins: Login[]
   /** Missing in files from before sites could be configured. */
   sites?: SiteInfo[]
+  /** Missing in files from before 1.1.1, which ignores it: going back asks again. */
+  permissions?: SiteGrant[]
 }
 
 interface Secrets {
@@ -65,12 +78,31 @@ function spelled(input: string, known: string[]): string {
   return known.find((other) => other.toLowerCase() === text.toLowerCase()) ?? text
 }
 
+const permissionId = (
+  origin: string,
+  action: AgentAction,
+  agent: string | null,
+  account: string | null,
+): string => JSON.stringify([origin, action, agent, account])
+
+/** Anything damaged is left out: it then asks again. */
+function siteGrantsOf(value: unknown): SiteGrant[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const { origin, action, at }: { origin?: unknown; action?: unknown; at?: unknown } = entry
+    if (typeof origin !== 'string' || typeof at !== 'number') return []
+    return action === 'sign-in' || action === 'create' ? [{ origin, action, at }] : []
+  })
+}
+
 /** The accounts of the person, in one encrypted file. */
 export class Vault {
   readonly #path: string
   readonly #cipher: Cipher
   #logins: Login[] = []
   #sites: SiteInfo[] = []
+  #permissions: SiteGrant[] = []
   /** Each change starts from the result of the one before. */
   #queue: Promise<void>
   #isReadable = true
@@ -157,7 +189,7 @@ export class Vault {
     const home = origin === undefined ? undefined : this.homeOf(origin)
     return this.#logins
       .filter((login) => home === undefined || login.origin === home)
-      .map(({ id, origin: site, name, username, kind, code, grants, byAgent, next }) => ({
+      .map(({ id, origin: site, name, username, kind, code, byAgent, next }) => ({
         id,
         origin: site,
         name,
@@ -166,7 +198,6 @@ export class Vault {
         hasCode: code !== '',
         byAgent: byAgent === true,
         isChanging: next !== undefined,
-        allowed: [...new Set(grants.map((grant) => grant.label))],
       }))
   }
 
@@ -209,7 +240,10 @@ export class Vault {
         password,
         code: code || (known?.code ?? ''),
         grants,
-        ...((byAgent || (isSame && known?.byAgent)) && { byAgent: true }),
+        // With another username it is the person's account, not the one the agent created.
+        ...((byAgent || (isSame && known?.byAgent && known.username === username)) && {
+          byAgent: true,
+        }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
       }
       const changed = known
@@ -323,21 +357,68 @@ export class Vault {
     return this.#change((logins) => ({ logins: logins.filter((login) => login.id !== id) }))
   }
 
-  allow(id: string, { client, folder, name }: Asker, canAdd = false): Promise<void> {
+  /** One account for one program in one folder: what an agent gets for what it creates. */
+  allow(id: string, { client, folder, name }: Asker): Promise<void> {
     const label = `${name.replace(/ \d+$/, '')} in ${folder}`
-    const grant: Grant = { client, folder, label, ...(canAdd && { canAdd }) }
     return this.#edit(id, (login) => {
       const others = login.grants.filter((one) => one.client !== client || one.folder !== folder)
       const before = login.grants.find((one) => !others.includes(one))
-      return { ...login, grants: [...others, { ...before, ...grant }] }
+      // One given before dates were kept does not get one now.
+      const grant: Grant = { ...(before ?? { at: Date.now() }), client, folder, label }
+      return { ...login, grants: [...others, grant] }
     })
   }
 
-  /** By the name in `allowed`, which is what the person saw. */
-  revoke(id: string, agent: string): Promise<void> {
-    return this.#edit(id, (login) => ({
-      ...login,
-      grants: login.grants.filter((grant) => grant.label !== agent),
+  /** "Always on this site". The date of one already given stays. */
+  allowSite(origin: string, action: AgentAction): Promise<void> {
+    return this.#change((logins) => {
+      const home = this.homeOf(origin)
+      if (this.isSiteAllowed(home, action)) return { logins }
+      const grant = { origin: home, action, at: Date.now() }
+      return { logins, permissions: [...this.#permissions, grant] }
+    })
+  }
+
+  isSiteAllowed(origin: string, action: AgentAction): boolean {
+    const home = this.homeOf(origin)
+    return this.#permissions.some((grant) => grant.origin === home && grant.action === action)
+  }
+
+  /** Every "always" the person gave. Empty until `ready`, and when the file cannot be read. */
+  permissions(): AgentPermission[] {
+    const listed = new Map<string, AgentPermission>()
+    const add = (entry: Omit<AgentPermission, 'id'>): void => {
+      const { origin, action, agent, account } = entry
+      const id = permissionId(origin, action, agent, account?.id ?? null)
+      listed.set(id, { id, ...entry })
+    }
+    for (const { origin, action, at } of this.#permissions) {
+      add({ origin, action, agent: null, account: null, at })
+    }
+    for (const { id, origin, name, grants } of this.#logins) {
+      for (const { label: agent, canAdd, at = null } of grants) {
+        add({ origin, action: 'sign-in', agent, account: { id, name }, at })
+        if (canAdd) add({ origin, action: 'create', agent, account: null, at })
+      }
+    }
+    return [...listed.values()]
+  }
+
+  removePermission(id: string): Promise<void> {
+    return this.#change((logins) => ({
+      permissions: this.#permissions.filter(
+        ({ origin, action }) => permissionId(origin, action, null, null) !== id,
+      ),
+      logins: logins.map((login) => ({
+        ...login,
+        grants: login.grants
+          .filter(({ label }) => permissionId(login.origin, 'sign-in', label, login.id) !== id)
+          .map(({ canAdd, ...grant }) =>
+            canAdd && permissionId(login.origin, 'create', grant.label, null) !== id
+              ? { ...grant, canAdd }
+              : grant,
+          ),
+      })),
     }))
   }
 
@@ -423,13 +504,14 @@ export class Vault {
   async #load(): Promise<void> {
     if (!existsSync(this.#path)) return
     const text = await this.#cipher.decrypt(readFileSync(this.#path))
-    const { logins, sites = [] } = JSON.parse(text) as Contents
+    const { logins, sites = [], permissions } = JSON.parse(text) as Contents
     // Grants from before folders counted could be for any project with that name: asks again.
     this.#logins = logins.map((login) => ({
       ...login,
       grants: login.grants.filter((grant) => 'folder' in grant),
     }))
     this.#sites = sites
+    this.#permissions = siteGrantsOf(permissions)
   }
 
   #change(change: (logins: Login[]) => Omit<Contents, 'version'>): Promise<void> {
@@ -438,16 +520,23 @@ export class Vault {
       if (!this.#isReadable) throw new Error(texts().vault.unreadable)
       const problem = await this.#cipher.problem()
       if (problem !== null) throw new Error(problem)
-      const { logins, sites: all = this.#sites } = change(this.#logins)
-      if (logins === this.#logins && all === this.#sites) return
+      const {
+        logins,
+        sites: all = this.#sites,
+        permissions = this.#permissions,
+      } = change(this.#logins)
+      if (logins === this.#logins && all === this.#sites && permissions === this.#permissions) {
+        return
+      }
       // A site goes with its last account: nobody could see what it still claims.
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
-      const contents: Contents = { version: 1, logins, sites }
+      const contents: Contents = { version: 1, logins, sites, permissions }
       const data = await this.#cipher.encrypt(JSON.stringify(contents))
       writeFileSync(`${this.#path}.tmp`, data, { mode: 0o600 })
       renameSync(`${this.#path}.tmp`, this.#path)
       this.#logins = logins
       this.#sites = sites
+      this.#permissions = permissions
     })
     this.#queue = changed.catch(() => undefined)
     return changed

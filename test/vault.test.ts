@@ -8,6 +8,7 @@ import { generatePassword } from '../src/main/vault/generate-password.ts'
 import { LoginDesk, type FileRules } from '../src/main/vault/login-desk.ts'
 import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
+import type { AgentAccounts } from '../src/shared/settings.ts'
 import { SECRET_SHOWN_FOR, siteOf, type LoginPrompt } from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
@@ -36,12 +37,12 @@ const fileRulesOf = (sites = new Set<string>()): FileRules => ({
   takesFiles: (origin) => sites.has(origin),
   takeFiles: (origin) => sites.add(origin),
 })
-const deskOf = (vault: Vault, allowsAll = () => false): LoginDesk =>
+const deskOf = (vault: Vault, level: () => AgentAccounts = () => 'ask'): LoginDesk =>
   new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
-    allowsAll,
+    level,
     fileRulesOf(),
   )
 const promptOf = (desk: LoginDesk): LoginPrompt | null => desk.prompt
@@ -101,41 +102,6 @@ void test('a file that cannot be read is never replaced', async () => {
   assert.equal(readFileSync(path, 'utf8'), 'damaged')
 })
 
-void test('permission is for one agent program, in one project, on one account', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  const desk = deskOf(vault)
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
-  const asked = desk.allow(agent, login, 1000)
-  await desk.answer(desk.prompt?.id ?? 0, { type: 'always' })
-  assert.equal(await asked, 'yes')
-  assert.ok(vault.isAllowed(login.id, agent))
-  assert.ok(!vault.isAllowed(login.id, { ...agent, folder: '~/other/shop' }))
-  assert.ok(!vault.isAllowed(login.id, { ...agent, client: 'codex' }))
-  // With another username it is another account, even if it keeps the nickname.
-  assert.ok(
-    !vault.isAllowed(
-      (await vault.save({ ...form, id: login.id, username: 'bia@shop.test' })).id,
-      agent,
-    ),
-  )
-})
-
-void test('agents ask for no account while the person allows them all, but still for files', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  let all = false
-  const desk = deskOf(vault, () => all)
-  const asked = desk.allow(agent, login, 1000)
-  all = true
-  desk.settle()
-  assert.equal(await asked, 'yes')
-  assert.equal(await desk.allow({ ...agent, id: 'agent-2' }, login, 5), 'yes')
-  assert.equal(await desk.allowFiles(agent, { origin: site, paths: ['/a'] }, 5), 'waiting')
-  all = false
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
-})
-
 void test('files are asked for each time, until the person always allows them on that site', async () => {
   const desk = deskOf(new Vault(newPath(), cipher))
   const files = { origin: site, paths: ['/a'] }
@@ -151,21 +117,6 @@ void test('files are asked for each time, until the person always allows them on
     await desk.allowFiles(agent, { origin: 'https://other.test', paths: ['/a'] }, 5),
     'waiting',
   )
-})
-
-void test('access is taken from one agent at a time, along with what was "for now"', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  const desk = deskOf(vault)
-  const asked = desk.allow(agent, login, 1000)
-  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
-  assert.equal(await asked, 'yes')
-  await vault.allow(login.id, agent)
-  await vault.allow(login.id, { ...agent, folder: '~/other/shop' })
-  const [first = '', second] = vault.list()[0]?.allowed ?? []
-  await desk.revoke(login.id, first)
-  assert.deepEqual(vault.list()[0]?.allowed, [second])
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
 })
 
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
@@ -348,36 +299,12 @@ void test('a changed password keeps the old one until the site takes the new one
   assert.equal(again.reveal(id).next, null)
 })
 
-void test('changing the password of an account of the person is asked every time', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault, () => true)
-  const login = await vault.save(form)
-  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
-  const asked = promptOf(desk)
-  assert.equal(asked?.kind, 'change')
-  await desk.answer(asked.id, { type: 'now' })
-  assert.equal(await desk.allowChange(agent, login, 1), 'yes')
-  await desk.settlePassword(agent, login, true)
-  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
-})
-
-void test('an agent may go on creating accounts only on the site and in the folder allowed', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault)
-  const wanted = { origin: site, name: 'buyer', username: 'b@shop.test' }
-  assert.equal(await desk.allowNew(agent, wanted, 1), 'waiting')
-  await desk.answer(promptOf(desk)?.id ?? 0, { type: 'always' })
-  await desk.create(agent, { ...form, ...wanted })
-  desk.forget(agent.id)
-  assert.equal(await desk.allowNew(agent, wanted, 1), 'yes')
-  assert.equal(await desk.allowNew({ ...agent, folder: '~/other' }, wanted, 1), 'waiting')
-  assert.equal(await desk.allowNew(agent, { ...wanted, origin: 'https://b.test' }, 1), 'waiting')
-})
-
 void test('an account the site refused is forgotten', async () => {
   const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault)
-  await desk.settlePassword(agent, await desk.create(agent, form), false)
+  const desk = deskOf(vault, () => 'create')
+  const login = await desk.create(agent, form)
+  assert.ok(login)
+  await desk.settlePassword(agent, login, false)
   assert.equal(vault.list().length, 0)
 })
 
