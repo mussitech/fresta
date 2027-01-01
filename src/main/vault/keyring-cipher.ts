@@ -1,4 +1,5 @@
 import { texts } from '../language.ts'
+import { parseContents, without } from './contents.ts'
 import { CannotSaveError, type Cipher } from './vault.ts'
 
 /** What of `safeStorage` is used: apart from Electron, so that a test can run it. */
@@ -17,14 +18,21 @@ export interface SystemStorage {
 export function keyringCipher(storage: SystemStorage, platform: NodeJS.Platform): Cipher {
   const isLinux = platform === 'linux'
   const isFixedKey = (data: Buffer): boolean => isLinux && data.toString('latin1', 0, 3) === 'v10'
+  /** What the last try found, for those that must not ask the system again. */
+  let known: string | null = null
   const encrypt = async (text: string): Promise<Buffer> => {
     const data = await storage.encryptStringAsync(text)
-    if (isFixedKey(data)) throw new CannotSaveError(texts().vault.noKeyring)
+    known = isFixedKey(data) ? texts().vault.noKeyring : null
+    if (known !== null) throw new CannotSaveError(known)
     return data
   }
   return {
     problem: async () => {
-      if (!(await storage.isAsyncEncryptionAvailable())) return texts().vault.noSafePlace
+      if (!(await storage.isAsyncEncryptionAvailable())) {
+        known = texts().vault.noSafePlace
+        return known
+      }
+      known = null
       if (!isLinux) return null
       try {
         await encrypt('probe')
@@ -33,6 +41,13 @@ export function keyringCipher(storage: SystemStorage, platform: NodeJS.Platform)
         if (error instanceof CannotSaveError) return error.message
         throw error
       }
+    },
+    knownProblem: () => known,
+    // The one write with the public key: what it writes is read from the file itself.
+    takeOut: async (data, removal) => {
+      if (!isFixedKey(data)) throw new CannotSaveError(texts().vault.noKeyring)
+      const { result } = await storage.decryptStringAsync(data)
+      return storage.encryptStringAsync(JSON.stringify(without(parseContents(result), removal)))
     },
     encrypt,
     decrypt: async (data) => (await storage.decryptStringAsync(data)).result,

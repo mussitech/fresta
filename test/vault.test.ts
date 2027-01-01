@@ -219,6 +219,9 @@ void test('no write loses a password that may be the only copy', async () => {
     'agentsWords',
     'isKeyringClosed',
     'checkCanSave',
+    'isExposed',
+    'knownProblem',
+    'checkKnown',
   ]
   // `remove` is the person deleting the account, passwords and all; `clearSetAside`, the person
   // throwing away those set aside. Both have a test of their own. So has `reseal`, which writes the

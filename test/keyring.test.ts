@@ -48,9 +48,38 @@ void test('without a keyring nothing is written, and an exposed vault still open
   const vault = new Vault(path, linux().cipher)
   await vault.ready
   assert.equal(vault.list().length, 1)
+  assert.equal(vault.knownProblem, null)
   await assert.rejects(vault.save({ ...form, name: 'other' }), CannotSaveError)
+  await assert.rejects(vault.allowSite(form.origin, 'sign-in'), CannotSaveError)
   await vault.reseal()
   assert.deepEqual(readFileSync(path), before)
+  assert.equal(vault.isExposed, true)
+  // What an agent starts is refused by this, with no new question to the system.
+  assert.notEqual(vault.knownProblem, null)
+})
+
+void test('what only takes away is written while the keyring gives no key, and stays', async () => {
+  const path = newPath()
+  const { keyring, cipher } = linux()
+  keyring.isOpen = true
+  const first = new Vault(path, cipher)
+  const { id } = await first.save(form)
+  await first.setNext(id, 'made-up-next')
+  await first.settleNext(id, false)
+  await first.save({ ...form, id, password: 'made-up-later' }, true)
+  await first.allowSite(form.origin, 'sign-in')
+  writeFileSync(path, Buffer.concat([Buffer.from('v10'), readFileSync(path).subarray(3)]))
+  keyring.isOpen = false
+  const vault = new Vault(path, cipher)
+  await vault.ready
+  await vault.clearSetAside(id, 0)
+  await vault.removePermission(vault.permissions()[0]?.id ?? '')
+  const again = new Vault(path, cipher)
+  await again.ready
+  assert.deepEqual([again.reveal(id).discarded, again.permissions()], [[], []])
+  await again.remove(id)
+  assert.equal(markOf(path), 'v10')
+  assert.equal(readFileSync(path).includes('made-up'), false)
 })
 
 void test('an exposed vault is written again with the keyring, and survives a failed write', async () => {

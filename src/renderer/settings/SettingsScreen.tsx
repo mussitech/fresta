@@ -40,6 +40,7 @@ interface Props {
   accountsOpen: boolean
   accountsReadable: boolean
   accountsNeedKeyring: boolean
+  accountsExposed: boolean
   logins: LoginInfo[]
   sites: SiteInfo[]
   siteRules: SiteRule[]
@@ -87,6 +88,7 @@ export function SettingsScreen(props: Props) {
         isOpen={props.accountsOpen}
         isReadable={props.accountsReadable}
         needsKeyring={props.accountsNeedKeyring}
+        isExposed={props.accountsExposed}
         logins={logins}
         sites={props.sites}
         draft={props.draft}

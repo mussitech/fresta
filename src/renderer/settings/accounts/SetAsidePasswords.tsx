@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { LoginInfo } from '../../../shared/logins.ts'
 import { ConfirmDialog } from '../../ConfirmDialog.tsx'
 import { EYE, EYE_OFF } from '../../icons.tsx'
+import { messageOf } from '../../message-of.ts'
 import { useText } from '../../text.ts'
 import { usePassword } from '../../usePassword.ts'
 
@@ -41,8 +42,9 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
   /** The list the person is asked about, by its revision. */
   const [askedAt, setAskedAt] = useState<number | null>(null)
   const [isCleared, setCleared] = useState(false)
-  /** The revision of the list that could not be cleared. */
-  const [failedAt, setFailedAt] = useState<number | null>(null)
+  /** The revision of the list that could not be cleared, and why. */
+  const [failure, setFailure] = useState<{ at: number; why: string } | null>(null)
+  const failedAt = failure?.at ?? null
   const done = useRef<HTMLParagraphElement>(null)
   const clear = useRef<HTMLButtonElement>(null)
   const count = login.setAside ?? 0
@@ -80,7 +82,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
       <div className="setting">
         <span>
           {(failedAt !== null || isStale) && (
-            <small role="alert">{isStale ? words.changed : words.failed}</small>
+            <small role="alert">{isStale ? words.changed : failure?.why}</small>
           )}
         </span>
         <button
@@ -88,7 +90,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
           type="button"
           className="secondary compact"
           onClick={() => {
-            setFailedAt(null)
+            setFailure(null)
             setAskedAt(revision)
           }}
         >
@@ -104,8 +106,8 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
               () => {
                 setCleared(true)
               },
-              () => {
-                setFailedAt(revision)
+              (error: unknown) => {
+                setFailure({ at: revision, why: messageOf(error) })
               },
             )
           }}

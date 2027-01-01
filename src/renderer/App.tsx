@@ -220,6 +220,7 @@ export function App({ state }: { state: BrowserState }) {
           agentPermissions={state.agentPermissions}
           accountsReadable={state.accountsReadable}
           accountsNeedKeyring={state.accountsNeedKeyring}
+          accountsExposed={state.accountsExposed}
           section={settingsTab.section}
           asked={settingsTab.asked}
           settings={state.settings}

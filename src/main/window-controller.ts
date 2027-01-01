@@ -1051,6 +1051,7 @@ export class WindowController {
       accountsOpen: vault.isOpen,
       accountsReadable: vault.isReadable,
       accountsNeedKeyring: vault.isKeyringClosed,
+      accountsExposed: vault.isExposed,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) => {

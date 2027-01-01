@@ -195,6 +195,8 @@ export interface BrowserState extends TabsState {
   accountsReadable: boolean
   /** They cannot be read only because the system keyring is closed. */
   accountsNeedKeyring: boolean
+  /** Anyone who has their file can read them: it was written without a keyring. */
+  accountsExposed: boolean
   loginPrompt: LoginPrompt | null
   /** An account an agent asked for, for the person to fill in. */
   loginDraft: LoginForm | null

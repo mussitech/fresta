@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
@@ -19,12 +19,32 @@ import {
   type LoginInfo,
   type SiteInfo,
 } from '../../shared/logins.ts'
+import {
+  addingGrants,
+  digestOf,
+  parseContents,
+  passwordsIn,
+  permissionId,
+  programOf,
+  without,
+  withoutSetAside,
+  withAdders,
+  withoutAdding,
+  type Asked,
+  type Contents,
+  type Grant,
+  type Login,
+  type Removal,
+  type SiteGrant,
+} from './contents.ts'
 import { originOfCsvUrl, type CsvLoginRow } from './csv.ts'
 import { codeAt, parseCodeKey, type CodeGenerator } from './one-time-code.ts'
 import { quotedName } from '../../shared/unseen.ts'
 import { codeOf } from '../error-code.ts'
 import { texts } from '../language.ts'
 import { writeFileAtomic } from '../profiles.ts'
+
+export type { Asked } from './contents.ts'
 
 /** Turns text into something only this computer's user can read back. */
 export interface Cipher {
@@ -36,6 +56,13 @@ export interface Cipher {
   isExposed?: (data: Buffer) => boolean
   /** Only the system keyring has its key: it stays closed while the keyring does. */
   needsKeyring?: (data: Buffer) => boolean
+  /** What the last try found wrong. Asks the system nothing. */
+  knownProblem?: () => string | null
+  /**
+   * The same file with something taken out, written with the key it has. Only for a file that
+   * `isExposed`, and only ids go in: nothing can be added or changed with it.
+   */
+  takeOut?: (data: Buffer, removal: Removal) => Promise<Buffer>
 }
 
 /** No password can be kept safely here now. The message is for the person. */
@@ -49,9 +76,6 @@ export interface Asker {
   readonly name: string
 }
 
-/** What an agent asked an account to be called, and whose it is. */
-export type Asked = Pick<LoginForm, 'name' | 'username'>
-
 /**
  * What an agent chose of an account. Versions that did not keep it leave only `byAgent`: then the
  * agent that created it chose both.
@@ -62,62 +86,6 @@ const agentsWordsOf = ({
   name,
   username,
 }: Login): Partial<Asked> | undefined => namedByAgent ?? (byAgent ? { name, username } : undefined)
-
-interface Grant {
-  client: string
-  folder: string
-  label: string
-  /** It may also create other accounts on this site. Only grants from 1.1.0 and before have it. */
-  canAdd?: boolean
-  /** Missing in grants from before dates were kept. */
-  at?: number
-}
-
-/** "Always on this site": for every agent and every account of the site. */
-interface SiteGrant {
-  origin: string
-  action: AgentAction
-  /** Missing in the upload rules from before 1.1.1, which kept no date. */
-  at?: number
-}
-
-interface Login extends LoginForm {
-  id: string
-  grants: Grant[]
-  /**
-   * Grants from 1.1.0 whose "sign in" the person removed and whose "create accounts" they kept. Apart,
-   * so that an older version does not read them as grants to sign in.
-   */
-  adders?: Grant[]
-  byAgent?: boolean
-  /**
-   * What an agent that asked for the account chose, of what the account still has. Only for the
-   * labels: no rule reads it.
-   */
-  namedByAgent?: Partial<Asked>
-  /**
-   * Digest of the password the person typed or imported. Theirs only while it is that of the one in
-   * use: an older version keeps this field when it changes the password.
-   */
-  typedByPerson?: string
-  /** A password given to the site that it has not taken yet. */
-  next?: string
-  /** A sign-in saw the site refuse the one waiting: the one in use is tried first. */
-  nextRefused?: true
-  /** What an agent or a sign-in put aside: the site may have any of them. */
-  discarded?: string[]
-  /** The agent that created it said the site did not. */
-  isRefused?: true
-}
-
-interface Contents {
-  version: 1
-  logins: Login[]
-  /** Missing in files from before sites could be configured. */
-  sites?: SiteInfo[]
-  /** Missing in files from before 1.1.1, which ignores it: going back asks again. */
-  permissions?: SiteGrant[]
-}
 
 interface Secrets {
   username: string
@@ -178,40 +146,11 @@ function spelled(input: string, known: string[]): string {
   return known.find((other) => other.toLowerCase() === text.toLowerCase()) ?? text
 }
 
-const permissionId = (
-  origin: string,
-  action: AgentAction,
-  agent: { name: string; folder: string } | null,
-  account: string | null,
-): string => JSON.stringify([origin, action, agent && [agent.name, agent.folder], account])
-
 /**
  * How many passwords set aside an account keeps. None is dropped: when there is no room, no new one
  * is made.
  */
 export const MOST_SET_ASIDE = 10
-
-const withoutAdding = (grant: Grant): Grant => {
-  const rest = { ...grant }
-  delete rest.canAdd
-  return rest
-}
-
-const withAdders = (login: Login, adders: Grant[]): Login => {
-  const rest = { ...login }
-  delete rest.adders
-  return adders.length === 0 ? rest : { ...rest, adders }
-}
-
-/** What lets programs create accounts on the site of this one. */
-const addingGrants = ({ grants, adders = [] }: Login): Grant[] => [
-  ...grants.filter(({ canAdd }) => canAdd),
-  ...adders,
-]
-
-/** The program of a grant, whose label is "<program> in <folder>". */
-const programOf = ({ label, folder }: Grant): string =>
-  label.endsWith(` in ${folder}`) ? label.slice(0, -` in ${folder}`.length) : label
 
 const withoutNext = (login: Login): Login => {
   const rest = { ...login }
@@ -232,13 +171,6 @@ const promoted = (login: Login, next: string): Login => ({
   password: next,
   kind: 'password',
 })
-
-const digestOf = (password: string): string =>
-  createHash('sha256').update(password).digest('base64')
-
-/** Every password an account holds: the one in use, the one waiting and those set aside. */
-const passwordsIn = ({ password, next = '', discarded = [] }: Login): string[] =>
-  [password, next, ...discarded].filter((one) => one !== '')
 
 /** The person typed or imported the one in use, and so knows it. Unknown means no. */
 const isTypedByPerson = ({ password, typedByPerson }: Login): boolean =>
@@ -276,12 +208,6 @@ function keepingPasswords(before: Login, after: Login, neverSent?: string): Logi
  * is set aside too when they type over it.
  */
 const hasNoRoom = ({ discarded = [] }: Login): boolean => discarded.length >= MOST_SET_ASIDE - 1
-
-const withoutSetAside = (login: Login): Login => {
-  const rest = { ...login }
-  delete rest.discarded
-  return rest
-}
 
 /** How often each secret changed, counted from what was read. */
 function revisionsOf(
@@ -387,6 +313,8 @@ export class Vault {
   #queue: Promise<void>
   #isReadable = true
   #isKeyringClosed = false
+  /** The file on the disk is written with the key anyone has. */
+  #isExposed = false
   #isOpen = false
 
   constructor(path: string, cipher: Cipher) {
@@ -424,6 +352,25 @@ export class Vault {
     return this.#isKeyringClosed
   }
 
+  /** Anyone who has the file can read it. */
+  get isExposed(): boolean {
+    return this.#isExposed
+  }
+
+  /** Why nothing could be saved at the last try. The system is not asked. */
+  get knownProblem(): string | null {
+    return this.#cipher.knownProblem?.() ?? null
+  }
+
+  /**
+   * For what an agent starts: asking the system may open a window of it over the person's work, so
+   * only what is known already refuses here.
+   */
+  checkKnown(): void {
+    const problem = this.knownProblem
+    if (problem !== null) throw new CannotSaveError(problem)
+  }
+
   /** Throws what a write would, so that nobody types a password that cannot be saved. */
   async checkCanSave(): Promise<void> {
     const problem = await this.#cipher.problem()
@@ -443,7 +390,7 @@ export class Vault {
       const sealed = await this.#cipher.encrypt(text)
       // The old one is replaced only by one that reads back the same.
       if ((await this.#cipher.decrypt(sealed)) !== text) throw new Error('Read back differently')
-      writeFileAtomic(this.#path, sealed)
+      this.#put(sealed)
     })
     this.#queue = done.catch((error: unknown) => {
       console.error(`The accounts were not written again (${codeOf(error)})`)
@@ -875,24 +822,17 @@ export class Vault {
    * `setAsideRevision` of the list they saw: nothing goes once it changed.
    */
   clearSetAside(id: string, shown: number): Promise<void> {
-    return this.#change(
-      (logins) => {
-        const account = this.#accounts.get(id)?.info
-        if (!account) throw new Error(texts().vault.gone)
-        if ((account.setAsideRevision ?? 0) !== shown) {
-          throw new Error(texts().vault.setAsideChanged)
-        }
-        const cleared = logins.map((login) =>
-          login.id === id && login.discarded ? withoutSetAside(login) : login,
-        )
-        return { logins: cleared.every((one, index) => one === logins[index]) ? logins : cleared }
-      },
-      { cleared: id },
-    )
+    return this.#remove({ kind: 'set-aside', id }, () => {
+      const account = this.#accounts.get(id)?.info
+      if (!account) throw new Error(texts().vault.gone)
+      if ((account.setAsideRevision ?? 0) !== shown) {
+        throw new Error(texts().vault.setAsideChanged)
+      }
+    })
   }
 
   remove(id: string): Promise<void> {
-    return this.#change((logins) => ({ logins: logins.filter((login) => login.id !== id) }))
+    return this.#remove({ kind: 'account', id })
   }
 
   /**
@@ -950,33 +890,7 @@ export class Vault {
   }
 
   removePermission(id: string): Promise<void> {
-    return this.#change((logins) => ({
-      permissions: this.#permissions.filter(
-        ({ origin, action }) => permissionId(origin, action, null, null) !== id,
-      ),
-      // Only what the row said goes: a grant from 1.1.0 holds two things.
-      logins: logins.map((login) => {
-        const grantee = (grant: Grant) => ({ name: programOf(grant), folder: grant.folder })
-        const isSignIn = (grant: Grant): boolean =>
-          permissionId(login.origin, 'sign-in', grantee(grant), login.id) === id
-        const isCreate = (grant: Grant): boolean =>
-          permissionId(login.origin, 'create', grantee(grant), null) === id
-        if (!login.grants.some(isSignIn) && !addingGrants(login).some(isCreate)) return login
-        const kept = login.grants.filter((grant) => !isSignIn(grant))
-        const adders = [
-          ...(login.adders ?? []),
-          ...login.grants.filter((grant) => grant.canAdd && isSignIn(grant)),
-        ]
-        const edited = {
-          ...login,
-          grants: kept.map((grant) => (isCreate(grant) ? withoutAdding(grant) : grant)),
-        }
-        return withAdders(
-          edited,
-          adders.filter((grant) => !isCreate(grant)),
-        )
-      }),
-    }))
+    return this.#remove({ kind: 'permission', id })
   }
 
   /** Every program and folder given something on this site, account by account. */
@@ -1089,7 +1003,12 @@ export class Vault {
         this.#cipher.needsKeyring?.(data) === true && (await this.#cipher.problem()) !== null
       throw error
     }
-    const { logins, sites = [], permissions } = JSON.parse(text) as Contents
+    this.#read(parseContents(text))
+    this.#isExposed = this.#cipher.isExposed?.(data) === true
+  }
+
+  /** Takes in what a file holds. */
+  #read({ logins, sites = [], permissions }: Contents): void {
     const read = logins.map((login) => {
       // Grants from before folders counted could be for any project with that name: asks again.
       const kept = { ...login, grants: login.grants.filter((grant) => 'folder' in grant) }
@@ -1104,6 +1023,11 @@ export class Vault {
       return kept
     })
     this.#keep(read, sites, siteGrantsOf(permissions))
+  }
+
+  #put(data: Buffer): void {
+    writeFileAtomic(this.#path, data)
+    this.#isExposed = this.#cipher.isExposed?.(data) === true
   }
 
   #keep(logins: Login[], sites: SiteInfo[], permissions: SiteGrant[]): void {
@@ -1121,15 +1045,62 @@ export class Vault {
     this.#listed = listedPermissions(logins, permissions)
   }
 
+  /**
+   * The writes of the person that only take away. `stillSeen` throws when what they looked at
+   * changed meanwhile.
+   */
+  #remove(removal: Removal, stillSeen?: () => void): Promise<void> {
+    return this.#change(
+      (logins) => {
+        stillSeen?.()
+        const contents: Contents = {
+          version: 1,
+          logins,
+          sites: this.#sites,
+          permissions: this.#permissions,
+        }
+        return without(contents, removal)
+      },
+      {
+        ...(removal.kind === 'set-aside' && { cleared: removal.id }),
+        removal,
+        ...(stillSeen && { stillSeen }),
+      },
+    )
+  }
+
+  /**
+   * Takes out of a file written with the key anyone has, while the system gives no other: it is
+   * written with that key again, and holds nothing that was not in it. False when it is not so.
+   */
+  async #takeOutExposed(removal: Removal, stillSeen?: () => void): Promise<boolean> {
+    const { takeOut, isExposed } = this.#cipher
+    if (!takeOut || !this.#isExposed || (await this.#cipher.problem()) === null) return false
+    const data = readFileSync(this.#path)
+    if (isExposed?.(data) !== true) return false
+    stillSeen?.()
+    const sealed = await takeOut(data, removal)
+    const contents = parseContents(await this.#cipher.decrypt(sealed))
+    this.#put(sealed)
+    this.#read(contents)
+    return true
+  }
+
   /** Every write goes through here. */
   #change(
     change: (logins: Login[]) => Omit<Contents, 'version'>,
-    { neverSent, cleared }: { neverSent?: string; cleared?: string } = {},
+    {
+      neverSent,
+      cleared,
+      removal,
+      stillSeen,
+    }: { neverSent?: string; cleared?: string; removal?: Removal; stillSeen?: () => void } = {},
   ): Promise<void> {
     const changed = this.#queue.then(async () => {
       // Never replaces a file it could not read: the accounts may still be good in it.
       if (this.#isKeyringClosed) throw new CannotSaveError(texts().vault.keyringClosed)
       if (!this.#isReadable) throw new Error(texts().vault.unreadable)
+      if (removal && (await this.#takeOutExposed(removal, stillSeen))) return
       await this.checkCanSave()
       const {
         logins: written,
@@ -1149,7 +1120,7 @@ export class Vault {
       const sites = all.filter((site) => logins.some((login) => login.origin === site.origin))
       const contents: Contents = { version: 1, logins, sites, permissions }
       const data = await this.#cipher.encrypt(JSON.stringify(contents))
-      writeFileAtomic(this.#path, data)
+      this.#put(data)
       this.#keep(logins, sites, permissions)
     })
     this.#queue = changed.catch(() => undefined)

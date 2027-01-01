@@ -487,7 +487,9 @@ function startApp(): void {
     if (existing && !existing.disposed) return existing
     const created = createProfileContext(profileId)
     appContext.registerProfile(created)
-    void created.vault.reseal()
+    void created.settleAccounts().then(() => {
+      publishAll()
+    })
     bindProfileHost(created, windowManager, {
       snapshotWindows: snapshotProfileWindows,
       syncAppBadge,
@@ -1428,10 +1430,8 @@ function startApp(): void {
 
   // Everything above started: the default profile is in use once its accounts are read.
   legacyCopies.sweep()
-  void profile.vault.ready.then(() => {
-    // First the old copy, which is proven by the same bytes, then the file is written again.
-    legacyCopies.sweepAccounts(profile.vault.isReadable)
-    return profile.vault.reseal()
+  void profile.settleAccounts().then(() => {
+    publishAll()
   })
 
   app.once('quit', () => {

@@ -313,7 +313,6 @@ export const en = {
       removedStill: 'Removed. Another permission still allows it.',
       removedPartly: 'Removed. Part of it is still allowed.',
       removedCovered: 'Removed. Your general choice still allows it.',
-      failed: 'Could not remove the permission. Try again.',
     },
     attention: 'When an agent needs you',
     attentionModes: {
@@ -669,6 +668,10 @@ export const en = {
       return `${parts.join(', ')}.`
     },
     importEmpty: 'No accounts were found in this file.',
+    exposed:
+      'Anyone who has the accounts file can read these passwords: it was saved without a working keyring.',
+    exposedWhatToDo:
+      'Unlock your keyring, or install GNOME Keyring or KWallet, then quit Fresta and open it again: it then locks the file. If others could have read this disk or a backup of it, change these passwords.',
     importDeleteWarning:
       'This CSV file has your passwords in plain text. Delete it from your computer now.',
     importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
@@ -693,7 +696,6 @@ export const en = {
       sureText: 'If the site uses one of them, you lose your way in. This cannot be undone.',
       confirm: 'Clear',
       cleared: 'The passwords set aside were cleared.',
-      failed: 'Could not clear the passwords set aside. Try again.',
     },
   },
   /** When the browser itself fails. */
@@ -780,6 +782,7 @@ export const en = {
     manage: 'Manage accounts',
   },
   save: {
+    notKept: 'This password was not saved: after you open Fresta again, sign in to the site again.',
     account: 'Save this account?',
     update: 'Save the new password?',
     why: 'It stays on this computer. Agents see only the nickname.',
@@ -874,7 +877,6 @@ export const en = {
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',
     notEncrypted: 'This site is not encrypted: others on the network can read it.',
-    failed: 'Could not save your answer. Try again.',
     deny: 'No',
     always: 'Always on this site',
     yes: {
@@ -915,9 +917,9 @@ export const en = {
     unreadable: 'The saved accounts could not be opened.',
     noSafePlace: 'This computer has no safe place for passwords.',
     noKeyring:
-      'Your system keyring is locked or missing, so no password can be saved. Unlock it, or install GNOME Keyring or KWallet, then quit Fresta and open it again.',
+      'Your system keyring is locked or missing, so this change cannot be saved. Unlock it, or install GNOME Keyring or KWallet, then quit Fresta and open it again.',
     keyringClosed:
-      'Your saved accounts are locked with the system keyring, which is locked or not running. Unlock it, then quit Fresta and open it again. Nothing was lost.',
+      'Your saved accounts are locked with the system keyring, which is locked or not running. Unlock it, then quit Fresta and open it again. The file was not changed.',
   },
   /** What an agent is doing, while each tool runs. */
   steps,

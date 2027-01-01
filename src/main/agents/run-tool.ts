@@ -33,7 +33,7 @@ import { GivenPasswords } from './given.ts'
 
 /** The agent's words for `CannotSaveError`. */
 const CANNOT_SAVE =
-  'No password can be saved: the system gives the browser no safe key (on Linux, the keyring is locked or missing). Nothing was saved. Tell the person to unlock the keyring, or to install GNOME Keyring or KWallet, then quit Fresta and open it again.'
+  'Nothing can be added to or changed in the saved accounts: the system gives the browser no safe key (on Linux, the keyring is locked or missing). Nothing was saved. Tell the person to unlock the keyring, or to install GNOME Keyring or KWallet, then quit Fresta and open it again.'
 
 /** How long the tabs nobody needs wait for an agent that left. */
 const BACK_WITHIN = 45_000
@@ -532,7 +532,7 @@ export class ToolRunner {
     await Promise.race([this.#vault.ready, sleep(HUMAN_WAIT)])
     if (this.#vault.isKeyringClosed) {
       throw new AgentError(
-        'The saved accounts cannot be read: the system keyring is locked or not running. Nothing is lost. No account can be used or saved until then. Tell the person to unlock the keyring, then quit Fresta and open it again.',
+        'The saved accounts cannot be read: the system keyring is locked or not running. The file was not changed. No account can be used or saved until then. Tell the person to unlock the keyring, then quit Fresta and open it again.',
       )
     }
     if (this.#vault.isOpen && !this.#vault.isReadable) {
@@ -937,8 +937,6 @@ export class ToolRunner {
       const tabId = url === undefined ? this.#tabOf(agent) : undefined
       const [origin] = await this.#sitesFor(agent, url, tabId)
       await this.#unlock()
-      // Not for longer than a person takes: the system may be asking them for the keyring.
-      await Promise.race([this.#vault.checkCanSave(), sleep(HUMAN_WAIT)])
       const outcome = await this.#desk.request(
         agent,
         { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },
@@ -965,6 +963,7 @@ export class ToolRunner {
       const { change, tab } = input
       const id = this.#tabOf(agent, tab)
       await this.#unlock()
+      this.#vault.checkKnown()
       const page = this.#pageOf(agent, id)
       const view = await page.do(() => page.viewNewPassword(change))
       if (!view) {

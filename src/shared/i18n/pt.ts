@@ -277,7 +277,6 @@ export const pt: Texts = {
       removedStill: 'Removida. Outra permissão ainda libera isso.',
       removedPartly: 'Removida. Parte disso continua liberada.',
       removedCovered: 'Removida. Sua escolha geral continua liberando.',
-      failed: 'Não foi possível remover a permissão. Tente de novo.',
     },
     attention: 'Quando um agente precisar de você',
     attentionModes: {
@@ -638,6 +637,10 @@ export const pt: Texts = {
       return `${parts.join(', ')}.`
     },
     importEmpty: 'Nenhuma conta foi encontrada neste arquivo.',
+    exposed:
+      'Quem tiver o arquivo de contas consegue ler estas senhas: ele foi salvo sem um chaveiro funcionando.',
+    exposedWhatToDo:
+      'Destranque o chaveiro, ou instale o GNOME Keyring ou o KWallet; depois feche o Fresta e abra de novo, e ele protege o arquivo. Se outras pessoas puderam ler este disco ou um backup dele, troque estas senhas.',
     importDeleteWarning:
       'Este arquivo CSV contém suas senhas em texto puro. Apague-o do seu computador agora.',
     importError: (code: Exclude<ImportPasswordsError, 'no-keyring'>): string => {
@@ -662,7 +665,6 @@ export const pt: Texts = {
       sureText: 'Se o site usa uma delas, você perde o acesso por aqui. Não dá para desfazer.',
       confirm: 'Apagar',
       cleared: 'As senhas separadas foram apagadas.',
-      failed: 'Não foi possível apagar as senhas separadas. Tente de novo.',
     },
   },
   crash: {
@@ -745,6 +747,7 @@ export const pt: Texts = {
     manage: 'Gerenciar contas',
   },
   save: {
+    notKept: 'Esta senha não foi salva: depois de abrir o Fresta de novo, entre no site outra vez.',
     account: 'Salvar esta conta?',
     update: 'Salvar a nova senha?',
     why: 'Fica neste computador. Os agentes só veem o apelido.',
@@ -840,7 +843,6 @@ export const pt: Texts = {
     worksIn: (folder) => `Trabalha em ${folder}`,
     waiting: 'Está esperando sua resposta',
     notEncrypted: 'Este site não é criptografado: outras pessoas na rede podem ler os dados.',
-    failed: 'Não foi possível guardar sua resposta. Tente de novo.',
     deny: 'Não',
     always: 'Sempre neste site',
     yes: {
@@ -878,9 +880,9 @@ export const pt: Texts = {
     unreadable: 'Não foi possível abrir as contas salvas.',
     noSafePlace: 'Este computador não tem um lugar seguro para senhas.',
     noKeyring:
-      'O chaveiro do sistema está trancado ou não existe, então nenhuma senha pode ser salva. Destranque o chaveiro, ou instale o GNOME Keyring ou o KWallet; depois feche o Fresta e abra de novo.',
+      'O chaveiro do sistema está trancado ou não existe, então esta alteração não pode ser salva. Destranque o chaveiro, ou instale o GNOME Keyring ou o KWallet; depois feche o Fresta e abra de novo.',
     keyringClosed:
-      'Suas contas salvas estão protegidas pelo chaveiro do sistema, que está trancado ou não está rodando. Destranque o chaveiro, depois feche o Fresta e abra de novo. Nada foi perdido.',
+      'Suas contas salvas estão protegidas pelo chaveiro do sistema, que está trancado ou não está rodando. Destranque o chaveiro, depois feche o Fresta e abra de novo. O arquivo não foi alterado.',
   },
   steps: {
     open_tab: 'Abrindo uma página',

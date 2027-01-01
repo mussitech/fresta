@@ -117,7 +117,7 @@ export function PermissionsScreen({
   const { agents: words, accounts, settings: titles, vault, locale } = useText()
   const { record } = words
   const [query, setQuery] = useState('')
-  const { failed, saidOf, remove, rowsOf } = useRemovals<AgentPermission>()
+  const { failed, why, saidOf, remove, rowsOf } = useRemovals<AgentPermission>()
 
   const isCovered = ({ action }: AgentPermission): boolean => isAllowedByChoice(action, settings)
   /** What the row of a removed permission says, which has to be so now and not only when removed. */
@@ -252,7 +252,7 @@ export function PermissionsScreen({
                         )}
                         {failed === id && (
                           <small className="permission-error" role="alert">
-                            {record.failed}
+                            {why}
                           </small>
                         )}
                       </span>

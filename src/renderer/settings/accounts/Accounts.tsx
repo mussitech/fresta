@@ -10,6 +10,7 @@ import type { AgentAccounts } from '../../../shared/settings.ts'
 import { KEY, SEARCH, UPLOAD, WARN } from '../../icons.tsx'
 import { useText } from '../../text.ts'
 import { Empty } from '../Empty.tsx'
+import { ExposedNotice } from './ExposedNotice.tsx'
 import { focusAfter, onScreen } from '../focus.ts'
 import { AccountScreen } from './AccountScreen.tsx'
 import { AccountsToolbar } from './AccountsToolbar.tsx'
@@ -25,6 +26,7 @@ interface Props {
   isOpen: boolean
   isReadable: boolean
   needsKeyring: boolean
+  isExposed: boolean
   logins: LoginInfo[]
   permissions: AgentPermission[]
   level: AgentAccounts
@@ -112,6 +114,7 @@ export function Accounts(props: Props) {
         </div>
       </header>
       {result !== null && <ImportNotice result={result} onDismiss={dismiss} />}
+      {props.isExposed && logins.length > 0 && <ExposedNotice />}
       {!isOpen ? (
         <Empty icon={KEY} title={words.locked} hint={words.lockedHint} />
       ) : !isReadable ? (

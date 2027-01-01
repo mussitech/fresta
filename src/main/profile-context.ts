@@ -198,7 +198,7 @@ export interface ProfileContextOptions<
   readonly permissionsRuntime?: PermissionsRuntime<Page>
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
   /** What v1.0.3 left behind, to erase from it too. Only the default profile has it. */
-  readonly oldCopies?: Pick<LegacyCopies, 'erase' | 'untell'>
+  readonly oldCopies?: Pick<LegacyCopies, 'erase' | 'untell' | 'sweepAccounts'>
 }
 
 const noSavedSession = (): SavedSessionInput | null => null
@@ -234,7 +234,7 @@ export class ProfileContext<
   readonly agents: Agents
   readonly #privateSessions = new PrivateSessionTracker<Sess>()
   readonly #host: ProfileContextHost<Page, Sess>
-  readonly oldCopies: Pick<LegacyCopies, 'erase' | 'untell'> | undefined
+  readonly oldCopies: Pick<LegacyCopies, 'erase' | 'untell' | 'sweepAccounts'> | undefined
   #settings: ProfileSettings
   #adBlockAllowSet: Set<string>
   #tools: Tools | null = null
@@ -305,16 +305,28 @@ export class ProfileContext<
       () => this.#settings.agentAccounts,
       () => this.#settings,
     )
-    this.#moveUploadRules().catch((error: unknown) => {
-      // They stay where they were and count for nothing: agents ask.
-      console.error('The upload permissions were not moved:', error)
-    })
     this.typedLogins = new TypedLogins(
       (pageId) => this.#host.isPersonTyping(pageId),
       (login, pageId) => {
         this.#host.onTypedLogin(login, pageId)
       },
     )
+  }
+
+  /**
+   * What is done once the accounts are read, in this order. The old copy of the file goes first, as
+   * it is proven by the same bytes; only then is the file written again.
+   */
+  async settleAccounts(): Promise<void> {
+    await this.vault.ready
+    this.oldCopies?.sweepAccounts(this.vault.isReadable)
+    await this.vault.reseal()
+    try {
+      await this.#moveUploadRules()
+    } catch (error: unknown) {
+      // They stay where they were and count for nothing: agents ask.
+      console.error('The upload permissions were not moved:', error)
+    }
   }
 
   /**
