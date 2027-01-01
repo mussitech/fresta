@@ -210,10 +210,12 @@ export function AccountForm(props: Props) {
   const isResolved = useRef(false)
   const isEdit = start.id !== undefined
   // Asked for by an agent: as its card did, the form says what the site typed here already has.
-  const others =
-    isAsked && !isEdit
-      ? othersOnHost({ id: '', origin: known?.origin ?? origin }, logins).length
-      : 0
+  // Counted among those there when it opened: the one it saves is not another.
+  const [before] = useState(logins)
+  const isCounted = isAsked && !isEdit
+  const others = isCounted
+    ? othersOnHost({ id: '', origin: known?.origin ?? origin }, before).length
+    : 0
   const kept = isEdit ? words.keepSaved : ''
   // A field left alone shows the account as it is now.
   const now: ShownAccount = {
@@ -309,7 +311,8 @@ export function AccountForm(props: Props) {
           disabled={isEdit}
           autoFocus={start.origin === ''}
         />
-        {others > 0 && <small>{ask.addSaved(others)}</small>}
+        {/* Its line stays while the address is typed, so that nothing below moves. */}
+        {isCounted && <small>{others > 0 ? ask.addSaved(others) : '\u00a0'}</small>}
       </label>
       <label>
         {common.nickname}
