@@ -72,7 +72,7 @@ export function SetAsidePasswords({ login }: { login: LoginInfo }) {
           <small>{words.hint}</small>
         </span>
       </div>
-      <ul className="grants site-rules" aria-label={words.title}>
+      <ul className="grants" aria-label={words.title}>
         {Array.from({ length: count }, (_, index) => (
           <SetAsideRow key={`${revision} ${index}`} id={login.id} index={index} />
         ))}

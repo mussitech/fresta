@@ -42,13 +42,13 @@ import { authorOf, type Author } from './download-starts.ts'
 import { ToolRunner } from './agents/run-tool.ts'
 import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
-import { toSiteCertificate } from './certificates.ts'
+import { certOriginOf, toSiteCertificate } from './certificates.ts'
 import { HIDDEN, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
 import { LegacyCopies } from './legacy-copies.ts'
 import { installMenu } from './menu.ts'
-import { refusePasskeys } from './passkeys.ts'
+import { watchResponseHeaders } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
 import {
   isValidPngBuffer,
@@ -788,7 +788,7 @@ function startApp(): void {
     if (seen.has(own)) return
     seen.add(own)
     target.permissions.watch(own)
-    refusePasskeys(own)
+    watchResponseHeaders(own, (url) => target.certificates.hadException(own, certOriginOf(url)))
     watchDownloadsSession(target, own, partition)
     own.webRequest.onBeforeRequest(
       { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },

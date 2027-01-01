@@ -1,8 +1,7 @@
 import type { Settings } from '../../../shared/settings.ts'
-import { SHIELD, TRASH } from '../../icons.tsx'
+import { SHIELD } from '../../icons.tsx'
 import { Segments } from '../../Segments.tsx'
 import { useText } from '../../text.ts'
-import { focusAfterRemoving } from '../focus.ts'
 import { save } from '../save.ts'
 
 export function AdBlockScreen({ settings }: { settings: Settings }) {
@@ -31,36 +30,23 @@ export function AdBlockScreen({ settings }: { settings: Settings }) {
           />
         </div>
         {settings.adBlockAllow.length > 0 && (
-          <>
-            <div className="setting">
-              <span>
-                {words.adBlockAllow}
-                <small>{words.adBlockAllowHint}</small>
-              </span>
-            </div>
-            <ul className="grants site-rules" aria-label={words.adBlockAllow}>
-              {settings.adBlockAllow.map((host) => (
-                <li key={host}>
-                  <span className="grant">
-                    <strong className="label">{host}</strong>
-                    <small className="label">{words.adBlockSitePaused}</small>
-                  </span>
-                  <button
-                    type="button"
-                    className="icon remove"
-                    aria-label={words.adBlockRemove(host)}
-                    title={words.adBlockRemove(host)}
-                    onClick={(event) => {
-                      focusAfterRemoving(event.currentTarget, '.grants li', 'button.remove')
-                      void window.browser.run({ type: 'remove-ad-block-allow', host })
-                    }}
-                  >
-                    {TRASH}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
+          <div className="setting quiet-link">
+            <span>
+              <small>{words.adBlockListed(settings.adBlockAllow.length)}</small>
+            </span>
+            <button
+              type="button"
+              className="secondary compact"
+              onClick={() =>
+                void window.browser.run({
+                  type: 'open-settings',
+                  section: 'privacy/site-permissions',
+                })
+              }
+            >
+              {words.openSites}
+            </button>
+          </div>
         )}
       </section>
     </>

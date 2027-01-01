@@ -8,6 +8,8 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener, type ServerResponse } from 'node:http'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
+import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -35,7 +37,12 @@ const PAGE = `<!doctype html><title>Greeter</title>
 <label>Name <input id="n"></label><button>Greet</button></form><p></p>`
 
 /** The packaged app on a profile of its own, driven by an agent, showing `serve`'s pages. */
-async function drive(context: TestContext, serve: RequestListener, settings?: object) {
+async function drive(
+  context: TestContext,
+  serve: RequestListener,
+  settings?: object,
+  args: string[] = [],
+) {
   const site = createServer(serve).listen(0, '127.0.0.1')
   await once(site, 'listening')
   const { port } = site.address() as AddressInfo
@@ -72,6 +79,7 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
       // For the tests that press as a person would.
       '--remote-debugging-port=0',
       '--lang=en',
+      ...args,
     ],
     { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: got } },
   )
@@ -116,7 +124,12 @@ const TARGETS = z.array(
   z.object({ type: z.string(), url: z.string(), webSocketDebuggerUrl: z.string() }),
 )
 const MESSAGE = z.tuple([z.object({ data: z.string() })])
-const REPLY = z.object({ id: z.number().optional(), result: z.unknown() })
+/** An answer, or something the page says on its own, which has neither. */
+const REPLY = z.object({
+  id: z.number().optional(),
+  result: z.unknown().optional(),
+  error: z.object({ message: z.string() }).optional(),
+})
 const EVALUATED = z.object({ result: z.object({ value: z.string().optional() }) })
 const BOX = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
 
@@ -135,15 +148,22 @@ async function pagesOf(profile: string): Promise<z.output<typeof TARGETS>> {
 /** Talks to the debugger of one page. */
 async function debuggerOf(url: string) {
   const socket = new WebSocket(url)
-  await once(socket, 'open')
+  // A page that closes meanwhile neither opens nor answers.
+  const awaits = async (event: string, what: string): Promise<unknown[]> =>
+    once(socket, event, { signal: AbortSignal.timeout(20_000) }).catch((cause: unknown) => {
+      throw new Error(`No ${what} from the debugger of ${url}`, { cause })
+    })
+  await awaits('open', 'connection')
   let sent = 0
   const send = async (method: string, params: object): Promise<unknown> => {
     const id = ++sent
     socket.send(JSON.stringify({ id, method, params }))
     for (;;) {
-      const [event] = MESSAGE.parse(await once(socket, 'message'))
+      const [event] = MESSAGE.parse(await awaits('message', `answer to ${method}`))
       const message = REPLY.parse(JSON.parse(event.data))
-      if (message.id === id) return message.result
+      if (message.id !== id) continue
+      assert.equal(message.error, undefined, `${method}: ${message.error?.message ?? ''}`)
+      return message.result
     }
   }
   const click = async (at: { x: number; y: number }, button: 'left' | 'back'): Promise<void> => {
@@ -173,11 +193,9 @@ async function clickPage(
   // While a navigation commits, the debugger lists its page with no address for a moment.
   let target: z.output<typeof TARGETS>[number] | undefined
   const soon = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-  await until(soon, async () => {
+  await waitFor(soon, `a page at ${at}`, async () => {
     target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
     return target !== undefined
-  }).catch((cause: unknown) => {
-    throw new Error(`no page at ${at}`, { cause })
   })
   assert.ok(target)
   const page = await debuggerOf(target.webSocketDebuggerUrl)
@@ -192,13 +210,15 @@ async function clickPage(
  * The person's click, on the first page of the browser that has `selector`, its own screens too.
  * With `typing`, what the person then types there, and Enter.
  */
-async function press(profile: string, selector: string, typing?: string): Promise<void> {
-  for (const target of await pagesOf(profile)) {
+async function press(
+  profile: string,
+  selector: string,
+  typing?: string,
+  isAsked: (url: string) => boolean = () => true,
+): Promise<void> {
+  for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
     const { send, click, close } = await debuggerOf(target.webSocketDebuggerUrl)
-    const evaluate = async (expression: string): Promise<string | undefined> =>
-      EVALUATED.parse(
-        await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
-      ).result.value
+    const evaluate = evaluatorOf(send)
     const element = `document.querySelector(${JSON.stringify(selector)})`
     try {
       // A page that has not drawn a frame yet drops what is pressed, without a word.
@@ -289,7 +309,7 @@ const VIEWER_DOWNLOAD = `(() => {
  * the file. Gives what it lists then.
  */
 async function saveFromViewer(signal: AbortSignal, profile: string, url: string): Promise<string> {
-  await until(signal, async () => {
+  await waitFor(signal, `the viewer to save ${url}`, async () => {
     const targets = await targetsOf(profile)
     const viewer = targets.find(
       (target) =>
@@ -317,11 +337,6 @@ async function saveFromViewer(signal: AbortSignal, profile: string, url: string)
     return (await downloads(profile)).includes('doc.pdf')
   })
   return downloads(profile)
-}
-
-/** A test that timed out does not go on asking. */
-async function until(signal: AbortSignal, isSo: () => Promise<boolean>): Promise<void> {
-  while (!(await isSo())) await sleep(100, undefined, { signal })
 }
 
 /** Answers `/later` itself: with nothing to show, and then with a download. */
@@ -377,7 +392,9 @@ void test(
       const path = join(got, name)
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
     }
-    await until(context.signal, async () => (await call('read_page')).includes('ready'))
+    await waitFor(context.signal, 'the worker', async () =>
+      (await call('read_page')).includes('ready'),
+    )
     // The agent's move brought nothing: the address the person then types ends it.
     await call('navigate', { to: `${origin}/later` })
     isLater = true
@@ -396,7 +413,7 @@ void test(
         .split('{')
         .some((item) => item.includes('slow.csv') && item.includes(`"${state}"`))
     const pressWhenThere = (selector: string): Promise<void> =>
-      until(context.signal, () =>
+      waitFor(context.signal, `${selector} to be pressed`, () =>
         press(selector).then(
           () => true,
           () => false,
@@ -405,10 +422,10 @@ void test(
     await press('a[href="/slow"]')
     await press('[aria-label="Downloads"]')
     await pressWhenThere('.download-actions [aria-label="Cancel"]')
-    await until(context.signal, listed('cancelled'))
+    await waitFor(context.signal, 'the download cancelled', listed('cancelled'))
     isWhole = true
     await pressWhenThere('.download[data-state="cancelled"] button.secondary.compact')
-    await until(context.signal, listed('completed'))
+    await waitFor(context.signal, 'the download completed', listed('completed'))
   },
 )
 
@@ -506,8 +523,10 @@ async function hostile(context: TestContext) {
     { agentDownloads: 'ask' },
   )
   const when = (isSo: () => boolean): Promise<void> =>
-    until(context.signal, () => Promise.resolve(isSo()))
-  await until(context.signal, async () => (await driven.call('read_page')).includes('ready'))
+    waitFor(context.signal, String(isSo), () => Promise.resolve(isSo()))
+  await waitFor(context.signal, 'the worker', async () =>
+    (await driven.call('read_page')).includes('ready'),
+  )
   return {
     ...driven,
     asked,
@@ -519,7 +538,7 @@ async function hostile(context: TestContext) {
     },
     /** Waits until the download of that name is done, one way or the other. */
     over: (name: string): Promise<void> =>
-      until(context.signal, async () =>
+      waitFor(context.signal, `${name} to be over`, async () =>
         (await downloads(driven.profile))
           .split('{')
           .some((item) => item.includes(name) && /"(completed|cancelled)"/.test(item)),
@@ -577,13 +596,429 @@ void test(
     )
     await call('navigate', { to: 'reload' })
     // A page that has not drawn yet drops what is pressed.
-    await until(context.signal, async () => {
+    await waitFor(context.signal, 'the PDF asked for', async () => {
       await clickPage('', 'left')
       return asked.has('/doc.pdf')
     })
     const listed = await saveFromViewer(context.signal, profile, `${origin}/doc.pdf`)
     const mine = join(got, 'doc.pdf')
     assert.ok(listed.includes(JSON.stringify(mine)), "it was taken for the agent's")
+  },
+)
+
+/**
+ * Whether `url` is a screen of the browser itself. A page of a site that is closing, loading or
+ * crashed answers with an error or not at all, so only its own screens are asked about themselves.
+ */
+const isScreen = (url: string): boolean => url.startsWith('file:')
+
+/** Gives `act` each of the pages in turn, until one says it was the one. */
+async function onPage(
+  profile: string,
+  act: (evaluate: Evaluate, send: Send) => Promise<boolean>,
+  isAsked: (url: string) => boolean = () => true,
+): Promise<boolean> {
+  for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
+    const { send, close } = await debuggerOf(target.webSocketDebuggerUrl)
+    const evaluate = evaluatorOf(send)
+    try {
+      if (await act(evaluate, send)) return true
+    } finally {
+      close()
+    }
+  }
+  return false
+}
+
+type Send = (method: string, params: object) => Promise<unknown>
+type Evaluate = (expression: string) => Promise<string | undefined>
+
+const evaluatorOf =
+  (send: Send): Evaluate =>
+  async (expression) =>
+    EVALUATED.parse(
+      await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }),
+    ).result.value
+
+/** What one of the browser's own screens asks of it, as the person who uses it. */
+async function run(profile: string, command: object): Promise<void> {
+  const ran = await onPage(
+    profile,
+    async (evaluate) => {
+      const done = await evaluate(
+        `window.browser ? window.browser.run(${JSON.stringify(command)}).then(() => 'ran') : undefined`,
+      )
+      return done === 'ran'
+    },
+    isScreen,
+  )
+  assert.ok(ran, JSON.stringify(command))
+}
+
+/**
+ * Waits for `isSo`, and says what it was waiting for when that does not come. A test that timed out
+ * does not go on asking.
+ */
+async function waitFor(
+  signal: AbortSignal,
+  what: string,
+  isSo: () => Promise<boolean>,
+): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+  const late = (cause?: unknown): Error => new Error(`Still waiting for ${what}`, { cause })
+  const over = new Promise<never>((_, reject) => {
+    deadline.addEventListener('abort', () => {
+      reject(late())
+    })
+  })
+  // Also a question that never gets its answer is given up on.
+  over.catch(() => undefined)
+  while (!(await Promise.race([isSo(), over]))) {
+    await sleep(100, undefined, { signal: deadline }).catch((cause: unknown) => {
+      throw late(cause)
+    })
+  }
+}
+
+/** A certificate and its key, made in `folder` for `name`. */
+async function certificateIn(folder: string, name: string) {
+  const certificate = join(folder, `${name}.pem`)
+  const key = join(folder, `${name}.key`)
+  const made = spawnSync('openssl', [
+    ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1'],
+    ...['-keyout', key, '-out', certificate],
+  ])
+  assert.ifError(made.error)
+  assert.equal(made.status, 0, String(made.stderr))
+  return { cert: await readFile(certificate), key: await readFile(key) }
+}
+
+/** A certificate for a good site, and the switch that tells the browser to trust it, and no other. */
+async function trustedCertificate() {
+  const good = await certificateIn(await mkdtemp(join(tmpdir(), 'fresta-good-')), 'good')
+  const spki = createHash('sha256')
+    .update(new X509Certificate(good.cert).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64')
+  return { good, trusting: `--ignore-certificate-errors-spki-list=${spki}` }
+}
+
+/** An HTTPS site of `serve`, with a certificate made for it that no one vouches for. */
+async function untrusted(context: TestContext, profile: string, serve: RequestListener) {
+  const server = await secureSite(context, await certificateIn(profile, 'site'), serve)
+  return server.url
+}
+
+async function secureSite(
+  context: TestContext,
+  pair: { cert: Buffer; key: Buffer },
+  serve: RequestListener,
+) {
+  const site = createSecureServer(pair, serve)
+  // A connection left open is what a page would go on using without being warned.
+  site.keepAliveTimeout = 60_000
+  site.listen(0, '127.0.0.1')
+  await once(site, 'listening')
+  context.after(() => {
+    site.closeAllConnections()
+    site.close()
+  })
+  return { site, url: `https://127.0.0.1:${(site.address() as AddressInfo).port}/` }
+}
+
+const SHOWN = z.array(
+  z.object({
+    url: z.string(),
+    title: z.string(),
+    error: z.string().nullable(),
+    security: z.string(),
+    loading: z.boolean(),
+    canGoBack: z.boolean(),
+    certificateError: z.object({}).nullable(),
+  }),
+)
+
+/** Runs `script` in the page at `url` as on a touch of the person: a hidden tab draws nothing to press. */
+async function touch(profile: string, url: string, script: string): Promise<void> {
+  const ran = await onPage(
+    profile,
+    async (_, send) => {
+      await send('Runtime.evaluate', { expression: script, userGesture: true })
+      return true
+    },
+    (open) => open === url,
+  )
+  assert.ok(ran, `No page at ${url}`)
+}
+
+/** What the toolbar says of the tabs. */
+async function shownTabs(profile: string) {
+  let said: string | undefined
+  await onPage(
+    profile,
+    async (evaluate) => {
+      said = await evaluate(
+        'window.browser?.getState().then((state) => JSON.stringify(state.tabs))',
+      )
+      return said !== undefined
+    },
+    isScreen,
+  )
+  return SHOWN.parse(JSON.parse(said ?? '[]'))
+}
+
+/** What the toolbar says of the tab at `url`. */
+async function tabAt(profile: string, url: string) {
+  return (await shownTabs(profile)).find((tab) => tab.url === url)
+}
+
+/** The person goes past the warning of `url`, and later takes that back in Settings. */
+function certificates(context: TestContext, profile: string) {
+  const pressWhenThere = (selector: string): Promise<void> =>
+    waitFor(context.signal, `${selector} to be pressed`, () =>
+      press(profile, selector, undefined, isScreen).then(
+        () => true,
+        () => false,
+      ),
+    )
+  return {
+    pressWhenThere,
+    accept: async (url: string): Promise<void> => {
+      await run(profile, { type: 'new-tab', url })
+      await pressWhenThere('.cert-proceed')
+    },
+    takeBack: async (): Promise<void> => {
+      await run(profile, { type: 'open-settings', section: 'privacy/site-permissions' })
+      await pressWhenThere('li[data-kind="certificate"] button.remove')
+      await waitFor(context.signal, 'Settings to say that the exception is removed', () =>
+        onPage(
+          profile,
+          async (evaluate) =>
+            Boolean(
+              await evaluate('document.querySelector("li.permission.removed strong")?.textContent'),
+            ),
+          isScreen,
+        ),
+      )
+      await run(profile, { type: 'close-settings' })
+    },
+  }
+}
+
+/** What `coming` gives, or an error that says what did not come. */
+async function within<T>(signal: AbortSignal, what: string, coming: Promise<T>): Promise<T> {
+  let come: { value: T } | undefined
+  const kept = coming.then((value) => {
+    come = { value }
+  })
+  await waitFor(signal, what, () => Promise.race([kept.then(() => true), sleep(100, false)]))
+  assert.ok(come, what)
+  return come.value
+}
+
+// The answer arrived before the exception was taken back, and opens after: a page may do that to stay.
+void test(
+  'a page that came by a certificate taken back is not shown as secure, even when it opens after',
+  { timeout: 90_000 },
+  async (context) => {
+    const { profile } = await drive(context, (_, response) => {
+      response.setHeader('content-type', 'text/html').end(PAGE)
+    })
+    let served = 0
+    const second = Promise.withResolvers<ServerResponse>()
+    const url = await untrusted(context, profile, (request, response) => {
+      response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+      if (request.url !== '/') response.writeHead(404).end()
+      else if (served++ === 0) response.end('<title>Let in</title>')
+      else second.resolve(response)
+    })
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(url)
+    await waitFor(context.signal, 'the page let in', async () => {
+      return (await tabAt(profile, url))?.title === 'Let in'
+    })
+    // Busy, the page does not open what arrives for it.
+    const busy = 20_000
+    await touch(
+      profile,
+      url,
+      `location.reload(); setTimeout(() => { const end = Date.now() + ${busy}; while (Date.now() < end); })`,
+    )
+    const blocked = Date.now()
+    const response = await within(context.signal, 'the second request', second.promise)
+    await new Promise<void>((sent) => response.end('<title>In flight</title>', sent))
+    await takeBack()
+    assert.ok(Date.now() - blocked < busy, 'taken back too late to prove anything')
+    await waitFor(context.signal, 'the page on its way to open', async () => {
+      const tab = await tabAt(profile, url)
+      assert.notEqual(tab?.security, 'secure', 'the page is shown as secure')
+      return tab?.title === 'In flight' && !tab.loading
+    })
+    // Answered by the page, so after what the browser asked it.
+    await touch(profile, url, '1')
+    assert.equal((await tabAt(profile, url))?.security, 'bad-cert')
+  },
+)
+
+// The good page is busy when it is first asked when it began; the written one never came by a request.
+void test(
+  'after a removal, a good page is shown as secure and one written from a pop-up is not',
+  { timeout: 90_000 },
+  async (context) => {
+    const { good, trusting } = await trustedCertificate()
+    const { profile } = await drive(
+      context,
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').end(PAGE)
+      },
+      undefined,
+      [trusting],
+    )
+    const busy = `addEventListener('DOMContentLoaded', () => setTimeout(() => {
+      const end = Date.now() + 1000
+      while (Date.now() < end);
+    }))`
+    let isGood = false
+    const { site, url } = await secureSite(
+      context,
+      await certificateIn(profile, 'site'),
+      (request, response) => {
+        // A script that may be kept, which says who sent it.
+        if (request.url === '/s.js') {
+          response.setHeader('content-type', 'text/javascript')
+          response.setHeader('cache-control', 'max-age=3600')
+          response.end(`document.title += ' by ${isGood ? 'good' : 'bad'}'`)
+          return
+        }
+        const kept = request.url === '/kept'
+        response.setHeader('content-type', 'text/html')
+        response.setHeader('cache-control', kept ? 'max-age=3600' : 'no-store')
+        const title = kept ? 'Kept' : isGood ? 'Good' : 'Let in'
+        const script = isGood && !kept ? `<script>${busy}</script>` : ''
+        response.end(`<title>${title}</title><script src="/s.js"></script>${script}`)
+      },
+    )
+    const { accept, takeBack } = certificates(context, profile)
+    const shown =
+      (title: string, security: string, at = url) =>
+      async (): Promise<boolean> => {
+        const tab = await tabAt(profile, at)
+        return tab?.title === title && !tab.loading && tab.security === security
+      }
+    await accept(url)
+    await waitFor(context.signal, 'the page let in', shown('Let in by bad', 'bad-cert'))
+    const popup = `${url}popup`
+    await touch(profile, url, `window.open('${popup}', 'popup', 'width=300,height=300')`)
+    await waitFor(context.signal, 'the pop-up', async () =>
+      (await pagesOf(profile)).some((page) => page.url === popup),
+    )
+    const next = `${url}next`
+    await touch(profile, url, `location.href = '${next}'`)
+    await waitFor(context.signal, 'the next page let in', shown('Let in by bad', 'bad-cert', next))
+    isGood = true
+    site.setSecureContext(good)
+    site.setTicketKeys(randomBytes(48))
+    await takeBack()
+    await waitFor(context.signal, 'the good page', shown('Good by good', 'secure', next))
+    // Back to a page that was let in brings it, and its script, from the site again.
+    await touch(profile, next, 'history.back()')
+    await waitFor(context.signal, 'Back, to the good page', shown('Good by good', 'secure'))
+    // Opened a second time, the page comes from the cache: nothing of the removed exception is in it.
+    const kept = `${url}kept`
+    let on = url
+    for (const [at, title] of [
+      [kept, 'Kept by good'],
+      [url, 'Good by good'],
+      [kept, 'Kept by good'],
+      [url, 'Good by good'],
+    ] as const) {
+      await touch(profile, on, `location.href = '${at}'`)
+      await waitFor(context.signal, `${title}, shown as secure`, shown(title, 'secure', at))
+      on = at
+    }
+    await touch(
+      profile,
+      popup,
+      `opener.location = URL.createObjectURL(new Blob([''], { type: 'text/html' }))
+      const write = () => {
+        const page = opener.document
+        if (opener.location.protocol !== 'blob:' || page.readyState !== 'complete') {
+          return setTimeout(write, 50)
+        }
+        page.open()
+        page.write('<title>Written</title>')
+        page.close()
+        opener.history.replaceState(null, '', '${url}')
+      }
+      write()`,
+    )
+    await waitFor(context.signal, 'the written page, not secure', shown('Written', 'bad-cert'))
+  },
+)
+
+// The server holds back the script until the removal, and the page until the script has arrived.
+void test(
+  'what comes after a removal for a page let in is not used by a later page',
+  { timeout: 90_000 },
+  async (context) => {
+    const { good, trusting } = await trustedCertificate()
+    const { profile } = await drive(
+      context,
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').end(PAGE)
+      },
+      undefined,
+      [trusting],
+    )
+    let isGood = false
+    const script = Promise.withResolvers<() => void>()
+    const page = Promise.withResolvers<() => void>()
+    const ran = Promise.withResolvers<true>()
+    const { site, url } = await secureSite(
+      context,
+      await certificateIn(profile, 'site'),
+      (request, response) => {
+        const by = isGood ? 'good' : 'bad'
+        if (request.url === '/ran') {
+          ran.resolve(true)
+          response.end()
+        } else if (request.url === '/s.js') {
+          const send = (): void => {
+            response.setHeader('content-type', 'text/javascript')
+            response.setHeader('cache-control', 'max-age=3600')
+            response.end(`document.title += ' by ${by}'; fetch('/ran')`)
+          }
+          if (isGood) send()
+          else script.resolve(send)
+        } else {
+          response.setHeader('content-type', 'text/html').setHeader('cache-control', 'no-store')
+          if (!isGood) response.end('<title>Let in</title>')
+          else page.resolve(() => response.end('<title>Good</title><script src="/s.js"></script>'))
+        }
+      },
+    )
+    const { accept, takeBack } = certificates(context, profile)
+    await accept(url)
+    await waitFor(context.signal, 'the page let in', async () => {
+      return (await tabAt(profile, url))?.title === 'Let in'
+    })
+    await touch(
+      profile,
+      url,
+      `document.head.append(Object.assign(document.createElement('script'), { src: '/s.js' }))`,
+    )
+    const sendScript = await within(context.signal, 'the script asked for', script.promise)
+    isGood = true
+    site.setSecureContext(good)
+    site.setTicketKeys(randomBytes(48))
+    await takeBack()
+    const sendPage = await within(context.signal, 'the page asked again', page.promise)
+    sendScript()
+    await within(context.signal, 'the late script to run', ran.promise)
+    sendPage()
+    await waitFor(context.signal, 'the good page, with its own script', async () => {
+      const tab = await tabAt(profile, url)
+      return tab?.title === 'Good by good' && tab.security === 'secure'
+    })
   },
 )
 
@@ -693,7 +1128,9 @@ void test(
     const marked = async (path: string): Promise<void> => {
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
       // There once the file has its name; listed as done only after the mark.
-      await until(context.signal, async () => (await downloads(profile)).includes('"completed"'))
+      await waitFor(context.signal, `${path} listed as done`, async () =>
+        (await downloads(profile)).includes('"completed"'),
+      )
       const mark = markOf(path)
       context.diagnostic(`${path}: ${mark.trim()}`)
       assert.match(mark, MARKED)
@@ -704,7 +1141,7 @@ void test(
     await press('a[href="/file"]')
     const mine = join(got, 'e2e.csv')
     while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
-    await until(context.signal, async () => {
+    await waitFor(context.signal, 'both listed as done', async () => {
       const done = (await downloads(profile)).split('"completed"').length - 1
       return done === 2
     })

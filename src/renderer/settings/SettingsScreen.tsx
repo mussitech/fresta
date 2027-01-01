@@ -42,6 +42,7 @@ interface Props {
   logins: LoginInfo[]
   sites: SiteInfo[]
   siteRules: SiteRule[]
+  certificateExceptions: string[]
   agentPermissions: AgentPermission[]
   /** An account an agent asked for: shown first, whatever was open. */
   draft: LoginForm | null
@@ -111,7 +112,16 @@ export function SettingsScreen(props: Props) {
     'browser/start': () => <StartScreen settings={settings} />,
     'browser/extensions': () => <ExtensionsSection extensions={extensions} />,
     'privacy/ad-blocking': () => <AdBlockScreen settings={settings} />,
-    'privacy/site-permissions': () => <SitePermissionsScreen rules={props.siteRules} />,
+    'privacy/site-permissions': () => (
+      <SitePermissionsScreen
+        rules={props.siteRules}
+        certificates={props.certificateExceptions}
+        permissions={props.agentPermissions}
+        settings={settings}
+        isOpen={props.accountsOpen}
+        isReadable={props.accountsReadable}
+      />
+    ),
     'privacy/clear-data': () => <ClearDataScreen />,
     about: () => <AboutScreen settings={settings} update={props.update} />,
   }

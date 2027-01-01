@@ -27,6 +27,7 @@ const cipher: Cipher = {
 }
 
 interface FakeSession extends PermissionSessionLike<FakePage>, DownloadSession {
+  clearData: () => Promise<void>
   checkHandler: Parameters<PermissionSessionLike<FakePage>['setPermissionCheckHandler']>[0]
   requestHandler: Parameters<PermissionSessionLike<FakePage>['setPermissionRequestHandler']>[0]
 }
@@ -50,6 +51,7 @@ function makeSession(persistent = true): FakeSession {
     },
     on: () => undefined,
     downloadURL: () => undefined,
+    clearData: () => Promise.resolve(),
   }
   return session
 }
@@ -98,7 +100,7 @@ function assertDeniesAll(session: FakeSession, page: FakePage): void {
   assert.equal(granted, false)
 }
 
-type TestProfile = ProfileContext<string, FakePage, { dispose(): void }>
+type TestProfile = ProfileContext<string, FakePage, { dispose(): void }, FakeSession>
 
 function makeProfile(
   id: string,
@@ -108,7 +110,7 @@ function makeProfile(
   pages: FakePage[] = [],
   systemAllows: (permission: Permission) => Promise<boolean> = () => Promise.resolve(true),
 ): TestProfile {
-  return new ProfileContext<string, FakePage, { dispose(): void }>({
+  return new ProfileContext<string, FakePage, { dispose(): void }, FakeSession>({
     id,
     dataDir,
     cipher,

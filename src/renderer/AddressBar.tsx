@@ -95,7 +95,8 @@ export function AddressBar({
     }
     const isSecure = pageSecurity === 'secure'
     const isBadCert = pageSecurity === 'bad-cert'
-    const isBypassedCert = isBadCert && tab !== undefined && tab.certificateError === null
+    const isBypassedCert =
+      isBadCert && tab !== undefined && tab.certificateError === null && tab.isTakenBack !== true
     const pillClass = isSecure
       ? 'security-pill secure'
       : isBadCert

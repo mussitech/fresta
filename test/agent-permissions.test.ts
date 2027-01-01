@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -943,6 +943,7 @@ void test('E4: the upload rules of 1.1.0 move to the record, and stay until they
   assert.deepEqual(before.rules, [], 'not shown in two places')
   before.forgetAll()
   assert.deepEqual(before.uploadSites, [docs.origin], '"Clear data" does not drop them')
+  assert.deepEqual(open().uploadSites, [docs.origin], 'nor does what is saved then')
 
   const broken = new Vault(path, { ...cipher, problem: () => Promise.resolve('No keyring.') })
   await assert.rejects(broken.adoptUploadSites(before.uploadSites), /keyring/)
@@ -958,6 +959,27 @@ void test('E4: the upload rules of 1.1.0 move to the record, and stay until they
   assert.deepEqual(again.permissions().map(withoutId), [
     { origin: docs.origin, action: 'upload', agent: null, account: null, at: null },
   ])
+})
+
+void test('a permission that cannot be saved as removed is still there', (t) => {
+  const path = `${setup(t).path}.rules`
+  const rule = { origin: docs.origin, permission: 'camera', app: '', answer: 'always' } as const
+  writeFileSync(path, JSON.stringify([rule]))
+  const permissions = new Permissions(
+    path,
+    () => false,
+    () => undefined,
+  )
+  // Nothing can be written over a folder.
+  rmSync(path)
+  mkdirSync(path)
+  assert.throws(() => {
+    permissions.forget(rule)
+  })
+  assert.throws(() => {
+    permissions.forgetAll()
+  })
+  assert.deepEqual(permissions.rules, [rule])
 })
 
 void test('E6: a file level that is there and unknown asks', () => {

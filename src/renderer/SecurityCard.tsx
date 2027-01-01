@@ -145,9 +145,12 @@ export function SecurityCard({ state }: { state: BrowserState }) {
   }, [isOpen])
   if (info === null) return null
   const activeTab = state.tabs.find((tab) => tab.id === info.tabId)
-  const isCertBlocked = activeTab === undefined || activeTab.certificateError !== null
+  // Then there is no exception to speak of, or to take back.
+  const isCertBlocked =
+    activeTab === undefined || activeTab.certificateError !== null || info.isTakenBack === true
   const canRevoke =
     info.security === 'bad-cert' &&
+    info.isTakenBack !== true &&
     activeTab !== undefined &&
     activeTab.certificateError === null &&
     activeTab.agentId === null

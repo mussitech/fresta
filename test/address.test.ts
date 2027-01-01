@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  beganAfter,
   CertificateAllowlist,
   certOriginOf,
   isCertificateErrorCode,
@@ -229,6 +230,15 @@ test('certificate exceptions share display metadata within a session without PEM
   assert.deepEqual([...allowlist.originsOf(sessionA)], [])
   assert.equal(allowlist.revoke(sessionA, ''), false)
   assert.equal(allowlist.revoke({ id: 'unknown' }, originA), false)
+})
+
+test('a page began after an exception was taken back only when both clocks say so', () => {
+  const removal = { wall: 1000, mono: 50 }
+  assert.equal(beganAfter({ wall: 1001, mono: 51 }, removal), true)
+  // The system clock was set back after the page began.
+  assert.equal(beganAfter({ wall: 1001, mono: 49 }, removal), false)
+  // The computer slept, and only one clock counted it.
+  assert.equal(beganAfter({ wall: 999, mono: 51 }, removal), false)
 })
 
 test('SiteCertStore isolates sessions, normalizes hostnames and trailing dots, and forgets sessions', () => {

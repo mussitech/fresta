@@ -261,6 +261,16 @@ function report(): void {
 }
 
 if (process.isMainFrame) tellPermissionStates()
+// Asked by the browser, to know whether this page came before or after an exception was taken back.
+ipcRenderer.on('page-began', (_event, commit: number, asked: number) => {
+  const [navigation] = performance.getEntriesByType('navigation')
+  // A page written by a `javascript:` address was brought by no request: it has nothing to say.
+  if (!(navigation instanceof PerformanceNavigationTiming) || navigation.responseStart <= 0) return
+  // Nor may a prefetch or a prerender. The cache may: it keeps nothing that came by an exception.
+  if ('deliveryType' in navigation && navigation.deliveryType === 'navigational-prefetch') return
+  if ('activationStart' in navigation && navigation.activationStart !== 0) return
+  ipcRenderer.send('page-began', commit, asked, performance.timeOrigin, performance.now())
+})
 offerLogins()
 window.addEventListener(
   'submit',
