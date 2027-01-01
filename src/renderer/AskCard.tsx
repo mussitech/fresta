@@ -149,14 +149,14 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
             const { dir, name } = splitFilePath(filePath)
             return (
               <li key={`${index}:${filePath}`}>
+                <span className="ask-file-name">
+                  <FileName name={name} />
+                </span>
                 {dir && (
                   <span className="ask-file-dir">
                     <FileName name={dir} />
                   </span>
                 )}
-                <span className="ask-file-name">
-                  <FileName name={name} />
-                </span>
                 {prompt.kind === 'files' && (
                   <button
                     className="secondary"

@@ -59,7 +59,7 @@ export function AccountScreen({
         onClose={onClose}
       />
       {saved && <SetAsidePasswords key={saved.id} login={saved} />}
-      {saved && <RemoveAccount login={saved} onRemoved={onClose} />}
+      {saved && <RemoveAccount key={`remove ${saved.id}`} login={saved} onRemoved={onClose} />}
     </>
   )
 }

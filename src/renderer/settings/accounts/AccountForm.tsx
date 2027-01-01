@@ -52,7 +52,7 @@ function Access({ permissions, level, login }: AccessProps) {
   const { record, may } = agents
   const dateOf = (at: number): string =>
     new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
-  const { grants, screens } = signInAccessOf(permissions, login, level)
+  const { isChosen, grants, screens } = signInAccessOf(permissions, login, level)
   // With nothing that allows, the general choice is where to start.
   const places: AccessScreen[] = screens.length > 0 ? screens : ['agents/accounts']
   const [first = '', second] = places.map((place) => titles.screens[place])
@@ -79,7 +79,7 @@ function Access({ permissions, level, login }: AccessProps) {
       </div>
       {screens.length > 0 && (
         <ul className="wide grants">
-          {level !== 'ask' && (
+          {isChosen && (
             <li className="who-row">
               <span className="permission-icon">{ORBIT}</span>
               <span className="grant">

@@ -267,7 +267,6 @@ export const es: Texts = {
       upload: 'Enviar archivos',
       download: 'Descargar archivos',
       allAgents: 'Todos los agentes',
-      inFolder: (agent, folder) => `${agent} en ${folder}`,
       undated: 'fecha no registrada',
       covered: 'Ya permitido para todos',
       coveredNote: 'Tus opciones generales ya permiten los marcados.',
