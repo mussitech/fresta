@@ -138,13 +138,18 @@ async function onPage(
 ): Promise<boolean> {
   for (const target of (await pages(profile)).filter(({ url }) => isAsked(url))) {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
-    await once(socket, 'open')
+    // A page that closes meanwhile neither opens nor answers.
+    const awaits = async (event: string, what: string): Promise<unknown[]> =>
+      once(socket, event, { signal: AbortSignal.timeout(20_000) }).catch((cause: unknown) => {
+        throw new Error(`No ${what} from the debugger of ${target.url}`, { cause })
+      })
+    await awaits('open', 'connection')
     let sent = 0
     const send: Send = async (method, params) => {
       const id = ++sent
       socket.send(JSON.stringify({ id, method, params }))
       for (;;) {
-        const [event] = MESSAGE.parse(await once(socket, 'message'))
+        const [event] = MESSAGE.parse(await awaits('message', `answer to ${method}`))
         const message = REPLY.parse(JSON.parse(event.data))
         if (message.id !== id) continue
         assert.equal(message.error, undefined, `${method}: ${message.error?.message ?? ''}`)
@@ -240,8 +245,26 @@ async function downloads(profile: string): Promise<string> {
 }
 
 /** A test that timed out does not go on asking. */
-async function until(signal: AbortSignal, isSo: () => Promise<boolean>): Promise<void> {
-  while (!(await isSo())) await sleep(100, undefined, { signal })
+/** Waits for `isSo`, and says what it was waiting for when that does not come. */
+async function until(
+  signal: AbortSignal,
+  what: string,
+  isSo: () => Promise<boolean>,
+): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+  const late = (cause?: unknown): Error => new Error(`Still waiting for ${what}`, { cause })
+  const over = new Promise<never>((_, reject) => {
+    deadline.addEventListener('abort', () => {
+      reject(late())
+    })
+  })
+  // Also a question that never gets its answer is given up on.
+  over.catch(() => undefined)
+  while (!(await Promise.race([isSo(), over]))) {
+    await sleep(100, undefined, { signal: deadline }).catch((cause: unknown) => {
+      throw late(cause)
+    })
+  }
 }
 
 // Hidden, there is nobody to ask: a download taken for the agent's would be refused, not saved.
@@ -294,7 +317,7 @@ void test(
         .split('{')
         .some((item) => item.includes('slow.csv') && item.includes(`"${state}"`))
     const pressWhenThere = (selector: string): Promise<void> =>
-      until(context.signal, () =>
+      until(context.signal, `${selector} to be pressed`, () =>
         press(selector).then(
           () => true,
           () => false,
@@ -303,10 +326,10 @@ void test(
     await press('a[href="/slow"]')
     await press('[aria-label="Downloads"]')
     await pressWhenThere('.download-actions [aria-label="Cancel"]')
-    await until(context.signal, listed('cancelled'))
+    await until(context.signal, 'the download to be cancelled', listed('cancelled'))
     isWhole = true
     await pressWhenThere('.download[data-state="cancelled"] button.secondary.compact')
-    await until(context.signal, listed('completed'))
+    await until(context.signal, 'the download to end', listed('completed'))
   },
 )
 
@@ -386,6 +409,7 @@ const SHOWN = z.array(
     error: z.string().nullable(),
     security: z.string(),
     loading: z.boolean(),
+    canGoBack: z.boolean(),
     certificateError: z.object({}).nullable(),
   }),
 )
@@ -427,7 +451,7 @@ async function tabAt(profile: string, url: string) {
 /** The person goes past the warning of `url`, and later takes that back in Settings. */
 function certificates(context: TestContext, profile: string) {
   const pressWhenThere = (selector: string): Promise<void> =>
-    until(context.signal, () =>
+    until(context.signal, `${selector} to be pressed`, () =>
       press(profile, selector, isScreen).then(
         () => true,
         () => false,
@@ -442,6 +466,16 @@ function certificates(context: TestContext, profile: string) {
     takeBack: async (): Promise<void> => {
       await run(profile, { type: 'open-settings', section: 'privacy/site-permissions' })
       await pressWhenThere('li[data-kind="certificate"] button.remove')
+      await until(context.signal, 'Settings to say that the exception is removed', () =>
+        onPage(
+          profile,
+          async (evaluate) =>
+            Boolean(
+              await evaluate('document.querySelector("li.permission.removed strong")?.textContent'),
+            ),
+          isScreen,
+        ),
+      )
       await run(profile, { type: 'close-settings' })
     },
   }
@@ -471,7 +505,11 @@ void test(
     const url = `${form}result`
     const { accept, takeBack, pressWhenThere } = certificates(context, profile)
     await accept(form)
-    await until(context.signal, async () => (await tabAt(profile, url))?.title === 'Let in')
+    await until(
+      context.signal,
+      'the title Let in at url',
+      async () => (await tabAt(profile, url))?.title === 'Let in',
+    )
     // Only a page that was touched may ask to stay.
     await touch(profile, url, '1')
     const before = served
@@ -489,7 +527,9 @@ void test(
     assert.equal(served, before)
     // Going on is the person's choice again.
     await pressWhenThere('.cert-proceed')
-    await until(context.signal, () => Promise.resolve(served > before))
+    await until(context.signal, 'the site to be asked again', () =>
+      Promise.resolve(served > before),
+    )
   },
 )
 
@@ -511,8 +551,25 @@ void test(
   { timeout: 90_000 },
   async (context) => {
     let secure = ''
+    let routed = 0
+    let stalled = 0
     const { profile } = await drive(context, (request, response) => {
       response.setHeader('content-type', 'text/html')
+      // Never over: still loading when the exception is taken back.
+      if (request.url === '/slow') {
+        response.write(`<title>Slow</title>${' '.repeat(4096)}`)
+        return
+      }
+      // Its second answer never starts: what the tab loads again stays on the way.
+      if (request.url === '/stall') {
+        if (stalled++ === 0) response.write(`<title>Stall</title>${' '.repeat(4096)}`)
+        return
+      }
+      if (request.url === '/unsaid') {
+        routed++
+        response.end('<title>Unsaid</title><iframe src="data:text/html,"></iframe>')
+        return
+      }
       if (request.url !== '/host' && request.url !== '/other-host') {
         response.end(PAGE)
         return
@@ -537,30 +594,100 @@ void test(
     // Opened first, so that it is gone over first. It has nothing to do with the site.
     const crashed = `${plain}crashed`
     await run(profile, { type: 'new-tab', url: crashed })
-    await until(context.signal, async () => (await tabAt(profile, crashed))?.title === 'Greeter')
+    await until(
+      context.signal,
+      'the title Greeter at crashed',
+      async () => (await tabAt(profile, crashed))?.title === 'Greeter',
+    )
     // Nor has this one: what was typed in it stays.
     const kept = `${plain}kept`
     await run(profile, { type: 'new-tab', url: kept })
-    await until(context.signal, async () => (await tabAt(profile, kept))?.title === 'Greeter')
+    await until(
+      context.signal,
+      'the title Greeter at kept',
+      async () => (await tabAt(profile, kept))?.title === 'Greeter',
+    )
     await touch(profile, kept, 'document.getElementById("n").value = "typed"')
     await accept(secure)
-    await until(context.signal, async () => (await tabAt(profile, secure))?.title === 'Let in')
+    await until(
+      context.signal,
+      'the title Let in at secure',
+      async () => (await tabAt(profile, secure))?.title === 'Let in',
+    )
     // Another site than the one of `drive`: the same server by another name.
     const host = `${plain.replace('127.0.0.1', 'localhost')}host`
     await run(profile, { type: 'new-tab', url: host })
-    await until(context.signal, async () => (await tabAt(profile, host))?.title === 'Framed')
+    await until(
+      context.signal,
+      'the title Framed at host',
+      async () => (await tabAt(profile, host))?.title === 'Framed',
+    )
     const other = host.replace('/host', '/other-host')
     await run(profile, { type: 'new-tab', url: other })
-    await until(context.signal, async () => (await tabAt(profile, other))?.title === 'Framed')
+    await until(
+      context.signal,
+      'the title Framed at other',
+      async () => (await tabAt(profile, other))?.title === 'Framed',
+    )
     const popup = `${secure}popup`
     await touch(profile, host, `window.open('${popup}', '_blank', 'width=300,height=300')`)
-    await until(context.signal, async () => (await openPages(profile)).includes(popup))
+    await until(context.signal, 'the pop-up', async () =>
+      (await openPages(profile)).includes(popup),
+    )
+    // Nor have these: a route that cannot be told free of it, and a page still loading.
+    const route = `${plain}unsaid#/route`
+    await run(profile, { type: 'new-tab', url: route })
+    await until(
+      context.signal,
+      'the route',
+      async () => (await tabAt(profile, route))?.title === 'Unsaid',
+    )
+    const slow = `${plain}slow`
+    await run(profile, { type: 'new-tab', url: slow })
+    await until(
+      context.signal,
+      'the slow tab',
+      async () => (await tabAt(profile, slow))?.title === 'Slow',
+    )
+    const stall = `${plain}stall`
+    await run(profile, { type: 'new-tab', url: stall })
+    await until(
+      context.signal,
+      'the stalled tab',
+      async () => (await tabAt(profile, stall))?.title === 'Stall',
+    )
+    const popups = [`${plain}unsaid`, `${plain}slow`]
+    for (const [name, address] of popups.entries()) {
+      await touch(profile, kept, `window.open('${address}', 'w${name}', 'width=300,height=300')`)
+    }
+    const opened = async (): Promise<number> =>
+      (await openPages(profile)).filter((url) => popups.includes(url)).length
+    await until(context.signal, 'the other pop-ups', async () => (await opened()) === 3)
+    // A blob of the site is the site, and no server has it.
+    const blob = `${secure}blob`
+    await run(profile, { type: 'new-tab', url: blob })
+    await until(
+      context.signal,
+      'the tab of the blob',
+      async () => (await tabAt(profile, blob))?.title === 'Let in',
+    )
+    await touch(
+      profile,
+      blob,
+      'location = URL.createObjectURL(new Blob(["<title>Blobbed</title>"], { type: "text/html" }))',
+    )
+    await until(context.signal, 'the blob', async () =>
+      (await shownTabs(profile)).some((tab) => tab.title === 'Blobbed'),
+    )
+    const asked = routed
     await onPage(
       profile,
       async (_, send) => {
         // A page that crashes does not answer.
-        void send('Page.crash', {})
-        await until(context.signal, async () => Boolean((await tabAt(profile, crashed))?.error))
+        void send('Page.crash', {}).catch(() => undefined)
+        await until(context.signal, 'the crash to be said', async () =>
+          Boolean((await tabAt(profile, crashed))?.error),
+        )
         return true
       },
       (url) => url === crashed,
@@ -568,13 +695,37 @@ void test(
 
     await takeBack()
     const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    await until(deadline, async () => {
+    await until(deadline, 'the host to load again and its pop-up to close', async () => {
       const tab = await tabAt(profile, host)
       return tab?.title === 'Host' && !tab.loading && !(await openPages(profile)).includes(popup)
     })
-    await until(deadline, async () => (await tabAt(profile, other))?.title === 'Host')
+    await until(
+      deadline,
+      'the other host',
+      async () => (await tabAt(profile, other))?.title === 'Host',
+    )
     // What could not be read loaded again.
-    await until(deadline, async () => (await tabAt(profile, crashed))?.error === null)
+    await until(
+      deadline,
+      'the crashed tab',
+      async () => (await tabAt(profile, crashed))?.error === null,
+    )
+    // Asked for again, and where they were: the tab and the pop-up, and neither pop-up closes.
+    await until(deadline, 'the route to be asked again', () => Promise.resolve(routed >= asked + 2))
+    await until(
+      deadline,
+      'the route',
+      async () => (await tabAt(profile, route))?.title === 'Unsaid',
+    )
+    assert.equal(await opened(), 3)
+    // And nothing of the way there is left behind it.
+    assert.equal((await tabAt(profile, route))?.canGoBack, false)
+    // Still loading is not a bad certificate, should the person stop it now.
+    await until(deadline, 'the stalled tab to be asked again', () => Promise.resolve(stalled > 1))
+    assert.equal((await tabAt(profile, stall))?.security, 'neutral')
+    await until(deadline, 'the blob to be gone', async () =>
+      (await shownTabs(profile)).every((tab) => !tab.url.startsWith('blob:')),
+    )
     await onPage(
       profile,
       async (evaluate) => {
@@ -602,10 +753,18 @@ void test(
     })
     const { accept, takeBack } = certificates(context, profile)
     await accept(secure)
-    await until(context.signal, async () => (await tabAt(profile, secure))?.title === 'Let in')
+    await until(
+      context.signal,
+      'the title Let in at secure',
+      async () => (await tabAt(profile, secure))?.title === 'Let in',
+    )
     const from = `${await plainSite(profile)}from`
     await run(profile, { type: 'new-tab', url: from })
-    await until(context.signal, async () => (await tabAt(profile, from))?.title === 'Greeter')
+    await until(
+      context.signal,
+      'the title Greeter at from',
+      async () => (await tabAt(profile, from))?.title === 'Greeter',
+    )
     await touch(profile, from, `location.href = '${secure}held'`)
     const response = await held.promise
 
@@ -615,7 +774,9 @@ void test(
     response.end('<title>Held</title>')
     await answered
     const deadline = AbortSignal.any([context.signal, AbortSignal.timeout(15_000)])
-    await until(deadline, async () => (await shownTabs(profile)).every((tab) => !tab.loading))
+    await until(deadline, 'no tab to be loading', async () =>
+      (await shownTabs(profile)).every((tab) => !tab.loading),
+    )
     const shown = await shownTabs(profile)
     assert.deepEqual(
       shown.filter((tab) => tab.url === `${secure}held` && tab.security !== 'bad-cert'),
@@ -731,7 +892,9 @@ void test(
     const marked = async (path: string): Promise<void> => {
       while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
       // There once the file has its name; listed as done only after the mark.
-      await until(context.signal, async () => (await downloads(profile)).includes('"completed"'))
+      await until(context.signal, 'the download to end', async () =>
+        (await downloads(profile)).includes('"completed"'),
+      )
       const mark = markOf(path)
       context.diagnostic(`${path}: ${mark.trim()}`)
       assert.match(mark, MARKED)
@@ -742,7 +905,7 @@ void test(
     await press('a[href="/file"]')
     const mine = join(profile, 'got', 'e2e.csv')
     while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
-    await until(context.signal, async () => {
+    await until(context.signal, 'the downloads to be marked', async () => {
       const done = (await downloads(profile)).split('"completed"').length - 1
       return done === 2
     })
