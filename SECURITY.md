@@ -56,19 +56,21 @@ reproduce it. Only the latest release gets fixes.
   while it is being saved or right after, passes as what arrived; and the private copies are files of
   your user, which your other programs can write. Copies are deleted on a no or when the card goes
   without a yes, or five minutes after a yes that no call used; the ones sent, when the profile closes
-  (after a crash, when it opens again). Where the disk cannot mark a copy, nothing is sent.
+  (after a crash, when it opens again). Where the disk cannot mark the copy the card shows,
+  that file is not sent.
 - **Downloads by agents are not asked about by default.** With **Always ask** (Settings, **Agents**), the
   file is saved in the profile's data folder and moved to `Downloads/Fresta`, and its path given to the
   agent, only after your yes. Each file has five minutes to be answered. A no, no answer, its tab closed
   while the card is up, removing or cancelling it, or a closed Fresta cancels it and deletes what was
   saved. A card takes ten files of a site; more are refused while it is up, but not your **Retry**. Who
   started a download is fixed when its request is sent, by what last drove the tab or pop-up window: an
-  agent that acted in it (input, scrolling, files, a choice or a navigation; reading or waiting is not
+  agent that acted in it (input, scrolling, files, a choice, a navigation or closing it; reading or waiting is not
   acting), or your
   click, key or toolbar. It stays so if the tab closes or changes hands before the file comes, and then
   the card shows in the window in front. What you download is not asked about. In a tab an agent is
   driving, a page that starts a download by itself counts as the agent's. Where a closed tab of an agent
-  and one of yours both still wait for the same address, Fresta takes the agent and asks. A download
+  and one of yours both still wait for the same address, a link or script goes before a page that was
+  loading; between two of a kind Fresta takes the agent and asks. A download
   that nothing tells the author of is cancelled, as is one from a tab of an agent that left and that
   you have not used since; press **Retry** to have it as yours (`blob:` and `data:` ones have no
   Retry). Retry is yours, unless the file was got by an agent that is still connected when it comes:
@@ -77,6 +79,10 @@ reproduce it. Only the latest release gets fixes.
   user can read your files without Fresta.
 - **Fresta never opens a downloaded file by itself**; only your click does. An agent may read what it
   downloaded.
+- **Downloads are marked as files from the internet** on macOS and Windows, yours and an agent's, before
+  Fresta lets them be opened or tells an agent where they are, so that the system warns before one runs.
+  A disk that cannot hold the mark keeps the file without it. Not marked: what is left of a download that
+  did not finish. Linux has no such mark.
 - **What you allowed for files** is kept in the encrypted vault, listed in Settings, **Agents**, where
   you can remove it. Without a working vault, **Always here** cannot be kept and you are asked again.
   Upload permissions given in 1.1.0 move there; if you go back to 1.1.0, it asks again about uploads,
