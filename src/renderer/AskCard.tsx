@@ -30,6 +30,8 @@ function wordsOf(
       return { title: ask.use(agent), why: `${ask.useWhy(agent)} ${ask.useAlways}` }
     case 'files':
       return { title: ask.files(agent, prompt.paths.length), why: ask.filesWhy }
+    case 'download':
+      return { title: ask.download(agent, prompt.names.length), why: ask.downloadWhy(agent) }
     case 'add':
       return { title: ask.add(agent), why: ask.addWhy(agent) }
     case 'new':
@@ -50,6 +52,8 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
   const hostname = parsed?.hostname ?? ''
   const protocol = parsed?.protocol ?? ''
   const { title, why } = wordsOf(prompt, agent, texts)
+  const listed =
+    prompt.kind === 'files' ? prompt.paths : prompt.kind === 'download' ? prompt.names : null
   const button = (
     label: string,
     type: Exclude<LoginAnswer['type'], 'save' | 'fill'>,
@@ -77,7 +81,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       aria-describedby="why"
     >
       <header>
-        <span className="ask-key">{prompt.kind === 'files' ? FILE : KEY}</span>
+        <span className="ask-key">{listed ? FILE : KEY}</span>
         <div>
           <h1 id="ask">{title}</h1>
           <p className="label">{'folder' in prompt ? ask.worksIn(prompt.folder) : ask.waiting}</p>
@@ -86,8 +90,8 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
       <div className="ask-account">
         <Monogram host={host} />
         <div>
-          <strong className="label">{prompt.kind === 'files' ? host : prompt.name}</strong>
-          {prompt.kind !== 'files' && (
+          <strong className="label">{'name' in prompt ? prompt.name : host}</strong>
+          {'name' in prompt && (
             <span className="label">
               {prompt.kind === 'new' ? `${prompt.username} · ${host}` : host}
             </span>
@@ -95,9 +99,9 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         </div>
         {'env' in prompt && prompt.env && <span className="ask-env">{prompt.env}</span>}
       </div>
-      {prompt.kind === 'files' && (
+      {listed && (
         <ul className="ask-files">
-          {prompt.paths.map((filePath, index) => {
+          {listed.map((filePath, index) => {
             const { dir, name } = splitFilePath(filePath)
             return (
               <li key={`${index}:${filePath}`}>
@@ -119,7 +123,7 @@ function Card({ prompt, agent }: { prompt: AgentPrompt; agent: string }) {
         <footer>
           {button(ask.deny, 'no')}
           {(prompt.kind === 'use' || prompt.kind === 'new') && button(ask.always, 'always')}
-          {prompt.kind === 'files' && button(ask.alwaysHere, 'always')}
+          {listed && origin !== '' && button(ask.alwaysHere, 'always')}
           {button(ask.yes[prompt.kind], 'now', 'primary')}
         </footer>
       )}

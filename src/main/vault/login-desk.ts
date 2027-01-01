@@ -18,6 +18,7 @@ import {
   bodyOfAgentPrompt,
   canAnswerTargets,
   hasAnyTarget,
+  hostOf,
   makeTargets,
   ownerWindowOfTargets,
   type AnswerLoginOptions,
@@ -31,6 +32,8 @@ import type { Asker, Vault } from './vault.ts'
 const NO_LASTS = 5 * 60_000
 /** How long a "just this time" may wait for what it was given for, or for a retry of it. */
 const ONCE_LASTS = 5 * 60_000
+/** A download nobody allows in this long is cancelled. */
+const DOWNLOAD_WAIT = 5 * 60_000
 
 /** One "just this time": one sign-in, one new account or one password change. */
 interface Once {
@@ -149,6 +152,8 @@ export class LoginDesk {
   /** Accounts the person is writing right now: no agent writes to them meanwhile. */
   readonly #writing = new Set<string>()
   #pending: Pending[] = []
+  /** Whether the person allowed the downloads on each card. */
+  readonly #downloads = new Map<string, { isAllowed: boolean }>()
   readonly #drafts = new Map<number, DraftEntry>()
   #nextId = 1
   #disposed = false
@@ -632,6 +637,78 @@ export class LoginDesk {
   maySend(origin: string): boolean {
     if (this.#isDisposed()) return false
     return this.#files().agentUploads === 'any-site' || this.#vault.isSiteAllowed(origin, 'upload')
+  }
+
+  /** The person said that agents need not ask to download from this site. */
+  mayDownload(origin: string): boolean {
+    if (this.#isDisposed()) return false
+    return (
+      this.#files().agentDownloads === 'any-site' || this.#vault.isSiteAllowed(origin, 'download')
+    )
+  }
+
+  /**
+   * Whether the agent may have the file: true now, else once the person answers the one card of the
+   * site, which lists all that wait. Without a yes in time, no.
+   */
+  allowDownload(
+    agent: Agent,
+    { origin, name, isRetry }: { origin: string; name: string; isRetry: boolean },
+    target?: LoginPromptTarget,
+  ): true | Promise<boolean> {
+    if (this.mayDownload(origin)) return true
+    const key = `download ${agent.id} ${origin}`
+    // The person asked for it again: an earlier "no" does not answer for them.
+    if (isRetry) this.#refused.delete(key)
+    const card = this.#pending.find((pending) => pending.key === key)
+    let said = card && this.#downloads.get(key)
+    if (card?.prompt.kind === 'download') {
+      // A new card: a click meant for the shorter list is not taken for this one.
+      const names = [...card.prompt.names, name]
+      card.prompt = { ...card.prompt, id: this.#nextId++, names }
+      this.#onChange()
+    }
+    if (!said) {
+      said = { isAllowed: false }
+      this.#downloads.set(key, said)
+    }
+    return this.#askDownload(agent, key, { origin, name }, said, target)
+  }
+
+  /** True while a download of the agent waits for the person. */
+  awaitsDownload(agentId: string): boolean {
+    return this.#pending.some(
+      ({ prompt }) => prompt.kind === 'download' && prompt.agentId === agentId,
+    )
+  }
+
+  async #askDownload(
+    agent: Agent,
+    key: string,
+    { origin, name }: { origin: string; name: string },
+    said: { isAllowed: boolean },
+    target: LoginPromptTarget | undefined,
+  ): Promise<boolean> {
+    const allowed = (): boolean => said.isAllowed || this.mayDownload(origin)
+    const outcome = await this.#ask(key, allowed, DOWNLOAD_WAIT, {
+      agent,
+      target,
+      covered: () => this.mayDownload(origin),
+      prompt: { kind: 'download', agentId: agent.id, agent: agent.title, origin, names: [name] },
+      answer: async ({ type }) => {
+        // Without a site to name there is nothing to keep.
+        if (type === 'always' && origin !== '') await this.#vault.allowSite(origin, 'download')
+        said.isAllowed = true
+      },
+      notify: () => {
+        this.#notify(agent, texts().ask.notifyDownload(hostOf(origin)), target)
+      },
+    })
+    if (outcome === 'waiting') {
+      const card = this.#pending.find((pending) => pending.key === key)
+      if (card) this.#cancel(card)
+    }
+    return outcome === 'yes'
   }
 
   /**

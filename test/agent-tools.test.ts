@@ -189,7 +189,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     const result = await call(tool, input)
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
-  return { vault, desk, level, call, done, web, popUp, agent, other }
+  return { vault, desk, level, call, done, web, popUp, agent, other, runner }
 }
 
 void test('what the person saved over an account an agent created is out of its reach', async (t) => {
@@ -569,4 +569,16 @@ void test('B8: a missing file, a folder or no access is said before any question
     assert.deepEqual([result.isError, result.asked], [true, []], name)
     assert.match(result.text, why)
   }
+})
+
+void test('C7: a tab is the agent doing until the person uses it, pop-ups included', async (t) => {
+  const { done, popUp, runner } = setup(t)
+  await done('open_tab', { url: site })
+  assert.equal(runner.driverOf(1), 'agent-1')
+  await done('release_tab', { tab: 1 })
+  assert.equal(runner.driverOf(1), 'agent-1', 'given away, but nobody has used it yet')
+  runner.touched(1)
+  assert.equal(runner.driverOf(1), undefined)
+  assert.equal(runner.driverOf(popUp(1)), undefined, 'a pop-up of what the person did')
+  assert.equal(runner.driverOf(99), undefined)
 })

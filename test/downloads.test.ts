@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -10,11 +12,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
 import {
   Downloads,
   isViewingDownloads,
+  type AskedDownload,
   type DownloadAgent,
   type DownloadDeps,
   type DownloadPage,
@@ -223,6 +226,8 @@ function makeDeps(
     deps: {
       agentFolder: () => agentFolder,
       userDownloadsFolder: () => userDownloadsFolder,
+      mayDownload: () => true,
+      heldFolder: join(userDownloadsFolder, 'held'),
       askWhereToSave: () => ask,
       ...(options?.isViewingDownloads ? { isViewingDownloads: options.isViewingDownloads } : {}),
       onHumanDownloadStart: (pageId) => {
@@ -557,6 +562,8 @@ void test('agent downloads preserve auto-save, dedup, logging, and addDownload',
   const logs: string[] = []
   const added: string[] = []
   const agent: DownloadAgent = {
+    id: 'agent-1',
+    refuseDownload: () => undefined,
     title: 'Claude',
     log: (_kind, text) => {
       logs.push(text)
@@ -775,6 +782,8 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   const deps: DownloadDeps = {
     agentFolder: () => agentDir,
     userDownloadsFolder: () => userDir,
+    mayDownload: () => true,
+    heldFolder: join(userDir, 'held'),
     askWhereToSave: () => ask,
     onHumanDownloadStart: (pageId) => {
       humanStarted.push(pageId)
@@ -784,6 +793,8 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
     writeClipboard: () => Promise.resolve(),
   }
   const agent: DownloadAgent = {
+    id: 'agent-1',
+    refuseDownload: () => undefined,
     title: 'Claude',
     log: () => undefined,
     addDownload: () => undefined,
@@ -870,6 +881,8 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   const blockedDownloads = new Downloads(join(folder, 'blocked.json'), () => undefined, {
     ...deps,
     userDownloadsFolder: () => blockedFile,
+    mayDownload: () => true,
+    heldFolder: join(blockedFile, 'held'),
     askWhereToSave: () => false,
     onHumanDownloadStart: (pageId) => {
       blockedStarted.push(pageId)
@@ -892,6 +905,8 @@ void test('human downloads auto-save via freePath when askWhereToSave is false a
   const blockedAgentLogs: string[] = []
   const blockedAgentAdded: string[] = []
   const blockedAgent: DownloadAgent = {
+    id: 'agent-1',
+    refuseDownload: () => undefined,
     title: 'Claude',
     log: (_kind, text) => {
       blockedAgentLogs.push(text)
@@ -1321,4 +1336,157 @@ void test('formatCompactTime formats today as HH:MM and older dates with short d
 
   assert.equal(formatCompactTime(Number.NaN, now, 'en-US'), '')
   assert.equal(formatFullDateTime(Number.NaN, 'en-US'), '')
+})
+
+/** A browser where agent downloads are asked about, on a folder of its own. */
+function asking(t: TestContext, page: DownloadPage | null = null) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'fresta-dl-held-')))
+  const browsers: Downloads[] = []
+  t.after(() => {
+    // Each one writes its list later: stop that before the folder goes.
+    for (const one of browsers) one.dispose()
+    rmSync(folder, { recursive: true, force: true })
+  })
+  const agentFolder = join(folder, 'Fresta')
+  const base = makeDeps(agentFolder, { userDownloadsFolder: join(folder, 'mine') })
+  const asked: AskedDownload[] = []
+  const verdicts: ((allowed: boolean) => void)[] = []
+  const deps: DownloadDeps = {
+    ...base.deps,
+    mayDownload: (download) => {
+      asked.push(download)
+      const verdict = Promise.withResolvers<boolean>()
+      verdicts.push(verdict.resolve)
+      return verdict.promise
+    },
+  }
+  const got: string[] = []
+  const refused: string[] = []
+  const agent: DownloadAgent = {
+    id: 'agent-1',
+    title: 'Claude',
+    log: () => undefined,
+    addDownload: (path) => void got.push(path),
+    refuseDownload: (name) => void refused.push(name),
+  }
+  const store = join(folder, 'downloads.json')
+  const open = (): Downloads => {
+    const one = new Downloads(store, () => undefined, deps)
+    browsers.push(one)
+    return one
+  }
+  const downloads = open()
+  const session = new FakeSession()
+  downloads.watch(session, (id) => (id === 7 ? agent : undefined))
+  const start = (from: DownloadPage | null | undefined = page): FakeDownload => {
+    const item = new FakeDownload({ filename: 'a.csv', url: 'https://files.test/a.csv' })
+    session.emit(item, from)
+    if (item.savePath !== '') writeFileSync(item.savePath, 'data')
+    return item
+  }
+  const answer = async (allowed: boolean): Promise<void> => {
+    verdicts.shift()?.(allowed)
+    await new Promise(setImmediate)
+  }
+  return {
+    ...base,
+    folder,
+    agentFolder,
+    open,
+    deps,
+    downloads,
+    session,
+    start,
+    answer,
+    asked,
+    got,
+    refused,
+  }
+}
+
+const agentPage: DownloadPage = { id: 7, isDestroyed: () => false, getURL: () => 'https://a.test/' }
+
+void test('C2 C3 C8 C9: the file is out of reach until the yes, and nothing opens it', async (t) => {
+  const { downloads, start, answer, got, agentFolder, opened, shown } = asking(t, agentPage)
+  const item = start()
+  item.finish('completed')
+  await new Promise(setImmediate)
+  const [waiting] = downloads.list()
+  assert.deepEqual([waiting?.state, waiting?.savePath, got], ['progressing', '', []])
+  assert.equal(existsSync(join(agentFolder, 'a.csv')), false)
+  await downloads.open(waiting?.id ?? 0)
+  downloads.showInFolder(waiting?.id ?? 0)
+
+  await answer(true)
+  assert.deepEqual(got, [join(agentFolder, 'a.csv')])
+  assert.equal(readFileSync(join(agentFolder, 'a.csv'), 'utf8'), 'data')
+  assert.equal(downloads.list()[0]?.state, 'completed')
+  assert.equal(existsSync(item.savePath), false)
+  assert.deepEqual([opened, shown], [[], []])
+})
+
+void test('C4: a no, or a closed browser, cancels it and leaves no part of it', async (t) => {
+  const {
+    downloads,
+    start,
+    answer,
+    got,
+    refused,
+    agentFolder,
+    deps,
+    open: reopen,
+  } = asking(t, agentPage)
+  const no = start()
+  await answer(false)
+  assert.deepEqual([no.getState(), refused, got], ['cancelled', ['a.csv'], []])
+  assert.equal(downloads.list()[0]?.state, 'cancelled')
+  assert.equal(existsSync(no.savePath), false)
+  assert.equal(existsSync(agentFolder), false)
+
+  const waiting = start()
+  waiting.finish('completed')
+  downloads.dispose()
+  assert.equal(existsSync(waiting.savePath), false)
+  assert.equal(reopen().list()[0]?.state, 'cancelled')
+
+  // Left by a browser that stopped without closing.
+  mkdirSync(join(deps.heldFolder, 'left'), { recursive: true })
+  writeFileSync(join(deps.heldFolder, 'left', 'a.csv'), 'data')
+  reopen()
+  assert.equal(existsSync(deps.heldFolder), false)
+})
+
+void test('C6 C7 C10: the site that started it, never the person, and again on a retry', async (t) => {
+  const { downloads, session, start, answer, asked, folder } = asking(t)
+  // The person's page, which may have been an agent's: nothing is asked and it is theirs at once.
+  const mine = start({ id: 8, isDestroyed: () => false, getURL: () => 'https://a.test/' })
+  assert.equal(mine.savePath, join(folder, 'mine', 'a.csv'))
+  assert.equal(asked.length, 0)
+
+  for (const [url, initiatorOrigin, origin] of [
+    ['https://cdn.test/redirected', 'https://a.test', 'https://a.test'],
+    ['blob:https://b.test/1', '', 'https://a.test'],
+    ['data:text/plain,x', 'https://c.test', 'https://c.test'],
+    ['https://d.test/file', '', 'https://d.test'],
+  ] as const) {
+    session.emit(new FakeDownload({ filename: 'f', url, initiatorOrigin }), agentPage)
+    assert.equal(asked.at(-1)?.origin, origin, url)
+    await answer(false)
+  }
+
+  start(agentPage)
+  await answer(false)
+  assert.equal(
+    downloads.retry(downloads.list()[0]?.id ?? 0, () => session),
+    true,
+  )
+  const again = start(null)
+  assert.deepEqual([asked.at(-1)?.agentId, asked.at(-1)?.isRetry], ['agent-1', true])
+  assert.equal(
+    existsSync(join(folder, 'mine', 'a 2.csv')),
+    false,
+    'the retry is still the agent one',
+  )
+  await answer(false)
+  assert.equal(again.getState(), 'cancelled')
 })

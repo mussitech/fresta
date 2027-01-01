@@ -672,6 +672,12 @@ export const es: Texts = {
       count === 1 ? `¿Dejar que ${agent} envíe un archivo?` : `¿Dejar que ${agent} envíe archivos?`,
     filesWhy:
       'El sitio tendrá una copia. Permítelo solo si lo esperabas. “Siempre aquí” deja que los agentes envíen cualquier archivo a este sitio sin preguntar.',
+    download: (agent, count) =>
+      count === 1
+        ? `¿Dejar que ${agent} descargue un archivo?`
+        : `¿Dejar que ${agent} descargue archivos?`,
+    downloadWhy: (agent) =>
+      `${agent} podrá leer lo que permitas. “Siempre aquí” deja que todos tus agentes descarguen cualquier archivo de este sitio sin preguntar.`,
     add: (agent) => `${agent} necesita una cuenta`,
     addWhy: (agent) =>
       `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
@@ -694,12 +700,14 @@ export const es: Texts = {
     yes: {
       use: 'Solo esta vez',
       files: 'Enviar',
+      download: 'Solo esta vez',
       add: 'Guardar',
       new: 'Solo esta vez',
       change: 'Cambiarla',
     },
     notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,
     notifyFiles: (host) => `¿Puede enviar un archivo a ${host}?`,
+    notifyDownload: (host) => `¿Puede descargar un archivo de ${host}?`,
     notifyAdd: (account) => `¿Puedes añadir la cuenta "${account}"?`,
     notifyNew: (host) => `¿Puede crear una cuenta en ${host}?`,
     notifyChange: (account) => `¿Puede cambiar la contraseña de "${account}"?`,

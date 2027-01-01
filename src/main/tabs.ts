@@ -199,8 +199,8 @@ export class Tabs {
   isAdBlockAllowlisted: (host: string) => boolean = () => false
   /** Views that stay above every page, the last one on top. */
   overlays: WebContentsView[] = []
-  /** Called when input reaches an agent's tab, from the person or from the agent. */
-  onAgentTabInput: (id: number) => void = () => undefined
+  /** Called when input reaches a tab, from the person or from an agent. */
+  onTabInput: (id: number) => void = () => undefined
   /** Called when a page opened, and again when it says another title. */
   onVisit: (id: number, url: string, title: string) => void = () => undefined
   onTitle: (id: number, url: string, title: string) => void = () => undefined
@@ -1140,31 +1140,25 @@ export class Tabs {
     }
   }
 
-  #wireTab(
-    id: number,
-    page: WebContents,
-    account: TabAccount | undefined,
-    owner: string | undefined,
-  ): void {
+  #wireTab(id: number, page: WebContents, account: TabAccount | undefined): void {
     this.#cleanupTab(id)
     const cleanups: (() => void)[] = []
     this.#tabCleanups.set(id, cleanups)
 
-    if (owner !== undefined) {
-      const touched = (): void => {
-        this.onAgentTabInput(id)
-      }
-      const onAgentMouse = (_event: Electron.Event, { type }: Electron.MouseInputEvent): void => {
-        if (type === 'mouseDown') touched()
-      }
-      page.on('before-mouse-event', onAgentMouse)
-      page.on('before-input-event', touched)
-      cleanups.push(() => {
-        if (page.isDestroyed()) return
-        page.off('before-mouse-event', onAgentMouse)
-        page.off('before-input-event', touched)
-      })
+    // Every tab: a person's click also says that what follows in a tab is not an agent's doing.
+    const touched = (): void => {
+      this.onTabInput(id)
     }
+    const onMouse = (_event: Electron.Event, { type }: Electron.MouseInputEvent): void => {
+      if (type === 'mouseDown') touched()
+    }
+    page.on('before-mouse-event', onMouse)
+    page.on('before-input-event', touched)
+    cleanups.push(() => {
+      if (page.isDestroyed()) return
+      page.off('before-mouse-event', onMouse)
+      page.off('before-input-event', touched)
+    })
 
     const changed = (): void => {
       if (page.isDestroyed() || this.contentsOf(id) !== page) return
@@ -1504,7 +1498,7 @@ export class Tabs {
       this.#order = insertTabIdAt(this.#order, this.#orderMap(), tab.id, options?.index)
       tab.view.setBorderRadius(tab.owner !== undefined ? 8 : 0)
       this.#window.contentView.addChildView(tab.view, 0)
-      this.#wireTab(tab.id, page, tab.account, tab.owner)
+      this.#wireTab(tab.id, page, tab.account)
 
       const activate = options?.activate !== false || this.#activeId === null
       if (activate) this.#activeId = tab.id
@@ -1591,7 +1585,7 @@ export class Tabs {
     this.#insertInOrder(id, afterId)
     if (owner !== undefined) view.setBorderRadius(8)
     this.#window.contentView.addChildView(view, 0)
-    this.#wireTab(id, page, account, owner)
+    this.#wireTab(id, page, account)
     const addedCleanup = this.onTabAdded(page, this.#window, id === this.#activeId)
     if (addedCleanup) this.#tabCleanups.get(id)?.push(addedCleanup)
     this.#refresh()

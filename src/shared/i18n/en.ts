@@ -701,6 +701,10 @@ export const en = {
       count === 1 ? `Let ${agent} send a file?` : `Let ${agent} send files?`,
     filesWhy:
       'The site will have a copy. Allow it only if you expected this. “Always here” lets agents send any file to this site without asking.',
+    download: (agent: string, count: number) =>
+      count === 1 ? `Let ${agent} download a file?` : `Let ${agent} download files?`,
+    downloadWhy: (agent: string) =>
+      `${agent} will be able to read what you allow. “Always here” lets all your agents download any file from this site without asking.`,
     add: (agent: string) => `${agent} needs an account`,
     addWhy: (agent: string) =>
       `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
@@ -723,12 +727,14 @@ export const en = {
     yes: {
       use: 'Just this time',
       files: 'Send',
+      download: 'Just this time',
       add: 'Save',
       new: 'Just this time',
       change: 'Change it',
     },
     notifyUse: (account: string) => `Can it use the account "${account}"?`,
     notifyFiles: (host: string) => `Can it send a file to ${host}?`,
+    notifyDownload: (host: string) => `Can it download a file from ${host}?`,
     notifyAdd: (account: string) => `Can you add the account "${account}"?`,
     notifyNew: (host: string) => `Can it create an account on ${host}?`,
     notifyChange: (account: string) => `Can it change the password of "${account}"?`,

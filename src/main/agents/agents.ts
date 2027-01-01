@@ -21,6 +21,8 @@ export class Agent {
   readonly #onChange: () => void
   readonly #entries: AgentEntry[] = []
   readonly #downloads: string[] = []
+  /** The downloads it does not get, still to be told. */
+  #refused: string[] = []
   readonly #downloaded = new Set<string>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
@@ -148,6 +150,15 @@ export class Agent {
     this.#changed()
   }
 
+  refuseDownload(name: string): void {
+    this.#refused.push(name)
+    this.#changed()
+  }
+
+  takeRefused(): string | undefined {
+    return this.#refused.shift()
+  }
+
   addDownload(path: string): void {
     this.#downloads.push(path)
     this.#downloaded.add(path)
@@ -155,7 +166,7 @@ export class Agent {
   }
 
   get hasDownload(): boolean {
-    return this.#downloads.length > 0
+    return this.#downloads.length > 0 || this.#refused.length > 0
   }
 
   /** Whether the file came from one of its own tabs. */

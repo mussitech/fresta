@@ -17,7 +17,12 @@ import { Agents } from './agents/agents.ts'
 import type { ToolRunner } from './agents/run-tool.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
-import { Downloads, type DownloadDeps, type DownloadSession } from './downloads.ts'
+import {
+  Downloads,
+  type DownloadDeps,
+  type AskedDownload,
+  type DownloadSession,
+} from './downloads.ts'
 import { History } from './history.ts'
 import type { LegacyCopies } from './legacy-copies.ts'
 import {
@@ -169,6 +174,8 @@ export interface ProfileContextHost<
   onHumanDownloadStart: (pageId: number) => void
   callPerson: (agent: { title: string }, request: string, tabId?: number) => void
   isPersonTyping: (pageId: number) => boolean
+  /** False for a hidden browser, where no question can be answered. */
+  canAsk: () => boolean
   onTypedLogin: (login: TypedLogin, pageId: number) => void
   onPrivateSessionEnd: (session: Sess) => void
 }
@@ -185,7 +192,7 @@ export interface ProfileContextOptions<
   readonly isOwner: (account: string, target?: PromptTarget) => Promise<boolean>
   readonly downloadDeps: Omit<
     DownloadDeps,
-    'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart'
+    'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart' | 'mayDownload' | 'heldFolder'
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
@@ -247,6 +254,7 @@ export class ProfileContext<
       onHumanDownloadStart: options.host?.onHumanDownloadStart ?? (() => undefined),
       callPerson: options.host?.callPerson ?? (() => undefined),
       isPersonTyping: options.host?.isPersonTyping ?? (() => false),
+      canAsk: options.host?.canAsk ?? (() => true),
       onTypedLogin: options.host?.onTypedLogin ?? (() => undefined),
       onPrivateSessionEnd: options.host?.onPrivateSessionEnd ?? (() => undefined),
     }
@@ -267,6 +275,8 @@ export class ProfileContext<
     this.bookmarks = new Bookmarks(join(options.dataDir, 'bookmarks.json'), notify)
     this.downloads = new Downloads(join(options.dataDir, 'downloads.json'), notify, {
       ...options.downloadDeps,
+      heldFolder: join(options.dataDir, 'held-downloads'),
+      mayDownload: (download) => this.#mayDownload(download),
       askWhereToSave: () => this.#settings.askWhereToSave,
       isViewingDownloads: () => this.#host.isViewingDownloads(),
       onHumanDownloadStart: (pageId) => {
@@ -315,6 +325,16 @@ export class ProfileContext<
     if (origins.length === 0) return
     await this.vault.adoptUploadSites(origins)
     this.permissions.forgetUploadSites(origins)
+  }
+
+  #mayDownload({ agentId, origin, name, tabId, isRetry }: AskedDownload): true | Promise<boolean> {
+    const agent = this.agents.get(agentId)
+    // Where nobody could answer, it is not asked.
+    if (!agent || (!this.#host.canAsk() && !this.desk.mayDownload(origin))) {
+      return Promise.resolve(false)
+    }
+    const target = tabId === undefined ? undefined : { tabId }
+    return this.desk.allowDownload(agent, { origin, name, isRetry }, target)
   }
 
   get disposed(): boolean {

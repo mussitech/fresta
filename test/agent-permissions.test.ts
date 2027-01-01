@@ -869,3 +869,44 @@ void test('E6: a damaged file level reads as the default of each', () => {
     assert.deepEqual([read.agentUploads, read.agentDownloads], ['ask', 'any-site'])
   }
 })
+
+const download = { origin: docs.origin, name: 'a.csv', isRetry: false }
+
+void test('C1 C3 C5 D5: one card per site lists the downloads, and answers them', async (t) => {
+  const { vault, desk, files } = setup(t)
+  files.agentDownloads = 'any-site'
+  assert.equal(desk.allowDownload(claude, download), true)
+  files.agentDownloads = 'ask'
+  const first = desk.allowDownload(claude, download)
+  const shownFirst = desk.prompt?.id ?? 0
+  const second = desk.allowDownload(claude, { ...download, name: 'b.csv' })
+  const other = desk.allowDownload(codex, download)
+  assert.deepEqual(desk.prompt?.kind === 'download' && desk.prompt.names, ['a.csv', 'b.csv'])
+  assert.equal(await desk.answer(shownFirst, { type: 'now' }), false, 'the list has grown')
+  await answer(desk, 'now')
+  assert.deepEqual([await first, await second], [true, true])
+  const next = desk.allowDownload(claude, download)
+  assert.notEqual(next, true, 'just this time')
+  assert.equal(desk.pendingAgentPrompts().length, 2)
+  await answer(desk, 'always')
+  assert.deepEqual([await other, await next], [true, true])
+  assert.equal(desk.prompt, null)
+  assert.equal(desk.allowDownload(claude, download), true)
+  assert.equal(vault.permissions()[0]?.action, 'download')
+})
+
+void test('C4: no answer in time, a no, or its tab closed, and it is not downloaded', async (t) => {
+  const { desk, files } = setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
+  files.agentDownloads = 'ask'
+  const closed = desk.allowDownload(claude, download, { tabId: 3 })
+  desk.dropForTab(3)
+  assert.equal(await closed, false)
+  const late = desk.allowDownload(claude, download)
+  t.mock.timers.tick(LATER)
+  assert.equal(await late, false)
+  assert.equal(desk.prompt, null)
+  const refused = desk.allowDownload(claude, download)
+  await answer(desk, 'no')
+  assert.equal(await refused, false)
+})

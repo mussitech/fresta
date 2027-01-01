@@ -119,6 +119,7 @@ interface AskedLogin {
 export type AgentPrompt = AskedLogin & { agentId: string; agent: string } & (
     | { kind: 'use'; folder: string; name: string; env: string }
     | { kind: 'files'; paths: string[] }
+    | { kind: 'download'; names: string[] }
     | { kind: 'new'; folder: string; name: string; username: string }
     | { kind: 'change'; folder: string; name: string; env: string }
     | { kind: 'add'; name: string; username: string }

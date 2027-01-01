@@ -10,7 +10,7 @@ export interface LoginPromptTarget {
   readonly openerTabId?: number | undefined
 }
 
-function hostOfOrigin(origin: string): string {
+export function hostOf(origin: string): string {
   return URL.canParse(origin) ? new URL(origin).host : origin
 }
 
@@ -19,11 +19,13 @@ export function bodyOfAgentPrompt(prompt: AgentPrompt): string {
     case 'use':
       return texts().ask.notifyUse(prompt.name)
     case 'files':
-      return texts().ask.notifyFiles(hostOfOrigin(prompt.origin))
+      return texts().ask.notifyFiles(hostOf(prompt.origin))
+    case 'download':
+      return texts().ask.notifyDownload(hostOf(prompt.origin))
     case 'add':
       return texts().ask.notifyAdd(prompt.name)
     case 'new':
-      return texts().ask.notifyNew(hostOfOrigin(prompt.origin))
+      return texts().ask.notifyNew(hostOf(prompt.origin))
     case 'change':
       return texts().ask.notifyChange(prompt.name)
   }

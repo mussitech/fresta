@@ -116,6 +116,7 @@ function bindProfileHost(
     callPerson: () => {
       deps.syncAttention()
     },
+    canAsk: () => !HIDDEN,
     isPersonTyping: (pageId) => {
       const owner = windowManager.byPageId(pageId)
       if (!owner || owner.profile.id !== profile.id) return false
@@ -745,7 +746,8 @@ function startApp(): void {
   const profileAgentOf = (target: ProfileContext, pageId: number): Agent | undefined => {
     const owner = windowManager.byPageId(pageId)
     if (!owner || owner.profile.id !== target.id) return undefined
-    return target.agents.get(owner.tabs.ownerOf(pageId) ?? null)
+    // Not the owner of the tab: what the person does in it is theirs.
+    return target.agents.get(target.tools?.driverOf(pageId) ?? null)
   }
 
   const watchDownloadsSession = (target: ProfileContext, own: Session, partition: string): void => {

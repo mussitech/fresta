@@ -149,6 +149,8 @@ export class ToolRunner {
   readonly #leaving = new Map<string, NodeJS.Timeout>()
   /** Tabs the person is using, until they give control back. */
   readonly #taken = new Set<number>()
+  /** Who last drove each tab: an agent, or null once the person used it after that. */
+  readonly #drivers = new Map<number, string | null>()
   readonly #vault: Vault
   readonly #desk: LoginDesk
   readonly #onClockSkew: (warning: ClockWarning | null) => void
@@ -242,6 +244,22 @@ export class ToolRunner {
     this.#leaving.set(agent.id, timer)
   }
 
+  /** The person clicked, typed or moved the tab somewhere: what comes of it is theirs. */
+  touched(tab: number): void {
+    this.#drivers.set(tab, null)
+  }
+
+  /**
+   * The agent that what a tab does now comes from, which may not be one that still has it: a tab given
+   * to the person stays the agent's doing until the person uses it. A pop-up goes with its opener.
+   */
+  driverOf(tab: number): string | undefined {
+    const last = this.#drivers.get(tab)
+    if (last !== undefined) return last ?? undefined
+    const opener = this.#tabs.openerOf(tab)
+    return opener === undefined ? this.#tabs.ownerOf(tab) : this.driverOf(opener)
+  }
+
   /** The tab stops being the agent's, for good. */
   release(id: number): void {
     if (this.#disposed) return
@@ -258,6 +276,7 @@ export class ToolRunner {
     this.#lastTab.clear()
     this.#kept.clear()
     this.#taken.clear()
+    this.#drivers.clear()
     this.#given.clear()
     this.#approved.clear()
   }
@@ -599,12 +618,16 @@ export class ToolRunner {
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
+    this.#drivers.set(id, agent.id)
     const { told, shown } = await page.do(() => step(page, id))
     agent.log('action', shown)
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
     return [
       told,
       ...page.takeNotes(),
+      ...(this.#desk.awaitsDownload(agent.id)
+        ? ['A download waits for the person to allow it: call wait_for_download.']
+        : []),
       ...(isReminded ? this.#newPasswords.remindOf(agent) : []),
       ...opened.map((tab) => `The page opened a new tab: ${this.#describe(tab)}`),
       this.#describe(id),
@@ -967,7 +990,17 @@ export class ToolRunner {
       }),
     wait_for_download: async (agent, { seconds }) => {
       if (!(await agent.until(() => agent.hasDownload, seconds * 1000))) {
-        throw new AgentError(`No download finished within ${seconds}s.`)
+        throw new AgentError(
+          this.#desk.awaitsDownload(agent.id)
+            ? 'The download waits for the person to allow it. Call wait_for_download again.'
+            : `No download finished within ${seconds}s.`,
+        )
+      }
+      const refused = agent.takeRefused()
+      if (refused !== undefined) {
+        throw new AgentError(
+          `"${refused}" was not downloaded: the person did not allow it or did not answer, or it failed. Do not try again unless they ask.`,
+        )
       }
       return `Downloaded to ${agent.takeDownload() ?? ''}`
     },

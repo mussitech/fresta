@@ -172,6 +172,9 @@ const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
   'navigate',
 ]
 
+/** The person takes the page on screen somewhere, without touching the page itself. */
+const PERSON_MOVES: readonly BrowserCommand['type'][] = ['navigate', 'back', 'forward', 'reload']
+
 /** Tab-strip actions that still work on tabs in the strip while settings are on screen. */
 const WHILE_SETTINGS: readonly BrowserCommand['type'][] = [
   'close-tab',
@@ -721,10 +724,12 @@ export class WindowController {
         this.profile.history.setTitle(url, title, this.#agentOf(tab)?.title ?? null)
       }
     }
-    this.tabs.onAgentTabInput = (tab) => {
-      const agent = this.#agentOf(tab)
+    this.tabs.onTabInput = (tab) => {
       const tools = this.profile.tools
-      if (!agent || !tools || tools.isActing(tab)) return
+      if (!tools || tools.isActing(tab)) return
+      tools.touched(tab)
+      const agent = this.#agentOf(tab)
+      if (!agent) return
       tools.take(tab)
       // Looking around in the page of an agent that is doing nothing is not taking it over.
       if (agent.doing === null || !agent.connected || agent.paused) return
@@ -2573,6 +2578,9 @@ export class WindowController {
           }
           // The page behind the settings is not the one the person means to replace.
           if (this.#settingsTab?.active) this.tabs.run({ type: 'new-tab' })
+        }
+        if (PERSON_MOVES.includes(command.type) && this.tabs.activeId !== null) {
+          this.profile.tools?.touched(this.tabs.activeId)
         }
         if (LEAVE_SETTINGS.includes(command.type)) this.#leaveSettings()
         // Going back, reloading or zooming is for the page on screen, not for one behind.
