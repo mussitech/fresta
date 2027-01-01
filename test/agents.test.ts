@@ -119,7 +119,8 @@ void test('AgentPage renders the cursor label from driver.title rather than driv
 
 void test('a name has no invisible letters and no pile of marks, and reads as written', () => {
   assert.equal(cleanName('Cl\u2060au\u00adde\u200d\u3164\u2800', 60), 'Claude')
-  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(8)}b`)
+  assert.equal(cleanName(`a${'\u0301'.repeat(40)}b`, 60), `a${'\u0301'.repeat(4)}b`)
+  assert.equal(cleanName(`ก${'\u0E49'.repeat(40)}`, 60), `ก${'\u0E49'.repeat(8)}`)
   for (const name of [
     '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}',
     '\u{1F3F3}\uFE0F\u200d\u{1F308}',
@@ -165,7 +166,8 @@ void test('names written in any script stay whole', () => {
     assert.equal(visible(name), name)
   }
   assert.equal(visible('a\u200Cb.exe'), 'a⟨U+200C⟩b.exe')
-  assert.equal(visible(`a${'\u0301'.repeat(40)}.exe`), `a${'\u0301'.repeat(8)}⟨␣×32⟩.exe`)
+  // Behind an alef, which joins nothing after it, a joiner changes nothing that is seen.
+  assert.equal(visible('ا\u200Cب'), 'ا⟨U+200C⟩ب')
 })
 
 void test('the name of an agent cannot close the quotes around it', () => {
@@ -183,9 +185,14 @@ void test('the name of an agent cannot close the quotes around it', () => {
     'ʼʼ',
     '’\u200B’',
     '“’',
+    '\u275E',
+    '’\u202F’',
+    '\u05F3\u05F3',
   ]) {
     const inside = insideQuotes(`Claude${marks} x`)
     assert.equal(inside, "Claude' x", JSON.stringify(marks))
   }
   assert.equal(insideQuotes('Ana’s agent'), 'Ana’s agent')
+  // A mark with no letter under it can be drawn as a quote.
+  assert.equal(insideQuotes('Claude \u030E x'), 'Claude  x')
 })
