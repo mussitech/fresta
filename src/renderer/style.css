@@ -5376,18 +5376,28 @@ button.chip {
 .downloads-popover-row .download-meta > * {
   flex: none;
 }
+/* The site only takes what is left over. */
 .downloads-popover-row .download-meta > .download-host {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The status says why a row has no file: it is cut short, never squeezed away. */
-.downloads-popover-row .download-meta > .download-status {
-  max-width: 150px;
+/* Short of room, the status stays: it says why a row has no file. */
+.downloads-popover-row .download-meta > .download-status,
+.downloads-popover-row .download-meta > .download-time {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.downloads-popover-row .download-meta > .download-status {
+  flex: 0 1 auto;
+}
+/* The date takes the leftover before the site does, up to its own width. */
+.downloads-popover-row .download-meta > .download-time {
+  flex: 1000 1 0;
+  max-width: max-content;
 }
 .downloads-popover-row .download-actions {
   gap: 2px;
