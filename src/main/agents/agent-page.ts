@@ -353,6 +353,14 @@ export class AgentPage {
     })
   }
 
+  /**
+   * What follows on the page is the agent's doing. Never while the person has it: what they press
+   * stays theirs, also when input of the agent is still on its way, as the release of a drag.
+   */
+  #claim(): void {
+    if (!this.#isWithPerson) this.#onAct()
+  }
+
   /** The person may take the page while steps wait for their turn, or in the middle of one. */
   #mustDrive(): void {
     if (this.#isWithPerson) {
@@ -375,7 +383,7 @@ export class AgentPage {
   /** Goes back or forward, or reloads. */
   async move(step: () => void): Promise<void> {
     this.#refs.clear()
-    this.#onAct()
+    this.#claim()
     step()
     await this.settle()
   }
@@ -384,7 +392,7 @@ export class AgentPage {
     this.#refs.clear()
     this.#cursorShown = false
     this.#frames.clearWorlds()
-    this.#onAct()
+    this.#claim()
     void this.#page.loadURL(url).catch(() => {
       // The tab records why; `summary` reports it.
     })
@@ -1412,7 +1420,7 @@ export class AgentPage {
     const shouldSelect = focused.inputMode === 'insert' || focused.selectBeforeKeys
     if (shouldSelect) {
       await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
-      this.#onAct()
+      this.#claim()
       const selected = (await this.#callFocusedFrame(focused.frame, 'selectText')) === true
       if (!selected) {
         throw new AgentError(
@@ -1506,7 +1514,7 @@ export class AgentPage {
       await this.#glide(list)
     }
     this.#mustDrive()
-    this.#onAct()
+    this.#claim()
     const label = await this.#frames.call(resolved.frame, 'choose', resolved.entry.localRef, option)
     if (label === null) throw new AgentError(`No list [${ref}] with the option "${option}".`)
     await this.settle()
@@ -1530,6 +1538,7 @@ export class AgentPage {
     if (watched && target) await this.#glide(target)
     let scrolled = 0
     for (const part of watched ? easedSteps(deltaY) : [deltaY]) {
+      this.#mustDrive()
       await this.#send('Input.dispatchMouseEvent', {
         type: 'mouseWheel',
         x,
@@ -1825,7 +1834,7 @@ export class AgentPage {
   /** One step for the agent, which sees nothing until it ends. */
   signIn(credentials: Credentials): Promise<SignIn> {
     // It writes into the page before its first input.
-    this.#onAct()
+    this.#claim()
     return signIn(this.#hands(), credentials)
   }
 
@@ -1835,7 +1844,7 @@ export class AgentPage {
   }
 
   fillNewPassword(password: NewPassword): Promise<boolean | null> {
-    this.#onAct()
+    this.#claim()
     return fillNewPassword(this.#hands(), password)
   }
 
@@ -1958,10 +1967,13 @@ export class AgentPage {
   ): Promise<{ target: Target; resolved: ResolvedRef }> {
     const resolved = await this.#resolveRef(ref)
     // Bringing it into view scrolls the page with no input, and the page may answer.
-    if (scroll !== false) this.#onAct()
+    if (scroll !== false) this.#claim()
 
     if (!resolved.frame.parent) {
-      if (scroll === true && this.#isWatched()) await this.#scrollTo(resolved)
+      if (scroll === true && this.#isWatched()) {
+        await this.#scrollTo(resolved)
+        this.#mustDrive()
+      }
       const target = await this.#frames.call(
         resolved.frame,
         'locate',
@@ -2088,6 +2100,8 @@ export class AgentPage {
 
   async #point(x: number, y: number): Promise<void> {
     await this.#glide({ x, y })
+    // The person may have taken the page while the cursor was on its way.
+    this.#mustDrive()
     await this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
   }
 
@@ -2205,7 +2219,7 @@ export class AgentPage {
   ): Promise<Result> {
     const isInput = method.startsWith('Input.')
     if (isInput) this.#acting++
-    if (isInput || method === 'DOM.setFileInputFiles') this.#onAct()
+    if (isInput || method === 'DOM.setFileInputFiles') this.#claim()
     let timer: NodeJS.Timeout | undefined
     const tooLate = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {

@@ -919,6 +919,8 @@ export class ToolRunner {
     },
     close_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
+      // What the page does as it closes is the agent's doing.
+      this.#drive(id, agent.id)
       this.#tabs.close(id)
       agent.log('action', texts().log.closedTab)
       return Promise.resolve(`Closed tab ${id}.`)
