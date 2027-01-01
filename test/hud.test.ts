@@ -209,10 +209,11 @@ test('settings validate and persist hudCorner and hudCompact with safe defaults'
 })
 
 const SAID = 'Your request is sent. Now the notifications.'
-const READING = 5000 + SAID.length * 60
+const LONG = 'a'.repeat(400)
+const readingTime = (text: string): number => 5000 + text.length * 60
 
 function startAgent(t: TestContext): Agent {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
   const agent = new Agent(
     { id: 'agent-1', name: 'Claude', folder: '~/fresta', color: '#5aa9ff', client: 'claude-code' },
     () => undefined,
@@ -226,46 +227,69 @@ const said = (agent: Agent): string | undefined => {
   return line !== null && 'text' in line ? line.text : undefined
 }
 
-test('a message lasts its reading time from when it was said, and no clock brings it back', (t) => {
-  const agent = startAgent(t)
-  agent.log('message', SAID)
-  const at = Date.now()
-  assert.equal(hudLine(agent.state, at + READING - 1)?.kind, 'message')
-  assert.equal(hudLine(agent.state, at + READING), null)
-  assert.equal(hudLine(agent.state, at - 1), null)
-})
-
-test('what is only for the history is never said: taking control, and an answered request', async (t) => {
-  const agent = startAgent(t)
-  await agent.during('Clicking', () => {
-    agent.setPaused(true)
-    agent.log('action', 'You took control', true)
+const say = (agent: Agent, message: string): Promise<void> =>
+  agent.during('Writing to you', () => {
+    agent.log('message', message)
     return Promise.resolve()
   })
-  agent.setPaused(false)
+
+test('a message stays, with the card, for its reading time and no longer', async (t) => {
+  const agent = startAgent(t)
+  await say(agent, LONG)
+  const at = Date.now()
+  // The screen reads the clock of another process, which may be a little behind.
+  assert.equal(hudLine(agent.state, at - 500)?.kind, 'message')
+  assert.equal(hudLine(agent.state, at - 60_000), null)
+  t.mock.timers.tick(20_000)
+  t.mock.timers.tick(readingTime(LONG) - 20_001)
+  assert.equal(said(agent), LONG)
+  assert.notEqual(agent.doing, null)
+  t.mock.timers.tick(1)
   assert.equal(said(agent), undefined)
+  assert.equal(agent.doing, null)
+})
+
+test('what was said while the person had control shows after Continue, even if it went quiet', async (t) => {
+  const agent = startAgent(t)
+  await say(agent, 'Before')
+  agent.setPaused(true)
+  assert.equal(hudLine(agent.state, Date.now())?.kind, 'paused')
+  await say(agent, SAID)
+  t.mock.timers.tick(60_000)
+  assert.equal(agent.doing, null)
+  agent.setPaused(false)
+  t.mock.timers.tick(0)
+  assert.equal(said(agent), SAID)
+  assert.notEqual(agent.doing, null)
+  t.mock.timers.tick(readingTime(SAID))
+  assert.equal(said(agent), undefined)
+  assert.equal(agent.doing, null)
+})
+
+test('a request or a question takes the card, and nothing older comes back after the answer', async (t) => {
+  const agent = startAgent(t)
   agent.ask('Solve the captcha')
+  await say(agent, 'Still waiting for you')
   assert.equal(said(agent), 'Solve the captcha')
   agent.resolveNeed()
   assert.equal(said(agent), undefined)
+
+  await say(agent, SAID)
+  agent.setQuestion('Can it use the account "work"?')
+  assert.equal(said(agent), 'Can it use the account "work"?')
+  agent.setQuestion(null)
+  assert.equal(said(agent), undefined)
 })
 
-test('a silence ends a message for good, but not one said while the person had the page', async (t) => {
+test('an agent that leaves, even during a pause, is read until the end', async (t) => {
   const agent = startAgent(t)
-  const say = (message: string) =>
-    agent.during('Telling you', () => {
-      agent.log('message', message)
-      return Promise.resolve()
-    })
-  const long = 'a'.repeat(400)
-  await say(long)
-  t.mock.timers.tick(20_000)
-  await agent.during('Reading', () => Promise.resolve())
-  assert.equal(said(agent), undefined)
-
   agent.setPaused(true)
-  await say(SAID)
+  await say(agent, LONG)
   t.mock.timers.tick(60_000)
-  agent.setPaused(false)
-  assert.equal(said(agent), SAID)
+  agent.disconnect()
+  t.mock.timers.tick(8_000)
+  assert.equal(said(agent), LONG)
+  assert.notEqual(agent.doing, null)
+  t.mock.timers.tick(readingTime(LONG))
+  assert.equal(agent.doing, null)
 })

@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
+import { readingLeft } from '../../shared/hud.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 import { contentStamp } from './approved-files.ts'
 
@@ -48,6 +49,7 @@ export class Agent {
   #needs: string | null = null
   #needId = 0
   #needTabId: number | null = null
+  #question: string | null = null
   #doing: string | null = null
   #quiet: NodeJS.Timeout | undefined
 
@@ -79,6 +81,7 @@ export class Agent {
       connected: this.connected,
       paused: this.#paused,
       needs: this.#needs,
+      ...(this.#question !== null && { question: this.#question }),
       doing: this.#doing,
       entries: [...this.#entries],
     }
@@ -151,11 +154,27 @@ export class Agent {
 
   setPaused(paused: boolean): void {
     if (paused === this.#paused) return
-    this.#paused = paused
-    if (paused) this.#settle()
-    // What it said during the pause was never on the card.
-    else for (const entry of this.#entries) if (!entry.past) entry.from = Date.now()
+    if (paused) {
+      this.#paused = true
+      this.#settle()
+    } else {
+      this.#endPause()
+      // The silence may have taken the card away before what it said could be read.
+      if (this.#doing === null && readingLeft(this.#entries, Date.now()) > 0) {
+        this.#show(texts().status.waiting, 0)
+      }
+    }
     this.#changed()
+  }
+
+  /**
+   * The sign-in or permission question that the person has to answer for it, if any. It takes the
+   * place of what the card said. The caller publishes the state, so nothing is told here.
+   */
+  setQuestion(question: string | null): void {
+    if (question === this.#question) return
+    this.#question = question
+    this.#settle()
   }
 
   ask(reason: string, tabId: number | null = null): void {
@@ -169,6 +188,8 @@ export class Agent {
   resolveNeed(): void {
     this.#needs = null
     this.#needTabId = null
+    // What it said while it waited for the person is old once they answered.
+    this.#settle()
     this.#changed()
   }
 
@@ -232,7 +253,8 @@ export class Agent {
     this.#connected = false
     this.#needs = null
     this.#needTabId = null
-    this.#paused = false
+    this.#question = null
+    this.#endPause()
     this.#changed()
     this.#show(texts().status.finished, FAREWELL)
   }
@@ -241,6 +263,7 @@ export class Agent {
     this.#connected = false
     this.#needs = null
     this.#needTabId = null
+    this.#question = null
     this.#paused = false
     this.#doing = null
     clearTimeout(this.#quiet)
@@ -250,18 +273,33 @@ export class Agent {
     for (const wake of waiters) wake()
   }
 
+  /** What it said during a pause was never on the card: its time to be read starts now. */
+  #endPause(): void {
+    if (!this.#paused) return
+    this.#paused = false
+    for (const entry of this.#entries) if (!entry.past) entry.from = Date.now()
+  }
+
+  /** `forMs` of silence take the card away, but not before what it says was read. */
   #show(doing: string, forMs?: number): void {
     clearTimeout(this.#quiet)
     this.#doing = doing
-    if (forMs !== undefined) {
-      this.#quiet = setTimeout(() => {
-        this.#doing = null
-        // The card goes with the silence, and nothing it said comes back with it.
-        if (!this.#paused) this.#settle()
-        this.#onChange()
-      }, forMs)
-    }
+    if (forMs !== undefined) this.#quietIn(forMs)
     this.#onChange()
+  }
+
+  #quietIn(ms: number): void {
+    this.#quiet = setTimeout(() => {
+      const left = this.#paused ? 0 : readingLeft(this.#entries, Date.now())
+      if (left > 0) {
+        this.#quietIn(left)
+        return
+      }
+      this.#doing = null
+      // The card goes with the silence, and nothing it said comes back with it.
+      if (!this.#paused) this.#settle()
+      this.#onChange()
+    }, ms)
   }
 
   /** Ends what the card was saying: whatever takes its place, it does not come back. */

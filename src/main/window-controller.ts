@@ -1000,15 +1000,22 @@ export class WindowController {
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     const appSettings = this.#appContext.settings
-    const permWaitingAgents = new Set<string>()
+    // The first question of each agent, in the order that `focus-waiting-agent` takes them.
+    const questions = new Map<string, string>()
+    for (const { agentId, body } of desk.pendingAgentPrompts()) {
+      if (!questions.has(agentId)) questions.set(agentId, body)
+    }
     for (const pending of permissions.pendingEntries()) {
       const owner = this.#host.byPageId(pending.page.id)
       if (owner && owner.profile.id === this.profile.id && !owner.isClosing()) {
         const agentId = owner.tabs.ownerOf(pending.page.id)
-        if (agentId !== undefined && agents.get(agentId)?.connected === true) {
-          permWaitingAgents.add(agentId)
+        if (agentId !== undefined && !questions.has(agentId)) {
+          questions.set(agentId, questionOf(pending.permissions, texts()))
         }
       }
+    }
+    for (const agent of agents.all()) {
+      agent.setQuestion(agent.connected ? (questions.get(agent.id) ?? null) : null)
     }
     return {
       ...this.tabs.state,
@@ -1026,9 +1033,7 @@ export class WindowController {
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
       agents: agents.state.map((agent) =>
-        agent.connected && (desk.isWaiting(agent.id) || permWaitingAgents.has(agent.id))
-          ? { ...agent, doing: texts().status.waitingForOk, waitingPrompt: true }
-          : agent,
+        agent.question === undefined ? agent : { ...agent, doing: texts().status.waitingForOk },
       ),
       suggestions: this.#suggested,
       fill: this.filler.offer,

@@ -286,7 +286,7 @@ interface CardProps {
 }
 
 const isWaitingAgent = (agent: AgentState): boolean =>
-  agent.connected && (agent.needs !== null || agent.waitingPrompt === true)
+  agent.connected && (agent.needs !== null || agent.question !== undefined)
 
 function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps) {
   const texts = useText()

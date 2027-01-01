@@ -355,7 +355,7 @@ function TabGroup({
   const [folded, setFolded] = useState(false)
   const shown = folded ? tabs.filter((tab) => tab.id === activeId) : tabs
   const working = agent.connected && agent.doing !== null
-  const isWaiting = agent.connected && (agent.needs !== null || agent.waitingPrompt === true)
+  const isWaiting = agent.connected && (agent.needs !== null || agent.question !== undefined)
   const activeInGroup = tabs.some((tab) => tab.id === activeId)
   const backgroundWaiting = isWaiting && !activeInGroup
   const alertPulse = backgroundWaiting && agentAttention !== 'quiet'
