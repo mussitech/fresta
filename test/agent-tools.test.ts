@@ -24,7 +24,12 @@ import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
-import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import {
+  ApprovedFiles,
+  contentStamp,
+  fileToSend,
+  saveAs,
+} from '../src/main/agents/approved-files.ts'
 import { authorOf, DownloadStarts } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
@@ -638,8 +643,12 @@ void test('no file of the browser itself is sent or written over, however it is 
     }
   }
   assert.equal(upload.mock.callCount(), 0)
-  for (const into of [data, mine, join(data, 'moved'), join(outside, 'folder')]) {
-    const path = join(into, 'shot.png')
+  const saves = [data, mine, join(data, 'moved'), join(outside, 'folder')].map((into) =>
+    join(into, 'shot.png'),
+  )
+  // A stream of the data folder, which is no file in it.
+  if (process.platform === 'win32') saves.push(`${data}:shot.png`)
+  for (const path of saves) {
     const result = await call('screenshot', { save_to: path })
     assert.equal(
       result.text,
@@ -648,6 +657,32 @@ void test('no file of the browser itself is sent or written over, however it is 
     assert.equal(existsSync(path), false)
   }
 })
+
+void test(
+  'Windows: a file of the browser is not sent, nor written over, through network sharing',
+  { skip: process.platform !== 'win32' && 'needs Windows' },
+  async (t) => {
+    const [data, outside] = [folder(t), folder(t)].map((dir) => realpathSync.native(dir))
+    assert.ok(data !== undefined && outside !== undefined)
+    const [secret, plain] = [join(data, 'history.json'), join(outside, 'cv.txt')]
+    writeFileSync(secret, 'history')
+    writeFileSync(plain, 'plain')
+    const shared = (path: string): string => `\\\\localhost\\${path.replace(':', '$')}`
+    if (!existsSync(shared(secret))) {
+      t.skip('the share of this drive on localhost cannot be reached: nothing is proved')
+      return
+    }
+    const identity = (path: string): string => {
+      const { dev, ino } = statSync(path, { bigint: true })
+      return `${dev}:${ino}`
+    }
+    t.diagnostic(`data folder: local ${identity(data)}, shared ${identity(shared(data))}`)
+    // Ordinary files go this way, so a refusal is about whose the file is.
+    assert.equal(readFileSync(await fileToSend(shared(plain), data), 'utf8'), 'plain')
+    await assert.rejects(fileToSend(shared(secret), data), /one of the browser's own/)
+    await assert.rejects(saveAs(shared(join(data, 'shot.png')), data), /one of the browser's own/)
+  },
+)
 
 void test('B6: a file swapped or turned into a link after the question is not sent', async (t) => {
   const dir = folder(t)
