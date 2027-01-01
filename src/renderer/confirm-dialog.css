@@ -24,6 +24,8 @@
   backdrop-filter: blur(3px);
 }
 .confirm > div {
+  /* A name or an email of one long word breaks instead of leaving the dialog. */
+  overflow-wrap: anywhere;
   display: grid;
   justify-items: center;
   gap: 8px;

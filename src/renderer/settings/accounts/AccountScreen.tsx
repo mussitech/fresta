@@ -65,6 +65,7 @@ export function AccountScreen({
         <RemoveAccount
           key={`remove ${saved.id}`}
           login={saved}
+          isShared={logins.some(({ id, origin }) => id !== saved.id && origin === saved.origin)}
           onRemoved={() => {
             if (isMounted.current) onClose()
           }}

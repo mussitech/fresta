@@ -3,7 +3,7 @@ import { TRASH } from './icons.tsx'
 import { useText } from './text.ts'
 
 interface Props {
-  title: string
+  title: ReactNode
   action: string
   children: ReactNode
   onConfirm: () => void

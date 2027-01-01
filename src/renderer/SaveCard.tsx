@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { nicknameOf, type LoginAnswer, type SavePrompt } from '../shared/logins.ts'
+import { visible } from '../shared/unseen.ts'
 import { KEY } from './icons.tsx'
 import { messageOf } from './message-of.ts'
 import { Monogram } from './Monogram.tsx'
@@ -38,13 +39,26 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
       <div className="ask-account">
         <Monogram host={host} />
         <div>
-          <strong className="label">{isNew ? host : prompt.name}</strong>
+          <strong className="label">
+            <bdi>{isNew ? host : visible(prompt.name)}</bdi>
+          </strong>
           <span className="label">
-            {isNew
-              ? byEmail
-                ? save.byEmail
-                : `${common.password} ••••••••`
-              : [prompt.username, host].filter(Boolean).join(' · ')}
+            {isNew ? (
+              byEmail ? (
+                save.byEmail
+              ) : (
+                `${common.password} ••••••••`
+              )
+            ) : (
+              <>
+                {prompt.username !== '' && (
+                  <>
+                    <bdi>{visible(prompt.username)}</bdi> ·{' '}
+                  </>
+                )}
+                <bdi>{host}</bdi>
+              </>
+            )}
           </span>
         </div>
       </div>
@@ -73,7 +87,7 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
               {common.nickname}
               <input
                 value={name}
-                placeholder={nicknameOf(username, prompt.origin)}
+                placeholder={visible(nicknameOf(username, prompt.origin))}
                 spellCheck={false}
                 autoComplete="off"
                 onChange={(event) => {
