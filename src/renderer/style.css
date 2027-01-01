@@ -2310,7 +2310,7 @@ html.hud.compact-hud #root {
   box-shadow: inset 0 0 0 1px var(--warning);
   overflow-wrap: anywhere;
 }
-.changed-elsewhere ul {
+.changed-elsewhere.changed-elsewhere ul {
   margin: 0;
   padding-left: 18px;
 }
