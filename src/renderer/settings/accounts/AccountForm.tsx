@@ -23,6 +23,7 @@ import { isolated } from '../../isolated.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
+import { SpelledOut } from '../../SpelledOut.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from '../../text.ts'
 import { useMounted } from '../../useMounted.ts'
@@ -309,6 +310,7 @@ export function AccountForm(props: Props) {
           autoFocus={start.origin !== '' && start.name === ''}
         />
         <small>{words.nicknameHint}</small>
+        <SpelledOut label={common.nickname} value={form.name} />
       </label>
       <fieldset className="wide">
         <legend>{words.howItSignsIn}</legend>
@@ -336,6 +338,7 @@ export function AccountForm(props: Props) {
           {...field('username')}
           autoFocus={!isEdit && start.name !== '' && start.username === ''}
         />
+        <SpelledOut label={words.username} value={form.username} />
       </label>
       {form.kind === 'password' && (
         <label>
