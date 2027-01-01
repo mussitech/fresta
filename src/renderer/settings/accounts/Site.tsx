@@ -1,5 +1,5 @@
 import {
-  saysMadeByAgent,
+  agentMarkIn,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
@@ -25,6 +25,7 @@ export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps)
   const { origin, env, domains } = site
   const host = hostOf(origin)
   const named = siteNameOf(origin)
+  const markOf = agentMarkIn(logins)
   return (
     <section className="card site-card">
       <div className="site">
@@ -69,7 +70,7 @@ export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps)
             key={login.id}
             login={login}
             host={host}
-            isByAgent={saysMadeByAgent(login, logins)}
+            agentMark={markOf(login)}
             onEdit={() => {
               const { id, name, username, kind } = login
               onEdit({ ...EMPTY, id, origin, name, username, kind })

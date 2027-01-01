@@ -61,8 +61,8 @@ export function SaveCard({ prompt }: { prompt: SavePrompt }) {
               </>
             )}
           </span>
-          {prompt.kind === 'update' && prompt.madeByAgent && (
-            <span className="label">{accounts.madeByAgent}</span>
+          {prompt.kind === 'update' && prompt.agentMark && (
+            <span className="label">{accounts.agentMarks[prompt.agentMark]}</span>
           )}
         </div>
       </div>

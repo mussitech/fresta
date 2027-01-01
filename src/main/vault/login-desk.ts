@@ -2,13 +2,15 @@ import {
   isAgentPrompt,
   isAllowedByChoice,
   isFileAction,
-  saysMadeByAgent,
+  agentMarkIn,
+  othersOnHost,
   readsAsAnother,
   twinOf,
   nicknameOf,
   type AgentPermission,
   type StillAllowed,
   type Choices,
+  type AgentMark,
   type AgentAction,
   type LoginAnswer,
   type LoginForm,
@@ -34,7 +36,7 @@ import {
   type PendingTargets,
 } from './prompt-targets.ts'
 import { MOST_ON_A_CARD } from './card-limit.ts'
-import { freeName, type Asker, type Seen, type Vault } from './vault.ts'
+import { freeName, type Asker, type Seen, type Asked, type Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
 const NO_LASTS = 5 * 60_000
@@ -402,9 +404,9 @@ export class LoginDesk {
   }
 
   /** What tells the person which account a question is about. */
-  #which(login: LoginInfo): { name: string; username: string; madeByAgent: boolean } {
+  #which(login: LoginInfo): { name: string; username: string; agentMark: AgentMark | null } {
     const { name, username } = login
-    return { name, username, madeByAgent: saysMadeByAgent(login, this.#vault.list()) }
+    return { name, username, agentMark: agentMarkIn(this.#vault.list())(login) }
   }
 
   /**
@@ -953,6 +955,7 @@ export class LoginDesk {
         name: form.name,
         username: form.username,
         origin: form.origin,
+        saved: othersOnHost({ id: '', origin: form.origin }, this.#vault.list()).length,
       },
       answer: async (answer, context) => {
         if (this.#isDisposed() || !context.isActive()) return
@@ -961,7 +964,8 @@ export class LoginDesk {
           return
         }
         const { username, password, allowAgents } = answer
-        const login = await this.#write({ ...form, username, password }, record.saved)
+        const typed = { ...form, username, password }
+        const login = await this.#write(typed, record.saved, form)
         record.saved = this.#seen(login)
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
@@ -1008,7 +1012,12 @@ export class LoginDesk {
     if (this.#isDisposed()) return false
     const consumeDraft = options?.consumeDraft !== false
     const draft = consumeDraft ? (this.#drafts.get(options?.windowId ?? 0) ?? null) : null
-    const login = await this.#write(form, form.id === undefined ? draft?.added.saved : undefined)
+    const isNew = form.id === undefined
+    const login = await this.#write(
+      form,
+      isNew ? draft?.added.saved : undefined,
+      isNew ? draft?.form : undefined,
+    )
     if (this.#isDisposed()) return false
     // The account shows even if what comes next fails.
     this.#onChange()
@@ -1129,7 +1138,7 @@ export class LoginDesk {
           origin,
           username,
           name: login.name,
-          madeByAgent: saysMadeByAgent(login, this.#vault.list()),
+          agentMark: agentMarkIn(this.#vault.list())(login),
         },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
@@ -1244,8 +1253,8 @@ export class LoginDesk {
   }
 
   /** What the person typed, saved. With `over`, see `Vault.save`. */
-  #write(form: LoginForm, over: Seen | undefined): Promise<LoginInfo> {
-    const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over)
+  #write(form: LoginForm, over: Seen | undefined, asked?: Asked): Promise<LoginInfo> {
+    const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over, asked)
     const id = over?.id ?? form.id
     return id === undefined ? write() : this.#byPerson(id, write)
   }

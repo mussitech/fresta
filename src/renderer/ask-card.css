@@ -231,6 +231,12 @@
 .ask-fields footer {
   margin-top: 4px;
 }
+.ask-card p.ask-typed {
+  max-height: 4.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+}
 .ask-fields .primary:disabled {
   opacity: 0.45;
 }

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { AgentPrompt } from '../shared/logins.ts'
+import { visible } from '../shared/unseen.ts'
+import { AccountName } from './AccountName.tsx'
 import { messageOf } from './message-of.ts'
 import { SecretInput } from './SecretInput.tsx'
 import { useText } from './text.ts'
@@ -21,7 +23,10 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
       .run({
         type: 'answer-login',
         id: prompt.id,
-        answer: given.type === 'fill' ? { type: 'fill', username, password, allowAgents } : given,
+        answer:
+          given.type === 'fill'
+            ? { type: 'fill', username, password, allowAgents, }
+            : given,
       })
       .catch((failure: unknown) => {
         setError(messageOf(failure))
@@ -46,6 +51,12 @@ export function AskedAccount({ prompt }: { prompt: Prompt }) {
           setUsername(event.target.value)
         }}
       />
+      {/* A field shows nothing of what hides in it: what does is spelled out under it. */}
+      {visible(username) !== username && (
+        <p className="ask-typed">
+          {words.username}: <AccountName name={username} />
+        </p>
+      )}
       <SecretInput
         aria-label={common.password}
         placeholder={common.password}

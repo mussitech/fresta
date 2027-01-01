@@ -591,7 +591,7 @@ export const en = {
     notFoundHint: 'Try a site name, username, nickname, or group.',
     emailCode: 'Email code',
     noUsername: 'No username',
-    madeByAgent: 'Created by an agent',
+    agentMarks: { made: 'Created by an agent', asked: 'Asked for by an agent' },
     openHint: 'Open the site in a tab with this account’s own sign-in',
     passwordOf: (name: string) => `Password of ${name}`,
     showPassword: 'Show password',
@@ -819,6 +819,8 @@ export const en = {
     add: (agent: string) => `“${agent}” needs an account`,
     addWhy:
       'It is saved in this browser. This agent can sign in with it this time, and never sees the password.',
+    addSaved: (count: number) =>
+      `This site already has ${count === 1 ? 'an account' : `${count} accounts`} saved.`,
     new: (agent: string, site: string) => `“${agent}” wants to create an account on ${site}`,
     newAlways:
       '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',

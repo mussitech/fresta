@@ -39,6 +39,9 @@ export interface Asker {
   readonly name: string
 }
 
+/** What an agent asked an account to be called, and whose it is. */
+export type Asked = Pick<LoginForm, 'name' | 'username'>
+
 interface Grant {
   client: string
   folder: string
@@ -66,6 +69,11 @@ interface Login extends LoginForm {
    */
   adders?: Grant[]
   byAgent?: boolean
+  /**
+   * What an agent that asked for the account chose, of what the account still has. Only for the
+   * labels: no rule reads it.
+   */
+  namedByAgent?: Partial<Asked>
   /**
    * Digest of the password the person typed or imported. Theirs only while it is that of the one in
    * use: an older version keeps this field when it changes the password.
@@ -271,6 +279,7 @@ const infoOf = (
   kind,
   hasCode: login.code !== '',
   byAgent: login.byAgent === true,
+  ...(login.namedByAgent && { namedByAgent: true }),
   isChanging: login.next !== undefined,
   isRefused: login.isRefused === true,
   ...(login.discarded && { setAside: login.discarded.length }),
@@ -471,8 +480,9 @@ export class Vault {
   /**
    * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
    * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
+   * `asked` is there when the person saves what an agent asked for.
    */
-  async save(form: LoginForm, byAgent = false, over?: Seen): Promise<LoginInfo> {
+  async save(form: LoginForm, byAgent = false, over?: Seen, asked?: Asked): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
     const code = form.code.trim()
@@ -512,11 +522,19 @@ export class Vault {
       if (isTaken) {
         throw new Error(texts().vault.taken(quotedName(nickname, new URL(origin).host)))
       }
+      // What the agent asked for, or, later, what is left of it. A new one whose name was already
+      // taken keeps the agent's word, with a number.
+      const given = asked ?? known?.namedByAgent
+      const hasAgentsName = given?.name?.trim().slice(0, 60) === (known ? nickname : name)
       // The person tells accounts apart by eye; what they save themselves is theirs to name.
       if (byAgent && !known) {
         const there = logins.filter((login) => login.origin === origin)
         const twin = twinOf(there, nickname)
         if (twin) throw new Error(readsAsAnother(nickname, twin.name))
+      }
+      const namedByAgent: Partial<Asked> = {
+        ...(hasAgentsName && { name: nickname }),
+        ...(username !== '' && given?.username?.trim() === username && { username }),
       }
       const password = wanted.kind === 'email' ? '' : wanted.password || (known?.password ?? '')
       if (wanted.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
@@ -547,6 +565,7 @@ export class Vault {
         ...(adders.length > 0 && { adders }),
         ...(unused !== '' && { discarded: [unused] }),
         ...(isAgents && { byAgent: true }),
+        ...(Object.keys(namedByAgent).length > 0 && { namedByAgent }),
         ...(typedByPerson !== undefined && { typedByPerson }),
         ...(isSame && known?.next !== undefined && { next: known.next }),
         ...(isSame && known?.nextRefused && { nextRefused: true }),

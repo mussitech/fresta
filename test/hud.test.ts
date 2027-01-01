@@ -499,7 +499,7 @@ test('a question about an account names its site, and a long host keeps its end'
   for (const prompt of [
     { ...asked, kind: 'use', folder: '~/a', name: 'work', username: '', env: '' },
     { ...asked, kind: 'change', folder: '~/a', name: 'work', username: '', env: '' },
-    { ...asked, kind: 'add', name: 'work', username: 'me' },
+    { ...asked, kind: 'add', name: 'work', username: 'me', saved: 0 },
   ] as const) {
     assert.match(bodyOfAgentPrompt(prompt), /bank\.example/)
   }

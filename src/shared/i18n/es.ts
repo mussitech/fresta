@@ -562,7 +562,7 @@ export const es: Texts = {
     notFoundHint: 'Prueba con un sitio, usuario, apodo o grupo.',
     emailCode: 'Código por correo',
     noUsername: 'Sin usuario',
-    madeByAgent: 'Creada por un agente',
+    agentMarks: { made: 'Creada por un agente', asked: 'Pedida por un agente' },
     openHint: 'Abrir el sitio en una pestaña con la sesión propia de esta cuenta',
     passwordOf: (name) => `Contraseña de ${name}`,
     showPassword: 'Mostrar contraseña',
@@ -793,6 +793,8 @@ export const es: Texts = {
     add: (agent) => `«${agent}» necesita una cuenta`,
     addWhy:
       'Se guarda en este navegador. Este agente puede entrar con ella esta vez, y nunca ve la contraseña.',
+    addSaved: (count) =>
+      `Este sitio ya tiene ${count === 1 ? 'una cuenta guardada' : `${count} cuentas guardadas`}.`,
     new: (agent, site) => `«${agent}» quiere crear una cuenta en ${site}`,
     newAlways:
       '“Siempre en este sitio” deja que todos tus agentes creen cuentas aquí y entren en las creadas por agentes.',

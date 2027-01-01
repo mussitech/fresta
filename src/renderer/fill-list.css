@@ -32,7 +32,7 @@
   font-size: 12px;
 }
 /* One line more, as `MADE_BY_LINE` leaves room for. */
-.fill-list .suggestions li.made-by-agent {
+.fill-list .suggestions li.agent-marked {
   height: 58px;
 }
 .fill-list button {
