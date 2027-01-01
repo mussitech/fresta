@@ -85,7 +85,7 @@ Each tool describes itself to the agent. The definitions are in
   agent created makes it yours, and ends the permissions given for that account.
 - A question card names the site on a line of its own. The names in it, of the agent, the session and the
   account, are what programs and agents chose.
-- Settings, **Agents**, chooses what is not asked: nothing (**Always ask**), signing in with any saved
+- Settings, **Agents**, **Account access**, chooses what is not asked: nothing (**Always ask**), signing in with any saved
   account (**Sign in without asking**), or also creating accounts (**Sign in and create accounts without
   asking**). An agent that works with nobody around needs one of the last two, or an "always" you already
   gave. Whoever had **Always allow** in 1.1.0 is on **Sign in without asking**.

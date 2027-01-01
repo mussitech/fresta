@@ -149,5 +149,6 @@ void test('a file name cannot pass for another name or extension', () => {
     visible('a.pdf\u3164\u2800\u2028\n.exe'),
     'a.pdf⟨U+3164⟩⟨U+2800⟩⟨U+2028⟩⟨U+000A⟩.exe',
   )
+  assert.equal(visible(`a.pdf${' '.repeat(300)}.exe`), 'a.pdf⟨␣×300⟩.exe')
   assert.equal(visible('relatório final (2).pdf'), 'relatório final (2).pdf')
 })

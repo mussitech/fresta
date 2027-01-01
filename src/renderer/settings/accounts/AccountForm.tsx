@@ -20,6 +20,7 @@ import { Monogram } from '../../Monogram.tsx'
 import { SecretInput } from '../../SecretInput.tsx'
 import { detailsOf, SiteFields, textOf, type SiteText } from './SiteFields.tsx'
 import { useText } from '../../text.ts'
+import { useSettingsTitles } from '../titles.ts'
 
 interface Props {
   start: LoginForm
@@ -45,6 +46,7 @@ interface AccessProps {
 function Access({ permissions, level, isByAgent }: AccessProps) {
   const { accountForm, agents, locale } = useText()
   const words = accountForm.access
+  const titles = useSettingsTitles()
   const { record, may } = agents
   const dateOf = (at: number): string =>
     new Date(at).toLocaleDateString(locale, { dateStyle: 'medium' })
@@ -62,25 +64,22 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
     ),
   )
   const isNobody = level === 'ask' && !site && own.size === 0
+  // Where what the card shows is changed: a permission given, or the general choice.
+  const changedIn = site || own.size > 0 ? 'agents/permissions' : 'agents/accounts'
+  const screen = titles.screens[changedIn]
   return (
     <>
       <div className="wide form-part access-head">
         <div>
           <h2>{words.title}</h2>
-          <small>{isNobody ? words.none : words.change}</small>
+          <small>{isNobody ? words.none : words.change(screen)}</small>
         </div>
         <button
           type="button"
           className="secondary compact"
-          onClick={() =>
-            void window.browser.run({
-              type: 'open-settings',
-              // Where what the card shows is changed: a permission given, or the general choice.
-              section: site || own.size > 0 ? 'agents/permissions' : 'agents/accounts',
-            })
-          }
+          onClick={() => void window.browser.run({ type: 'open-settings', section: changedIn })}
         >
-          {words.open}
+          {words.open(screen)}
         </button>
       </div>
       {!isNobody && (

@@ -15,5 +15,11 @@ export const replaceUnseen = (text: string, as: (character: string) => string): 
 const codeOf = (character: string): string =>
   `⟨U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}⟩`
 
+/** So many blanks or codes in a row would push the rest of a name, its extension too, out of sight. */
+const LONG_BLANK = /(?:\p{Zs}|⟨U\+[0-9A-F]+⟩){8,}/gu
+
+const lengthOf = (run: string): number => run.match(/⟨[^⟩]+⟩|./gu)?.length ?? 0
+
 /** A file or folder name as it may be shown: nothing in it passes for another name. */
-export const visible = (name: string): string => replaceUnseen(name, codeOf)
+export const visible = (name: string): string =>
+  replaceUnseen(name, codeOf).replace(LONG_BLANK, (run) => `⟨␣×${lengthOf(run)}⟩`)

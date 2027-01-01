@@ -229,6 +229,7 @@ export const en = {
     privacy: 'Privacy',
     about: 'About',
     files: 'Files',
+    accountAccess: 'Account access',
     permissions: 'Permissions given',
     alerts: 'Alerts',
     connect: 'Connect programs',
@@ -390,6 +391,7 @@ export const en = {
     remove: 'Remove from list',
     byAgent: (agent: string) => `By ${agent}`,
     unknownSize: 'Unknown size',
+    notFoundHint: 'Try part of the file name or of the address.',
   },
   profiles: {
     intro:
@@ -704,9 +706,9 @@ export const en = {
     siteHint: 'Shared by all its accounts. Everything here is optional.',
     access: {
       title: 'Who can use this account',
-      change: 'To change it, go to Agents.',
+      change: (screen: string) => `To change it, go to ${screen}.`,
       none: 'No agent. They ask first.',
-      open: 'Open Agents',
+      open: (screen: string) => `Open ${screen}`,
       since: (date: string): string => `since ${date}`,
       site: 'Site permission',
       general: 'General choice',
@@ -795,10 +797,11 @@ export const en = {
       always: 'Always allowed',
     },
     forget: (name: string, site: string) => `Forget the answer about ${name} on ${site}`,
+    noneHint: 'A site asks when it needs the camera, your location or anything like it.',
   },
   ask: {
     use: (agent: string, site: string) => `“${agent}” wants to sign in to ${site}`,
-    useWhy: (agent: string) => `${agent} can act as this account, without seeing the password.`,
+    useWhy: 'This agent can act as this account, without seeing the password.',
     useAlways: '“Always on this site” covers every account of this site and all your agents.',
     files: (agent: string, count: number, site: string) =>
       `“${agent}” wants to send ${count === 1 ? 'a file' : `${count} files`} to ${site}`,
@@ -806,19 +809,19 @@ export const en = {
     filesAlways: '“Always on this site” lets all your agents send any file here.',
     download: (agent: string, count: number, site: string) =>
       `“${agent}” wants to download ${count === 1 ? 'a file' : `${count} files`}${site && ` from ${site}`}`,
-    downloadWhy: (agent: string, count: number) =>
-      `${agent} will be able to read the ${count === 1 ? 'file' : 'files'}.`,
+    downloadWhy: (count: number) =>
+      `This agent will be able to read the ${count === 1 ? 'file' : 'files'}.`,
     downloadAlways: '“Always on this site” lets all your agents download any file from here.',
     add: (agent: string) => `“${agent}” needs an account`,
-    addWhy: (agent: string) =>
-      `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
+    addWhy:
+      'It is saved in this browser. This agent can sign in with it this time, and never sees the password.',
     new: (agent: string, site: string) => `“${agent}” wants to create an account on ${site}`,
     newAlways:
       '“Always on this site” lets all your agents create accounts here and sign in to the ones agents created.',
-    newWhy: (agent: string) => `Fresta creates and keeps the password; ${agent} does not see it.`,
+    newWhy: 'Fresta creates and keeps the password; this agent does not see it.',
     change: (agent: string) => `Let “${agent}” change this password?`,
-    changeWhy: (agent: string) =>
-      `The browser makes up the new one; ${agent} never sees it. The old one stays saved until the site takes the change.`,
+    changeWhy:
+      'The browser makes up the new one; this agent never sees it. The old one stays saved until the site takes the change.',
     site: 'Site',
     alwaysHere: 'Always here',
     moreOptions: 'More options',

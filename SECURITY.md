@@ -35,7 +35,7 @@ reproduce it. Only the latest release gets fixes.
   vault, with the date it was given, and you can take it back in Settings, **Agents**, which lists every
   permission kept, also those of sites with no account left. Permissions from 1.1.0 stay
   with their account, program and folder, except on accounts an agent created: those ask again. Settings,
-  **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
+  **Agents**, **Account access**, can turn the question off on all sites, for signing in only or also for creating accounts.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
   created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
   the agent's, so its old permission stays, listed and removable.

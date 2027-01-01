@@ -6,13 +6,13 @@ import { useAgentLevels } from './useAgentLevels.ts'
 
 /** What agents may do with accounts without asking; the only way with nobody around. */
 export function AccountsScreen({ settings }: { settings: Settings }) {
-  const { agents: words, common } = useText()
+  const { agents: words, settings: titles } = useText()
   const { may } = words
   const { isFailed, change } = useAgentLevels(settings)
   return (
     <>
       <header>
-        <h1>{common.accounts}</h1>
+        <h1>{titles.accountAccess}</h1>
         <p>{words.accountsIntro}</p>
       </header>
       <section className="card">

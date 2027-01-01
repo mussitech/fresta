@@ -191,6 +191,7 @@ export const pt: Texts = {
     privacy: 'Privacidade',
     about: 'Sobre',
     files: 'Arquivos',
+    accountAccess: 'Acesso às contas',
     permissions: 'Permissões dadas',
     alerts: 'Alertas',
     connect: 'Conectar programas',
@@ -355,6 +356,7 @@ export const pt: Texts = {
     remove: 'Remover da lista',
     byAgent: (agent) => `Por ${agent}`,
     unknownSize: 'Tamanho desconhecido',
+    notFoundHint: 'Tente parte do nome do arquivo ou do endereço.',
   },
   profiles: {
     intro: 'Separe trabalho, pessoal e clientes, cada um com suas abas, contas e cookies.',
@@ -671,9 +673,9 @@ export const pt: Texts = {
     siteHint: 'Vale para todas as contas dele. Tudo aqui é opcional.',
     access: {
       title: 'Quem pode usar esta conta',
-      change: 'Para mudar, vá em Agentes.',
+      change: (screen) => `Para mudar, vá em ${screen}.`,
       none: 'Nenhum agente. Eles perguntam antes.',
-      open: 'Abrir Agentes',
+      open: (screen) => `Abrir ${screen}`,
       since: (date) => `desde ${date}`,
       site: 'Permissão do site',
       general: 'Escolha geral',
@@ -762,10 +764,11 @@ export const pt: Texts = {
       always: 'Sempre permitido',
     },
     forget: (name, site) => `Esquecer a resposta sobre ${name} em ${site}`,
+    noneHint: 'Um site pergunta quando precisa da câmera, da sua localização ou de algo assim.',
   },
   ask: {
     use: (agent, site) => `“${agent}” quer entrar em ${site}`,
-    useWhy: (agent) => `${agent} poderá agir como esta conta, sem ver a senha.`,
+    useWhy: 'Este agente poderá agir como esta conta, sem ver a senha.',
     useAlways: '“Sempre neste site” vale para todas as contas deste site e todos os seus agentes.',
     files: (agent, count, site) =>
       `“${agent}” quer enviar ${count === 1 ? 'um arquivo' : `${count} arquivos`} para ${site}`,
@@ -774,20 +777,19 @@ export const pt: Texts = {
       '“Sempre neste site” deixa todos os seus agentes enviarem qualquer arquivo para cá.',
     download: (agent, count, site) =>
       `“${agent}” quer baixar ${count === 1 ? 'um arquivo' : `${count} arquivos`}${site && ` de ${site}`}`,
-    downloadWhy: (agent, count) =>
-      `${agent} poderá ler ${count === 1 ? 'o arquivo' : 'os arquivos'}.`,
+    downloadWhy: (count) => `Este agente poderá ler ${count === 1 ? 'o arquivo' : 'os arquivos'}.`,
     downloadAlways:
       '“Sempre neste site” deixa todos os seus agentes baixarem qualquer arquivo daqui.',
     add: (agent) => `“${agent}” precisa de uma conta`,
-    addWhy: (agent) =>
-      `Fica salva neste navegador. ${agent} pode entrar com ela desta vez, e nunca vê a senha.`,
+    addWhy:
+      'Fica salva neste navegador. Este agente pode entrar com ela desta vez, e nunca vê a senha.',
     new: (agent, site) => `“${agent}” quer criar uma conta em ${site}`,
     newAlways:
       '“Sempre neste site” deixa todos os seus agentes criarem contas aqui e entrarem nas criadas por agentes.',
-    newWhy: (agent) => `O Fresta cria e guarda a senha; ${agent} não a vê.`,
+    newWhy: 'O Fresta cria e guarda a senha; este agente não a vê.',
     change: (agent) => `Deixar “${agent}” trocar esta senha?`,
-    changeWhy: (agent) =>
-      `O navegador cria a nova; ${agent} nunca a vê. A antiga continua salva até o site aceitar a troca.`,
+    changeWhy:
+      'O navegador cria a nova; este agente nunca a vê. A antiga continua salva até o site aceitar a troca.',
     site: 'Site',
     alwaysHere: 'Sempre aqui',
     moreOptions: 'Mais opções',

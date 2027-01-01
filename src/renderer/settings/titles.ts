@@ -18,7 +18,7 @@ export function useSettingsTitles(): {
       about: words.about,
     },
     screens: {
-      'agents/accounts': common.accounts,
+      'agents/accounts': words.accountAccess,
       'agents/files': words.files,
       'agents/permissions': words.permissions,
       'agents/alerts': words.alerts,
