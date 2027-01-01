@@ -1,35 +1,92 @@
-.tabs {
+/* The strip is what scrolls, then the button for a new tab, then room that moves the window. */
+.tab-strip {
   display: flex;
-  align-items: center;
   gap: 4px;
   height: 42px;
   /* Leaves room for the buttons of the window, which Windows and Linux draw at the end. */
   margin: 0 calc(100vw - env(titlebar-area-width, 100vw) + 12px) 0 12px;
+}
+/* macOS draws them at the start, and takes them away in full screen. */
+.mac .toolbar:not(.full-screen) .tab-strip {
+  margin: 0 12px 0 84px;
+}
+.tab-strip > .icon {
+  margin-top: 8px;
+  color: var(--muted);
+}
+.tab-strip > .icon:hover:enabled {
+  color: var(--text);
+}
+/* How wide the soft edge is on each side, set by how far the strip has scrolled. */
+@property --fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes tabs-fade-start {
+  from {
+    --fade-start: 0px;
+  }
+  to {
+    --fade-start: 24px;
+  }
+}
+@keyframes tabs-fade-end {
+  from {
+    --fade-end: 24px;
+  }
+  to {
+    --fade-end: 0px;
+  }
+}
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   padding-top: 6px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /* A tab brought into sight stops clear of the soft edge. */
+  scroll-padding-inline: 24px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+/* Only with more than fits: Chromium would hold the last edge when there is nothing left to scroll. */
+.tabs[data-more] {
+  animation:
+    tabs-fade-start linear both,
+    tabs-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0px 24px,
+    calc(100% - 24px) 100%;
 }
 .tabs::-webkit-scrollbar {
   display: none;
 }
-/* macOS draws them at the start, and takes them away in full screen. */
-.mac .toolbar:not(.full-screen) .tabs {
-  margin: 0 12px 0 84px;
-}
-.tabs > .icon {
-  position: sticky;
-  right: 0;
-  z-index: 8;
-  background: var(--chrome-tabstrip);
-  color: var(--muted);
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.tabs > .icon:hover:enabled {
-  background: color-mix(in srgb, #ffffff 8%, var(--chrome-tabstrip));
-  color: var(--text);
+/* The soft edge follows the scroll, not the clock: it is not motion to take away. */
+@media (prefers-reduced-motion: reduce) {
+  .tabs[data-more] {
+    animation:
+      tabs-fade-start linear both,
+      tabs-fade-end linear both !important;
+    animation-timeline: scroll(self inline) !important;
+    animation-range:
+      0px 24px,
+      calc(100% - 24px) 100% !important;
+  }
 }
 @keyframes tab-fade-in {
   from {
@@ -46,8 +103,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 220px;
+  flex: 0 2 220px;
   gap: 4px;
+  /* Also what the strip counts for it when it measures itself, however short the title. */
+  width: 220px;
   min-width: 64px;
   height: 32px;
   /* The same room around the button that closes it, on its three sides. */
@@ -283,9 +342,17 @@
   background: var(--agent);
   opacity: 1;
 }
+/* A grid, so that its tabs count as 200px when there is room and as their minimum when not. */
 .tab-group {
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: max-content;
+  grid-auto-columns: minmax(min-content, 200px);
+  align-content: center;
   align-items: center;
+  /* Gives way for each of its tabs as much as a loose tab does; its name takes about 100px. */
+  flex: 0 calc(var(--tabs) * 400 / (var(--tabs) * 200 + 100)) auto;
   gap: 4px;
   min-width: min-content;
   height: 32px;
@@ -294,8 +361,23 @@
   background: color-mix(in srgb, var(--agent) 10%, transparent);
   box-shadow: inset 0 -2px var(--agent);
 }
+/* The title takes the room there is, and asks for none of its own. */
+.tab-group .tab-title {
+  contain: inline-size;
+}
+/* Over the gap before a tab, without taking a column. */
+.tab-group > .tab-drop-indicator {
+  position: absolute;
+  top: 0;
+  left: -2px;
+  margin: 0;
+}
+.tab-group > .tab-drop-indicator.at-end {
+  right: 2px;
+  left: auto;
+}
 .tab-group .tab {
-  flex: 0 1 200px;
+  width: auto;
   /* Leaves the group's line in sight below. */
   height: 26px;
   margin-bottom: 2px;

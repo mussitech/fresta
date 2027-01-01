@@ -170,8 +170,16 @@ function presentationOfTab(
   return { dragging: false, sliding: false, tornOff: false, offset: null, targetIndex: null }
 }
 
-function TabDropIndicator({ index }: { index: number }) {
-  return <div className="tab-drop-indicator" data-drop-index={index} aria-hidden="true" />
+/** `column` is where it stands in a group; without one it takes its place among its siblings. */
+function TabDropIndicator({ index, column }: { index: number; column?: number | 'end' }) {
+  return (
+    <div
+      className={column === 'end' ? 'tab-drop-indicator at-end' : 'tab-drop-indicator'}
+      style={typeof column === 'number' ? { gridColumnStart: column } : undefined}
+      data-drop-index={index}
+      aria-hidden="true"
+    />
+  )
 }
 
 function Tab({
@@ -375,8 +383,13 @@ function TabGroup({
     tabDropIndex !== null &&
     tabDropIndex > groupStartIndex &&
     tabDropIndex < groupStartIndex + tabs.length
+  // How many of its tabs take room, for the style sheet.
+  const style: CSSProperties & { '--tabs': number } = {
+    ...colorOf(agent),
+    '--tabs': shown.length,
+  }
   return (
-    <div className={groupClass} role="group" aria-label={titleOf(agent)} style={colorOf(agent)}>
+    <div className={groupClass} role="group" aria-label={titleOf(agent)} style={style}>
       <button
         type="button"
         className="group-name"
@@ -396,7 +409,7 @@ function TabGroup({
         return (
           <Fragment key={tab.id}>
             {!folded && offset > 0 && tabDropIndex === slotIndex && (
-              <TabDropIndicator index={tabDropIndex} />
+              <TabDropIndicator index={tabDropIndex} column={offset + 2} />
             )}
             <Tab
               tab={tab}
@@ -412,7 +425,7 @@ function TabGroup({
           </Fragment>
         )
       })}
-      {foldedHasInteriorDrop && <TabDropIndicator index={tabDropIndex} />}
+      {foldedHasInteriorDrop && <TabDropIndicator index={tabDropIndex} column="end" />}
     </div>
   )
 }
@@ -941,6 +954,39 @@ export function TabStrip({
     captureTarget?.addEventListener('lostpointercapture', onLostPointerCapture)
   }
 
+  // The tab on screen stays wholly in sight. Reordering other tabs does not move the strip.
+  const onScreen = settings?.active ? 'settings' : activeId
+  const activeAt = tabs.findIndex((tab) => tab.id === activeId)
+  const shownRef = useRef(onScreen)
+  const reveal = (): void => {
+    if (sessionRef.current?.active) return
+    navRef.current
+      ?.querySelector('.tab.active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  useLayoutEffect(() => {
+    const changed = shownRef.current !== onScreen
+    shownRef.current = onScreen
+    // A tab that opens or closes by itself does not pull the strip from under the pointer.
+    if (changed || !navRef.current?.matches(':hover')) reveal()
+  }, [onScreen, activeAt, tabs.length])
+  // Watches the strip and what is in it: a group that folds changes only itself.
+  const widthRef = useRef(0)
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const observer = new ResizeObserver(() => {
+      nav.toggleAttribute('data-more', nav.scrollWidth > nav.clientWidth)
+      if (widthRef.current === nav.clientWidth) return
+      widthRef.current = nav.clientWidth
+      reveal()
+    })
+    for (const element of [nav, ...nav.children]) observer.observe(element)
+    return () => {
+      observer.disconnect()
+    }
+  })
+
   const groupedTabs: { group: [TabState, ...TabState[]]; startIndex: number }[] = []
   let nextSlot = 0
   for (const group of groupTabs(tabs)) {
@@ -949,11 +995,8 @@ export function TabStrip({
   }
 
   return (
-    <nav
-      ref={navRef}
-      className="tabs"
-      aria-label={toolbar.tabs}
-      data-tab-drop-index={tabDropIndex ?? undefined}
+    <div
+      className="tab-strip"
       onPointerDownCapture={onPointerDownCapture}
       onClickCapture={onClickCapture}
       onContextMenu={() => {
@@ -965,48 +1008,59 @@ export function TabStrip({
           document.activeElement.blur()
       }}
     >
-      {groupedTabs.map(({ group, startIndex }) => {
-        const [tab] = group
-        const agent = agents.find((candidate) => candidate.id === tab.agentId)
-        if (!agent) {
+      <nav
+        ref={navRef}
+        className="tabs"
+        aria-label={toolbar.tabs}
+        data-tab-drop-index={tabDropIndex ?? undefined}
+        // A mouse wheel only turns up and down: here that goes sideways.
+        onWheel={({ currentTarget, deltaX, deltaY }) => {
+          if (Math.abs(deltaY) > Math.abs(deltaX)) currentTarget.scrollBy({ left: deltaY })
+        }}
+      >
+        {groupedTabs.map(({ group, startIndex }) => {
+          const [tab] = group
+          const agent = agents.find((candidate) => candidate.id === tab.agentId)
+          if (!agent) {
+            return (
+              <Fragment key={tab.id}>
+                {tabDropIndex === startIndex && <TabDropIndicator index={tabDropIndex} />}
+                <Tab
+                  tab={tab}
+                  active={tab.id === activeId}
+                  busy={false}
+                  entering={enteringTabIds.has(tab.id)}
+                  presentation={presentationOfTab(tab.id, drag, activeSettling, effectiveTornOffId)}
+                  onTabPointerDown={onTabPointerDown}
+                  onTabContextMenu={onTabContextMenu}
+                />
+              </Fragment>
+            )
+          }
           return (
-            <Fragment key={tab.id}>
+            <Fragment key={agent.id}>
               {tabDropIndex === startIndex && <TabDropIndicator index={tabDropIndex} />}
-              <Tab
-                tab={tab}
-                active={tab.id === activeId}
-                busy={false}
-                entering={enteringTabIds.has(tab.id)}
-                presentation={presentationOfTab(tab.id, drag, activeSettling, effectiveTornOffId)}
+              <TabGroup
+                agent={agent}
+                tabs={group}
+                activeId={activeId}
+                agentAttention={agentAttention}
+                enteringTabIds={enteringTabIds}
+                drag={drag}
+                settling={activeSettling}
+                tornOffId={effectiveTornOffId}
+                groupStartIndex={startIndex}
+                tabDropIndex={tabDropIndex}
                 onTabPointerDown={onTabPointerDown}
                 onTabContextMenu={onTabContextMenu}
               />
             </Fragment>
           )
-        }
-        return (
-          <Fragment key={agent.id}>
-            {tabDropIndex === startIndex && <TabDropIndicator index={tabDropIndex} />}
-            <TabGroup
-              agent={agent}
-              tabs={group}
-              activeId={activeId}
-              agentAttention={agentAttention}
-              enteringTabIds={enteringTabIds}
-              drag={drag}
-              settling={activeSettling}
-              tornOffId={effectiveTornOffId}
-              groupStartIndex={startIndex}
-              tabDropIndex={tabDropIndex}
-              onTabPointerDown={onTabPointerDown}
-              onTabContextMenu={onTabContextMenu}
-            />
-          </Fragment>
-        )
-      })}
-      {tabDropIndex === tabs.length && <TabDropIndicator index={tabDropIndex} />}
-      {settings && <Settings active={settings.active} />}
+        })}
+        {tabDropIndex === tabs.length && <TabDropIndicator index={tabDropIndex} />}
+        {settings && <Settings active={settings.active} />}
+      </nav>
       <NewTabButton />
-    </nav>
+    </div>
   )
 }
