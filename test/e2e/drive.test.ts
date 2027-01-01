@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -65,8 +65,11 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
       '--use-mock-keychain',
       '--quiet',
       `--user-data-dir=${profile}`,
+      // For the tests that press as a person would.
+      '--remote-debugging-port=0',
+      '--lang=en',
     ],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: join(profile, 'got') } },
   )
   context.after(async () => {
     await agent.close()
@@ -91,7 +94,44 @@ async function drive(context: TestContext, serve: RequestListener, settings?: ob
     return Number(/\[(\d+)\]/.exec(line ?? '')?.[1])
   }
   await call('open_tab', { url: `http://127.0.0.1:${port}` })
-  return { call, answer, refOf }
+  return { call, answer, refOf, profile, press: (selector: string) => press(profile, selector) }
+}
+
+/** The person's click, on the first page of the browser that has `selector`, its own screens too. */
+async function press(profile: string, selector: string): Promise<void> {
+  const active = await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
+  const list = await fetch(`http://127.0.0.1:${active.split('\n')[0] ?? ''}/json/list`)
+  const targets = (await list.json()) as { type: string; webSocketDebuggerUrl: string }[]
+  for (const target of targets.filter(({ type }) => type === 'page')) {
+    const socket = new WebSocket(target.webSocketDebuggerUrl)
+    await once(socket, 'open')
+    let sent = 0
+    const send = async (method: string, params: object): Promise<unknown> => {
+      const id = ++sent
+      socket.send(JSON.stringify({ id, method, params }))
+      for (;;) {
+        const [event] = (await once(socket, 'message')) as [MessageEvent<string>]
+        const message = JSON.parse(event.data) as { id?: number; result?: unknown }
+        if (message.id === id) return message.result
+      }
+    }
+    try {
+      const found = (await send('Runtime.evaluate', {
+        expression: `JSON.stringify(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect())`,
+        returnByValue: true,
+      })) as { result: { value?: string } }
+      if (found.result.value === undefined) continue
+      const box = JSON.parse(found.result.value) as Record<'x' | 'y' | 'width' | 'height', number>
+      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+      }
+      return
+    } finally {
+      socket.close()
+    }
+  }
+  assert.fail(`Nothing to press at ${selector}`)
 }
 
 void test(
@@ -105,6 +145,41 @@ void test(
     await call('type_text', { ref: refOf(page, 'Name'), text: 'Ada' })
     await call('click', { ref: refOf(page, 'Greet') })
     assert.match(await call('read_page'), /Hello Ada/)
+  },
+)
+
+// Hidden, there is nobody to ask: a download taken for the agent's would be refused, not saved.
+void test(
+  'what a person presses, in the toolbar or on the page, downloads as theirs',
+  { timeout: 90_000 },
+  async (context) => {
+    let isAutomatic = false
+    const { call, press, profile } = await drive(
+      context,
+      (request, response) => {
+        if (request.url === '/file') {
+          response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
+          return
+        }
+        const start = isAutomatic ? '<script>document.querySelector("a").click()</script>' : ''
+        response
+          .setHeader('content-type', 'text/html')
+          .end(`<a href="/file" download>Get file</a>${start}`)
+      },
+      { agentDownloads: 'ask' },
+    )
+    const saved = async (name: string): Promise<void> => {
+      const path = join(profile, 'got', name)
+      while (!existsSync(path)) await sleep(50, undefined, { signal: context.signal })
+    }
+    await call('read_page')
+    isAutomatic = true
+    await press('[aria-label="Reload"]')
+    await saved('e2e.csv')
+    isAutomatic = false
+    await call('navigate', { to: 'reload' })
+    await press('a[href="/file"]')
+    await saved('e2e 2.csv')
   },
 )
 
