@@ -140,6 +140,7 @@ export interface PageTools extends CursorTools {
   locate: (ref: number, scroll?: LocateScroll, localOnly?: boolean) => Target | null
   scrollLocalTo: (ref: number) => boolean
   hasFocusOn: (ref: number) => boolean
+  spinbuttonHasFocus: () => boolean
   focusElement: (ref: number) => boolean
   focusedTarget: (localOnly?: boolean) => FocusedTarget
   checkFocusedToken: (expectedToken: number, allowSpinbuttonAdvance?: boolean) => number | null
@@ -2799,6 +2800,14 @@ export function createPageTools(
     )
   }
 
+  /** Whether the focus is on a part of a value typed by keys, whatever it holds. */
+  function spinbuttonHasFocus(): boolean {
+    if (!document.hasFocus()) return false
+    let active = document.activeElement
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+    return active !== null && isSpinbutton(active)
+  }
+
   function focusElement(ref: number): boolean {
     const element = ref > 0 ? refs[ref - 1] : undefined
     if (!element?.isConnected || isEmbeddedFrameElement(element)) return false
@@ -4252,6 +4261,7 @@ export function createPageTools(
     locate,
     scrollLocalTo,
     hasFocusOn,
+    spinbuttonHasFocus,
     focusElement,
     focusedTarget,
     checkFocusedToken,

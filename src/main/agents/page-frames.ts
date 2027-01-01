@@ -117,6 +117,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   resetFrameIds: 'reads',
   setFrameId: 'reads',
   hasFocusOn: 'reads',
+  spinbuttonHasFocus: 'reads',
   focusedTarget: 'reads',
   checkFocusedToken: 'reads',
   actionContext: 'reads',
@@ -744,6 +745,7 @@ const TOOL_PARSERS: ToolParsers = {
   locate: parseTargetOrNull,
   scrollLocalTo: (value) => value === true,
   hasFocusOn: (value) => value === true,
+  spinbuttonHasFocus: (value) => value === true,
   focusElement: (value) => value === true,
   focusedTarget: parseFocusedTarget,
   checkFocusedToken: (value) =>

@@ -292,16 +292,20 @@ class Flow {
     for (;;) {
       const button = await find()
       if (button) {
-        await this.#hands.clickAt(button.x, button.y, {
-          wanted: frame,
-          relocate: async () => {
-            const now = await find()
-            if (now) return now
-            throw new AgentError(
-              'The button of the form is gone, nothing was pressed. Read the page before you try again.',
-            )
-          },
-        })
+        // A site that sends by itself once filled takes the button away: nothing is left to press.
+        const gone = new Error('The button of the form is gone.')
+        await this.#hands
+          .clickAt(button.x, button.y, {
+            wanted: frame,
+            relocate: async () => {
+              const now = await find()
+              if (now) return now
+              throw gone
+            },
+          })
+          .catch((error: unknown) => {
+            if (error !== gone) throw error
+          })
         return
       }
       if (this.#now() >= deadline) break

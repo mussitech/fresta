@@ -1112,13 +1112,14 @@ export class AgentPage {
         .call(wanted, 'hasFocusOn', resolved.entry.localRef)
         .catch(() => false)
       if (!held && inputMode === 'keys') {
-        const now = await this.#callFocusedFrame(wanted, 'focusedTarget', wanted.parent !== null)
-        held = now?.status === 'ok' && now.isSpinbutton === true
+        held = (await this.#callFocusedFrame(wanted, 'spinbuttonHasFocus')) === true
       }
       if (held) return
       this.#mustDrive()
+      const otherWay =
+        inputMode === 'keys' ? ' Where a key moves the focus, as in a list, use press_key.' : ''
       throw new AgentError(
-        `The focus left "${target.label}". ${undone}. Read the page before you try again.`,
+        `The focus left "${target.label}". ${undone}. Read the page before you try again.${otherWay}`,
       )
     }
     if (text === '') await this.press('Backspace', { proof })

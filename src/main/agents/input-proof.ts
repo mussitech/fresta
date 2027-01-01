@@ -168,27 +168,45 @@ export class InputProofs {
       wasAsked = true
       // One that does not say cannot hide a probe either.
       const isMute = aimed[0]?.state === 'unreadable'
-      const before = await this.#read(frames, !isMute)
-      check()
-      if (target && !isMute) {
-        // A release that another frame than the wanted one got proves nothing.
-        const arrived = async (): Promise<Doc[]> =>
-          reached(before, await this.#read(frames)).filter(
-            ({ context }) => !wanted || context?.frameId === wanted.id,
-          )
-        await probe()
-        let got = await arrived()
-        // Nothing of the page is under the point, as on a scrollbar: a key asks it too, which
-        // shows that the page is drawn and not that the press will land.
-        const isByKey = got.length === 0 && otherProbe !== undefined && !wanted
-        if (isByKey) {
-          check()
-          await otherProbe()
-          got = await arrived()
+      // The target is armed last, right before its probe.
+      const before = [
+        ...(await this.#read(
+          frames.filter((frame) => frame !== target),
+          !isMute,
+        )),
+        ...(await this.#read(target ? [target] : [], !isMute)),
+      ]
+      try {
+        check()
+        if (target && !isMute) {
+          // A release that another frame than the wanted one got proves nothing.
+          const arrived = async (): Promise<Doc[]> =>
+            reached(before, await this.#read(frames)).filter(
+              ({ context }) => !wanted || context?.frameId === wanted.id,
+            )
+          // A frame that does not answer could not hide a release from its page: a key only.
+          const isKeyOnly =
+            otherProbe !== undefined &&
+            !wanted &&
+            before.some(({ state }) => state === 'unreadable')
+          let got: Doc[] = []
+          if (!isKeyOnly) {
+            await probe()
+            got = await arrived()
+          }
+          // Nothing of the page is under the point, as on a scrollbar: a key asks it too, which
+          // shows that the page is drawn and not that the press will land.
+          const isByKey = got.length === 0 && otherProbe !== undefined && !wanted
+          if (isByKey) {
+            check()
+            await otherProbe()
+            got = await arrived()
+          }
+          const others = aimed.filter(({ context }) => !got.some((doc) => doc.context === context))
+          if (got.length > 0) return proof([...others, ...got], isByKey)
         }
+      } finally {
         await this.#read(frames, false)
-        const others = aimed.filter(({ context }) => !got.some((doc) => doc.context === context))
-        if (got.length > 0) return proof([...others, ...got], isByKey)
       }
       const isDrawn = before.some(hasInput)
       if (Date.now() - start >= (isDrawn ? SHORT_WAIT : LONGEST_WAIT)) {

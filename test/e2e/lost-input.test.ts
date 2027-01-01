@@ -78,10 +78,27 @@ addEventListener('scroll', () => say('at ' + Math.round(scrollY / innerHeight)))
   menu: `<button style="width:200px;height:40px">Item</button><iframe srcdoc="advert"></iframe>
 <script>let ups = 0
 addEventListener('pointerup', () => say('up ' + ++ups), true)</script>`,
-  /** The last digit leads to another page, which must not get the Enter meant for this one. */
-  digits: `<input type="number" oninput="if (this.value.length === 4) location = '/next'">`,
+  /** The second key leads to another page, which must get none of the rest nor the Enter. */
+  digits: `<div role="spinbutton" tabindex="0" aria-label="Code" style="height:40px"></div>
+<script>let keys = 0
+addEventListener('keydown', () => {
+  if (++keys === 2) location = '/next'
+  // Slow keys, so that the other page comes while most of them are still to be sent.
+  for (const end = Date.now() + 20; Date.now() < end; );
+}, true)</script>`,
   next: `<input autofocus><script>say('next')
 addEventListener('keydown', (event) => say(event.key))</script>`,
+  /** Busy from the moment the pointer comes, so what asks the page waits behind a long task. */
+  busy: `<button style="width:200px;height:40px">Pay</button>
+<script>let ups = 0, tasks = 0
+addEventListener('pointerup', () => say('up ' + ++ups), true)
+const { port1, port2 } = new MessageChannel()
+port1.onmessage = () => {
+  for (const end = Date.now() + 1300; Date.now() < end; );
+  if (++tasks < 7) port2.postMessage(0)
+  else say('idle')
+}
+addEventListener('mousemove', () => port2.postMessage(0), { once: true })</script>`,
   /** A frame of another site that stops answering once it has the focus. */
   frame: `<input autofocus><script>
 addEventListener('keydown', (event) => say(event.key))
@@ -143,12 +160,27 @@ void test(
     assert.deepEqual(got, ['up 1', 'up 2', 'up 3'], 'one pointerup for each click')
 
     tab = await open('digits')
-    const ref = refOf(await call('read_page', { tab }), 'input:number')
-    // It may say that the page changed: what matters is what the next page got.
-    await answer('type_text', { ref, text: '1234', submit: true, tab })
+    const ref = refOf(await call('read_page', { tab }), 'spinbutton')
+    const typed = await answer('type_text', {
+      ref,
+      text: '1234567890'.repeat(6),
+      submit: true,
+      tab,
+    })
     await heard('next')
     await sleep(500)
-    assert.deepEqual(got, ['next'])
+    assert.deepEqual(got, ['next'], 'no key for the other page')
+    assert.match(typed.text, /Only part of the text was typed/)
+
+    tab = await open('busy')
+    await call('click_at', { x: 50, y: 20, tab })
+    await heard('idle')
+    await sleep(500)
+    assert.deepEqual(
+      got.filter((what) => what !== 'idle'),
+      ['up 1'],
+      'what asked the page never reached it',
+    )
 
     tab = await open('outer')
     await call('click_at', { x: 300, y: 100, tab })
