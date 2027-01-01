@@ -45,7 +45,8 @@ reproduce it. Only the latest release gets fixes.
   forms, but letters of another script that look the same are accepted. Accounts that you saved for an
   agent before this version have no such label, and notifications and the system's question show none.
   An account that you save after signing in by hand has no such label, even if an agent typed its username on
-  the page.
+  the page. Only the copy that "Save the new password?" makes, of an account that changed or is gone
+  meanwhile, may keep the label.
   An account that an agent created before this version may be labelled as asked for by an agent although
   you have since typed its nickname or username yourself.
   Changing the password of an account you saved yourself is always asked. One case remains: if an agent
