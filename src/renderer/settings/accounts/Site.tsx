@@ -1,5 +1,5 @@
 import {
-  agentMarkIn,
+  type agentMarkIn,
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
@@ -14,18 +14,17 @@ import { EMPTY, hostOf } from './login-form.ts'
 interface SiteProps {
   site: SiteInfo
   accounts: LoginInfo[]
-  /** Every saved account, those a search leaves out too. */
-  logins: LoginInfo[]
+  /** Made from every saved account, those a search leaves out too. */
+  markOf: ReturnType<typeof agentMarkIn>
   onEdit: (form: LoginForm) => void
   onConfigure: () => void
 }
 
-export function Site({ site, accounts, logins, onEdit, onConfigure }: SiteProps) {
+export function Site({ site, accounts, markOf, onEdit, onConfigure }: SiteProps) {
   const { accounts: words } = useText()
   const { origin, env, domains } = site
   const host = hostOf(origin)
   const named = siteNameOf(origin)
-  const markOf = agentMarkIn(logins)
   return (
     <section className="card site-card">
       <div className="site">

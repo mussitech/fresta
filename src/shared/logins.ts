@@ -406,19 +406,25 @@ export type AgentMark = 'made' | 'asked'
 /**
  * Whether the screens say that an agent created this account, or asked for it: wherever the host has
  * another that it could be taken for, whatever their names. An account alone there has no such label.
- * Made once for a list, so that each host is worked out once.
+ * Made once for a list: each host is worked out once, and none while no account asks.
  */
 export function agentMarkIn(
   accounts: readonly Pick<LoginInfo, 'id' | 'origin'>[],
 ): (login: Pick<LoginInfo, 'origin' | 'byAgent' | 'namedByAgent'>) => AgentMark | null {
-  const onHost = new Map<string, number>()
-  for (const { origin } of accounts) {
-    const host = hostOf(origin)
-    onHost.set(host, (onHost.get(host) ?? 0) + 1)
+  let onHost: Map<string, number> | undefined
+  const countByHost = (): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const { origin } of accounts) {
+      const host = hostOf(origin)
+      counts.set(host, (counts.get(host) ?? 0) + 1)
+    }
+    return counts
   }
   return ({ origin, byAgent, namedByAgent }) => {
     const mark = byAgent ? 'made' : namedByAgent === true ? 'asked' : null
-    return mark !== null && (onHost.get(hostOf(origin)) ?? 0) > 1 ? mark : null
+    if (mark === null) return null
+    onHost ??= countByHost()
+    return (onHost.get(hostOf(origin)) ?? 0) > 1 ? mark : null
   }
 }
 
