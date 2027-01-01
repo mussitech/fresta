@@ -1,4 +1,5 @@
 import { cleanName } from './profiles.ts'
+import type { TabState } from './types.ts'
 
 export interface AgentEntry {
   id: number
@@ -27,6 +28,8 @@ export interface AgentState {
   needs: string | null
   /** The sign-in or permission question it is blocked on, with its site, in the person's language. */
   question?: string
+  /** The tab its request came from, maybe in another window; absent when that is not known. */
+  asked?: TabState
   entries: AgentEntry[]
 }
 

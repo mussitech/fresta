@@ -166,6 +166,7 @@ export function App({ state }: { state: BrowserState }) {
     <div className={state.panelOpen ? 'with-panel' : ''}>
       <header className={state.isFullScreen ? 'toolbar full-screen' : 'toolbar'}>
         <TabStrip
+          arrival={state.arrival}
           tabs={state.tabs}
           agents={state.agents}
           agentAttention={state.agentAttention}

@@ -318,6 +318,18 @@ html.hud.compact-hud #root {
   color: var(--muted);
   font-size: 12px;
 }
+.hud-asked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.hud-asked > .label {
+  flex: 1;
+  min-width: 0;
+}
 .hud-step {
   animation: arrive 0.35s ease-out;
 }

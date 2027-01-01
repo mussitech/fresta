@@ -11,7 +11,12 @@ import {
 import type { AgentState } from '../shared/agents.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import { canReorderTogether, groupTabs, tabZoneOf } from '../shared/tab-order.ts'
-import { TAB_ROW_HEIGHT, type SettingsTab, type TabState } from '../shared/types.ts'
+import {
+  TAB_ROW_HEIGHT,
+  type BrowserState,
+  type SettingsTab,
+  type TabState,
+} from '../shared/types.ts'
 import { quotedName } from '../shared/unseen.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
 import { CLOSE, MASK, PLUS, SLIDERS, VOLUME, VOLUME_OFF } from './icons.tsx'
@@ -187,6 +192,8 @@ function Tab({
   active,
   busy,
   waiting = false,
+  asked = false,
+  arrived = false,
   alertPulse = false,
   entering,
   presentation,
@@ -197,25 +204,32 @@ function Tab({
   active: boolean
   busy: boolean
   waiting?: boolean
+  /** An agent's open request came from this tab. */
+  asked?: boolean
+  /** The person was just brought to it. */
+  arrived?: boolean
   alertPulse?: boolean
   entering: boolean
   presentation: TabDragPresentation
   onTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, tab: TabState) => void
   onTabContextMenu: (event: ReactMouseEvent<HTMLDivElement>, tab: TabState) => void
 }) {
-  const { common, toolbar: words } = useText()
+  const { common, status, toolbar: words } = useText()
   const { run } = window.browser
   const showAudio = tab.audible || tab.muted
-  const tooltip =
+  const named =
     tab.account === null
       ? tab.title
       : words.tabAs(tab.title, quotedName(tab.account, common.account))
+  const tooltip = asked ? `${named} · ${status.needsYou}` : named
   const audioLabel = tab.muted ? words.unmuteTab(tab.title) : words.muteTab(tab.title)
   const { dragging, sliding, tornOff, offset, targetIndex } = presentation
   const className = [
     'tab',
     active ? 'active' : '',
     waiting ? 'waiting' : '',
+    asked ? 'asked' : '',
+    arrived ? 'arrived' : '',
     alertPulse ? 'alert-pulse' : '',
     tab.isPrivate ? 'private' : '',
     tab.pinned ? 'pinned' : '',
@@ -249,7 +263,7 @@ function Tab({
         type="button"
         className="tab-title"
         aria-current={active ? 'page' : undefined}
-        aria-label={tab.pinned ? tooltip : undefined}
+        aria-label={tab.pinned || asked ? tooltip : undefined}
         title={tooltip}
         onClick={() => void run({ type: 'select-tab', id: tab.id })}
       >
@@ -328,7 +342,11 @@ function Settings({ active }: { active: boolean }) {
   )
 }
 
+/** How long the tab the person was brought to stays marked. */
+const ARRIVED_FOR = 1600
+
 interface Props {
+  arrival: BrowserState['arrival']
   tabs: TabState[]
   agents: AgentState[]
   agentAttention: AgentAttentionMode
@@ -354,9 +372,11 @@ function TabGroup({
   onTabPointerDown,
   onTabContextMenu,
   reveal,
+  arrivedId,
 }: Pick<Props, 'tabs' | 'activeId' | 'agentAttention' | 'tabDropIndex'> & {
   /** Brings the tab on screen into sight. */
   reveal: () => void
+  arrivedId: number | null
   agent: AgentState
   enteringTabIds: ReadonlySet<number>
   drag: DragVisual | null
@@ -374,10 +394,14 @@ function TabGroup({
   const activeInGroup = tabs.some((tab) => tab.id === activeId)
   const backgroundWaiting = isWaiting && !activeInGroup
   const alertPulse = backgroundWaiting && agentAttention !== 'quiet'
+  const askedId = isWaiting ? agent.asked?.id : undefined
+  const isAskedFolded =
+    tabs.some((tab) => tab.id === askedId) && !shown.some((tab) => tab.id === askedId)
   const groupClass = [
     'tab-group',
     backgroundWaiting ? 'waiting' : '',
     alertPulse ? 'alert-pulse' : '',
+    isAskedFolded ? 'holds-asked' : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -410,7 +434,9 @@ function TabGroup({
           if (folded && activeInGroup) setTimeout(reveal)
         }}
       >
-        {backgroundWaiting && <span className="group-alert-dot" aria-hidden="true" />}
+        {(backgroundWaiting || isAskedFolded) && (
+          <span className="group-alert-dot" aria-hidden="true" />
+        )}
         <span className="label">{titleOf(agent)}</span>
         {folded && <span className="count">{tabs.length}</span>}
       </button>
@@ -426,7 +452,10 @@ function TabGroup({
               tab={tab}
               active={isTabActive}
               busy={working}
-              waiting={backgroundWaiting && !isTabActive}
+              // With the asking tab known, its sisters are left as they are.
+              waiting={backgroundWaiting && !isTabActive && askedId === undefined}
+              asked={tab.id === askedId}
+              arrived={tab.id === arrivedId}
               alertPulse={alertPulse && !isTabActive}
               entering={enteringTabIds.has(tab.id)}
               presentation={presentationOfTab(tab.id, drag, settling, tornOffId)}
@@ -488,6 +517,7 @@ function NewTabButton() {
 }
 
 export function TabStrip({
+  arrival,
   tabs,
   agents,
   agentAttention,
@@ -975,6 +1005,19 @@ export function TabStrip({
       ?.querySelector('.tab.active')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
+  const [arrivedId, setArrivedId] = useState<number | null>(null)
+  useEffect(() => {
+    if (!arrival) return
+    setArrivedId(arrival.tabId)
+    // It may have been the tab on screen already, out of sight.
+    reveal()
+    const timer = setTimeout(() => {
+      setArrivedId(null)
+    }, ARRIVED_FOR)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [arrival?.nth])
   // While the pointer or the keyboard is in the strip, it does not move by itself.
   const inUse = (): boolean => navRef.current?.matches(':hover, :focus-within') === true
   useLayoutEffect(() => {
@@ -1009,6 +1052,7 @@ export function TabStrip({
   useLayoutEffect(sayCenters, [tabs, dragging])
   // Watches the strip and what is in it: a group that folds changes only itself.
   const widthRef = useRef(0)
+  const viewportRef = useRef(window.innerWidth)
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
@@ -1017,7 +1061,10 @@ export function TabStrip({
       sayCenters()
       if (widthRef.current === nav.clientWidth) return
       widthRef.current = nav.clientWidth
-      if (!inUse()) reveal()
+      // A window made narrower takes the tab out of sight, also with the pointer on the strip.
+      const resized = viewportRef.current !== window.innerWidth
+      viewportRef.current = window.innerWidth
+      if (resized || !inUse()) reveal()
     }
     const sizes = new ResizeObserver(onResize)
     for (const element of [nav, ...nav.children]) sizes.observe(element)
@@ -1078,6 +1125,7 @@ export function TabStrip({
                   tab={tab}
                   active={tab.id === activeId}
                   busy={false}
+                  arrived={tab.id === arrivedId}
                   entering={enteringTabIds.has(tab.id)}
                   presentation={presentationOfTab(tab.id, drag, activeSettling, effectiveTornOffId)}
                   onTabPointerDown={onTabPointerDown}
@@ -1103,6 +1151,7 @@ export function TabStrip({
                 onTabPointerDown={onTabPointerDown}
                 onTabContextMenu={onTabContextMenu}
                 reveal={reveal}
+                arrivedId={arrivedId}
               />
             </Fragment>
           )

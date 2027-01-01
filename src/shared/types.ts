@@ -195,6 +195,8 @@ export interface BrowserState extends TabsState {
   /** An account an agent asked for, for the person to fill in. */
   loginDraft: LoginForm | null
   agents: AgentState[]
+  /** The tab of this window that was just brought to the person; `nth` tells one time from the next. */
+  arrival: { tabId: number; nth: number } | null
   /** Shown under the address being typed. */
   suggestions: SuggestionList | null
   /** The saved accounts shown next to the field of a sign-in. */

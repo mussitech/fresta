@@ -114,6 +114,12 @@
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
+.agents-waiting {
+  display: none;
+  color: var(--warning);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .orbit-mark {
   flex: none;
   width: 19px;
@@ -179,5 +185,8 @@
   }
   .agents-button strong {
     display: none;
+  }
+  .agents-waiting {
+    display: inline;
   }
 }

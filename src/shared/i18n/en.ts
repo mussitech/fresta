@@ -160,6 +160,7 @@ export const en = {
     connected: 'Connected',
     thinking: 'Thinking',
     agentNeedsYou: (agent: string) => `${agent} needs you`,
+    agentsNeedYou: (count: number) => `${count} agents need you`,
   },
   panel: {
     openTab: 'Open this tab',
@@ -172,6 +173,7 @@ export const en = {
     hint: 'Ask one of them to open a page, and follow it here, live.',
   },
   hud: {
+    goToTab: 'Go to tab',
     watch: 'Watch this agent',
     answer: 'Go to what it needs, or open the panel if that is in front',
     openPanel: 'Open the agents panel',

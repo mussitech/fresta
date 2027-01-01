@@ -55,6 +55,10 @@ export function AgentPill({ agents, tabs, agentAttention, open }: Props) {
   const isBusy = present.some(isWorking)
   const needy =
     present.find((agent) => agent.needs !== null) ?? present.find((agent) => isWaitingAgent(agent))
+  const waiting = present.filter(isWaitingAgent).length
+  const call =
+    needy &&
+    (waiting > 1 ? texts.status.agentsNeedYou(waiting) : texts.status.agentNeedsYou(titleOf(needy)))
   const isPaused = !needy && present.some((agent) => agent.paused && !isWaitingAgent(agent))
   const hidden = present.length - SHOWN
   const summary = connected
@@ -69,14 +73,12 @@ export function AgentPill({ agents, tabs, agentAttention, open }: Props) {
     <button
       type="button"
       className={className}
-      aria-label={needy ? texts.status.agentNeedsYou(titleOf(needy)) : texts.common.agents}
+      aria-label={call ?? texts.common.agents}
       aria-expanded={open}
       title={summary || texts.common.agents}
       style={needy && colorOf(needy)}
       onClick={() =>
-        void window.browser.run(
-          needy ? { type: 'focus-waiting-agent', agentId: needy.id } : { type: 'toggle-panel' },
-        )
+        void window.browser.run(needy ? { type: 'focus-waiting-agent' } : { type: 'toggle-panel' })
       }
     >
       <OrbitMark agents={connected} live={isBusy} />
@@ -94,7 +96,13 @@ export function AgentPill({ agents, tabs, agentAttention, open }: Props) {
         </span>
       )}
       {hidden > 0 && <span className="agents-more">+{hidden}</span>}
-      {needy && <strong className="label">{texts.status.agentNeedsYou(titleOf(needy))}</strong>}
+      {call && <strong className="label">{call}</strong>}
+      {/* In a narrow window, where the words do not fit. */}
+      {waiting > 1 && (
+        <span className="agents-waiting" aria-hidden="true">
+          {waiting}
+        </span>
+      )}
     </button>
   )
 }

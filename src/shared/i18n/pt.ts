@@ -122,6 +122,7 @@ export const pt: Texts = {
     connected: 'Conectado',
     thinking: 'Pensando',
     agentNeedsYou: (agent) => `${agent} precisa de você`,
+    agentsNeedYou: (count) => `${count} agentes precisam de você`,
   },
   panel: {
     openTab: 'Abrir esta aba',
@@ -134,6 +135,7 @@ export const pt: Texts = {
     hint: 'Peça a um deles para abrir uma página e acompanhe aqui, ao vivo.',
   },
   hud: {
+    goToTab: 'Ir para a aba',
     watch: 'Acompanhar este agente',
     answer: 'Ir ao que ele precisa, ou abrir o painel se já está à frente',
     openPanel: 'Abrir o painel de agentes',

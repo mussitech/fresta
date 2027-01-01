@@ -6,6 +6,8 @@ import { test, type TestContext } from 'node:test'
 import {
   collectWaitingAgentTargets,
   firstQuestions,
+  nextRequest,
+  requestsOf,
   type WaitingWindowLike,
 } from '../src/main/agent-attention.ts'
 import { Agent, Agents } from '../src/main/agents/agents.ts'
@@ -491,6 +493,42 @@ test('a question names the site that asked and leads to its tab, in any window',
       [claude.id, 1, 11],
       [codex.id, 2, 21],
     ],
+  )
+
+  // The card names the tab that asked; with no tab known, where the click goes is not claimed.
+  claude.ask('Solve the captcha', 12)
+  codex.ask('Read me the code')
+  const requests = [
+    ...requestsOf(
+      collectWaitingAgentTargets({
+        profileId: 'default',
+        agents: agents.all(),
+        loginPrompts: [],
+        permissionEntries: [],
+        windows,
+        byPageId: (pageId) => windows.find((win) => win.hasTab(pageId)) ?? null,
+        fallbackWindow: () => windows[0] ?? null,
+      }),
+    ).values(),
+  ]
+  assert.deepEqual(
+    requests.map(({ tabId, askedTabId }) => [tabId, askedTabId]),
+    [
+      [12, 12],
+      [22, null],
+    ],
+  )
+
+  // Each click goes to the next one, round the list, past what is already in front.
+  const after = (last: string | null, front?: string): string | undefined =>
+    nextRequest(requests, last, ({ agentId }) => agentId === front)?.agentId
+  assert.equal(after(null), claude.id)
+  assert.equal(after(claude.id), codex.id)
+  assert.equal(after(codex.id), claude.id)
+  assert.equal(after(null, claude.id), codex.id)
+  assert.equal(
+    nextRequest(requests.slice(0, 1), null, () => true),
+    undefined,
   )
 })
 

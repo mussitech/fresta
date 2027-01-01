@@ -63,7 +63,12 @@ import {
   type TabDropPreview,
 } from '../shared/types.ts'
 import type { SuggestionList } from '../shared/visits.ts'
-import { collectWaitingAgentTargets, firstQuestions } from './agent-attention.ts'
+import {
+  collectWaitingAgentTargets,
+  firstQuestions,
+  nextRequest,
+  requestsOf,
+} from './agent-attention.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -390,6 +395,7 @@ export class WindowController {
   /** What to go back to once the form an agent asked for is dealt with. */
   #beforeDraft: SettingsTab | null = null
   #suggested: SuggestionList | null = null
+  #arrival: BrowserState['arrival'] = null
   #clockWarning: ClockWarning | null = null
   #pickingExtension = false
   #importingPasswords = false
@@ -548,6 +554,12 @@ export class WindowController {
       (input) => this.#resolve(input),
       () => {
         this.publish()
+        // A card in another window may name one of these tabs.
+        if (this.profile.agents.all().some((agent) => agent.waits)) {
+          for (const other of this.#host.windowsForProfile(this.profile.id)) {
+            if (other !== this) other.publish()
+          }
+        }
       },
       this.profile.tabServices,
     )
@@ -1020,10 +1032,12 @@ export class WindowController {
     const tabDropPreview = this.#host.tabDragDropPreviewFor(this.id)
     const hasOtherProfileWindow = this.#host.tabDragHasDockCandidate(this.id)
     const appSettings = this.#appContext.settings
-    const questions = firstQuestions(this.#waitingTargets())
+    const targets = this.#waitingTargets()
+    const questions = firstQuestions(targets)
     for (const agent of agents.all()) {
       agent.setQuestion(questions.get(agent.id) ?? null)
     }
+    const requests = requestsOf(targets)
     return {
       ...this.tabs.state,
       settings: this.profile.settingsWith(appSettings),
@@ -1041,7 +1055,13 @@ export class WindowController {
       accountsReadable: vault.isReadable,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
-      agents: agents.state,
+      agents: agents.state.map((agent) => {
+        const request = requests.get(agent.id)
+        const tabId = request?.askedTabId ?? null
+        const asked = tabId === null ? undefined : request?.window.tabs.stateOf(tabId)
+        return asked ? { ...agent, asked } : agent
+      }),
+      arrival: this.#arrival,
       suggestions: this.#suggested,
       fill: this.filler.offer,
       find: this.#finder.state,
@@ -1292,6 +1312,8 @@ export class WindowController {
     if (tabId !== null && this.tabs.contentsOf(tabId) !== undefined) {
       this.#leaveSettings()
       this.tabs.run({ type: 'select-tab', id: tabId })
+      this.#arrival = { tabId, nth: (this.#arrival?.nth ?? 0) + 1 }
+      this.publish()
       return true
     }
     if (closedMenu || closedOthers) this.publish()
@@ -2533,20 +2555,18 @@ export class WindowController {
         return
       }
       case 'focus-waiting-agent': {
-        const target = this.#findWaitingAgentTarget(command.agentId)
+        const requests = requestsOf(this.#waitingTargets(command.agentId))
+        const target = nextRequest([...requests.values()], agents.shownRequest, (request) => {
+          if (request.window.id !== this.id) return false
+          if (request.tabId === null && request.openPanel) return this.#panelOpen
+          if (this.#settingsTab?.active) return false
+          return request.tabId === null || this.tabs.activeId === request.tabId
+        })
         if (!target) {
           this.showPanel(command.fromCard === true || !this.#panelOpen)
           return
         }
-        const alreadyViewing =
-          target.window.id === this.id &&
-          (target.tabId === null
-            ? target.openPanel || !this.#settingsTab?.active
-            : !this.#settingsTab?.active && this.tabs.activeId === target.tabId)
-        if (alreadyViewing) {
-          this.showPanel(command.fromCard === true || !this.#panelOpen)
-          return
-        }
+        agents.shownRequest = target.agentId
         if (target.window.id !== this.id) {
           this.#host.focusWindow(target.window)
         }
@@ -2794,13 +2814,6 @@ export class WindowController {
       fallbackWindow: () => this,
       ...(preferredAgentId !== undefined ? { preferredAgentId } : {}),
     })
-  }
-
-  #findWaitingAgentTarget(
-    preferredAgentId?: string,
-  ): { window: WindowController; tabId: number | null; openPanel: boolean } | null {
-    const [first] = this.#waitingTargets(preferredAgentId)
-    return first ? { window: first.window, tabId: first.tabId, openPanel: first.openPanel } : null
   }
 
   #loginPrompt(): LoginPrompt | null {
