@@ -178,11 +178,10 @@ export function collectWaitingAgentTargets<W extends WaitingWindowLike>(
     })
   }
 
-  // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload)
+  // 2. LoginDesk agent prompts (sign-in, account creation/change, add account, file upload; connected agents only)
   for (const entry of loginPrompts) {
     if (preferredAgentId !== undefined && entry.agentId !== preferredAgentId) continue
-    const knownAgent = agentById.get(entry.agentId)
-    if (knownAgent !== undefined && !knownAgent.connected) continue
+    if (!agentById.get(entry.agentId)?.connected) continue
     const explicitWin =
       entry.windowId !== null
         ? (windows.find((win) => win.id === entry.windowId && isLive(win)) ?? null)

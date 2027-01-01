@@ -82,6 +82,7 @@ function ProfilesPanel({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.isComposing) return
       if (event.key === 'Escape') {
         event.preventDefault()
         if (creatingRef.current) {
@@ -95,6 +96,8 @@ function ProfilesPanel({
         void run({ type: 'close-profiles', restoreFocus: true })
         return
       }
+      // The open form keeps its keys: the rows behind it do not take the focus.
+      if (creatingRef.current) return
       const active = document.activeElement
       if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
       const list = listRef.current
