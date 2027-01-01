@@ -49,7 +49,13 @@ import { texts } from './language.ts'
 import { installMenu } from './menu.ts'
 import { refusePasskeys } from './passkeys.ts'
 import { ProfileContext } from './profile-context.ts'
-import { ProfileManager, savedPartitionsForProfile } from './profiles.ts'
+import {
+  isValidPngBuffer,
+  isValidWebpBuffer,
+  MAX_AVATAR_INPUT_DIMENSION,
+  ProfileManager,
+  savedPartitionsForProfile,
+} from './profiles.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -222,13 +228,25 @@ function createIpcHost(appContext: AppContext, windowManager: BrowserWindowManag
   }
 }
 
-function sanitizeProfileAvatar(bytes: Buffer): Buffer {
+function sanitizeProfileAvatar(bytes: Buffer, format: 'png' | 'webp'): Buffer {
+  const validHeader =
+    format === 'webp'
+      ? isValidWebpBuffer(bytes, MAX_AVATAR_INPUT_DIMENSION)
+      : isValidPngBuffer(bytes, MAX_AVATAR_INPUT_DIMENSION)
+  if (!validHeader) {
+    throw new Error('Invalid profile avatar')
+  }
   const image = nativeImage.createFromBuffer(bytes)
   if (image.isEmpty()) {
     throw new Error('Invalid profile avatar')
   }
   const { width, height } = image.getSize()
-  if (width <= 0 || height <= 0) {
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_AVATAR_INPUT_DIMENSION ||
+    height > MAX_AVATAR_INPUT_DIMENSION
+  ) {
     throw new Error('Invalid profile avatar')
   }
   let sized = image
@@ -241,6 +259,9 @@ function sanitizeProfileAvatar(bytes: Buffer): Buffer {
   const png = sized.toPNG()
   if (png.byteLength === 0 || png.byteLength > MAX_PROFILE_AVATAR_BYTES) {
     throw new Error('Profile avatar exceeds maximum size')
+  }
+  if (!isValidPngBuffer(png, MAX_PROFILE_AVATAR_DIMENSION)) {
+    throw new Error('Invalid profile avatar')
   }
   return png
 }

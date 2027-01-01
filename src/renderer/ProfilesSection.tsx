@@ -22,7 +22,7 @@ interface Props {
   profiles: ProfileSummary[]
 }
 
-type AvatarTarget = 'create' | 'edit'
+type AvatarTarget = 'create' | { readonly profileId: string }
 
 const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
 const ACCEPTED_AVATAR_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
@@ -176,6 +176,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const editInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const fileTargetRef = useRef<AvatarTarget>('create')
+  const fileSelectSeqRef = useRef(0)
+  const isCreateOpenRef = useRef(false)
+  const editingIdRef = useRef<string | null>(null)
   const returnFocusToNewRef = useRef(false)
   const createCardId = useId()
   const createHeadingId = useId()
@@ -211,6 +214,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const deletingRef = useRef(false)
 
+  isCreateOpenRef.current = isCreateOpen
+  editingIdRef.current = editingId
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -232,11 +238,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   useEffect(() => {
     if (editingId !== null && !profiles.some((item) => item.id === editingId)) {
+      fileSelectSeqRef.current += 1
+      editingIdRef.current = null
       setEditingId(null)
       setEditAvatar(null)
       setEditAvatarDirty(false)
       setEditError(null)
-      setCropFile((prev) => (prev?.target === 'edit' ? null : prev))
+      setCropFile((prev) => (prev !== null && prev.target !== 'create' ? null : prev))
     }
     if (confirmDeleteId !== null && !profiles.some((item) => item.id === confirmDeleteId)) {
       setConfirmDeleteId(null)
@@ -264,6 +272,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const atLimit = profiles.length >= MAX_PROFILES
   const hasInFlightMutation = creating || savingEdit || deletingId !== null
 
+  const isTargetActive = (target: AvatarTarget): boolean =>
+    target === 'create' ? isCreateOpenRef.current : editingIdRef.current === target.profileId
+
   const setTargetError = (target: AvatarTarget, message: string | null): void => {
     if (target === 'create') setCreateError(message)
     else setEditError(message)
@@ -279,6 +290,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const handleSelectedImageFile = (target: AvatarTarget, file: File): void => {
+    const seq = ++fileSelectSeqRef.current
+    if (!isTargetActive(target)) return
     setTargetError(target, null)
     if (file.size === 0) {
       setTargetError(target, words.invalidImage)
@@ -293,7 +306,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
       return
     }
     void hasRasterImageSignature(file).then((valid) => {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || fileSelectSeqRef.current !== seq || !isTargetActive(target)) {
+        return
+      }
       if (!valid) {
         setTargetError(target, words.invalidImage)
         return
@@ -303,6 +318,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   }
 
   const closeCreateSilently = (): void => {
+    fileSelectSeqRef.current += 1
+    isCreateOpenRef.current = false
     returnFocusToNewRef.current = false
     setIsCreateOpen(false)
     setNewName('')
@@ -313,6 +330,9 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   const beginCreate = (): void => {
     if (atLimit || creatingRef.current || savingEditRef.current || deletingRef.current) return
+    fileSelectSeqRef.current += 1
+    editingIdRef.current = null
+    isCreateOpenRef.current = true
     returnFocusToNewRef.current = false
     setEditingId(null)
     setEditAvatar(null)
@@ -330,6 +350,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   const cancelCreate = (): void => {
     if (creatingRef.current) return
+    fileSelectSeqRef.current += 1
+    isCreateOpenRef.current = false
     returnFocusToNewRef.current = true
     setIsCreateOpen(false)
     setNewName('')
@@ -341,6 +363,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const beginEdit = (item: ProfileSummary): void => {
     if (creatingRef.current || deletingRef.current || savingEditRef.current) return
     closeCreateSilently()
+    editingIdRef.current = item.id
     setConfirmDeleteId(null)
     setDeleteError(null)
     setEditingId(item.id)
@@ -354,11 +377,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
 
   const cancelEdit = (): void => {
     if (creatingRef.current || savingEditRef.current || deletingRef.current) return
+    fileSelectSeqRef.current += 1
+    editingIdRef.current = null
     setEditingId(null)
     setEditAvatar(null)
     setEditAvatarDirty(false)
     setEditError(null)
-    setCropFile((prev) => (prev?.target === 'edit' ? null : prev))
+    setCropFile((prev) => (prev !== null && prev.target !== 'create' ? null : prev))
   }
 
   const commitEdit = (profileId: string): void => {
@@ -381,6 +406,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     })
       .then(() => {
         if (!mountedRef.current) return
+        fileSelectSeqRef.current += 1
+        editingIdRef.current = null
         setEditingId(null)
         setEditAvatar(null)
         setEditAvatarDirty(false)
@@ -398,12 +425,14 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
   const beginDelete = (profileId: string): void => {
     if (creatingRef.current || deletingRef.current || savingEditRef.current) return
     closeCreateSilently()
+    editingIdRef.current = null
     setEditingId(null)
     setEditAvatar(null)
     setEditAvatarDirty(false)
     setEditError(null)
     setConfirmDeleteId(profileId)
     setDeleteError(null)
+    setCropFile(null)
   }
 
   const cancelDelete = (): void => {
@@ -455,6 +484,8 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
     })
       .then(() => {
         if (!mountedRef.current) return
+        fileSelectSeqRef.current += 1
+        isCreateOpenRef.current = false
         returnFocusToNewRef.current = false
         setIsCreateOpen(false)
         setNewName('')
@@ -573,6 +604,7 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                 handleSelectedImageFile('create', file)
               }}
               onRemove={() => {
+                fileSelectSeqRef.current += 1
                 setNewAvatar(null)
                 if (createError !== null) setCreateError(null)
               }}
@@ -746,12 +778,13 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
                     disabled={savingEdit}
                     testPrefix="edit"
                     onPickClick={() => {
-                      openFilePicker('edit')
+                      openFilePicker({ profileId: item.id })
                     }}
                     onDropFile={(file) => {
-                      handleSelectedImageFile('edit', file)
+                      handleSelectedImageFile({ profileId: item.id }, file)
                     }}
                     onRemove={() => {
+                      fileSelectSeqRef.current += 1
                       setEditAvatar(null)
                       setEditAvatarDirty(true)
                       if (editError !== null) setEditError(null)
@@ -871,13 +904,17 @@ export function ProfilesSection({ currentProfile, profiles }: Props) {
             openFilePicker(cropFile.target)
           }}
           onCancel={() => {
+            fileSelectSeqRef.current += 1
             setCropFile(null)
           }}
           onApply={(dataUrl) => {
+            fileSelectSeqRef.current += 1
             if (cropFile.target === 'create') {
-              setNewAvatar(dataUrl)
-              setCreateError(null)
-            } else {
+              if (isCreateOpenRef.current) {
+                setNewAvatar(dataUrl)
+                setCreateError(null)
+              }
+            } else if (editingIdRef.current === cropFile.target.profileId) {
               setEditAvatar(dataUrl)
               setEditAvatarDirty(true)
               setEditError(null)

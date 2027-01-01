@@ -41,17 +41,44 @@ const PREVIEW_SMALL_SIZE = 20
 const INITIAL_TRANSFORM: CropTransform = { zoom: MIN_ZOOM, offsetX: 0, offsetY: 0 }
 
 function clampTransform(transform: CropTransform, natural: NaturalSize): CropTransform {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, transform.zoom))
+  if (
+    !Number.isFinite(natural.width) ||
+    !Number.isFinite(natural.height) ||
+    natural.width <= 0 ||
+    natural.height <= 0
+  ) {
+    return INITIAL_TRANSFORM
+  }
+  const rawZoom = Number.isFinite(transform.zoom) && transform.zoom > 0 ? transform.zoom : MIN_ZOOM
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, rawZoom))
   const baseScale = CROP_DIAMETER / Math.min(natural.width, natural.height)
   const displayW = natural.width * baseScale * zoom
   const displayH = natural.height * baseScale * zoom
   const maxOffsetX = Math.max(0, (displayW - CROP_DIAMETER) / 2)
   const maxOffsetY = Math.max(0, (displayH - CROP_DIAMETER) / 2)
+  const rawOffsetX = Number.isFinite(transform.offsetX) ? transform.offsetX : 0
+  const rawOffsetY = Number.isFinite(transform.offsetY) ? transform.offsetY : 0
   return {
     zoom,
-    offsetX: Math.min(maxOffsetX, Math.max(-maxOffsetX, transform.offsetX)),
-    offsetY: Math.min(maxOffsetY, Math.max(-maxOffsetY, transform.offsetY)),
+    offsetX: Math.min(maxOffsetX, Math.max(-maxOffsetX, rawOffsetX)),
+    offsetY: Math.min(maxOffsetY, Math.max(-maxOffsetY, rawOffsetY)),
   }
+}
+
+function zoomTransform(prev: CropTransform, targetZoom: number, size: NaturalSize): CropTransform {
+  if (!Number.isFinite(targetZoom) || targetZoom <= 0) return prev
+  const prevZoom = Number.isFinite(prev.zoom) && prev.zoom > 0 ? prev.zoom : MIN_ZOOM
+  const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom))
+  if (Math.abs(clampedZoom - prevZoom) < 0.0005) return prev
+  const ratio = clampedZoom / prevZoom
+  return clampTransform(
+    {
+      zoom: clampedZoom,
+      offsetX: prev.offsetX * ratio,
+      offsetY: prev.offsetY * ratio,
+    },
+    size,
+  )
 }
 
 /** Modal circular crop organizer exporting a 160x160 PNG data URL for a profile avatar. */
@@ -112,19 +139,8 @@ export function ProfileAvatarCropper({
       if (size === null) return
       event.preventDefault()
       const factor = Math.exp(-event.deltaY * 0.0025)
-      setTransform((prev) => {
-        const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev.zoom * factor))
-        if (Math.abs(nextZoom - prev.zoom) < 0.0005) return prev
-        const ratio = nextZoom / prev.zoom
-        return clampTransform(
-          {
-            zoom: nextZoom,
-            offsetX: prev.offsetX * ratio,
-            offsetY: prev.offsetY * ratio,
-          },
-          size,
-        )
-      })
+      if (!Number.isFinite(factor) || factor <= 0) return
+      setTransform((prev) => zoomTransform(prev, prev.zoom * factor, size))
     }
     stage.addEventListener('wheel', onWheel, { passive: false })
     return () => {
@@ -133,20 +149,13 @@ export function ProfileAvatarCropper({
   }, [])
 
   const applyZoom = (nextZoom: number): void => {
-    if (natural === null) return
-    setTransform((prev) => {
-      const clampedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom))
-      if (Math.abs(clampedZoom - prev.zoom) < 0.0005) return prev
-      const ratio = clampedZoom / prev.zoom
-      return clampTransform(
-        {
-          zoom: clampedZoom,
-          offsetX: prev.offsetX * ratio,
-          offsetY: prev.offsetY * ratio,
-        },
-        natural,
-      )
-    })
+    if (natural === null || !Number.isFinite(nextZoom) || nextZoom <= 0) return
+    setTransform((prev) => zoomTransform(prev, nextZoom, natural))
+  }
+
+  const stepZoom = (delta: number): void => {
+    if (natural === null || !Number.isFinite(delta)) return
+    setTransform((prev) => zoomTransform(prev, prev.zoom + delta, natural))
   }
 
   const resetTransform = (): void => {
@@ -357,10 +366,10 @@ export function ProfileAvatarCropper({
                 )
               } else if (event.key === '+' || event.key === '=') {
                 event.preventDefault()
-                applyZoom(transform.zoom + ZOOM_BUTTON_STEP)
+                stepZoom(ZOOM_BUTTON_STEP)
               } else if (event.key === '-' || event.key === '_') {
                 event.preventDefault()
-                applyZoom(transform.zoom - ZOOM_BUTTON_STEP)
+                stepZoom(-ZOOM_BUTTON_STEP)
               } else if (event.key === '0') {
                 event.preventDefault()
                 resetTransform()
@@ -386,7 +395,13 @@ export function ProfileAvatarCropper({
                 }
                 onLoad={(event) => {
                   const { naturalWidth, naturalHeight } = event.currentTarget
-                  if (naturalWidth <= 0 || naturalHeight <= 0) {
+                  if (
+                    !Number.isFinite(naturalWidth) ||
+                    !Number.isFinite(naturalHeight) ||
+                    naturalWidth <= 0 ||
+                    naturalHeight <= 0
+                  ) {
+                    setNatural(null)
                     setLoadError(true)
                     return
                   }
@@ -456,7 +471,7 @@ export function ProfileAvatarCropper({
             title={words.zoomOut}
             disabled={natural === null || loadError || transform.zoom <= MIN_ZOOM + 0.001}
             onClick={() => {
-              applyZoom(transform.zoom - ZOOM_BUTTON_STEP)
+              stepZoom(-ZOOM_BUTTON_STEP)
             }}
           >
             {MINUS}
@@ -472,7 +487,10 @@ export function ProfileAvatarCropper({
             disabled={natural === null || loadError}
             value={transform.zoom}
             onChange={(event) => {
-              applyZoom(Number.parseFloat(event.currentTarget.value))
+              const parsed = Number.parseFloat(event.currentTarget.value)
+              if (Number.isFinite(parsed) && parsed > 0) {
+                applyZoom(parsed)
+              }
             }}
           />
           <button
@@ -482,7 +500,7 @@ export function ProfileAvatarCropper({
             title={words.zoomIn}
             disabled={natural === null || loadError || transform.zoom >= MAX_ZOOM - 0.001}
             onClick={() => {
-              applyZoom(transform.zoom + ZOOM_BUTTON_STEP)
+              stepZoom(ZOOM_BUTTON_STEP)
             }}
           >
             {PLUS}

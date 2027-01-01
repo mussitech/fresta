@@ -23,6 +23,7 @@ import {
   isValidWebpBuffer,
   LEGACY_PROFILE_FILES,
   lstatOrNull,
+  MAX_AVATAR_INPUT_DIMENSION,
   MIGRATION_MARKER_NAME,
   PROFILE_AVATAR_FILE_NAME,
   PROFILES_FILE_NAME,
@@ -1004,13 +1005,62 @@ const SAMPLE_PNG_GREEN_BASE64 =
 const SAMPLE_PNG_RED_URL = `data:image/png;base64,${SAMPLE_PNG_RED_BASE64}`
 const SAMPLE_PNG_GREEN_URL = `data:image/png;base64,${SAMPLE_PNG_GREEN_BASE64}`
 
-function makeMinimalWebpBuffer(): Buffer {
-  const buf = Buffer.alloc(20)
+function makePngWithDimensions(basePng: Buffer, width: number, height: number): Buffer {
+  const buf = Buffer.from(basePng)
+  buf.writeUInt32BE(width, 16)
+  buf.writeUInt32BE(height, 20)
+  return buf
+}
+
+function makeVp8LossyWebp(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(30)
   buf.write('RIFF', 0, 'ascii')
-  buf.writeUInt32LE(12, 4)
+  buf.writeUInt32LE(22, 4)
   buf.write('WEBP', 8, 'ascii')
   buf.write('VP8 ', 12, 'ascii')
+  buf.writeUInt32LE(10, 16)
+  buf[20] = 0x00
+  buf[21] = 0x00
+  buf[22] = 0x00
+  buf[23] = 0x9d
+  buf[24] = 0x01
+  buf[25] = 0x2a
+  buf.writeUInt16LE(width & 0x3fff, 26)
+  buf.writeUInt16LE(height & 0x3fff, 28)
   return buf
+}
+
+function makeVp8LosslessWebp(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(25)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(17, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8L', 12, 'ascii')
+  buf.writeUInt32LE(5, 16)
+  buf[20] = 0x2f
+  const bits = (((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14)) >>> 0
+  buf.writeUInt32LE(bits, 21)
+  return buf
+}
+
+function makeVp8ExtendedWebp(width: number, height: number, subchunk?: Buffer): Buffer {
+  const extra = subchunk?.byteLength ?? 0
+  const buf = Buffer.alloc(30 + extra)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(22 + extra, 4)
+  buf.write('WEBP', 8, 'ascii')
+  buf.write('VP8X', 12, 'ascii')
+  buf.writeUInt32LE(10, 16)
+  buf.writeUIntLE(width - 1, 24, 3)
+  buf.writeUIntLE(height - 1, 27, 3)
+  if (subchunk !== undefined) {
+    subchunk.copy(buf, 30)
+  }
+  return buf
+}
+
+function makeMinimalWebpBuffer(): Buffer {
+  return makeVp8LossyWebp(16, 16)
 }
 
 void test('custom hex profile colors validate strictly, reject CSS injection, normalize, and persist', (t) => {
@@ -1234,4 +1284,186 @@ void test('profile avatar validates PNG/WebP magic bytes and size, writes atomic
   assert.equal(afterClearBoot.queueDelete(withAvatar.id, []), true)
   assert.equal(existsSync(tempAvatarPath), false)
   assert.equal(afterClearBoot.get(withAvatar.id), undefined)
+})
+
+void test('avatar validator rejects PNG and WebP dimension bombs (>1024px) and oversized sanitized PNG output (>160px)', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-bomb-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const redPng = Buffer.from(SAMPLE_PNG_RED_BASE64, 'base64')
+  const okPng1024 = makePngWithDimensions(
+    redPng,
+    MAX_AVATAR_INPUT_DIMENSION,
+    MAX_AVATAR_INPUT_DIMENSION,
+  )
+  const bombPngW = makePngWithDimensions(redPng, MAX_AVATAR_INPUT_DIMENSION + 1, 16)
+  const bombPngH = makePngWithDimensions(redPng, 16, MAX_AVATAR_INPUT_DIMENSION + 1)
+  assert.equal(isValidPngBuffer(okPng1024), true)
+  assert.equal(isValidPngBuffer(bombPngW), false)
+  assert.equal(isValidPngBuffer(bombPngH), false)
+  assert.throws(
+    () => decodeProfileAvatarDataUrl(`data:image/png;base64,${bombPngW.toString('base64')}`),
+    /Invalid profile avatar/,
+  )
+
+  // WebP VP8 (lossy), VP8L (lossless), and VP8X (extended) real dimension validation
+  assert.equal(isValidWebpBuffer(makeVp8LossyWebp(160, 160)), true)
+  assert.equal(
+    isValidWebpBuffer(makeVp8LossyWebp(MAX_AVATAR_INPUT_DIMENSION, MAX_AVATAR_INPUT_DIMENSION)),
+    true,
+  )
+  assert.equal(isValidWebpBuffer(makeVp8LossyWebp(MAX_AVATAR_INPUT_DIMENSION + 1, 16)), false)
+  assert.equal(isValidWebpBuffer(makeVp8LossyWebp(0, 16)), false)
+
+  assert.equal(isValidWebpBuffer(makeVp8LosslessWebp(160, 160)), true)
+  assert.equal(
+    isValidWebpBuffer(makeVp8LosslessWebp(MAX_AVATAR_INPUT_DIMENSION, MAX_AVATAR_INPUT_DIMENSION)),
+    true,
+  )
+  assert.equal(isValidWebpBuffer(makeVp8LosslessWebp(16, MAX_AVATAR_INPUT_DIMENSION + 1)), false)
+
+  assert.equal(isValidWebpBuffer(makeVp8ExtendedWebp(160, 160)), true)
+  assert.equal(
+    isValidWebpBuffer(makeVp8ExtendedWebp(MAX_AVATAR_INPUT_DIMENSION, MAX_AVATAR_INPUT_DIMENSION)),
+    true,
+  )
+  assert.equal(isValidWebpBuffer(makeVp8ExtendedWebp(MAX_AVATAR_INPUT_DIMENSION + 1, 16)), false)
+
+  // Truncated / malformed WebP header (missing VP8 payload) and disguised VP8X subchunk bomb must fail.
+  const truncatedWebp = Buffer.alloc(20)
+  truncatedWebp.write('RIFF', 0, 'ascii')
+  truncatedWebp.writeUInt32LE(12, 4)
+  truncatedWebp.write('WEBP', 8, 'ascii')
+  truncatedWebp.write('VP8 ', 12, 'ascii')
+  assert.equal(isValidWebpBuffer(truncatedWebp), false)
+
+  const innerBombChunk = makeVp8LossyWebp(2048, 2048).subarray(12)
+  assert.equal(isValidWebpBuffer(makeVp8ExtendedWebp(16, 16, innerBombChunk)), false)
+
+  for (const bombWebp of [
+    makeVp8LossyWebp(MAX_AVATAR_INPUT_DIMENSION + 1, 16),
+    makeVp8LosslessWebp(MAX_AVATAR_INPUT_DIMENSION + 1, 16),
+    makeVp8ExtendedWebp(MAX_AVATAR_INPUT_DIMENSION + 1, 16),
+  ]) {
+    assert.throws(
+      () => decodeProfileAvatarDataUrl(`data:image/webp;base64,${bombWebp.toString('base64')}`),
+      /Invalid profile avatar/,
+    )
+  }
+
+  // `#prepareAvatar` also rejects sanitized output PNGs larger than MAX_PROFILE_AVATAR_DIMENSION (160px).
+  const oversizedOutputPng = makePngWithDimensions(redPng, 200, 200)
+  const manager = new ProfileManager(root, {
+    now: () => 8000,
+    sanitizeAvatar: () => oversizedOutputPng,
+  })
+  assert.throws(
+    () => manager.create({ name: 'BigOut', color: 'indigo', avatar: SAMPLE_PNG_RED_URL }),
+    /Invalid profile avatar/,
+  )
+  assert.equal(manager.has('bigout'), false)
+})
+
+void test('ProfileManager.update commits avatar and profiles.json atomically without partial writes on failure', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-prof-atomic-'))
+  const outside = mkdtempSync(join(tmpdir(), 'fresta-prof-atomic-out-'))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+
+  const redPng = Buffer.from(SAMPLE_PNG_RED_BASE64, 'base64')
+  const manager = new ProfileManager(root, { now: () => 9000 })
+  const work = manager.create({ name: 'Work', color: 'emerald' })
+  const avatarPath = join(manager.dataDirOf(work.id), PROFILE_AVATAR_FILE_NAME)
+  const manifestPath = join(root, PROFILES_FILE_NAME)
+  const secretPng = join(outside, 'secret.png')
+  writeFileSync(secretPng, redPng)
+
+  // 1. Symlink at avatar.png: set & remove both throw and leave profiles.json + memory untouched.
+  symlinkSync(secretPng, avatarPath)
+  const manifestBeforeSymlink = readFileSync(manifestPath, 'utf8')
+  assert.throws(
+    () =>
+      manager.update(work.id, { name: 'PartialSet', color: 'rose', avatar: SAMPLE_PNG_RED_URL }),
+    /symlink/i,
+  )
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
+
+  assert.throws(
+    () => manager.update(work.id, { name: 'PartialRemove', color: 'amber', avatar: null }),
+    /symlink/i,
+  )
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeSymlink)
+  rmSync(avatarPath, { force: true })
+
+  // 2. Directory at avatar.png: set & remove both throw, leave profiles.json + memory untouched, and leave no .tmp.
+  mkdirSync(avatarPath)
+  const manifestBeforeDir = readFileSync(manifestPath, 'utf8')
+  assert.throws(
+    () => manager.update(work.id, { name: 'DirSet', color: 'rose', avatar: SAMPLE_PNG_RED_URL }),
+    /not a regular file/i,
+  )
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeDir)
+  assert.equal(existsSync(`${avatarPath}.tmp`), false)
+
+  assert.throws(
+    () => manager.update(work.id, { name: 'DirRemove', color: 'amber', avatar: null }),
+    /not a regular file/i,
+  )
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(readFileSync(manifestPath, 'utf8'), manifestBeforeDir)
+  rmSync(avatarPath, { recursive: true, force: true })
+
+  // 3. Manifest persist failure after avatar write rolls back newly written avatar.png.
+  const manifestTmp = `${manifestPath}.tmp`
+  symlinkSync(secretPng, manifestTmp)
+  assert.throws(
+    () =>
+      manager.update(work.id, { name: 'RollbackNew', color: 'sky', avatar: SAMPLE_PNG_RED_URL }),
+    /symlink/i,
+  )
+  assert.equal(existsSync(avatarPath), false)
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(manager.get(work.id)?.avatar, undefined)
+  rmSync(manifestTmp, { force: true })
+
+  // 4. Manifest persist failure after overwriting or removing an existing avatar restores exact prior bytes.
+  assert.ok(manager.update(work.id, { avatar: SAMPLE_PNG_RED_URL }) !== null)
+  assert.deepEqual(readFileSync(avatarPath), redPng)
+
+  symlinkSync(secretPng, manifestTmp)
+  assert.throws(
+    () =>
+      manager.update(work.id, {
+        name: 'RollbackReplace',
+        color: 'violet',
+        avatar: SAMPLE_PNG_GREEN_URL,
+      }),
+    /symlink/i,
+  )
+  assert.deepEqual(readFileSync(avatarPath), redPng)
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(manager.get(work.id)?.avatar, SAMPLE_PNG_RED_URL)
+
+  assert.throws(
+    () => manager.update(work.id, { name: 'RollbackRemove', color: 'coral', avatar: null }),
+    /symlink/i,
+  )
+  assert.deepEqual(readFileSync(avatarPath), redPng)
+  assert.equal(manager.get(work.id)?.name, 'Work')
+  assert.equal(manager.get(work.id)?.color, 'emerald')
+  assert.equal(manager.get(work.id)?.avatar, SAMPLE_PNG_RED_URL)
+  rmSync(manifestTmp, { force: true })
 })

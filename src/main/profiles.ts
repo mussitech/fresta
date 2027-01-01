@@ -27,6 +27,7 @@ import {
   isValidProfileId,
   MAX_PROFILE_AVATAR_BYTES,
   MAX_PROFILE_AVATAR_DATA_URL_LEN,
+  MAX_PROFILE_AVATAR_DIMENSION,
   MAX_PROFILES,
   normalizeProfileName,
   parsePartitionOwner,
@@ -109,37 +110,167 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const IHDR_TAG = Buffer.from('IHDR', 'ascii')
 const RIFF_TAG = Buffer.from('RIFF', 'ascii')
 const WEBP_TAG = Buffer.from('WEBP', 'ascii')
-const WEBP_CHUNK_TAGS = new Set(['VP8 ', 'VP8L', 'VP8X'])
-const MAX_PNG_HEADER_DIMENSION = 8192
+export const MAX_AVATAR_INPUT_DIMENSION = 1024
 const AVATAR_DATA_URL_PATTERN = /^data:image\/(png|webp);base64,([A-Za-z0-9+/]+={0,2})$/
 
-/**
- * Verifies real PNG magic bytes, IHDR chunk header, sane positive dimensions, and byte size cap.
- */
-export function isValidPngBuffer(bytes: Buffer): boolean {
-  if (bytes.byteLength < 33 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return false
-  if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return false
-  if (bytes.readUInt32BE(8) !== 13) return false
-  if (!bytes.subarray(12, 16).equals(IHDR_TAG)) return false
-  const width = bytes.readUInt32BE(16)
-  const height = bytes.readUInt32BE(20)
+interface ImageDimensions {
+  readonly width: number
+  readonly height: number
+}
+
+function isWithinDimensionLimit(dims: ImageDimensions | null, maxDimension: number): boolean {
   return (
-    width >= 1 &&
-    width <= MAX_PNG_HEADER_DIMENSION &&
-    height >= 1 &&
-    height <= MAX_PNG_HEADER_DIMENSION
+    dims !== null &&
+    dims.width >= 1 &&
+    dims.width <= maxDimension &&
+    dims.height >= 1 &&
+    dims.height <= maxDimension
   )
 }
 
-/** Verifies real WebP RIFF/WEBP container magic bytes, VP8 chunk header, and byte size cap. */
-export function isValidWebpBuffer(bytes: Buffer): boolean {
-  if (bytes.byteLength < 16 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return false
+function parsePngDimensions(bytes: Buffer): ImageDimensions | null {
+  if (bytes.byteLength < 33 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return null
+  if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return null
+  if (bytes.readUInt32BE(8) !== 13) return null
+  if (!bytes.subarray(12, 16).equals(IHDR_TAG)) return null
+  const width = bytes.readUInt32BE(16)
+  const height = bytes.readUInt32BE(20)
+  if (width < 1 || height < 1) return null
+  return { width, height }
+}
+
+function parseVp8LossyDimensions(
+  bytes: Buffer,
+  payloadStart: number,
+  chunkSize: number,
+): ImageDimensions | null {
+  if (chunkSize < 10 || payloadStart + 10 > bytes.byteLength) return null
+  const frameTag0 = bytes[payloadStart]
+  if (frameTag0 === undefined || (frameTag0 & 0x01) !== 0) return null
+  if (
+    bytes[payloadStart + 3] !== 0x9d ||
+    bytes[payloadStart + 4] !== 0x01 ||
+    bytes[payloadStart + 5] !== 0x2a
+  ) {
+    return null
+  }
+  const width = bytes.readUInt16LE(payloadStart + 6) & 0x3fff
+  const height = bytes.readUInt16LE(payloadStart + 8) & 0x3fff
+  if (width < 1 || height < 1) return null
+  return { width, height }
+}
+
+function parseVp8LosslessDimensions(
+  bytes: Buffer,
+  payloadStart: number,
+  chunkSize: number,
+): ImageDimensions | null {
+  if (chunkSize < 5 || payloadStart + 5 > bytes.byteLength) return null
+  if (bytes[payloadStart] !== 0x2f) return null
+  const bits = bytes.readUInt32LE(payloadStart + 1)
+  if (((bits >>> 29) & 0x07) !== 0) return null
+  const width = (bits & 0x3fff) + 1
+  const height = ((bits >>> 14) & 0x3fff) + 1
+  return { width, height }
+}
+
+function validateWebpSubchunks(
+  bytes: Buffer,
+  start: number,
+  end: number,
+  maxDimension: number,
+  allowAnmf: boolean,
+): boolean {
+  let offset = start
+  while (offset < end) {
+    if (offset + 8 > end) return false
+    const subTag = bytes.subarray(offset, offset + 4).toString('ascii')
+    const subSize = bytes.readUInt32LE(offset + 4)
+    const subStart = offset + 8
+    const subEnd = subStart + subSize
+    if (subEnd > end) return false
+    if (subTag === 'VP8 ') {
+      if (
+        !isWithinDimensionLimit(parseVp8LossyDimensions(bytes, subStart, subSize), maxDimension)
+      ) {
+        return false
+      }
+    } else if (subTag === 'VP8L') {
+      if (
+        !isWithinDimensionLimit(parseVp8LosslessDimensions(bytes, subStart, subSize), maxDimension)
+      ) {
+        return false
+      }
+    } else if (allowAnmf && subTag === 'ANMF') {
+      if (subSize < 16) return false
+      const frameWidth = bytes.readUIntLE(subStart + 6, 3) + 1
+      const frameHeight = bytes.readUIntLE(subStart + 9, 3) + 1
+      if (!isWithinDimensionLimit({ width: frameWidth, height: frameHeight }, maxDimension)) {
+        return false
+      }
+      if (!validateWebpSubchunks(bytes, subStart + 16, subEnd, maxDimension, false)) {
+        return false
+      }
+    }
+    offset = subEnd + (subSize & 1)
+  }
+  return true
+}
+
+/**
+ * Verifies real PNG magic bytes, IHDR chunk header, sane positive dimensions (`<= maxDimension`),
+ * and byte size cap.
+ */
+export function isValidPngBuffer(
+  bytes: Buffer,
+  maxDimension: number = MAX_AVATAR_INPUT_DIMENSION,
+): boolean {
+  return isWithinDimensionLimit(parsePngDimensions(bytes), maxDimension)
+}
+
+/**
+ * Verifies real WebP RIFF/WEBP container magic bytes, `VP8 `/`VP8L`/`VP8X` chunk headers,
+ * decoded dimensions (`1..maxDimension`), and byte size cap.
+ */
+export function isValidWebpBuffer(
+  bytes: Buffer,
+  maxDimension: number = MAX_AVATAR_INPUT_DIMENSION,
+): boolean {
+  if (bytes.byteLength < 20 || bytes.byteLength > MAX_PROFILE_AVATAR_BYTES) return false
   if (!bytes.subarray(0, 4).equals(RIFF_TAG)) return false
   const riffSize = bytes.readUInt32LE(4)
-  if (riffSize < 8 || riffSize + 8 > bytes.byteLength) return false
+  if (riffSize < 12 || riffSize + 8 > bytes.byteLength) return false
   if (!bytes.subarray(8, 12).equals(WEBP_TAG)) return false
+
+  const riffEnd = riffSize + 8
   const chunkTag = bytes.subarray(12, 16).toString('ascii')
-  return WEBP_CHUNK_TAGS.has(chunkTag)
+  const chunkSize = bytes.readUInt32LE(16)
+  const payloadStart = 20
+  const payloadEnd = payloadStart + chunkSize
+  if (payloadEnd > riffEnd) return false
+
+  if (chunkTag === 'VP8 ') {
+    return isWithinDimensionLimit(
+      parseVp8LossyDimensions(bytes, payloadStart, chunkSize),
+      maxDimension,
+    )
+  }
+  if (chunkTag === 'VP8L') {
+    return isWithinDimensionLimit(
+      parseVp8LosslessDimensions(bytes, payloadStart, chunkSize),
+      maxDimension,
+    )
+  }
+  if (chunkTag === 'VP8X') {
+    if (chunkSize !== 10 || payloadEnd > riffEnd) return false
+    const canvasWidth = bytes.readUIntLE(payloadStart + 4, 3) + 1
+    const canvasHeight = bytes.readUIntLE(payloadStart + 7, 3) + 1
+    if (!isWithinDimensionLimit({ width: canvasWidth, height: canvasHeight }, maxDimension)) {
+      return false
+    }
+    return validateWebpSubchunks(bytes, payloadEnd, riffEnd, maxDimension, true)
+  }
+  return false
 }
 
 /**
@@ -256,17 +387,21 @@ function tryFsyncDir(dirPath: string): void {
 /** Atomically writes and fsyncs a regular file with `0o600` permissions before renaming into place. */
 function writeFileAtomic(filePath: string, content: string | Buffer): void {
   const tmpPath = `${filePath}.tmp`
+  assertNotSymlink(tmpPath)
   let fd: number | null = null
+  let openedTmp = false
   try {
     fd = openSync(
       tmpPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NOFOLLOW_FLAG,
       0o600,
     )
+    openedTmp = true
     writeFileSync(fd, content)
     fsyncSync(fd)
     closeSync(fd)
     fd = null
+    renameSync(tmpPath, filePath)
   } catch (error: unknown) {
     if (fd !== null) {
       try {
@@ -275,14 +410,15 @@ function writeFileAtomic(filePath: string, content: string | Buffer): void {
         // Ignore close error on cleanup path.
       }
     }
-    try {
-      rmSync(tmpPath, { force: true })
-    } catch {
-      // Ignore temp cleanup error.
+    if (openedTmp) {
+      try {
+        rmSync(tmpPath, { force: true })
+      } catch {
+        // Ignore temp cleanup error.
+      }
     }
     throw error
   }
-  renameSync(tmpPath, filePath)
   tryFsyncDir(dirname(filePath))
 }
 
@@ -788,19 +924,39 @@ export class ProfileManager {
     }
     const metaChanged = updated.name !== existing.name || updated.color !== existing.color
 
+    let previousAvatarBytes: Buffer | null = null
+    let avatarDiskMutated = false
+    if (avatarAction.kind === 'set') {
+      const dir = this.dataDirOf(id)
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      if (metaChanged) {
+        previousAvatarBytes = this.#readAvatarBytesForRollback(id)
+      }
+      this.#writeAvatarFile(id, avatarAction.png)
+      avatarDiskMutated = true
+    } else if (avatarAction.kind === 'remove') {
+      if (metaChanged) {
+        previousAvatarBytes = this.#readAvatarBytesForRollback(id)
+      }
+      avatarDiskMutated = this.#removeAvatarFile(id)
+    }
+
     if (metaChanged) {
       const nextProfiles = this.#profiles.map((item, i) => (i === index ? updated : item))
-      this.#persist(nextProfiles, this.#pendingDelete)
+      try {
+        this.#persist(nextProfiles, this.#pendingDelete)
+      } catch (error: unknown) {
+        if (avatarDiskMutated) {
+          this.#rollbackAvatarFile(id, previousAvatarBytes)
+        }
+        throw error
+      }
       this.#profiles = nextProfiles
     }
 
     if (avatarAction.kind === 'set') {
-      const dir = this.dataDirOf(id)
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      this.#writeAvatarFile(id, avatarAction.png)
       this.#avatars.set(id, avatarAction.dataUrl)
     } else if (avatarAction.kind === 'remove') {
-      this.#removeAvatarFile(id)
       this.#avatars.delete(id)
     }
     return cloneRecord(updated, this.#avatars.get(id))
@@ -1160,7 +1316,7 @@ export class ProfileManager {
     } else {
       throw new Error('Invalid profile avatar')
     }
-    if (!isValidPngBuffer(png)) {
+    if (!isValidPngBuffer(png, MAX_PROFILE_AVATAR_DIMENSION)) {
       throw new Error('Invalid profile avatar')
     }
     return {
@@ -1174,16 +1330,62 @@ export class ProfileManager {
     return assertSafeChildPath(dir, PROFILE_AVATAR_FILE_NAME)
   }
 
+  #readAvatarBytesForRollback(id: string): Buffer | null {
+    const avatarPath = this.#avatarPathOf(id)
+    const info = lstatOrNull(avatarPath)
+    if (info === null) return null
+    if (info.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink at "${avatarPath}"`)
+    }
+    if (!info.isFile()) {
+      throw new Error(`Avatar path "${avatarPath}" is not a regular file`)
+    }
+    if (info.size > MAX_PROFILE_AVATAR_BYTES) return null
+    let fd: number | null = null
+    try {
+      fd = openSync(avatarPath, constants.O_RDONLY | NOFOLLOW_FLAG)
+      const opened = fstatSync(fd)
+      if (!opened.isFile() || opened.size > MAX_PROFILE_AVATAR_BYTES) return null
+      return readFileSync(fd)
+    } finally {
+      if (fd !== null) {
+        try {
+          closeSync(fd)
+        } catch {
+          // Ignore close error on rollback read path.
+        }
+      }
+    }
+  }
+
+  #rollbackAvatarFile(id: string, previousBytes: Buffer | null): void {
+    try {
+      if (previousBytes !== null) {
+        this.#writeAvatarFile(id, previousBytes)
+      } else {
+        this.#removeAvatarFile(id)
+      }
+    } catch {
+      // Best-effort rollback when manifest persistence fails.
+    }
+  }
+
   #writeAvatarFile(id: string, png: Buffer): void {
     const avatarPath = this.#avatarPathOf(id)
-    assertNotSymlink(avatarPath)
+    const info = lstatOrNull(avatarPath)
+    if (info?.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink at "${avatarPath}"`)
+    }
+    if (info !== null && !info.isFile()) {
+      throw new Error(`Avatar path "${avatarPath}" is not a regular file`)
+    }
     writeFileAtomic(avatarPath, png)
   }
 
-  #removeAvatarFile(id: string): void {
+  #removeAvatarFile(id: string): boolean {
     const avatarPath = this.#avatarPathOf(id)
     const info = lstatOrNull(avatarPath)
-    if (info === null) return
+    if (info === null) return false
     if (info.isSymbolicLink()) {
       throw new Error(`Refusing to follow symlink at "${avatarPath}"`)
     }
@@ -1192,6 +1394,7 @@ export class ProfileManager {
     }
     rmSync(avatarPath, { force: true })
     tryFsyncDir(dirname(avatarPath))
+    return true
   }
 
   #readAvatarDataUrl(id: string): string | undefined {
@@ -1207,7 +1410,7 @@ export class ProfileManager {
         return undefined
       }
       const bytes = readFileSync(fd)
-      if (!isValidPngBuffer(bytes)) return undefined
+      if (!isValidPngBuffer(bytes, MAX_PROFILE_AVATAR_DIMENSION)) return undefined
       return `data:image/png;base64,${bytes.toString('base64')}`
     } catch {
       return undefined
