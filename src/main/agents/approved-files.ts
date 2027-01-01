@@ -36,9 +36,9 @@ const changed = (path: string): AgentError =>
 const NOT_THERE_OR_OWN = "there is no such file or folder, or it is one of the browser's own"
 
 /**
- * Whether one of `names` is in the browser's data folder, or under `/dev`, which reaches the files it
- * holds open by number. Folders are told apart by what they are, so another case, spelling of an
- * accent or way there (a link, a macOS firmlink) does not get past.
+ * Whether one of `names` is in the browser's data folder or, on macOS, under `/dev`, which reaches the
+ * files it holds open by number. Folders are told apart by what they are, so another case, spelling
+ * of an accent or way there (a link, a macOS firmlink) does not get past.
  */
 async function isOwn(dataFolder: string, ...names: string[]): Promise<boolean> {
   // Some network disks number every file 0: there only the names tell them apart.
@@ -46,7 +46,7 @@ async function isOwn(dataFolder: string, ...names: string[]): Promise<boolean> {
     const { dev, ino } = await stat(path, { bigint: true })
     return `${dev}:${ino || (await realpath(path))}`
   }
-  const folders = process.platform === 'win32' ? [dataFolder] : [dataFolder, '/dev']
+  const folders = process.platform === 'darwin' ? [dataFolder, '/dev'] : [dataFolder]
   const own = new Set(await Promise.all(folders.map(identity)))
   for (let path of names) {
     for (; ; path = dirname(path)) {
@@ -90,7 +90,9 @@ export async function saveAs(given: string, dataFolder: string): Promise<string>
     (folder) => join(folder, basename(given)),
     () => undefined,
   )
-  if (path === undefined || (await isOwn(dataFolder, given, path))) {
+  // On Windows a colon in the name writes a stream of what is named before it, as of a folder.
+  const isStream = process.platform === 'win32' && basename(given).includes(':')
+  if (path === undefined || isStream || (await isOwn(dataFolder, given, path))) {
     throw new AgentError(`"${given}" cannot be saved: ${NOT_THERE_OR_OWN}.`)
   }
   return path
