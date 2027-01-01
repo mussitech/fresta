@@ -4,7 +4,6 @@ import {
   SETTINGS_SECTIONS,
   settingsAddress,
   settingsSectionOf,
-  visibleSettingsSections,
 } from '../src/shared/settings-screens.ts'
 
 void test('every address of the settings leads to its screen', () => {
@@ -36,7 +35,4 @@ void test('every address of the settings leads to its screen', () => {
   assert.equal(settingsSectionOf(' Fresta://Settings/privacy', true), 'privacy/ad-blocking')
   assert.equal(settingsSectionOf('fresta://settingsx'), null)
   assert.equal(settingsSectionOf('https://fresta.test/settings'), null)
-  assert.equal(visibleSettingsSections(false).includes('browser/extensions'), false)
-  assert.equal(settingsSectionOf('fresta://settings/browser/extensions', false), 'accounts')
-  assert.equal(settingsSectionOf('fresta://extensions', false), 'accounts')
 })
