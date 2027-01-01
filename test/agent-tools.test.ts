@@ -278,11 +278,11 @@ void test('a sign-in that began before a change says nothing of the new password
 })
 
 void test('a sign-in does not settle a password that replaced the one it typed', async (t) => {
-  const { vault, done, web, id, waiting } = await withChange(t)
+  const { vault, call, done, web, id, waiting } = await withChange(t)
   const first = waiting()
   web.signIn = async () => {
     await done('confirm_password', { account: 'admin', accepted: false })
-    await done('set_password', changing)
+    await call('set_password', changing, 'now')
     return { end: 'done' }
   }
   await done('login', { account: 'admin' })
@@ -310,12 +310,13 @@ void test('a sign-in that stops at a code proves the password it typed', async (
   assert.deepEqual([vault.reveal(id).password, waiting()], [next, ''])
 })
 
-void test('the yes to a change lasts through a refusal, and the refused one is kept', async (t) => {
-  const { vault, done, id, waiting } = await withChange(t)
+void test('a refused change spends the yes, and the refused one is kept', async (t) => {
+  const { vault, call, done, id, waiting } = await withChange(t)
   const next = waiting()
   await done('confirm_password', { account: 'admin', accepted: false })
   assert.deepEqual(vault.reveal(id).discarded, [next])
-  await done('set_password', { ...changing, length: 12 })
+  const again = await call('set_password', { ...changing, length: 12 }, 'now')
+  assert.deepEqual([again.isError, again.asked], [false, ['change']], again.text)
   await done('confirm_password', { account: 'admin', accepted: true })
   assert.deepEqual(
     vault.reveal(id).discarded,
@@ -327,14 +328,14 @@ void test('the yes to a change lasts through a refusal, and the refused one is k
 void test('every password set aside is kept and hidden, up to a limit that stops new ones', async (t) => {
   const { vault, call, done, waiting } = await withChange(t)
   const all = [own.password]
-  for (let count = 0; count < 10; count++) {
-    if (count > 0) await done('set_password', changing)
+  for (let count = 0; count < 9; count++) {
+    if (count > 0) await call('set_password', changing, 'now')
     all.push(waiting())
     await done('confirm_password', { account: 'admin', accepted: false })
   }
   assert.deepEqual(vault.passwordsOf(site).passwords, all)
   const more = await call('set_password', changing)
-  assert.match(more.text, /already keeps 10 /)
+  assert.match(more.text, /already keeps all the other passwords it can/)
   assert.deepEqual(vault.passwordsOf(site).passwords, all)
 })
 

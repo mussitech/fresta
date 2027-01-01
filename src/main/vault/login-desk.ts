@@ -26,7 +26,7 @@ import {
   type LoginPromptTarget,
   type PendingTargets,
 } from './prompt-targets.ts'
-import type { Asker, Vault } from './vault.ts'
+import { freeName, type Asker, type Seen, type Vault } from './vault.ts'
 
 /** After a "no", the same question is not asked again for this long. */
 const NO_LASTS = 5 * 60_000
@@ -55,6 +55,19 @@ export interface TypedLogin {
   origin: string
   username: string
   password: string
+}
+
+/** An account the person was asked to add and saved under another nickname. */
+export interface SavedAs {
+  readonly savedAs: string
+}
+
+/** What one question to add an account led to, shared by every call that waits on it. */
+interface Added {
+  /** The account saved for it, even when what came after failed: trying again reuses it. */
+  saved?: Seen
+  /** The nickname it was saved as, once all that was asked for is done. */
+  name?: string
 }
 
 /**
@@ -115,6 +128,7 @@ interface Pending {
   answering?: boolean
   /** The account the question is about, when it is about one already saved. */
   account: string | undefined
+  added?: Added | undefined
   /** Whether what was decided since then answers it. */
   covered: () => boolean
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
@@ -132,8 +146,7 @@ interface DraftEntry {
   dropped: boolean
   /** Dropped because the person saved the account for another site. */
   elsewhere?: boolean
-  /** The account already saved for it, when what came after failed: trying again reuses it. */
-  saved?: string
+  added: Added
   signal: Promise<undefined>
   wake: () => void
 }
@@ -566,6 +579,8 @@ export class LoginDesk {
   async settlePassword(agent: Agent, id: string, accepted: boolean): Promise<boolean> {
     const claim = this.#claims.get(id)
     if (this.#isDisposed() || claim?.by.id !== agent.id || this.#writing.has(id)) return false
+    // A refused change spends the yes before it is written: one yes makes one password.
+    if (!accepted && !claim.isNew) this.#spendChange(agent.id, id)
     if (claim.isNew) await this.#vault.setRefused(id, !accepted)
     else await this.#vault.settleNext(id, accepted)
     // The person may have taken the account meanwhile, or another fill gone on with it.
@@ -573,7 +588,7 @@ export class LoginDesk {
     if (accepted) this.#accepted(id)
     else {
       // A new account stays claimed, so that its agent may correct itself. After a refused change
-      // the yes stays: the agent may try again with other rules.
+      // the agent asks again.
       if (!claim.isNew) this.#claims.delete(id)
       this.#onChange()
     }
@@ -604,6 +619,7 @@ export class LoginDesk {
     if (outcome !== 'dropped') this.#accepted(id)
     else {
       this.#claims.delete(id)
+      if (claim) this.#spendChange(claim.by.id, id)
       this.#onChange()
     }
   }
@@ -611,7 +627,10 @@ export class LoginDesk {
   /** The person removed the account. */
   async remove(id: string): Promise<void> {
     if (this.#isDisposed()) return
-    await this.#byPerson(id, () => this.#vault.remove(id))
+    await this.#byPerson(id, async () => {
+      await this.#vault.remove(id)
+      return undefined
+    })
     this.#onChange()
   }
 
@@ -751,24 +770,33 @@ export class LoginDesk {
     wanted: LoginForm,
     waitMs: number,
     target?: LoginPromptTarget,
-  ): Promise<Outcome> {
+  ): Promise<Outcome | SavedAs> {
     if (this.#isDisposed()) return 'no'
-    const form = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
-    const key = `add ${agent.id} ${form.origin} ${form.name.toLowerCase()}`
+    const asked = { ...wanted, origin: this.#vault.homeOf(wanted.origin) }
+    const key = `add ${agent.id} ${asked.origin} ${asked.name.toLowerCase()}`
+    const existingDraft = this.#draftByKey(key)
+    const form = existingDraft?.form ?? asked
+    // A card or form already up for this answers this call too, whatever nickname it saves.
+    const record =
+      existingDraft?.added ?? this.#pending.find((pending) => pending.key === key)?.added ?? {}
+    const savedName = (): string => record.name ?? form.name
     const added = (): boolean =>
+      // Saved, but not yet all that was asked for: not done.
+      (record.saved === undefined || record.name !== undefined) &&
       this.#vault
         .list(form.origin)
-        .some((login) => login.name.toLowerCase() === form.name.toLowerCase())
-    if (added()) return 'yes'
-    const existingDraft = this.#draftByKey(key)
-    if (existingDraft) {
-      return this.#until(added, waitMs, key, existingDraft)
-    }
-    /** Saved by an answer whose permission could not be written. */
-    let saved: string | undefined
-    return this.#ask(key, added, waitMs, {
+        .some((login) => login.name.toLowerCase() === savedName().toLowerCase())
+    const told = (outcome: Outcome): Outcome | SavedAs =>
+      outcome === 'yes' &&
+      savedName().toLowerCase() !== wanted.name.trim().slice(0, 60).toLowerCase()
+        ? { savedAs: savedName() }
+        : outcome
+    if (added()) return told('yes')
+    if (existingDraft) return told(await this.#until(added, waitMs, key, existingDraft))
+    const outcome = await this.#ask(key, added, waitMs, {
       agent,
       target,
+      added: record,
       covered: () => false,
       prompt: {
         kind: 'add',
@@ -781,27 +809,26 @@ export class LoginDesk {
       answer: async (answer, context) => {
         if (this.#isDisposed() || !context.isActive()) return
         if (answer.type !== 'fill') {
-          this.#openDraft({ agent, form, key, target }, context)
+          this.#openDraft({ agent, form, key, target, added: record }, context)
           return
         }
         const { username, password, allowAgents } = answer
-        const id = saved !== undefined && this.#vault.find(saved) ? saved : undefined
-        const write = (): Promise<LoginInfo> =>
-          this.#vault.save({ ...form, ...(id !== undefined && { id }), username, password })
-        const login = await (id === undefined ? write() : this.#byPerson(id, write))
-        saved = login.id
+        const login = await this.#write({ ...form, username, password }, record.saved)
+        record.saved = this.#seen(login)
         if (this.#isDisposed() || !context.isActive()) return
         await this.#letSignIn(agent, login, allowAgents)
+        record.name = login.name
       },
       notify: () => {
         this.#notify(agent, texts().ask.notifyAdd(form.name), target)
       },
     })
+    return told(outcome)
   }
 
   /** The person fills in the whole form, in Settings, of the window they answered from. */
   #openDraft(
-    asked: Pick<DraftEntry, 'agent' | 'form' | 'key' | 'target'>,
+    asked: Pick<DraftEntry, 'agent' | 'form' | 'key' | 'target' | 'added'>,
     context: AnswerContext,
   ): void {
     const windowId = context.windowId ?? asked.target?.windowId ?? 0
@@ -836,12 +863,7 @@ export class LoginDesk {
     if (this.#isDisposed()) return false
     const consumeDraft = options?.consumeDraft !== false
     const draft = consumeDraft ? (this.#drafts.get(options?.windowId ?? 0) ?? null) : null
-    const kept = draft?.saved === undefined ? undefined : this.#vault.find(draft.saved)
-    const isRetry = kept?.origin === this.#vault.homeOf(siteOf(form.origin) ?? '')
-    const id = form.id ?? (isRetry ? kept.id : undefined)
-    const write = (): Promise<LoginInfo> =>
-      this.#vault.save({ ...form, ...(id !== undefined && { id }) })
-    const login = await (id === undefined ? write() : this.#byPerson(id, write))
+    const login = await this.#write(form, form.id === undefined ? draft?.added.saved : undefined)
     if (this.#isDisposed()) return false
     // The account shows even if what comes next fails.
     this.#onChange()
@@ -849,9 +871,10 @@ export class LoginDesk {
     if (draft !== null && this.#drafts.get(draft.windowId) === draft && !draft.dropped) {
       if (login.origin === draft.form.origin) {
         // It stays until this worked, so that saving again finds the account already there.
-        draft.saved = login.id
+        draft.added.saved = this.#seen(login)
         await this.#letSignIn(draft.agent, login, allowAgents)
         if (this.#isDisposed()) return false
+        draft.added.name = login.name
       } else {
         draft.dropped = true
         draft.elsewhere = true
@@ -951,15 +974,14 @@ export class LoginDesk {
     if (same || this.#isRefused(key)) return
     const [login] = known
     if (login) {
+      const seen = this.#seen(login)
       this.#add({
         key,
         prompt: { kind: 'update', origin, username, name: login.name },
+        // Only the account the card showed, as it showed it: else what they typed is a new one.
         answer: async () => {
-          // Removed since the card came up: what they typed is kept all the same.
-          const owner = this.#vault.find(login.id) ?? this.#ownerOf(origin, username)
-          if (owner && (await this.#setIfThere(owner.id, password))) return
-          const name = this.#freeName(origin, login.name)
-          await this.#vault.save({ origin, name, username, kind, password, code: '' })
+          const { name } = seen
+          await this.#write({ origin, name, username, kind, password, code: '' }, seen)
         },
         target,
       })
@@ -972,11 +994,14 @@ export class LoginDesk {
         if (answer.type !== 'save') return
         // The page may not have said who signed in, or said it wrong: the person's word counts.
         const typed = answer.username.trim()
-        const owner = this.#vault.list(origin).find((account) => account.username === typed)
+        const nickname = answer.name.trim()
+        const owner = this.#ownerOf(origin, typed, nickname)
         if (owner && kind !== 'password') return
-        if (owner && (await this.#setIfThere(owner.id, password))) return
-        const name = answer.name.trim() || this.#freeName(origin, nicknameOf(typed, origin))
-        await this.#vault.save({ origin, name, username: typed, kind, password, code: '' })
+        const name =
+          owner?.name ??
+          (nickname || freeName(nicknameOf(typed, origin), this.#namesOn(origin), '-'))
+        const form = { origin, name, username: typed, kind, password, code: '' }
+        await this.#write(form, owner && this.#seen(owner))
       },
       target,
     })
@@ -1016,45 +1041,60 @@ export class LoginDesk {
   }
 
   /** A write of the person: agents keep their claims on the account only if it fails. */
-  async #byPerson<Result>(id: string, write: () => Promise<Result>): Promise<Result> {
+  async #byPerson<Result extends LoginInfo | undefined>(
+    id: string,
+    write: () => Promise<Result>,
+  ): Promise<Result> {
     this.#writing.add(id)
     try {
       const result = await write()
-      this.#release(id)
+      // Saved as a new one, the account was left alone.
+      if ((result?.id ?? id) === id) this.#release(id)
       return result
     } finally {
       this.#writing.delete(id)
     }
   }
 
-  #setByPerson(id: string, password: string): Promise<void> {
-    return this.#byPerson(id, () => this.#vault.setPassword(id, password))
+  /** What the person typed, saved. With `over`, see `Vault.save`. */
+  #write(form: LoginForm, over: Seen | undefined): Promise<LoginInfo> {
+    const write = (): Promise<LoginInfo> => this.#vault.save(form, false, over)
+    const id = over?.id ?? form.id
+    return id === undefined ? write() : this.#byPerson(id, write)
   }
 
-  /** False when the account was removed before the password could be written to it. */
-  async #setIfThere(id: string, password: string): Promise<boolean> {
-    try {
-      await this.#setByPerson(id, password)
-      return true
-    } catch (error) {
-      if (this.#vault.find(id)) throw error
-      return false
-    }
+  #seen({ id, name, username }: LoginInfo): Seen {
+    return { id, name, username, password: this.#vault.reveal(id).password }
   }
 
-  /** The account of that username. Without one, nothing tells the accounts of a site apart. */
-  #ownerOf(origin: string, username: string): LoginInfo | undefined {
+  /**
+   * The account a typed username and nickname point at. Without a nickname, the only one with that
+   * username. With one, the one with both: a nickname it does not have names another account, so what
+   * was typed is saved as a new one and no password is written over.
+   */
+  #ownerOf(origin: string, username: string, nickname: string): LoginInfo | undefined {
     if (username === '') return undefined
-    return this.#vault.list(origin).find((account) => account.username === username)
+    const named = this.#vault.list(origin).filter((account) => account.username === username)
+    if (nickname === '') return named.length === 1 ? named[0] : undefined
+    return named.find((account) => account.name.toLowerCase() === nickname.toLowerCase())
+  }
+
+  #namesOn(origin: string): Set<string> {
+    return new Set(this.#vault.list(origin).map((login) => login.name.toLowerCase()))
   }
 
   /** The site took the password: what was for now and led to it is spent. */
   #accepted(id: string): void {
     const claim = this.#claims.get(id)
     this.#claims.delete(id)
-    if (claim && !claim.isNew) this.#once.delete(`change ${claim.by.id} ${id}`)
+    if (claim && !claim.isNew) this.#spendChange(claim.by.id, id)
     this.#dropOnce((once) => once.created === id)
     this.#onChange()
+  }
+
+  /** Ends the "just this time" for a password change. */
+  #spendChange(agentId: string, id: string): void {
+    this.#once.delete(`change ${agentId} ${id}`)
   }
 
   /** The one place that says what an agent may do without being asked. */
@@ -1186,17 +1226,6 @@ export class LoginDesk {
     return this.#disposed
   }
 
-  /** A nickname the vault takes: it ignores letter case and keeps 60 characters. */
-  #freeName(origin: string, base: string): string {
-    const taken = new Set(this.#vault.list(origin).map((login) => login.name.toLowerCase()))
-    let name = base.slice(0, 60).trim()
-    for (let count = 2; taken.has(name.toLowerCase()); count++) {
-      const suffix = `-${count}`
-      name = `${base.slice(0, 60 - suffix.length).trim()}${suffix}`
-    }
-    return name
-  }
-
   #isRefused(key: string): boolean {
     return (this.#refused.get(key) ?? 0) > Date.now()
   }
@@ -1237,10 +1266,15 @@ export class LoginDesk {
     const signal = draft
       ? Promise.race([this.#disposedSignal.promise, draft.signal])
       : this.#disposedSignal.promise
+    // Once it woke it says nothing more: waiting on it again would spin without ever yielding.
+    let wake: Promise<unknown> = signal
+    void signal.then(() => {
+      wake = new Promise(() => undefined)
+    })
     while (!stopped() && !met()) {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return 'waiting'
-      await within(signal, Math.min(200, remaining))
+      await within(wake, Math.min(200, remaining))
     }
     if (this.#isRefused(refusal)) return 'no'
     if (draft?.elsewhere === true) return 'elsewhere'
@@ -1253,6 +1287,7 @@ export class LoginDesk {
     answer,
     target,
     account,
+    added,
     covered = () => false,
     refusal = key,
   }: Card): Pending {
@@ -1261,6 +1296,7 @@ export class LoginDesk {
       key,
       refusal,
       account,
+      added,
       targets: makeTargets(target),
       cancelled: false,
       covered,
@@ -1314,6 +1350,7 @@ interface Card {
   answer: (answer: LoginAnswer, context: AnswerContext) => Promise<void>
   target?: LoginPromptTarget | undefined
   account?: string
+  added?: Added
   covered?: () => boolean
   refusal?: string
 }
