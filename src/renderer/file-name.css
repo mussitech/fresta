@@ -1,0 +1,31 @@
+/* In a row or a card of its own, the name gives way and its last extension never does. */
+:is(.download-name, .ask-file-name) .file-name {
+  display: flex;
+  align-items: flex-end;
+}
+:is(.download-name, .ask-file-name) .file-head {
+  flex: 0 1 auto;
+  min-width: min(3ch, 100%);
+  max-height: 6lh;
+  overflow: hidden auto;
+  text-overflow: ellipsis;
+}
+/* On a card nothing is cut: an extension with no room beside the name goes under it, whole. */
+.ask-file-name .file-name {
+  flex-wrap: wrap;
+}
+/* Spaces before the extension stay, in a row of one line too. */
+.download-name .file-head {
+  white-space: pre;
+}
+:is(.download-name, .ask-file-name) .file-extension {
+  flex: none;
+  /* The start of the name keeps its room beside an extension as long as the line. */
+  max-width: calc(100% - 3ch);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* Spaces in a file name are all shown: a run of them is not one. */
+.ask-card .file-name {
+  white-space: pre-wrap;
+}

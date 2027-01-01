@@ -1,0 +1,63 @@
+.icon.remove {
+  color: #f0776c;
+}
+.card .icon.remove:hover {
+  background: #f0776c26;
+  color: #ff9d93;
+}
+.confirm {
+  width: min(380px, calc(100vw - 32px));
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px #ffffff1a,
+    0 24px 70px #000000a6;
+  color: var(--text);
+}
+.confirm[open] {
+  animation: arrive 0.2s ease-out;
+}
+.confirm::backdrop {
+  background: #08080a99;
+  backdrop-filter: blur(3px);
+}
+.confirm > div {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 26px 22px 20px;
+  text-align: center;
+}
+.confirm h2 {
+  font-size: 16px;
+}
+.confirm-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+  background: #f0776c24;
+  color: #ff8d82;
+}
+.confirm .actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  margin-top: 14px;
+}
+.confirm .actions button {
+  height: 36px;
+}
+.destructive {
+  border-radius: 10px;
+  background: #e5645a;
+  color: white;
+  font-weight: 600;
+}
+.destructive:hover {
+  background: #f0776c;
+}

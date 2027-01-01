@@ -1,0 +1,348 @@
+.hud #root {
+  display: block;
+  width: 360px;
+}
+html.hud.compact-hud #root {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 5px;
+}
+.hud-stack {
+  display: grid;
+  /* A long page title is cut instead of widening the card. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  user-select: none;
+  touch-action: none;
+}
+.hud-card {
+  margin: 0 16px;
+  padding: 12px 10px 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--agent) 42%, #2a2a33);
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+  cursor: grab;
+  animation: rise var(--motion-base) var(--ease-out);
+  transition: border-color var(--motion-fast) var(--ease-out);
+}
+.hud-card:first-child {
+  margin-top: 12px;
+}
+.hud-card:last-child {
+  margin-bottom: 20px;
+}
+.hud-card.paused {
+  border-color: color-mix(in srgb, var(--warning) 52%, #2a2a33);
+}
+.hud-card.paused .beacon {
+  background: var(--warning);
+}
+.hud-card.paused .hud-status {
+  color: var(--warning);
+}
+.hud-card.waiting {
+  border-color: color-mix(in srgb, var(--warning) 58%, #2a2a33);
+}
+.hud-card.waiting .beacon,
+.hud-card.waiting .beacon.live::after {
+  background: var(--warning);
+}
+.hud-card.waiting .hud-status {
+  color: var(--warning);
+}
+.hud-card.waiting:not(.alert-pulse) .beacon.live::after {
+  display: none;
+}
+.hud-card.waiting.alert-pulse {
+  border-color: color-mix(in srgb, var(--warning) 80%, #2a2a33);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--warning) 36%, transparent),
+    0 0 10px color-mix(in srgb, var(--warning) 26%, transparent),
+    var(--shadow-overlay);
+  animation:
+    rise var(--motion-base) var(--ease-out),
+    alert-hud-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-hud-breathe {
+  0%,
+  100% {
+    border-color: color-mix(in srgb, var(--warning) 66%, #2a2a33);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--warning) 26%, transparent),
+      0 0 8px color-mix(in srgb, var(--warning) 18%, transparent),
+      var(--shadow-overlay);
+  }
+  50% {
+    border-color: color-mix(in srgb, var(--warning) 94%, #2a2a33);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--warning) 36%, transparent),
+      0 0 10px color-mix(in srgb, var(--warning) 36%, transparent),
+      var(--shadow-overlay);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes hud-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+}
+.hud-card header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hud-who {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  text-align: left;
+  cursor: grab;
+}
+.hud-action {
+  flex: none;
+  cursor: pointer;
+}
+.hud-collapse {
+  color: var(--muted);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.hud-collapse:hover {
+  color: var(--text);
+}
+.hud-stack.hud-dragging,
+.hud-stack.hud-dragging .hud-card,
+.hud-stack.hud-dragging .hud-who {
+  cursor: grabbing;
+}
+.hud-pill {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--agent) 48%, #2a2a33);
+  border-radius: 50%;
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--agent) 18%, transparent),
+      transparent 70%
+    )
+    var(--surface-overlay);
+  box-shadow:
+    0 1px 3px #000000aa,
+    inset 0 1px 0 #ffffff1c;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  animation: hud-pop var(--motion-base) var(--ease-out);
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+.hud-pill:hover:not(.hud-dragging) {
+  transform: scale(1.04);
+  border-color: color-mix(in srgb, var(--agent) 78%, #3c3c48);
+  box-shadow:
+    0 1px 3px #000c,
+    0 0 0 1px color-mix(in srgb, var(--agent) 28%, transparent),
+    inset 0 1px 0 #ffffff24;
+}
+.hud-pill:active,
+.hud-pill.hud-dragging {
+  cursor: grabbing;
+  transform: scale(0.96);
+}
+.hud-pill:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+.hud-pill .beacon {
+  width: 10px;
+  height: 10px;
+}
+.hud-pill.paused {
+  border-color: color-mix(in srgb, var(--warning) 52%, #2a2a33);
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--warning) 16%, transparent),
+      transparent 70%
+    )
+    var(--surface-overlay);
+}
+.hud-pill.paused .beacon {
+  background: var(--warning);
+}
+.hud-pill.needs {
+  border-color: color-mix(in srgb, var(--agent) 85%, #ffffff30);
+}
+.hud-pill.waiting {
+  border-color: color-mix(in srgb, var(--warning) 64%, #2a2a33);
+  background: radial-gradient(
+      circle at 35% 28%,
+      color-mix(in srgb, var(--warning) 20%, transparent),
+      transparent 70%
+    )
+    var(--surface-overlay);
+}
+.hud-pill.waiting .beacon,
+.hud-pill.waiting .beacon.live::after {
+  background: var(--warning);
+}
+.hud-pill.waiting:not(.alert-pulse) .beacon.live::after {
+  display: none;
+}
+.hud-pill.waiting.alert-pulse {
+  border-color: color-mix(in srgb, var(--warning) 86%, #2a2a33);
+  box-shadow:
+    0 1px 3px #000000aa,
+    0 0 0 1.5px color-mix(in srgb, var(--warning) 34%, transparent),
+    0 0 4px color-mix(in srgb, var(--warning) 34%, transparent),
+    inset 0 1px 0 #ffffff1c;
+  animation:
+    hud-pop var(--motion-base) var(--ease-out),
+    alert-hud-pill-breathe 2.4s ease-in-out infinite;
+}
+@keyframes alert-hud-pill-breathe {
+  0%,
+  100% {
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent),
+      0 0 3px color-mix(in srgb, var(--warning) 22%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
+  50% {
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 42%, transparent),
+      0 0 4px color-mix(in srgb, var(--warning) 40%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
+}
+.hud-count {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  display: grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--surface-overlay-raised);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow:
+    0 0 0 1.5px var(--surface-overlay),
+    inset 0 0 0 1px #ffffff24;
+  pointer-events: none;
+}
+/*
+ * The status keeps a place as wide as the widest of the words it stays on, and the name takes the
+ * rest of the header: a new status does not cut the name again, nor move. A step, which is longer,
+ * is read whole when the name leaves room for it.
+ */
+.hud-who strong {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.hud-status {
+  display: grid;
+  flex: 1 0 auto;
+  color: var(--muted);
+  animation: arrive 0.25s ease-out;
+}
+.hud-status > * {
+  grid-area: 1 / 1;
+}
+/* Takes the width of the place, and gives it none. */
+.hud-status > :first-child {
+  contain: inline-size;
+}
+.hud-status-room::before {
+  content: attr(data-word);
+  visibility: hidden;
+}
+/* Pause, Continue and Done are as wide as each other, so that the name keeps its room. */
+.hud-action.compact {
+  min-width: 6.5em;
+  padding: 0 8px;
+}
+.beacon {
+  position: relative;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--agent);
+}
+.beacon.live::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--agent);
+  animation: ping 1.6s ease-out infinite;
+}
+@keyframes ping {
+  to {
+    opacity: 0;
+    transform: scale(3.2);
+  }
+}
+.hud-page,
+.hud-message {
+  margin: 2px 0 0 18px;
+}
+.hud-page {
+  color: var(--muted);
+  font-size: 12px;
+}
+.hud-step {
+  animation: arrive 0.35s ease-out;
+}
+.hud-message {
+  max-height: 120px;
+  margin-top: 6px;
+  padding-right: 6px;
+  overflow: auto;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  animation: arrive 0.35s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-card.waiting.alert-pulse {
+    border-color: color-mix(in srgb, var(--warning) 88%, #2a2a33);
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--warning) 44%, transparent),
+      var(--shadow-overlay);
+  }
+  .hud-pill.waiting.alert-pulse {
+    border-color: color-mix(in srgb, var(--warning) 90%, #2a2a33);
+    box-shadow:
+      0 1px 3px #000000aa,
+      0 0 0 2px color-mix(in srgb, var(--warning) 42%, transparent),
+      inset 0 1px 0 #ffffff1c;
+  }
+}

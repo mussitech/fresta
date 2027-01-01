@@ -1,0 +1,43 @@
+:root {
+  color-scheme: dark;
+  --bg: #0e0e11;
+  --chrome-tabstrip: #0d0d10;
+  --chrome-deck: #17181d;
+  --chrome-well: #101115;
+  --chrome-pill: #202128;
+  --surface: #1a1a1f;
+  --surface-overlay: #17171c;
+  --surface-overlay-raised: #1f1f27;
+  --surface-overlay-inset: #121217;
+  --border: #ffffff1f;
+  --border-overlay: #ffffff1f;
+  --border-subtle: #ffffff12;
+  --radius-overlay: 14px;
+  --radius-control: 8px;
+  --shadow-overlay: 0 6px 14px #0000007a, 0 1px 2px #00000066;
+  --overlay-pad: 12px 16px 20px 16px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-orbit: cubic-bezier(0.3, 0, 0.1, 1);
+  --motion-fast: 140ms;
+  --motion-base: 180ms;
+  --motion-drawer: 220ms;
+  --text: #ececf0;
+  --muted: #8d8d98;
+  --accent: #93d37f;
+  --private: #b7a6ee;
+  --warning: #ffc145;
+  --danger: #f0776c;
+  --danger-text: #ff9d93;
+  --profile-indigo: #7c8cf8;
+  --profile-emerald: #52c994;
+  --profile-amber: #e8b44c;
+  --profile-rose: #ec7594;
+  --profile-sky: #5eb8ee;
+  --profile-violet: #a78bfa;
+  --profile-coral: #f08365;
+  --profile-slate: #94a0b8;
+  --toolbar-height: 88px;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}

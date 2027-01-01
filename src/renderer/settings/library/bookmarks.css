@@ -1,0 +1,33 @@
+.bookmark-folder-card {
+  overflow: hidden;
+}
+.bookmark-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+}
+.bookmark-folder-head > input {
+  flex: 1;
+  min-width: 0;
+}
+.bookmark-folder-meta {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.bookmark-folder-meta strong {
+  font-weight: 600;
+}
+.bookmark-folder-items {
+  border-top: 1px solid var(--border-subtle);
+}
+.bookmark-folder-items .visit-page {
+  padding-left: 28px;
+}
+.bookmark-folder-empty-row {
+  padding: 12px 16px 14px 60px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}

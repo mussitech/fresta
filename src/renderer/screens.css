@@ -1,0 +1,148 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  width: min(480px, 100% - 48px);
+  height: calc(100vh - var(--toolbar-height));
+  margin: 0 auto;
+  padding: 48px 0;
+  overflow: auto;
+}
+.screen h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+}
+.screen p {
+  margin: 0;
+  color: var(--muted);
+}
+.screen label {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.screen label :is(input, select) {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+.cert-screen {
+  position: fixed;
+  inset: var(--toolbar-height) 0 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow: auto;
+  background: radial-gradient(
+    46vw 42vh at 50% 34%,
+    color-mix(in srgb, var(--danger) 11%, transparent),
+    transparent
+  );
+  transition: right 0.25s ease;
+}
+.with-panel .cert-screen {
+  right: 320px;
+}
+.cert-card {
+  display: grid;
+  gap: 18px;
+  width: min(500px, 100%);
+  padding: 28px;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--danger) 28%, #ffffff12),
+    0 20px 56px #00000080;
+}
+.cert-mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger-text);
+}
+.cert-mark .glyph {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.8;
+}
+.cert-copy {
+  display: grid;
+  gap: 10px;
+}
+.cert-card h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.cert-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cert-detail {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px #ffffff0d;
+  color: var(--muted);
+  font:
+    12px/1.5 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.cert-agent-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 24%, transparent);
+  color: var(--danger-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.cert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+.cert-actions button {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+.cert-actions .primary {
+  font-weight: 600;
+}
+.cert-proceed {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 36%, transparent);
+  color: var(--danger-text);
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.cert-proceed:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.with-panel .screen {
+  margin-right: max(344px, calc((100% - 320px - min(480px, 100% - 48px)) / 2 + 320px));
+}

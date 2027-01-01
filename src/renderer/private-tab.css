@@ -1,0 +1,48 @@
+.new-tab.private {
+  background: radial-gradient(
+    48cqw 46cqh at 50% 42%,
+    color-mix(in srgb, var(--private) 13%, transparent),
+    transparent
+  );
+}
+.new-tab.private header {
+  position: absolute;
+  bottom: calc(100% - var(--middle) + 30px);
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  translate: -50%;
+}
+.new-tab.private h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.private-mark {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--private) 12%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--private) 26%, transparent);
+}
+.private-mark .glyph {
+  width: 32px;
+  height: 32px;
+}
+.private-notes {
+  position: absolute;
+  top: calc(var(--middle) + 76px);
+  left: 50%;
+  width: min(500px, 62cqw);
+  translate: -50%;
+  color: var(--muted);
+  text-align: center;
+}
+.private-notes p {
+  margin: 0 0 8px;
+  text-wrap: balance;
+}

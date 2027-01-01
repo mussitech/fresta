@@ -1,0 +1,100 @@
+.suggested {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.suggested label {
+  display: grid;
+  flex: 1 0 100%;
+  gap: 6px;
+}
+button.chip {
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.settings textarea {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  outline: none;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+.settings textarea:hover {
+  box-shadow: inset 0 0 0 1px var(--border-overlay);
+}
+.settings textarea:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.account-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 20px 16px;
+  padding: 24px;
+}
+.account-form > label:not(.check) {
+  display: grid;
+  gap: 6px;
+}
+.account-form .wide {
+  grid-column: 1 / -1;
+}
+.account-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.account-form legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+@container (width < 660px) {
+  .account-form {
+    grid-template-columns: 1fr;
+  }
+}
+@container (width < 360px) {
+  .settings .account-form {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px;
+  }
+  .account-form > *,
+  .account-form input,
+  .account-form textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .account-form .segments {
+    grid-auto-flow: row;
+  }
+  .account-form .segments label {
+    white-space: normal;
+    text-align: center;
+  }
+  .account-form .actions {
+    flex-wrap: wrap;
+  }
+}
