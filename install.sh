@@ -6,6 +6,7 @@
 #   FRESTA_INSTALL_DIR  an absolute path to put it in
 #   FRESTA_PACKAGE      Linux only: "deb" or "appimage"
 #
+# Exit status 2: a .deb was saved and Fresta is NOT installed yet. Any other failure is 1 or a signal.
 # The last line calls main, so a download of this script that was cut short runs nothing.
 
 say() { printf '%s\n' "$*"; }
@@ -19,18 +20,22 @@ need() {
   done
 }
 
-# -q comes first: it keeps a ~/.curlrc from turning the checks of TLS off.
+# -q comes first: it keeps a ~/.curlrc from turning the checks of TLS off. A download under
+# 1 KB a second for a minute has stalled, and ends.
 secure_curl() {
   curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 \
-    --fail --silent --show-error --location "$@"
+    --speed-limit 1024 --speed-time 60 --fail --show-error --location "$@"
 }
-fetch() { secure_curl --output "$2" "$1"; }
-latest_url() { secure_curl --head --output /dev/null --write-out '%{url_effective}' "$repo/releases/latest"; }
+fetch() { secure_curl "${3:---silent}" --output "$2" "$1"; }
+latest_url() {
+  secure_curl --silent --head --output /dev/null --write-out '%{url_effective}' "$repo/releases/latest"
+}
+proxy_hint='Behind a proxy, set HTTPS_PROXY.'
 
 resolve_version() {
   version=${FRESTA_VERSION:-}
   if [ -z "$version" ]; then
-    url=$(latest_url) || die "could not ask GitHub for the latest release."
+    url=$(latest_url) || die "could not ask GitHub for the latest release. $proxy_hint"
     case $url in
       "$repo/releases/tag/"*) version=${url##*/} ;;
       *) die "GitHub did not name a latest release." ;;
@@ -38,10 +43,10 @@ resolve_version() {
   fi
   version=${version#v}
   case $version in
-    *[!0-9.]* | .* | *. | *..* | *.*.*.*) die "not a version such as 1.1.0." ;;
-    *.*.*) ;;
-    *) die "not a version such as 1.1.0." ;;
+    *[!0-9.]* | .* | *. | *..* | *.*.*.*) ;;
+    *.*.*) return ;;
   esac
+  die "not a version such as 1.1.0."
 }
 
 # Downloads one file of the release into a private folder and checks it.
@@ -50,8 +55,8 @@ download() {
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fresta.XXXXXX") || die "could not make a temporary folder."
   base=$repo/releases/download/v$version
   say "Downloading Fresta $version ($name)..."
-  fetch "$base/SHA256SUMS.txt" "$tmp/SHA256SUMS.txt" || die "could not download SHA256SUMS.txt."
-  fetch "$base/$name" "$tmp/$name" || die "could not download $name."
+  fetch "$base/SHA256SUMS.txt" "$tmp/SHA256SUMS.txt" || die "could not download SHA256SUMS.txt. $proxy_hint"
+  fetch "$base/$name" "$tmp/$name" --progress-bar || die "could not download $name. $proxy_hint"
 
   want=$(awk -v name="$name" '
     { file = $NF; sub(/^\*/, "", file) }
@@ -82,6 +87,8 @@ open_dir() {
 }
 make_stage() { stage=$(mktemp -d "$dir/.fresta-install.XXXXXX") || die "could not write to $dir."; }
 
+remove() { rm -rf "$1" || say "Could not remove $1. Delete it by hand." >&2; }
+
 # Runs on every exit. An old app that was moved aside goes back if the new one is not in place.
 cleanup() {
   status=$?
@@ -91,13 +98,14 @@ cleanup() {
       stage=
     fi
   fi
-  [ -z "$stage" ] || rm -rf "$stage"
-  [ -z "$tmp" ] || rm -rf "$tmp"
+  [ -z "$stage" ] || remove "$stage"
+  [ -z "$tmp" ] || remove "$tmp"
   exit "$status"
 }
 catch_signals() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
+  trap 'exit 131' QUIT
   trap 'exit 143' TERM
 }
 
@@ -105,22 +113,31 @@ bundle_id() {
   /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true
 }
 
-# What is at $target may be replaced only if it is Fresta, and it is not running. The connectors
-# that agents start run from the same program and are not the browser.
+# $1 is where the program is. Also found by its name on Linux, where the AppImage mounts itself
+# somewhere else. The connectors that agents start run from the same program and are not the browser.
+check_running() {
+  processes=$(ps -A -ww -o args=) || die "could not tell whether Fresta is running."
+  ! printf '%s\n' "$processes" | PROGRAM="$1" awk '
+    { program = $1; sub(/.*\//, "", program) }
+    (index($0, ENVIRON["PROGRAM"]) == 1 || program == "fresta" || program == "Fresta.AppImage") &&
+      !index($0, "/app.asar/out/main/connector.js") { found = 1 }
+    END { exit !found }
+  ' || die "Fresta is running. Quit it and run this again."
+}
+
+# What is at $target may be replaced only if it is Fresta, and it is not running.
 check_mac_target() {
   [ ! -L "$target" ] || die "$target is a link. Remove it, or choose another folder."
   [ -e "$target" ] || return 0
   [ "$(bundle_id "$target")" = tech.mussi.fresta ] || die "$target is not Fresta."
   [ -w "$target" ] || die "you cannot replace $target. An administrator installed it."
-  processes=$(ps -axww -o command=) || die "could not tell whether Fresta is running."
-  ! printf '%s\n' "$processes" | PROGRAM="$target/Contents/MacOS/Fresta" awk '
-    index($0, ENVIRON["PROGRAM"]) == 1 && !index($0, "/app.asar/out/main/connector.js") { found = 1 }
-    END { exit !found }
-  ' || die "Fresta is running. Quit it and run this again."
+  check_running "$target/Contents/MacOS/Fresta"
 }
 
 install_mac() {
-  need ditto xattr ps
+  need ditto ps
+  # The one of macOS: another `xattr` first in PATH may not know `-r`.
+  [ -x /usr/bin/xattr ] || die "this script needs /usr/bin/xattr."
   if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
     arch=arm64
   elif [ "$(uname -m)" = x86_64 ]; then
@@ -151,12 +168,12 @@ install_mac() {
   [ "$(bundle_id "$app")" = tech.mussi.fresta ] || die "$name does not hold Fresta."
   # curl does not mark what it downloads. This is the mark of a download moved to Applications,
   # so that macOS still checks the app and asks you before its first start.
-  xattr -r -w com.apple.quarantine "0181;$(printf '%x' "$(date +%s)");Fresta install.sh;" "$app" ||
+  /usr/bin/xattr -r -w com.apple.quarantine "0181;$(printf '%x' "$(date +%s)");Fresta install.sh;" "$app" ||
     die "could not mark the app for the check of macOS."
 
   check_mac_target
   # No interruption between the two renames.
-  trap '' HUP INT TERM
+  trap '' HUP INT QUIT TERM
   if [ -e "$target" ]; then
     old=$stage/old.app
     mv "$target" "$old" || die "could not move the old app aside."
@@ -171,23 +188,23 @@ install_mac() {
   say "If the Keychain asks, choose Always Allow. Then reconnect agents that were open."
 }
 
-check_linux_running() {
-  processes=$(ps -e -ww -o args=) || die "could not tell whether Fresta is running."
-  ! printf '%s\n' "$processes" | PROGRAM="$target" awk '
-    { program = $1; sub(/.*\//, "", program) }
-    (index($0, ENVIRON["PROGRAM"]) == 1 || program == "fresta" || program == "Fresta.AppImage") &&
-      !index($0, "/app.asar/out/main/connector.js") { found = 1 }
-    END { exit !found }
-  ' || die "Fresta is running. Quit it and run this again."
-}
-
 # Puts the checked download at $target in one rename.
 place() {
-  [ ! -L "$target" ] && [ ! -d "$target" ] || die "$target is a link or a folder."
+  if [ -L "$target" ] || [ -d "$target" ]; then die "$target is a link or a folder."; fi
   make_stage
   mv "$tmp/$name" "$stage/$name" || die "could not write to $dir."
   chmod "$1" "$stage/$name"
   mv -f "$stage/$name" "$target" || die "could not write $target."
+}
+
+# The same test as the launcher of the AppImage: where it fails, the launcher turns the sandbox
+# off, and Fresta does not run without it.
+has_sandbox() { unshare -Ur true 2>/dev/null; }
+
+download_dir() {
+  found=
+  if command -v xdg-user-dir >/dev/null 2>&1; then found=$(xdg-user-dir DOWNLOAD) || found=; fi
+  printf '%s\n' "${found:-$HOME/Downloads}"
 }
 
 install_linux() {
@@ -198,7 +215,7 @@ install_linux() {
   fi
   case $package in
     deb)
-      dir=${FRESTA_INSTALL_DIR:-$HOME/Downloads}
+      dir=${FRESTA_INSTALL_DIR:-$(download_dir)}
       open_dir
       target=$dir/Fresta-linux-amd64.deb
       download Fresta-linux-amd64.deb
@@ -206,18 +223,22 @@ install_linux() {
       say "Checked and saved. Fresta is NOT installed yet: a .deb needs the administrator."
       say "Quit Fresta and run:"
       say "  sudo apt install '$target'"
-      say "Or, without sudo, run this script again with FRESTA_PACKAGE=appimage."
-      say "Agents cannot connect to the AppImage."
+      if has_sandbox; then
+        say "Or, without sudo, run this script again with FRESTA_PACKAGE=appimage."
+        say "Agents cannot connect to the AppImage."
+      fi
       exit 2
       ;;
     appimage)
       need ps
+      has_sandbox || die "this system does not let the AppImage make its sandbox, and Fresta does not \
+run without it. Use the .deb, on Debian or Ubuntu: FRESTA_PACKAGE=deb."
       dir=${FRESTA_INSTALL_DIR:-$HOME/.local/bin}
       open_dir
       target=$dir/Fresta.AppImage
-      check_linux_running
+      check_running "$target"
       download Fresta-linux-x86_64.AppImage
-      check_linux_running
+      check_running "$target"
       place 755
       say "Fresta $version is at $target"
       say "Start it with that path. If it does not start, your system may lack FUSE (libfuse2)."

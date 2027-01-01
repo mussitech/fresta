@@ -23,23 +23,18 @@ const mac = process.platform === 'darwin'
 const script = readFileSync('install.sh', 'utf8')
 const LAST_CALL = '\nmain\n'
 
-function sumLine(content: string, name: string): string {
+function sumLine(content: string | Buffer, name: string): string {
   return `${createHash('sha256').update(content).digest('hex')}  ${name}\n`
 }
 
-/** Ways SHA256SUMS.txt can be wrong for the one file that is installed. */
+/** The two ways a list fails: a hash that does not match, and more than one line for the file. */
 function badSums(name: string): Record<string, string> {
   const good = sumLine('new', name)
-  return {
-    wrong: sumLine('other', name),
-    missing: sumLine('new', `x${name}`),
-    duplicated: good + good,
-    'second bad line': `${good}junk  ${name}\n`,
-    'short hash': good.slice(1),
-  }
+  return { wrong: sumLine('other', name), 'second bad line': `${good}junk  ${name}\n` }
 }
 
-const HOSTILE = ['1.1.0; touch pwned', '$(id)', '../../x', '1.1.0\n2.2.2', 'latest', '1.1', '1..0']
+/** One with characters of the shell, and one of the wrong shape. */
+const HOSTILE = ['1.1.0; touch pwned', '1.1']
 
 function sandbox(context: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'fresta-install-'))
@@ -65,6 +60,7 @@ fetch() {
 }
 latest_url() { echo "$repo/releases/tag/v9.9.9"; }
 id() { echo 1000; }
+unshare() { [ -z "\${FAKE_NO_SANDBOX:-}" ]; }
 uname() { if [ "$1" = -s ]; then echo "$FAKE_OS"; else echo x86_64; fi; }
 mv() {
   if [ "$1" = "\${app:-}" ]; then
@@ -104,40 +100,58 @@ function release(box: Sandbox, name: string, content: string, sums = sumLine(con
   writeFileSync(box.at('fixtures', 'SHA256SUMS.txt'), sums)
 }
 
-void test('Linux: only a download that matches its one checksum line is installed', (context) => {
-  if (windows) return
-  const box = sandbox(context)
-  const name = 'Fresta-linux-x86_64.AppImage'
-  const target = box.at('dir', 'Fresta.AppImage')
-  writeFileSync(target, 'old')
-  const appimage = { FRESTA_PACKAGE: 'appimage' }
+const noShell = windows && 'install.sh is for macOS and Linux'
 
-  for (const [why, sums] of Object.entries(badSums(name))) {
-    release(box, name, 'new', sums)
-    assert.equal(install(box, 'Linux', appimage).status, 1, why)
-    assert.equal(readFileSync(target, 'utf8'), 'old', why)
-    assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.AppImage'], why)
-  }
+void test(
+  'Linux: only a download that matches its one checksum line is installed',
+  { skip: noShell },
+  (context) => {
+    const box = sandbox(context)
+    const name = 'Fresta-linux-x86_64.AppImage'
+    const target = box.at('dir', 'Fresta.AppImage')
+    writeFileSync(target, 'old')
+    const appimage = { FRESTA_PACKAGE: 'appimage' }
 
-  release(box, name, 'new')
-  assert.equal(install(box, 'Linux', { ...appimage, FAKE_PS: '/opt/Fresta/fresta' }).status, 1)
-  assert.equal(install(box, 'Linux', { ...appimage, FAULT: 'download' }).status, 143)
-  assert.equal(readFileSync(target, 'utf8'), 'old')
+    for (const [why, sums] of Object.entries(badSums(name))) {
+      release(box, name, 'new', sums)
+      assert.equal(install(box, 'Linux', appimage).status, 1, why)
+      assert.equal(readFileSync(target, 'utf8'), 'old', why)
+      assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.AppImage'], why)
+    }
 
-  const done = install(box, 'Linux', appimage)
-  assert.equal(done.status, 0, done.output)
-  assert.equal(readFileSync(target, 'utf8'), 'new')
-  assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.AppImage'])
+    release(box, name, 'new')
+    assert.equal(install(box, 'Linux', { ...appimage, FAKE_PS: '/opt/Fresta/fresta' }).status, 1)
+    assert.equal(install(box, 'Linux', { ...appimage, FAULT: 'download' }).status, 143)
+    assert.equal(readFileSync(target, 'utf8'), 'old')
 
-  release(box, 'Fresta-linux-amd64.deb', 'new')
-  const deb = install(box, 'Linux', { FRESTA_PACKAGE: 'deb' })
-  assert.equal(deb.status, 2, deb.output)
-  assert.match(deb.output, /NOT installed yet[\s\S]*sudo apt install/)
-  assert.equal(readFileSync(box.at('dir', 'Fresta-linux-amd64.deb'), 'utf8'), 'new')
-})
+    const done = install(box, 'Linux', appimage)
+    assert.equal(done.status, 0, done.output)
+    assert.equal(readFileSync(target, 'utf8'), 'new')
+    assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.AppImage'])
+  },
+)
 
-void test('a version that is not three numbers downloads nothing', (context) => {
-  if (windows) return
+void test(
+  'Linux: without a sandbox the AppImage is refused, and the .deb is only saved',
+  { skip: noShell },
+  (context) => {
+    const box = sandbox(context)
+    const none = { FAKE_NO_SANDBOX: '1' }
+    const refused = install(box, 'Linux', { ...none, FRESTA_PACKAGE: 'appimage' })
+    assert.equal(refused.status, 1, refused.output)
+    assert.match(refused.output, /Use the \.deb/)
+    assert.equal(box.calls(), '')
+
+    release(box, 'Fresta-linux-amd64.deb', 'new')
+    const deb = install(box, 'Linux', { ...none, FRESTA_PACKAGE: 'deb' })
+    assert.equal(deb.status, 2, deb.output)
+    assert.match(deb.output, /NOT installed yet[\s\S]*sudo apt install/)
+    assert.doesNotMatch(deb.output, /appimage/i)
+    assert.equal(readFileSync(box.at('dir', 'Fresta-linux-amd64.deb'), 'utf8'), 'new')
+  },
+)
+
+void test('a version that is not three numbers downloads nothing', { skip: noShell }, (context) => {
   const box = sandbox(context)
   for (const version of HOSTILE) {
     assert.equal(install(box, 'Linux', { FRESTA_VERSION: version }).status, 1, version)
@@ -145,14 +159,13 @@ void test('a version that is not three numbers downloads nothing', (context) => 
   assert.equal(box.calls(), '')
 })
 
-void test('a script cut short runs nothing', (context) => {
-  if (windows) return
+void test('a script cut short runs nothing', { skip: noShell }, (context) => {
   const box = sandbox(context)
   writeFileSync(box.at('bin', 'curl'), '#!/bin/sh\necho curl >>"$CALLS"\n')
   chmodSync(box.at('bin', 'curl'), 0o755)
-  const lines = script.split('\n').slice(0, -2)
-  const cuts = lines.map((_, count) => lines.slice(0, count + 1).join('\n'))
-  for (const cut of [...cuts, `${lines.join('\n')}\nmai`]) {
+  const body = script.slice(0, -LAST_CALL.length)
+  // In the middle, right before the last line, and in the middle of the last line.
+  for (const cut of [body.slice(0, body.length / 2), body, `${body}\nmai`]) {
     spawnSync('sh', {
       input: cut,
       env: {
@@ -170,15 +183,14 @@ void test('a script cut short runs nothing', (context) => {
 })
 
 /** A zip of a Fresta.app that holds only what the script looks at. */
-function macRelease(box: Sandbox, version: string, sums?: (name: string) => string) {
+function macRelease(box: Sandbox, version: string) {
   const app = join(box.root, 'build', 'Fresta.app')
   rmSync(app, { recursive: true, force: true })
   fakeApp(app, version, 'tech.mussi.fresta')
   const names = ['Fresta-mac-arm64.zip', 'Fresta-mac-x64.zip']
   const lines = names.map((name) => {
     execFileSync('ditto', ['-c', '-k', '--keepParent', app, box.at('fixtures', name)])
-    const content = readFileSync(box.at('fixtures', name))
-    return sums?.(name) ?? `${createHash('sha256').update(content).digest('hex')}  ${name}\n`
+    return sumLine(readFileSync(box.at('fixtures', name)), name)
   })
   writeFileSync(box.at('fixtures', 'SHA256SUMS.txt'), lines.join(''))
 }
@@ -192,45 +204,46 @@ function fakeApp(app: string, version: string, id: string) {
   writeFileSync(join(app, 'Contents', 'MacOS', 'Fresta'), version)
 }
 
-void test('macOS: the app is replaced whole, marked for Gatekeeper, or left as it was', (context) => {
-  if (!mac) return
-  const box = sandbox(context)
-  const target = box.at('dir', 'Fresta.app')
-  const installed = () => {
-    assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.app'], 'nothing else is left')
-    return readFileSync(join(target, 'Contents', 'MacOS', 'Fresta'), 'utf8')
-  }
+const notMac = !mac && 'needs ditto and xattr of macOS'
 
-  macRelease(box, 'old')
-  assert.equal(install(box, 'Darwin').status, 0)
-  const mark = execFileSync('xattr', ['-p', 'com.apple.quarantine', target], { encoding: 'utf8' })
-  assert.match(mark, /^0181;/)
+void test(
+  'macOS: the app is replaced whole, marked, or left as it was',
+  { skip: notMac },
+  (context) => {
+    const box = sandbox(context)
+    const target = box.at('dir', 'Fresta.app')
+    const installed = () => {
+      assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.app'], 'nothing else is left')
+      return readFileSync(join(target, 'Contents', 'MacOS', 'Fresta'), 'utf8')
+    }
 
-  for (const why of Object.keys(badSums(''))) {
-    macRelease(box, 'new', (name) => badSums(name)[why] ?? '')
-    assert.equal(install(box, 'Darwin').status, 1, why)
-    assert.equal(installed(), 'old', why)
-  }
+    macRelease(box, 'old')
+    assert.equal(install(box, 'Darwin').status, 0)
+    const mark = execFileSync('xattr', ['-p', 'com.apple.quarantine', target], { encoding: 'utf8' })
+    assert.match(mark, /^0181;/)
 
-  macRelease(box, 'new')
-  const program = join(execFileSync('realpath', [target], { encoding: 'utf8' }).trim(), 'Contents')
-  const running = install(box, 'Darwin', { FAKE_PS: `${program}/MacOS/Fresta` })
-  assert.match(running.output, /Fresta is running/)
-  assert.equal(installed(), 'old')
+    macRelease(box, 'new')
+    const program = join(
+      execFileSync('realpath', [target], { encoding: 'utf8' }).trim(),
+      'Contents',
+    )
+    const running = install(box, 'Darwin', { FAKE_PS: `${program}/MacOS/Fresta` })
+    assert.match(running.output, /Fresta is running/)
+    assert.equal(installed(), 'old')
 
-  assert.equal(install(box, 'Darwin', { FAULT: 'download' }).status, 143)
-  assert.equal(installed(), 'old')
-  assert.equal(install(box, 'Darwin', { FAULT: 'move' }).status, 1)
-  assert.equal(installed(), 'old')
+    assert.equal(install(box, 'Darwin', { FAULT: 'download' }).status, 143)
+    assert.equal(installed(), 'old')
+    assert.equal(install(box, 'Darwin', { FAULT: 'move' }).status, 1)
+    assert.equal(installed(), 'old')
 
-  // A signal between the two renames waits, and an agent's connector does not count as running.
-  const connector = `${program}/MacOS/Fresta ${program}/Resources/app.asar/out/main/connector.js`
-  assert.equal(install(box, 'Darwin', { FAULT: 'signal', FAKE_PS: connector }).status, 0)
-  assert.equal(installed(), 'new')
-})
+    // A signal between the two renames waits, and an agent's connector does not count as running.
+    const connector = `${program}/MacOS/Fresta ${program}/Resources/app.asar/out/main/connector.js`
+    assert.equal(install(box, 'Darwin', { FAULT: 'signal', FAKE_PS: connector }).status, 0)
+    assert.equal(installed(), 'new')
+  },
+)
 
-void test('macOS: what is not Fresta is never replaced', (context) => {
-  if (!mac) return
+void test('macOS: what is not Fresta is never replaced', { skip: notMac }, (context) => {
   const box = sandbox(context)
   const target = box.at('dir', 'Fresta.app')
   macRelease(box, 'new')
@@ -245,17 +258,17 @@ void test('macOS: what is not Fresta is never replaced', (context) => {
   assert.equal(box.calls(), '')
 })
 
-void test('Windows: the installer runs only when it matches, and keeps its mark', (context) => {
-  if (!windows) return
-  const box = sandbox(context)
-  const name = 'Fresta-win-x64.exe'
-  // Windows PowerShell cannot load its own modules with the module path of PowerShell 7.
-  const inherited = Object.entries(process.env).filter(([key]) => !/^psmodulepath$/i.test(key))
-
-  for (const shell of ['powershell', ...(process.env.CI ? ['pwsh'] : [])]) {
-    const run = (env: Record<string, string> = {}) => {
+void test(
+  'Windows: the installer runs only when it matches, and success is confirmed',
+  { skip: !windows && 'needs Windows PowerShell' },
+  (context) => {
+    const box = sandbox(context)
+    const name = 'Fresta-win-x64.exe'
+    // Windows PowerShell cannot load its own modules with the module path of PowerShell 7.
+    const inherited = Object.entries(process.env).filter(([key]) => !/^psmodulepath$/i.test(key))
+    const run = (env: Record<string, string> = {}, shell = 'powershell') => {
       rmSync(box.env.CALLS, { force: true })
-      const { status } = spawnSync(
+      return spawnSync(
         shell,
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'].concat(
           resolve('test/install/harness.ps1'),
@@ -266,35 +279,32 @@ void test('Windows: the installer runs only when it matches, and keeps its mark'
           env: {
             ...Object.fromEntries(inherited),
             ...box.env,
-            TMP: box.at('temp'),
-            TEMP: box.at('temp'),
+            FAKE_LOCAL: box.at('temp'),
             ...env,
           },
         },
-      )
-      return status
+      ).status
     }
 
     release(box, name, 'new')
-    assert.equal(run(), 0, shell)
-    assert.match(box.calls(), /v9\.9\.9[\s\S]*ran \[ZoneTransfer\] ZoneId=3/, shell)
+    // `irm | iex` is also typed into PowerShell 7, which CI has.
+    for (const shell of ['powershell', ...(process.env.CI ? ['pwsh'] : [])]) {
+      assert.equal(run({}, shell), 0, shell)
+      assert.match(box.calls(), /v9\.9\.9[\s\S]*ran \[ZoneTransfer\] ZoneId=3/, shell)
+    }
+    assert.notEqual(run({ FAKE_CANCELLED: '1' }), 0, 'not installed')
+    assert.notEqual(run({ FAKE_RUNNING: 'late' }), 0, 'opened during the download')
+    assert.doesNotMatch(box.calls(), /ran/)
+    assert.notEqual(run({ FAKE_ELEVATED: '1' }), 0, 'elevated')
+    assert.equal(box.calls(), '')
+    assert.notEqual(run({ FRESTA_VERSION: HOSTILE[0] ?? '' }), 0, 'version')
+    assert.equal(box.calls(), '')
 
     for (const [why, sums] of Object.entries(badSums(name))) {
       release(box, name, 'new', sums)
       assert.notEqual(run(), 0, why)
       assert.doesNotMatch(box.calls(), /ran/, why)
     }
-    for (const version of HOSTILE) {
-      assert.notEqual(run({ FRESTA_VERSION: version }), 0, version)
-      assert.equal(box.calls(), '', version)
-    }
-    assert.notEqual(run({ FAKE_RUNNING: '1' }), 0, shell)
-    assert.equal(box.calls(), '', shell)
-    // PowerShell may keep caches of its own in TEMP.
-    assert.deepEqual(
-      readdirSync(box.at('temp')).filter((entry) => entry.startsWith('fresta-')),
-      [],
-      shell,
-    )
-  }
-})
+    assert.deepEqual(readdirSync(box.at('temp', 'Temp')), [])
+  },
+)

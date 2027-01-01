@@ -10,7 +10,8 @@ not signed by Apple or Microsoft. That is why the first start asks for a confirm
 ## Install with a script
 
 [install.sh](../install.sh) for macOS and Linux, and [install.ps1](../install.ps1) for Windows, download
-the latest release from this repository and check it. They are short. To read one before you run it:
+the latest release from this repository and check it. macOS and Linux need `curl`. To read a script
+before you run it:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/mussitech/fresta/main/install.sh -o install.sh
@@ -28,11 +29,15 @@ powershell -ExecutionPolicy RemoteSigned -File .\install.ps1
 | -------------- | -------------------------------------------------------------------------------- |
 | macOS          | Puts Fresta in `/Applications`, or in `~/Applications` if you cannot write there |
 | Windows        | Runs the installer, which installs for your user                                 |
-| Debian, Ubuntu | Saves the `.deb` in `~/Downloads` and shows the `sudo` command that installs it  |
+| Debian, Ubuntu | Saves the `.deb` in your downloads folder and shows the `sudo` command for it    |
 | Other Linux    | Puts the AppImage in `~/.local/bin`. Agents [cannot connect to it](#linux)       |
 
-None of them asks for `sudo` or an administrator, and none touches your data. Quit Fresta first; on
-Windows, also the agents connected to it. Run the script again to update.
+None of them asks for `sudo` or an administrator, and none touches your data. On Windows, use a
+PowerShell that does not run as administrator. Quit Fresta first; on Windows, also the agents connected
+to it. Run the script again to update.
+
+Exit status 2 means that the `.deb` was saved and Fresta is not installed yet. The AppImage is refused
+where the system does not let it make its [sandbox](#linux).
 
 These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1.0 sh`, or
 `$env:FRESTA_VERSION = '1.1.0'` before `irm`:
@@ -43,13 +48,23 @@ These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1
 | `FRESTA_INSTALL_DIR` | macOS and Linux: the folder, as an absolute path |
 | `FRESTA_PACKAGE`     | Linux: `appimage` or `deb`                       |
 
+Fresta updates an older version that you chose, unless you turn that off in Settings, **About** (see
+[Update](#update)). Installing an older version over a newer one is at your own risk: the script does not
+stop it, and an older Fresta may not read what a newer one saved. v1.0.3, for one, opens without the
+accounts, history and tabs of later versions, which stay in `profiles/default/`.
+
+If the computer loses power while the script replaces Fresta on macOS and the app is gone afterwards, the
+previous one is `old.app`, in a hidden `.fresta-install.*` folder next to where it was. Running the
+script again installs Fresta too.
+
 **What the check protects.** The script compares the file with `SHA256SUMS.txt` before it opens or runs
 it. That stops a damaged or cut download, and a file that does not match the list of its release. It does
 **not** protect you from a compromised release or repository: whoever can change the installers can
 change the list and these scripts too, and no signature of Apple or Microsoft stands behind them.
 
-The scripts leave the protections of your system on. They mark what they download as coming from the
-internet, as a browser does, so the first start asks for the same confirmation as below.
+The scripts leave the protections of your system on. On macOS and Windows they mark what they download
+as coming from the internet, as a browser does, so the first start asks for the same confirmation as
+below. Linux has no such mark.
 
 ## macOS
 

@@ -19,10 +19,18 @@ function Save-Download([string] $Url, [string] $Path) {
     Copy-Item -LiteralPath (Join-Path $env:FIXTURES $Url.Split('/')[-1]) -Destination $Path
 }
 function Get-LatestUrl([string] $Repository) { "$Repository/releases/tag/v9.9.9" }
-function Get-Process { if ($env:FAKE_RUNNING) { 'Fresta' } }
+# The runners of CI are elevated, and their LocalApplicationData cannot be moved.
+function Test-Elevated { [bool] $env:FAKE_ELEVATED }
+function Get-LocalFolder { $env:FAKE_LOCAL }
+# 'late' is a Fresta that was opened while the installer was downloading.
+function Get-Process {
+    $late = $env:FAKE_RUNNING -eq 'late' -and (Test-Path -LiteralPath $env:CALLS)
+    if ($env:FAKE_RUNNING -eq '1' -or $late) { 'Fresta' }
+}
 function Invoke-Installer([string] $Path) {
     $mark = Get-Content -LiteralPath $Path -Stream Zone.Identifier
     Add-Content -LiteralPath $env:CALLS -Value "ran $mark"
 }
+function Test-Installed { -not $env:FAKE_CANCELLED }
 
 Install-Fresta
