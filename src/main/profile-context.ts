@@ -292,14 +292,29 @@ export class ProfileContext<
         this.#host.callPerson(agent, request, target?.tabId)
       },
       () => this.#settings.agentAccounts,
-      this.permissions,
+      () => this.#settings,
     )
+    this.#moveUploadRules().catch((error: unknown) => {
+      // They stay where they were and count for nothing: agents ask.
+      console.error('The upload permissions were not moved:', error)
+    })
     this.typedLogins = new TypedLogins(
       (pageId) => this.#host.isPersonTyping(pageId),
       (login, pageId) => {
         this.#host.onTypedLogin(login, pageId)
       },
     )
+  }
+
+  /**
+   * Moves the upload rules of 1.1.0 to the vault. They are removed only once the vault holds them, so
+   * a stop in between repeats the move.
+   */
+  async #moveUploadRules(): Promise<void> {
+    const origins = this.permissions.uploadSites
+    if (origins.length === 0) return
+    await this.vault.adoptUploadSites(origins)
+    this.permissions.forgetUploadSites(origins)
   }
 
   get disposed(): boolean {
@@ -431,6 +446,8 @@ export class ProfileContext<
       next.startWith !== this.#settings.startWith ||
       next.homePage !== this.#settings.homePage ||
       next.agentAccounts !== this.#settings.agentAccounts ||
+      next.agentUploads !== this.#settings.agentUploads ||
+      next.agentDownloads !== this.#settings.agentDownloads ||
       next.adBlock !== this.#settings.adBlock
     if (!changed) return this.settings
     writeProfileSettings(this.settingsPath, next)

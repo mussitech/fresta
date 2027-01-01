@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { codeAt, parseCodeKey } from '../src/main/vault/one-time-code.ts'
 import { generatePassword } from '../src/main/vault/generate-password.ts'
-import { LoginDesk, type FileRules } from '../src/main/vault/login-desk.ts'
+import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
@@ -33,17 +33,13 @@ const agent = {
   name: 'Claude',
   title: 'Claude',
 }
-const fileRulesOf = (sites = new Set<string>()): FileRules => ({
-  takesFiles: (origin) => sites.has(origin),
-  takeFiles: (origin) => sites.add(origin),
-})
 const deskOf = (vault: Vault, level: () => AgentAccounts = () => 'ask'): LoginDesk =>
   new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
     level,
-    fileRulesOf(),
+    () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
   )
 const promptOf = (desk: LoginDesk): LoginPrompt | null => desk.prompt
 const newPath = (): string => join(mkdtempSync(join(tmpdir(), 'vault-')), 'vault')

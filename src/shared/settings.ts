@@ -21,6 +21,14 @@ export type StartWith = 'tabs' | 'home'
 export const AGENT_ACCOUNT_LEVELS = ['ask', 'sign-in', 'create'] as const
 export type AgentAccounts = (typeof AGENT_ACCOUNT_LEVELS)[number]
 
+/** Whether agents ask before a site gets files from this computer. */
+export const AGENT_UPLOAD_LEVELS = ['ask', 'any-site'] as const
+export type AgentUploads = (typeof AGENT_UPLOAD_LEVELS)[number]
+
+/** Whether agents ask before they download a file. */
+export const AGENT_DOWNLOAD_LEVELS = ['any-site', 'ask'] as const
+export type AgentDownloads = (typeof AGENT_DOWNLOAD_LEVELS)[number]
+
 /** Whether the browser looks for new versions by itself. */
 export type UpdateCheck = 'auto' | 'manual'
 
@@ -41,6 +49,8 @@ export interface Settings {
   /** Opened at start when there are no tabs to bring back; empty for a blank tab. */
   homePage: string
   agentAccounts: AgentAccounts
+  agentUploads: AgentUploads
+  agentDownloads: AgentDownloads
   updates: UpdateCheck
   /** How Fresta calls for attention when an agent needs the person. */
   agentAttention: AgentAttentionMode
@@ -162,6 +172,8 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   startWith: 'tabs',
   homePage: '',
   agentAccounts: 'ask',
+  agentUploads: 'ask',
+  agentDownloads: 'any-site',
   adBlock: true,
   adBlockAllow: [],
   hudCorner: 'bottom-right',
@@ -221,6 +233,8 @@ export function parseProfileSettings(
     startWith?: unknown
     homePage?: unknown
     agentAccounts?: unknown
+    agentUploads?: unknown
+    agentDownloads?: unknown
     adBlock?: unknown
     adBlockAllow?: unknown
     hudCorner?: unknown
@@ -235,6 +249,11 @@ export function parseProfileSettings(
     homePage: typeof raw.homePage === 'string' ? raw.homePage.trim() : fallback.homePage,
     agentAccounts:
       raw.agentAccounts === undefined ? fallback.agentAccounts : agentAccountsOf(raw.agentAccounts),
+    agentUploads:
+      AGENT_UPLOAD_LEVELS.find((level) => level === raw.agentUploads) ?? fallback.agentUploads,
+    agentDownloads:
+      AGENT_DOWNLOAD_LEVELS.find((level) => level === raw.agentDownloads) ??
+      fallback.agentDownloads,
     adBlock: typeof raw.adBlock === 'boolean' ? raw.adBlock : fallback.adBlock,
     adBlockAllow: Array.isArray(raw.adBlockAllow)
       ? parseAdBlockAllow(raw.adBlockAllow)

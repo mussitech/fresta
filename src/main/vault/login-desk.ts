@@ -1,5 +1,6 @@
 import {
   isAgentPrompt,
+  isFileAction,
   nicknameOf,
   type AgentAction,
   type LoginAnswer,
@@ -10,7 +11,7 @@ import {
   siteOf,
   type SiteInfo,
 } from '../../shared/logins.ts'
-import type { AgentAccounts } from '../../shared/settings.ts'
+import type { AgentAccounts, Settings } from '../../shared/settings.ts'
 import { texts } from '../language.ts'
 import {
   addTarget,
@@ -89,11 +90,8 @@ export interface PendingAgentLoginPrompt {
   readonly windowId: number | null
 }
 
-/** The sites that take files from agents without asking. */
-export interface FileRules {
-  takesFiles: (origin: string) => boolean
-  takeFiles: (origin: string) => void
-}
+/** What the person chose about files agents send and download. */
+export type FileLevels = Pick<Settings, 'agentUploads' | 'agentDownloads'>
 
 interface AnswerContext {
   readonly windowId: number | undefined
@@ -143,7 +141,7 @@ export class LoginDesk {
   readonly #onChange: () => void
   readonly #notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void
   readonly #level: () => AgentAccounts
-  readonly #fileRules: FileRules
+  readonly #files: () => FileLevels
   readonly #once = new Map<string, Once>()
   readonly #refused = new Map<string, number>()
   /** By account. Only its agent may confirm it or go on with it. */
@@ -162,9 +160,9 @@ export class LoginDesk {
     notify: (agent: Agent, request: string, target?: LoginPromptTarget) => void,
     /** What the person chose that agents need not ask for. */
     level: () => AgentAccounts,
-    fileRules: FileRules,
+    files: () => FileLevels,
   ) {
-    this.#fileRules = fileRules
+    this.#files = files
     this.#level = level
     this.#notify = notify
     this.#vault = vault
@@ -633,37 +631,41 @@ export class LoginDesk {
   /** The person said that agents need not ask to send files to this site. */
   maySend(origin: string): boolean {
     if (this.#isDisposed()) return false
-    return this.#fileRules.takesFiles(origin)
+    return this.#files().agentUploads === 'any-site' || this.#vault.isSiteAllowed(origin, 'upload')
   }
 
-  /** Whether the agent may give these files to the site: this time, or always on that site. */
+  /**
+   * Whether the agent may give these files to the site: this time, or always on that site. `stamps`
+   * tells what each file was when asked about: another content is another question.
+   */
   async allowFiles(
     agent: Agent,
-    { origin, paths }: { origin: string; paths: string[] },
+    { origin, paths, stamps = [] }: { origin: string; paths: string[]; stamps?: string[] },
     waitMs: number,
     target?: LoginPromptTarget,
   ): Promise<Outcome> {
     if (this.#isDisposed()) return 'no'
     if (this.maySend(origin)) return 'yes'
-    const key = `files ${agent.id} ${origin} ${JSON.stringify(paths)}`
+    const key = `files ${agent.id} ${origin} ${JSON.stringify([paths, stamps])}`
+    // A yes that came after the last call returned serves this one, once.
+    if (this.#onceFor(key) !== null) {
+      this.#once.delete(key)
+      return 'yes'
+    }
     const allowed = (): boolean => this.#onceFor(key) !== null || this.maySend(origin)
     const outcome = await this.#ask(key, allowed, waitMs, {
       agent,
       target,
       covered: () => this.maySend(origin),
       prompt: { kind: 'files', agentId: agent.id, agent: agent.title, origin, paths },
-      answer: ({ type }) => {
-        if (this.#isDisposed()) return Promise.resolve()
-        if (type === 'always') this.#fileRules.takeFiles(origin)
-        else this.#allowOnce(key, { agent: agent.id })
-        return Promise.resolve()
-      },
+      answer: ({ type }) => this.#grant(type, key, { agent: agent.id }, origin, 'upload'),
       notify: () => {
         this.#notify(agent, texts().ask.notifyFiles(new URL(origin).host), target)
       },
     })
-    this.#once.delete(key)
-    return outcome
+    if (outcome !== 'yes') return outcome
+    // Two calls that waited for the same "just this time": only one of them has it.
+    return this.#once.delete(key) || this.maySend(origin) ? 'yes' : 'waiting'
   }
 
   /** Asks the person to add an account that an agent needs. */
@@ -909,7 +911,11 @@ export class LoginDesk {
     const removed = this.#vault.permissions().find((permission) => permission.id === id)
     await this.#vault.removePermission(id)
     if (!removed) return
-    const { origin, account } = removed
+    const { origin, account, action } = removed
+    if (isFileAction(action)) {
+      this.#onChange()
+      return
+    }
     const ids = account ? [account.id] : this.#vault.list(origin).map((login) => login.id)
     this.#dropOnce((once) => once.origin === origin || ids.some((id) => once.account === id))
     this.#onChange()

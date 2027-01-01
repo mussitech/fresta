@@ -3,8 +3,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   ENVIRONMENTS,
   nicknameOf,
+  isFileAction,
   siteOf,
   type AgentAction,
+  type FileAction,
   type AgentPermission,
   type LoginForm,
   type LoginInfo,
@@ -44,7 +46,8 @@ interface Grant {
 interface SiteGrant {
   origin: string
   action: AgentAction
-  at: number
+  /** Missing in the upload rules from before 1.1.1, which kept no date. */
+  at?: number
 }
 
 interface Login extends LoginForm {
@@ -156,7 +159,7 @@ function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission
     const id = permissionId(origin, action, agent, account?.id ?? null)
     listed.set(id, { id, ...entry })
   }
-  for (const { origin, action, at } of sites) {
+  for (const { origin, action, at = null } of sites) {
     add({ origin, action, agent: null, account: null, at })
   }
   for (const { id, origin, name, grants } of logins) {
@@ -171,11 +174,17 @@ function listedPermissions(logins: Login[], sites: SiteGrant[]): AgentPermission
 /** Anything damaged is left out: it then asks again. */
 function siteGrantsOf(value: unknown): SiteGrant[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((entry: unknown) => {
+  return value.flatMap((entry: unknown): SiteGrant[] => {
     if (typeof entry !== 'object' || entry === null) return []
     const { origin, action, at }: { origin?: unknown; action?: unknown; at?: unknown } = entry
-    if (typeof origin !== 'string' || typeof at !== 'number') return []
-    return action === 'sign-in' || action === 'create' ? [{ origin, action, at }] : []
+    if (typeof origin !== 'string') return []
+    if (typeof at === 'number') {
+      const isKnown =
+        action === 'sign-in' || action === 'create' || action === 'upload' || action === 'download'
+      return isKnown ? [{ origin, action, at }] : []
+    }
+    // Only an upload rule from before dates were kept comes without one.
+    return at === undefined && action === 'upload' ? [{ origin, action }] : []
   })
 }
 
@@ -262,10 +271,13 @@ export class Vault {
       })
       // The site permissions go with it; of two for the same thing, the older stays. Onto an address
       // with accounts of its own they do not: nobody said "always" for those.
+      // What was said about files was said about that address: it stays there.
+      const moves = (grant: SiteGrant): boolean =>
+        grant.origin === site.origin && !isFileAction(grant.action)
       const permissions = this.#permissions
-        .filter((grant) => there.size === 0 || grant.origin !== site.origin)
-        .map((grant) => (grant.origin === site.origin ? { ...grant, origin } : grant))
-        .sort((one, other) => one.at - other.at)
+        .filter((grant) => there.size === 0 || !moves(grant))
+        .map((grant) => (moves(grant) ? { ...grant, origin } : grant))
+        .sort((one, other) => (one.at ?? 0) - (other.at ?? 0))
         .filter(
           (grant, index, all) =>
             all.findIndex(
@@ -594,15 +606,33 @@ export class Vault {
   /** "Always on this site". The date of one already given stays. */
   allowSite(origin: string, action: AgentAction): Promise<void> {
     return this.#change((logins) => {
-      const home = this.homeOf(origin)
-      if (this.isSiteAllowed(home, action)) return { logins }
+      if (this.isSiteAllowed(origin, action)) return { logins }
+      const home = this.#grantedTo(origin, action)
       const grant = { origin: home, action, at: Date.now() }
       return { logins, permissions: [...this.#permissions, grant] }
     })
   }
 
+  /** Takes in the "always send files here" that 1.1.0 kept apart, in one write. */
+  adoptUploadSites(origins: string[]): Promise<void> {
+    return this.#change((logins) => {
+      const action: FileAction = 'upload'
+      const added = origins
+        .filter((origin) => !this.isSiteAllowed(origin, action))
+        .map((origin) => ({ origin, action }))
+      return added.length === 0
+        ? { logins }
+        : { logins, permissions: [...this.#permissions, ...added] }
+    })
+  }
+
+  /** Files are allowed to the very address; accounts also serve the associated domains. */
+  #grantedTo(origin: string, action: AgentAction): string {
+    return isFileAction(action) ? origin : this.homeOf(origin)
+  }
+
   isSiteAllowed(origin: string, action: AgentAction): boolean {
-    const home = this.homeOf(origin)
+    const home = this.#grantedTo(origin, action)
     return this.#permissions.some((grant) => grant.origin === home && grant.action === action)
   }
 

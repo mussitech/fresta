@@ -263,8 +263,11 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     return this.promptFor(() => true)
   }
 
+  /** What sites may use. Rules about files are the vault's: one place for each permission. */
   get rules(): SiteRule[] {
-    return [...this.#rules.values()].sort((one, other) => one.origin.localeCompare(other.origin))
+    return [...this.#rules.values()]
+      .filter((rule) => rule.permission !== 'files')
+      .sort((one, other) => one.origin.localeCompare(other.origin))
   }
 
   async answer(
@@ -325,19 +328,20 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
     this.#settle((pending) => (pending.id === id ? true : undefined))
   }
 
-  /** Whether agents may send files to the site without asking. */
-  takesFiles(origin: string): boolean {
-    if (this.#disposed) return false
-    return this.#rules.has(keyOf({ origin, permission: 'files', app: '' }))
+  /** The sites 1.1.0 let agents send files to, still to be moved to the vault. */
+  get uploadSites(): string[] {
+    return [...this.#rules.values()]
+      .filter((rule) => rule.permission === 'files')
+      .map((rule) => rule.origin)
   }
 
-  /** From now on, until the person takes it back. */
-  takeFiles(origin: string): void {
+  /** Once the vault holds them. */
+  forgetUploadSites(origins: string[]): void {
     if (this.#disposed) return
-    const rule: SiteRule = { origin, permission: 'files', app: '', answer: 'always' }
-    this.#rules.set(keyOf(rule), rule)
+    for (const origin of origins) {
+      this.#rules.delete(keyOf({ origin, permission: 'files', app: '' }))
+    }
     this.#save()
-    this.#onChange()
   }
 
   /** The site has to ask again. */
@@ -350,7 +354,10 @@ export class Permissions<P extends PermissionPageLike = WebContents> {
 
   forgetAll(): void {
     if (this.#disposed) return
-    this.#rules.clear()
+    // What agents may do is not browsing data: rules still to be moved stay.
+    for (const [key, rule] of this.#rules) {
+      if (rule.permission !== 'files') this.#rules.delete(key)
+    }
     this.#passing.clear()
     this.#save()
     this.#changed()

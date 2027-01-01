@@ -499,10 +499,7 @@ void test('Auto focus mode preserves active LoginDesk Settings draft while expli
     () => undefined,
     () => undefined,
     () => 'ask',
-    {
-      takesFiles: () => false,
-      takeFiles: () => undefined,
-    },
+    () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
   )
   t.after(() => {
     desk.dispose()

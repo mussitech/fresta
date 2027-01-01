@@ -123,7 +123,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     },
     () => undefined,
     () => level.value,
-    { takesFiles: () => false, takeFiles: () => undefined },
+    () => ({ agentUploads: 'ask', agentDownloads: 'any-site' }),
   )
   const here = (): string => new URL(web.url).origin
   t.mock.method(AgentPage.prototype, 'do', <T>(step: () => Promise<T>): Promise<T> => step())
