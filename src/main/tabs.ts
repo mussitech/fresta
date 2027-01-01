@@ -123,11 +123,23 @@ function sameUrl(a: string, b: string): boolean {
   return URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href
 }
 
-/** Whether the page, or a frame inside it, is of one of `origins`. */
-function showsAny(page: WebContents, origins: ReadonlySet<string>): boolean {
-  return page.mainFrame.framesInSubtree.some(
-    ({ url, origin }) => origins.has(certOriginOf(url)) || origins.has(certOriginOf(origin)),
-  )
+/**
+ * Whether it can be told that nothing of `origins` is in the page, or on its way to it. A page that
+ * crashed, cannot be read or is still loading may have it: what was asked for before the
+ * connections closed is still answered. So may a frame that says nothing of where it came from.
+ */
+function isFreeOf(page: WebContents, origins: ReadonlySet<string>): boolean {
+  if (page.isCrashed() || page.isLoading()) return false
+  try {
+    return page.mainFrame.framesInSubtree.every(
+      ({ url, origin }) =>
+        !origins.has(certOriginOf(url)) &&
+        !origins.has(certOriginOf(origin)) &&
+        !(origin === 'null' && /^(data|blob):/.test(url)),
+    )
+  } catch {
+    return false
+  }
 }
 
 function sameOrigin(a: string, b: string): boolean {
@@ -526,34 +538,51 @@ export class Tabs {
   }
 
   /**
-   * Leaves what shows one of `origins` in `own`, whose exception was taken back and whose
-   * connections are closed: pop-ups close, and tabs load again whether the page likes it or not.
+   * Leaves what shows one of `origins` in `own`, or may show it, once its exception was taken back
+   * and its connections are closed: pop-ups close, and tabs load again whether the page likes it or
+   * not. A page that fails does not spare the others: it is said at the end.
    */
   leaveOrigins(own: Session, origins: ReadonlySet<string>, awaitedTabId?: number): void {
     if (this.#disposed) return
+    const failures: unknown[] = []
     for (const { window, page } of [...this.#popups.values()]) {
-      // Destroyed, not closed: a page may refuse to be closed.
-      if (!page.isDestroyed() && page.session === own && showsAny(page, origins)) window.destroy()
+      try {
+        if (page.isDestroyed() || page.session !== own) continue
+        if (isFreeOf(page, origins)) continue
+        // Destroyed, not closed: a page may refuse to be closed.
+        window.destroy()
+      } catch (error) {
+        failures.push(error)
+      }
     }
     for (const [id, view] of this.#views) {
-      // No agent's tab was ever let past a warning.
-      if (this.#owners.has(id)) continue
-      const page = pageOfView(view)
-      if (!page || page.isDestroyed() || page.session !== own) continue
-      const asleep = this.#asleep.get(id)
-      if (asleep?.isRestored) continue
-      const url = asleep?.url ?? page.getURL()
-      if (!origins.has(certOriginOf(url)) && !showsAny(page, origins)) continue
-      this.#distrusted.add(id)
-      this.#errors.delete(id)
-      this.#certErrors.delete(id)
-      this.#stagedCerts.delete(id)
-      this.#head(id, url)
-      if (sameUrl(page.getURL(), url)) page.reloadIgnoringCache()
-      else this.#load(page, url)
-      if (id === awaitedTabId) this.#awaited = id
+      try {
+        const page = pageOfView(view)
+        if (!page || page.isDestroyed() || page.session !== own) continue
+        const asleep = this.#asleep.get(id)
+        // Brought back and never opened.
+        if (asleep?.isRestored && !page.isLoading()) continue
+        const url = asleep?.url ?? page.getURL()
+        if (!origins.has(certOriginOf(url)) && isFreeOf(page, origins)) continue
+        this.#distrusted.add(id)
+        this.#errors.delete(id)
+        this.#certErrors.delete(id)
+        this.#stagedCerts.delete(id)
+        // An agent's tab is not sent to a site that is kept from it.
+        const isKept = this.#owners.has(id) && origins.has(certOriginOf(url))
+        // Without its fragment it is a new request: not a move inside the page, nor a form sent again.
+        const next = isKept || url === '' ? 'about:blank' : url.replace(/#.*$/s, '')
+        this.#head(id, next)
+        this.#load(page, next)
+        if (id === awaitedTabId) this.#awaited = id
+      } catch (error) {
+        failures.push(error)
+      }
     }
     this.#refresh()
+    if (failures.length > 0) {
+      throw new AggregateError(failures, 'Pages of a removed exception may still be open')
+    }
   }
 
   /** Leaves a certificate error screen, returning to the previous safe page or a blank tab. */
