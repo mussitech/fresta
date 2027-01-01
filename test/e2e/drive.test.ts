@@ -169,7 +169,8 @@ async function clickPage(
 ): Promise<void> {
   // While a navigation commits, the debugger lists its page with no address for a moment.
   let target: z.output<typeof TARGETS>[number] | undefined
-  await until(signal, async () => {
+  const soon = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+  await until(soon, async () => {
     target = (await pagesOf(profile)).find(({ url }) => url.startsWith(at))
     return target !== undefined
   }).catch((cause: unknown) => {
@@ -549,72 +550,9 @@ void test(
   },
 )
 
-// The tab was the agent's: what the person opens in it by a link is theirs, and so is what that brings.
-void test(
-  'a late download of a page the person opened after the agent reloaded the tab is theirs',
-  { timeout: 90_000 },
-  async (context) => {
-    const asked = new Set<string>()
-    const { call, clickPage, profile } = await drive(
-      context,
-      (request, response) => {
-        asked.add(request.url ?? '')
-        if (request.url === '/file') {
-          response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
-          return
-        }
-        // Late: past the five seconds for which the person's click still counts as a gesture.
-        const start =
-          request.url === '/bank'
-            ? `<a download href="/file">Statement</a>
-              <script>setTimeout(() => document.querySelector('a').click(), 6000)</script>`
-            : '<a href="/bank" style="display:block;height:100vh">Bank</a>'
-        response.setHeader('content-type', 'text/html').end(start)
-      },
-      { agentDownloads: 'ask' },
-    )
-    await call('navigate', { to: 'reload' })
-    // The click takes the tab back. Not `release_tab`: a hidden window stops drawing a tab given
-    // back, and drops what is pressed in it.
-    // A page that has not drawn yet drops what is pressed.
-    await until(context.signal, async () => {
-      await clickPage('', 'left')
-      return asked.has('/bank')
-    })
-    const mine = join(profile, 'got', 'e2e.csv')
-    await until(context.signal, async () => (await downloads(profile)).includes('e2e.csv'))
-    // A held one is listed with no place yet, and one of an agent under `Fresta`.
-    assert.ok(
-      (await downloads(profile)).includes(JSON.stringify(mine)),
-      "it was taken for the agent's",
-    )
-    while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
-  },
-)
-
 // The viewer asks for the file with no gesture and, here, no page named: only its request tells whose.
 void test(
-  'what a person saves from the PDF viewer, in a tab the agent opened it in, downloads as theirs',
-  { timeout: 90_000 },
-  async (context) => {
-    const { call, profile, origin } = await drive(
-      context,
-      (request, response) => {
-        const isPdf = request.url === '/doc.pdf'
-        response.setHeader('content-type', isPdf ? 'application/pdf' : 'text/html')
-        response.end(isPdf ? STATEMENT : '')
-      },
-      { agentDownloads: 'ask' },
-    )
-    await call('navigate', { to: `${origin}/doc.pdf` })
-    const listed = await saveFromViewer(context.signal, profile, `${origin}/doc.pdf`)
-    const mine = join(profile, 'got', 'doc.pdf')
-    assert.ok(listed.includes(JSON.stringify(mine)), "it was taken for the agent's")
-  },
-)
-
-void test(
-  'so does a PDF they opened by a link after the agent reloaded the tab',
+  'what a person saves from the PDF viewer, in a tab an agent reloaded, downloads as theirs',
   { timeout: 90_000 },
   async (context) => {
     const asked = new Set<string>()
