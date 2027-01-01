@@ -1371,8 +1371,8 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
-    'nor for one that names it, while the address the agent asked for is on its way',
-    'agent',
+    "the person's that names it comes first, while the address the agent asked for is on its way",
+    'person',
     async (m) => {
       await m.go('reload')
       m.request(m.file, site)

@@ -15,6 +15,9 @@
  * 1. Unknown, when a request of that tab was dropped to keep the list short and none of the person's
  *    from the starter the download names is left.
  * 2. A request from that starter: the person's, or else one asked for as a download and not as a page.
+ *    The person's always comes first. The other one waits while the address an agent sent the tab to
+ *    has no request yet: the download may be what that move brings. So an agent's file can be the
+ *    person's, when the person's request from there still waits for the same address.
  * 3. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
  * 4. Any other request of its page and address.
  * 5. Whoever drives the page as it arrives: no request is seen for `blob:`, `data:`, or what a service
@@ -329,10 +332,10 @@ export class DownloadStarts {
       // 1. The dropped one may have been the person's, or have spoken for this file.
       if (this.#overflowed.has(tab.id) && !named.some(isPersons)) return { by: 'unknown' }
       // 2. Before the move: what the person asks in a tab an agent sent there is theirs. A page can
-      // send a decoy, so it is from the starter the download names, if any; and a named one is not
-      // taken for what the agent asked while that is still on its way.
+      // send a decoy, so it is from the starter the download names, if any; and one that is not the
+      // person's is not taken for what the agent asked while that is still on its way.
       const own = named.findLast(isPersons) ?? named.findLast((one) => one.isDownload)
-      if (own && (initiator === '' || !authors.awaits(tab.id, first))) {
+      if (own && (isPersons(own) || initiator === '' || !authors.awaits(tab.id, first))) {
         shareWithPerson(own, seen)
         return byRequest(take(this.#requests, own))
       }

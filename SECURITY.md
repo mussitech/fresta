@@ -84,6 +84,8 @@ reproduce it. Only the latest release gets fixes.
     moves by itself, even if the agent has clicked or typed there since;
   - you asked for the same address there too (in that tab or, once closed, in any closed tab), and one of
     those requests, yours or the agent's, still waits or ended within a second;
+  - a page you were using still waits for what you asked at an address, and an agent then reloads it or
+    goes back to it, where a script the site keeps in the background answers the agent with a file;
   - a tab closes just as a download starts.
 
   A page made to trick can bring these about.
@@ -91,8 +93,8 @@ reproduce it. Only the latest release gets fixes.
   Your file can be taken for the agent's if:
 
   - the agent acts after your click and before the file is asked for;
-  - you press Download in a PDF or media viewer while the agent's Back, Forward or Reload of that file
-    has not yet reached the site, where a script the site keeps in the background can hold it;
+  - you asked for a file, and before it arrives a script the site keeps in the background answers the
+    agent's Back, Forward or Reload of the same address with a file too, which comes first;
   - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
     you have not used Back, Forward, Reload or the address bar since;
   - a tab closes as a download starts and you press **Retry** for the same address.
