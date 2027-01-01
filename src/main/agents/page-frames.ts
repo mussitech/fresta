@@ -12,6 +12,7 @@ import {
   createPageTools,
   type ActionContext,
   type Box,
+  type CodeShape,
   type FocusedTarget,
   type FrameReadLine,
   type FrameReadResult,
@@ -105,6 +106,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   choose: 'acts',
   scrollLocalTo: 'acts',
   fillLogin: 'acts',
+  fillCode: 'acts',
   fillNewPassword: 'acts',
   loginField: 'acts',
   loginButton: 'acts',
@@ -121,6 +123,8 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   toggleState: 'reads',
   fieldValue: 'reads',
   viewLogin: 'reads',
+  codeField: 'reads',
+  codeHasFocus: 'reads',
   viewNewPassword: 'reads',
   veil: 'reads',
   unveil: 'reads',
@@ -637,7 +641,8 @@ function parseFrameReadResult(value: unknown): FrameReadResult {
   ) {
     throw new Error('Invalid readFrame result from page')
   }
-  return { text, lines, refCount, frames }
+  const partial = getField(value, 'partial') === true
+  return { text, lines, refCount, frames, ...(partial ? { partial } : {}) }
 }
 
 function parseActionContext(value: unknown): ActionContext {
@@ -709,6 +714,16 @@ function parseNewPasswordViewOrNull(value: unknown): NewPasswordView | null {
   return { origin, current, longest }
 }
 
+function parseCodeField(value: unknown): CodeShape | 'forbidden' | 'not-a-code-field' {
+  const boxes = getField(value, 'boxes')
+  const longest = getField(value, 'longest')
+  const digits = getField(value, 'digits')
+  if (typeof boxes === 'number' && typeof longest === 'number' && typeof digits === 'boolean') {
+    return { boxes, longest, digits }
+  }
+  return value === 'forbidden' ? value : 'not-a-code-field'
+}
+
 type ToolParsers = {
   [Name in keyof PageTools]: (value: unknown) => ReturnType<PageTools[Name]>
 }
@@ -739,6 +754,12 @@ const TOOL_PARSERS: ToolParsers = {
   viewLogin: parseLoginView,
   loginField: parsePointOrNull,
   fillLogin: (value) => value === true,
+  codeField: parseCodeField,
+  fillCode: (value) =>
+    value === 'filled' || value === 'wrong-length' || value === 'not-taken' || value === 'forbidden'
+      ? value
+      : 'not-a-code-field',
+  codeHasFocus: (value) => value === true,
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,
@@ -1212,9 +1233,10 @@ export class PageFrames {
     try {
       return await invoke(false)
     } catch (error: unknown) {
-      // A fill of a new password may have written before the error, and a second one, in the page
+      // A fill of a new password or of a code may have written before the error, and a second one, in the page
       // that came after, would answer that nothing was.
-      const isOnce = options.expectedLoaderId !== undefined || name === 'fillNewPassword'
+      const isOnce =
+        options.expectedLoaderId !== undefined || name === 'fillNewPassword' || name === 'fillCode'
       if (isOnce || !isStaleContextError(error, name)) throw error
       this.#evictWorld(frame.session, frame.id)
       return invoke(true)
