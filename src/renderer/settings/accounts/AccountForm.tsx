@@ -3,6 +3,7 @@ import {
   siteOf,
   conflictsOf,
   editedSignIn,
+  typedInto,
   type AccountField,
   type AgentPermission,
   type Edits as FieldEdits,
@@ -12,6 +13,7 @@ import {
   type SiteInfo,
 } from '../../../shared/logins.ts'
 import type { AgentAccounts } from '../../../shared/settings.ts'
+import { visible } from '../../../shared/unseen.ts'
 import { ORBIT } from '../../icons.tsx'
 import { messageOf } from '../../message-of.ts'
 import { Monogram } from '../../Monogram.tsx'
@@ -56,7 +58,7 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
     covering.flatMap(({ action, agent, at }) =>
       action !== 'sign-in' || agent === null
         ? []
-        : [[`${agent.name} in ${agent.folder}`, { ...agent, at }] as const],
+        : [[JSON.stringify([agent.name, agent.folder]), { ...agent, at }] as const],
     ),
   )
   const isNobody = level === 'ask' && !site && own.size === 0
@@ -111,7 +113,7 @@ function Access({ permissions, level, isByAgent }: AccessProps) {
                   <bdi>{name}</bdi>
                 </strong>
                 <small>
-                  <bdi>{folder}</bdi> · {at === null ? record.undated : dateOf(at)}
+                  <bdi>{visible(folder)}</bdi> · {at === null ? record.undated : dateOf(at)}
                 </small>
               </span>
               <span className="chip">{words.account}</span>
@@ -245,21 +247,12 @@ export function AccountForm(props: Props) {
   const behind = (names: AccountField[]): AccountField[] =>
     names.includes('kind') || names.includes('password') ? [...names, 'kind', 'password'] : names
   const type = (field: AccountField, value: string, site?: string): void => {
-    setEdits((before) => {
-      const fields = new Map(before.fields)
-      const was = fields.get(field)?.was ?? now
-      // Back to what it showed is no change.
-      const isBack =
-        field === 'password' || field === 'code'
-          ? value === ''
-          : value === (field === 'domains' ? textOf(was).domains : was[field])
-      if (isBack) {
-        fields.delete(field)
-        // Back to signing in by email, which has no password field: what was typed goes with it.
-        if (field === 'kind' && value === 'email') fields.delete('password')
-      } else fields.set(field, { value, was })
-      return { fields, site: site ?? before.site }
-    })
+    const shows = (account: ShownAccount): string =>
+      field === 'domains' ? textOf(account).domains : String(account[field])
+    setEdits((before) => ({
+      fields: typedInto(before.fields, field, value, now, shows),
+      site: site ?? before.site,
+    }))
   }
   const field = (key: 'name' | 'username' | 'password' | 'code') => ({
     value: form[key],

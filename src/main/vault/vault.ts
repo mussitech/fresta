@@ -129,7 +129,7 @@ const permissionId = (
   action: AgentAction,
   agent: { name: string; folder: string } | null,
   account: string | null,
-): string => JSON.stringify([origin, action, agent && `${agent.name} in ${agent.folder}`, account])
+): string => JSON.stringify([origin, action, agent && [agent.name, agent.folder], account])
 
 /**
  * How many passwords set aside an account keeps. None is dropped: when there is no room, no new one
@@ -517,7 +517,7 @@ export class Vault {
       const isGranted = known?.username === username && !isTakenOver
       const grants = isGranted ? (known?.grants ?? []) : []
       const adders = isGranted ? (known?.adders ?? []) : []
-      // Typed for an account that signs in by email: kept, never dropped.
+      // The editor sends none by email; one that comes anyway is kept, never dropped.
       const unused = wanted.kind === 'email' ? wanted.password : ''
       if (byAgent && known && known.password !== password) this.#checkRoom(known)
       // One the vault already had, in any account, may have been made up and only copied from here.

@@ -186,6 +186,30 @@ export function editedSignIn(
   return { kind, password: kind === 'password' ? (typed?.value ?? '') : '', shown }
 }
 
+/**
+ * The edits after the person typed or chose `value` in a field while the account is as `now`.
+ * `shows` is what that field holds for an account.
+ */
+export function typedInto(
+  edits: Edits,
+  field: AccountField,
+  value: string,
+  now: ShownAccount,
+  shows: (account: ShownAccount) => string,
+): Edits {
+  const fields = new Map(edits)
+  // A choice is made on what is on screen now; typing goes on from what it began with.
+  const was = field === 'kind' ? now : (fields.get(field)?.was ?? now)
+  // Back to what it showed is no change.
+  const isBack = field === 'password' || field === 'code' ? value === '' : value === shows(was)
+  if (isBack) {
+    fields.delete(field)
+    // Back to signing in by email, which has no password field: what was typed goes with it.
+    if (field === 'kind' && value === 'email') fields.delete('password')
+  } else fields.set(field, { value, was })
+  return fields
+}
+
 /** What the person changed in the editor. An empty secret keeps the saved one. */
 function changedBy(form: LoginForm, shown: ShownAccount): Record<AccountField, boolean> {
   const { site } = form
@@ -221,9 +245,11 @@ export function conflictsOf(
   return FIELDS.flatMap((field) => {
     const isChanged = changed[field]
     const isElsewhere = String(now[field]) !== String(shown[field])
-    // A secret cannot be compared: any other change of it counts.
+    // A secret cannot be compared: any other change of it counts. Except that by email there is none.
     const isSame =
-      field !== 'password' && field !== 'code' && String(typed[field]) === String(now[field])
+      field === 'password'
+        ? form.kind === 'email' && now.kind === 'email'
+        : field !== 'code' && String(typed[field]) === String(now[field])
     return isChanged && isElsewhere && !isSame ? [field] : []
   })
 }
