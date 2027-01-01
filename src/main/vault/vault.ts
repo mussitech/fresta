@@ -724,8 +724,12 @@ export class Vault {
     const read = logins.map((login) => {
       // Grants from before folders counted could be for any project with that name: asks again.
       const kept = { ...login, grants: login.grants.filter((grant) => 'folder' in grant) }
-      // 1.1.0 left `byAgent` on accounts the person took over: none of its files is believed.
-      if (permissions === undefined) delete kept.byAgent
+      // 1.1.0 left `byAgent` on accounts the person took over, and gave their creator a grant unasked:
+      // neither is believed from its files, so agents ask again.
+      if (permissions === undefined && kept.byAgent) {
+        delete kept.byAgent
+        kept.grants = []
+      }
       return kept
     })
     this.#keep(read, sites, siteGrantsOf(permissions))

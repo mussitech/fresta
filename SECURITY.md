@@ -31,9 +31,9 @@ reproduce it. Only the latest release gets fixes.
   vault, with the date it was given, and you can take it back from an account of that site (Settings,
   Accounts, edit), where the permission to create accounts there shows with every account of the site; a
   site with no account left keeps it, with no screen to remove it from yet. Permissions from 1.1.0 stay
-  with their account, program and
-  folder. Settings, **Agents**, can turn the question off on all sites, for signing in only or also for
-  creating accounts. Changing the password of an account you saved yourself is always asked.
+  with their account, program and folder, except on accounts an agent created: those ask again. Settings,
+  **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
+  Changing the password of an account you saved yourself is always asked.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
   file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
   file, until you take that back in Settings, **Privacy**.

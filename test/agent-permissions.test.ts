@@ -714,7 +714,8 @@ void test('a question closed with its tab is not a refusal of the person', async
 
 void test('a file of 1.1.0 says nothing of which accounts are still the agent’s', async (t) => {
   const { path, vault } = setup(t)
-  await vault.save(newAccount, true)
+  const { id } = await vault.save(newAccount, true)
+  await vault.allow(id, claude)
   const text = await cipher.decrypt(readFileSync(path))
   const old = text.replace(',"permissions":[]', '')
   assert.notEqual(old, text)
@@ -722,4 +723,5 @@ void test('a file of 1.1.0 says nothing of which accounts are still the agent’
   const restarted = setup(t, path)
   await restarted.vault.ready
   assert.equal(byName(restarted.vault, 'buyer').byAgent, false)
+  assert.equal(restarted.vault.isAllowed(id, claude), false, 'given to its creator unasked')
 })
