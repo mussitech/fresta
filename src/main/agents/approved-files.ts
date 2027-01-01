@@ -32,59 +32,67 @@ const changed = (path: string): AgentError =>
     `"${path}" changed, so it was not sent. Call this again to ask about it as it is now.`,
   )
 
-/** The browser's data folder, of which an agent sends only what it downloaded, as it arrived. */
-export interface OwnData {
-  readonly folder: string
-  readonly arrivalStamp: (path: string) => Promise<string | undefined>
-}
-
-/** `path` with its links followed, as far as there is something there. */
-const followed = (path: string): Promise<string> =>
-  realpath(path).catch(() => (dirname(path) === path ? path : followed(dirname(path))))
+// One text for both: an agent does not learn what is in the browser's own folder.
+const NOT_THERE_OR_OWN = "there is no such file or folder, or it is one of the browser's own"
 
 /**
- * Whether `path` is `folder` or in it. Folders are told apart by what they are, not by their names:
- * another case, spelling of an accent or way there (a link, a macOS firmlink) does not get past.
+ * Whether one of `names` is in the browser's data folder, or under `/dev`, which reaches the files it
+ * holds open by number. Folders are told apart by what they are, so another case, spelling of an
+ * accent or way there (a link, a macOS firmlink) does not get past.
  */
-async function isWithin(path: string, folder: string): Promise<boolean> {
-  const own = await stat(folder, { bigint: true })
-  for (let at = path; ; at = dirname(at)) {
-    const info = await stat(at, { bigint: true }).catch(() => undefined)
-    if (info?.dev === own.dev && info.ino === own.ino) return true
-    if (dirname(at) === at) return false
+async function isOwn(dataFolder: string, ...names: string[]): Promise<boolean> {
+  // Some network disks number every file 0: there only the names tell them apart.
+  const identity = async (path: string): Promise<string> => {
+    const { dev, ino } = await stat(path, { bigint: true })
+    return `${dev}:${ino || (await realpath(path))}`
   }
+  const folders = process.platform === 'win32' ? [dataFolder] : [dataFolder, '/dev']
+  const own = new Set(await Promise.all(folders.map(identity)))
+  for (let path of names) {
+    for (; ; path = dirname(path)) {
+      if (own.has(await identity(path).catch(() => ''))) return true
+      if (dirname(path) === path) break
+    }
+  }
+  return false
 }
 
 /** The real file behind a path an agent gave; says what is wrong before anyone is asked. */
-export async function fileToSend(given: string, own: OwnData): Promise<string> {
+export async function fileToSend(given: string, dataFolder: string): Promise<string> {
   const refuse = (why: string): AgentError => new AgentError(`"${given}" ${why}`)
+  const notSent = `cannot be sent: ${NOT_THERE_OR_OWN}. Give the absolute path of a file.`
   const explain = (error: unknown): never => {
     const code = codeOf(error)
     throw refuse(
-      code === 'EACCES' || code === 'EPERM'
-        ? 'cannot be read: no access to it.'
-        : 'does not exist: give the absolute path of a file.',
+      code === 'EACCES' || code === 'EPERM' ? 'cannot be read: no access to it.' : notSent,
     )
   }
   // A relative one would be found from the folder of the browser, not from the agent's.
   if (!isAbsolute(given)) {
     throw refuse('is not an absolute path: give the absolute path of a file.')
   }
-  // Before anything is said of what is there, or not, in the browser's own folder.
-  const found = await followed(given)
-  if (await isWithin(found, own.folder)) {
-    const arrived = await own.arrivalStamp(found)
-    if (arrived === undefined || arrived !== (await contentStamp(found).catch(() => undefined))) {
-      throw refuse('cannot be sent: it is in the folder where the browser keeps its own data.')
-    }
-  }
+  // Resolved once: what is asked about here is what is sent.
   const path = await realpath(given).catch(explain)
+  // As given too: a folder inside may be a link to elsewhere, as one moved to another disk.
+  if (await isOwn(dataFolder, given, path)) throw refuse(notSent)
   const info = await stat(path).catch(explain)
   if (!info.isFile()) {
     throw refuse('is not a file (a folder cannot be sent): give the absolute path of a file.')
   }
   const handle = await open(path, AS_IT_IS).catch(explain)
   await handle.close()
+  return path
+}
+
+/** Where to write the new file an agent asked for at `given`: never among the browser's own. */
+export async function saveAs(given: string, dataFolder: string): Promise<string> {
+  const path = await realpath(dirname(given)).then(
+    (folder) => join(folder, basename(given)),
+    () => undefined,
+  )
+  if (path === undefined || (await isOwn(dataFolder, given, path))) {
+    throw new AgentError(`"${given}" cannot be saved: ${NOT_THERE_OR_OWN}.`)
+  }
   return path
 }
 

@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import childProcess from 'node:child_process'
 import fs, {
   existsSync,
+  statSync,
+  renameSync,
+  openSync,
+  closeSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -576,7 +580,7 @@ void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a
   assert.equal(readFileSync(second, 'utf8'), 'approved')
 })
 
-void test('no file of the browser itself is sent, whatever is allowed or how it is named', async (t) => {
+void test('no file of the browser itself is sent or written over, however it is named', async (t) => {
   const { call, desk, data } = setup(t)
   const mine = join(data, 'Café')
   const secret = join(mine, 'history.json')
@@ -584,20 +588,38 @@ void test('no file of the browser itself is sent, whatever is allowed or how it 
   writeFileSync(secret, 'history')
   const outside = folder(t)
   symlinkSync(mine, join(outside, 'folder'), 'junction')
+  // A folder of it that is a link to elsewhere, as one moved to another disk.
+  symlinkSync(folder(t), join(data, 'moved'), 'junction')
+  writeFileSync(join(data, 'moved', 'cookies'), 'cookies')
   const names = [
     secret,
     join(outside, 'folder', 'history.json'),
+    join(data, 'moved', 'cookies'),
     // Nothing there, a folder and the data folder itself get the same answer as a file.
     join(mine, 'nothing'),
-    join(mine, 'nothing', 'deeper'),
     join(outside, 'folder', 'nothing'),
     mine,
     data,
   ]
   if (trySymlinkFile(secret, join(outside, 'file'))) names.push(join(outside, 'file'))
+  if (trySymlinkFile(join(mine, 'nothing'), join(outside, 'dangling'))) {
+    names.push(join(outside, 'dangling'))
+  }
   // As a disk that takes these for the same name does.
   for (const other of [secret.toUpperCase(), secret.normalize('NFD')]) {
     if (existsSync(other)) names.push(other)
+  }
+  // A file the browser holds open, by its number. macOS answers with the name of the file in place
+  // of the number, so it is given the number as its name.
+  const held = openSync(secret, 'r')
+  t.after(() => {
+    closeSync(held)
+  })
+  renameSync(secret, join(mine, String(held)))
+  writeFileSync(secret, 'history')
+  const { dev, ino } = statSync(secret)
+  for (const special of [`/dev/fd/${held}`, `/.vol/${dev}/${ino}`]) {
+    if (existsSync(special)) names.push(special)
   }
   // "Always on this site", or the question turned off.
   const allowed = t.mock.method(desk, 'maySend', () => true)
@@ -611,31 +633,19 @@ void test('no file of the browser itself is sent, whatever is allowed or how it 
       assert.deepEqual([result.isError, result.asked], [true, []], path)
       assert.equal(
         result.text,
-        `"${path}" cannot be sent: it is in the folder where the browser keeps its own data.`,
+        `"${path}" cannot be sent: there is no such file or folder, or it is one of the browser's own. Give the absolute path of a file.`,
       )
     }
   }
   assert.equal(upload.mock.callCount(), 0)
-})
-
-void test('what an agent downloaded is sent wherever it is kept, while it is as it arrived', async (t) => {
-  const { call, done, data, agent } = setup(t)
-  const paths = ['web.csv', 'local.csv'].map((name) => join(data, name))
-  const [web = '', local = ''] = paths
-  for (const path of paths) writeFileSync(path, 'its own')
-  agent.addDownload(web, true)
-  agent.addDownload(local, false)
-  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
-  t.mock.method(AgentPage.prototype, 'upload', () => Promise.resolve('Attach'))
-  await done('open_tab', { url: site })
-  await done('upload_files', { ref: 1, paths: [web] })
-  // One from this computer is still asked about.
-  const asked = await call('upload_files', { ref: 1, paths: [local] }, 'now')
-  assert.deepEqual([asked.isError, asked.asked], [false, ['files']], asked.text)
-  for (const path of paths) {
-    writeFileSync(path, 'private')
-    const result = await call('upload_files', { ref: 1, paths: [path] }, 'now')
-    assert.deepEqual([result.isError, result.asked], [true, []], result.text)
+  for (const into of [data, mine, join(data, 'moved'), join(outside, 'folder')]) {
+    const path = join(into, 'shot.png')
+    const result = await call('screenshot', { save_to: path })
+    assert.equal(
+      result.text,
+      `"${path}" cannot be saved: there is no such file or folder, or it is one of the browser's own.`,
+    )
+    assert.equal(existsSync(path), false)
   }
 })
 
@@ -647,9 +657,8 @@ void test('B6: a file swapped or turned into a link after the question is not se
   const first = join(dir, 'first')
   writeFileSync(first, 'fine')
   mkdirSync(join(dir, 'own'))
-  const mine = { folder: join(dir, 'own'), arrivalStamp: () => Promise.resolve(undefined) }
   const approve = async (path: string) => ({
-    path: await fileToSend(path, mine),
+    path: await fileToSend(path, join(dir, 'own')),
     stamp: await contentStamp(path),
   })
   // New dates, as opening a file to look at it gives it on macOS, are no new content.
@@ -707,7 +716,7 @@ void test('B8: a missing file, a folder or no access is said before any question
   writeFileSync(join(dir, 'locked'), 'x', { mode: 0o000 })
   await call('open_tab', { url: site })
   const cases = [
-    ['nothing', /does not exist/],
+    ['nothing', /no such file/],
     ['sub', /folder cannot be sent/],
     // The superuser, and Windows, read it all the same.
     ...(process.getuid?.() ? [['locked', /no access/] as const] : []),
