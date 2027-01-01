@@ -479,6 +479,49 @@ void test(
   },
 )
 
+// The tab was the agent's: what the person opens in it by a link is theirs, and so is what that brings.
+void test(
+  'a late download of a page the person opened after the agent reloaded the tab is theirs',
+  { timeout: 90_000 },
+  async (context) => {
+    const asked = new Set<string>()
+    const { call, clickPage, profile } = await drive(
+      context,
+      (request, response) => {
+        asked.add(request.url ?? '')
+        if (request.url === '/file') {
+          response.setHeader('content-disposition', 'attachment; filename="e2e.csv"').end('a,b')
+          return
+        }
+        // Late: past the five seconds for which the person's click still counts as a gesture.
+        const start =
+          request.url === '/bank'
+            ? `<a download href="/file">Statement</a>
+              <script>setTimeout(() => document.querySelector('a').click(), 6000)</script>`
+            : '<a href="/bank" style="display:block;height:100vh">Bank</a>'
+        response.setHeader('content-type', 'text/html').end(start)
+      },
+      { agentDownloads: 'ask' },
+    )
+    await call('navigate', { to: 'reload' })
+    // The click takes the tab back. Not `release_tab`: a hidden window stops drawing a tab given
+    // back, and drops what is pressed in it.
+    // A page that has not drawn yet drops what is pressed.
+    await until(context.signal, async () => {
+      await clickPage('', 'left')
+      return asked.has('/bank')
+    })
+    const mine = join(profile, 'got', 'e2e.csv')
+    await until(context.signal, async () => (await downloads(profile)).includes('e2e.csv'))
+    // A held one is listed with no place yet, and one of an agent under `Fresta`.
+    assert.ok(
+      (await downloads(profile)).includes(JSON.stringify(mine)),
+      "it was taken for the agent's",
+    )
+    while (!existsSync(mine)) await sleep(50, undefined, { signal: context.signal })
+  },
+)
+
 // Hidden, there is nobody to ask: what must be allowed first is refused.
 void test(
   'a download that needs a yes is not given to the agent',
