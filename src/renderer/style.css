@@ -2153,14 +2153,13 @@ html.hud.compact-hud #root {
     inset 0 0 0 1px #ffffff24;
   pointer-events: none;
 }
-/* Where both do not fit, the name is cut first, and the status only when the name has no more room. */
+/* The most a name takes is the same whatever the status says, so a new status does not cut it again. */
 .hud-who strong {
-  min-width: 0;
+  flex: none;
+  max-width: 5em;
 }
 .hud-status {
-  flex: none;
-  /* Less the beacon, the gaps and the least that a name is read in. */
-  max-width: calc(100% - 24px - 3.5em);
+  min-width: 0;
   color: var(--muted);
   animation: arrive 0.25s ease-out;
 }
