@@ -31,13 +31,16 @@ export async function newPasswordForm(
   return null
 }
 
-/** Fills it in, and leaves it to be sent: such forms also have boxes to tick and a captcha. */
+/**
+ * Fills it in, and leaves it to be sent: such forms also have boxes to tick and a captcha. Null when
+ * nothing was written; false when not all of it was taken.
+ */
 export async function fillNewPassword(
   { frames, isWatched, pointAt }: Hands,
   { isChange, origins, current, fresh }: NewPassword,
-): Promise<boolean> {
+): Promise<boolean | null> {
   const form = await newPasswordForm(frames, isChange)
-  if (!form || !origins.includes(form.view.origin)) return false
+  if (!form || !origins.includes(form.view.origin)) return null
   const { frame, view } = form
   if (isWatched()) {
     const point = await frames.call(frame, 'newPasswordField', isChange)

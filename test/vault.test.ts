@@ -8,7 +8,8 @@ import { generatePassword } from '../src/main/vault/generate-password.ts'
 import { LoginDesk, type FileRules } from '../src/main/vault/login-desk.ts'
 import { PasswordViewer } from '../src/main/vault/password-viewer.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
-import { SECRET_SHOWN_FOR, siteOf, type LoginPrompt } from '../src/shared/logins.ts'
+import type { AgentAccounts } from '../src/shared/settings.ts'
+import { SECRET_SHOWN_FOR, siteOf, type LoginForm, type LoginPrompt } from '../src/shared/logins.ts'
 
 /** Stands in for the system's keystore: reversible, and nothing readable on disk. */
 const cipher: Cipher = {
@@ -36,12 +37,12 @@ const fileRulesOf = (sites = new Set<string>()): FileRules => ({
   takesFiles: (origin) => sites.has(origin),
   takeFiles: (origin) => sites.add(origin),
 })
-const deskOf = (vault: Vault, allowsAll = () => false): LoginDesk =>
+const deskOf = (vault: Vault, level: () => AgentAccounts = () => 'ask'): LoginDesk =>
   new LoginDesk(
     vault,
     () => undefined,
     () => undefined,
-    allowsAll,
+    level,
     fileRulesOf(),
   )
 const promptOf = (desk: LoginDesk): LoginPrompt | null => desk.prompt
@@ -92,6 +93,223 @@ void test('editing keeps the secrets left empty, and a nickname is never taken t
   await assert.rejects(vault.save({ ...form, id, origin: 'https://other.test' }), /no longer/)
 })
 
+void test('no write loses a password that may be the only copy', async () => {
+  type Held = ReturnType<Vault['reveal']>
+  type Write = (vault: Vault, id: string, before: Held) => Promise<unknown>
+  const edit = (vault: Vault, id: string, changes: Partial<LoginForm>) => {
+    const login = vault.find(id)
+    assert.ok(login)
+    return vault.save({ ...login, password: '', code: '', ...changes })
+  }
+  const type =
+    (password: (before: Held) => string): Write =>
+    (vault, id, before) =>
+      edit(vault, id, { password: password(before) })
+  /** What the Update and Save cards do, with the account as they showed it. */
+  const card =
+    (password: (before: Held) => string): Write =>
+    (vault, id, before) => {
+      const login = vault.find(id)
+      assert.ok(login)
+      const seen = { ...login, password: before.password }
+      return vault.save({ ...login, code: '', password: password(before) }, false, seen)
+    }
+  /** Every public write of the vault, by its method. */
+  const writes: Record<string, Record<string, Write>> = {
+    save: {
+      'typed: a new one': type(() => 'typed'),
+      'typed: the one in use': type((before) => before.password),
+      'typed: one set aside': type((before) => before.discarded[0] ?? 'typed'),
+      'typed: the one waiting': type((before) => before.next ?? 'typed'),
+      'typed: none, renamed': (vault, id) => edit(vault, id, { name: 'renamed' }),
+      'typed: another username': (vault, id) =>
+        edit(vault, id, { username: 'eve', password: 'typed' }),
+      'typed: signs in by email now': (vault, id) => edit(vault, id, { kind: 'email' }),
+      'card: a new one': card(() => 'typed'),
+      'card: the one in use': card((before) => before.password),
+      'agent: writes over': async (vault, id) => {
+        const login = vault.find(id)
+        assert.ok(login)
+        if (!vault.isFull(id)) await vault.save({ ...login, code: '', password: 'made up' }, true)
+      },
+    },
+    importLogins: {
+      import: (vault) =>
+        vault.importLogins([
+          { url: site, name: 'admin', username: form.username, password: 'imported', code: '' },
+        ]),
+    },
+    setNext: { another: (vault, id) => vault.setNext(id, 'another') },
+    refuseNext: { refuse: (vault, id, { next }) => vault.refuseNext(id, next ?? '') },
+    setRefused: { refused: (vault, id) => vault.setRefused(id, true) },
+    settleNext: {
+      accepted: (vault, id) => vault.settleNext(id, true),
+      refused: (vault, id) => vault.settleNext(id, false),
+    },
+    withdrawNext: {
+      'of another': (vault, id) => vault.withdrawNext(id, 'another', () => true),
+      'never sent': (vault, id, { next }) => vault.withdrawNext(id, next ?? '', () => true),
+    },
+    withdrawNew: {
+      'never sent': async (vault, id, { password }) => {
+        const login = vault.find(id)
+        assert.ok(login)
+        await vault.withdrawNew(login, password, () => true)
+      },
+    },
+    signedIn: {
+      'with the one waiting': (vault, id, { next }) =>
+        vault.signedIn(id, { typed: next ?? '', refused: null }, () => false),
+      'with the one in use': (vault, id, { password, next }) =>
+        vault.signedIn(id, { typed: password, refused: next }, () => false),
+    },
+    allow: { allow: (vault, id) => vault.allow(id, agent) },
+    allowSite: { allow: (vault) => vault.allowSite(site, 'sign-in') },
+    removePermission: {
+      remove: async (vault, id) => {
+        await vault.allow(id, agent)
+        await vault.removePermission(vault.permissions()[0]?.id ?? '')
+      },
+    },
+    saveSite: { move: (vault) => vault.saveSite(vault.siteFor(site), 'https://store.test') },
+  }
+  const readers = [
+    ...['constructor', 'ready', 'isOpen', 'isReadable', 'homeOf', 'siteFor', 'sites', 'list'],
+    ...['find', 'isFull', 'isSiteAllowed', 'permissions', 'isAllowed', 'mayAdd', 'passwordsOf'],
+    'reveal',
+  ]
+  // `remove` is the person deleting the account, passwords and all.
+  assert.deepEqual(
+    Object.getOwnPropertyNames(Vault.prototype).sort(),
+    [...Object.keys(writes), ...readers, 'remove'].sort(),
+    'a new write belongs in the table',
+  )
+
+  /** An account with the one in use, `in use`, and one set aside. */
+  const make = async (byAgent: boolean, path = newPath()) => {
+    const vault = new Vault(path, cipher)
+    const { id } = await vault.save({ ...form, password: 'in use' }, byAgent)
+    await vault.setNext(id, 'put aside')
+    await vault.settleNext(id, false)
+    return { vault, id }
+  }
+  /** The file as another version left it. */
+  const rewritten = async (path: string, logins: object[]) => {
+    writeFileSync(path, await cipher.encrypt(JSON.stringify({ version: 1, logins })))
+    const vault = new Vault(path, cipher)
+    await vault.ready
+    return vault
+  }
+  const old = { id: 'old', origin: site, name: 'admin', username: form.username, grants: [] }
+  const oldFile = async (byAgent: boolean) => {
+    const login = { ...old, kind: 'password', password: 'in use', code: '', byAgent }
+    return { vault: await rewritten(newPath(), [login]), id: old.id }
+  }
+  const states: Record<string, () => Promise<{ vault: Vault; id: string }>> = {
+    'typed by the person': () => make(false),
+    'made by an agent': () => make(true),
+    'made by an agent, renamed by the person': async () => {
+      const made = await make(true)
+      await edit(made.vault, made.id, { username: 'bob' })
+      return made
+    },
+    'changed by an agent, confirmed': async () => {
+      const made = await make(false)
+      await made.vault.setNext(made.id, 'new')
+      await made.vault.settleNext(made.id, true)
+      return made
+    },
+    'changed by an agent, seen by a sign-in': async () => {
+      const made = await make(false)
+      await made.vault.setNext(made.id, 'new')
+      await made.vault.signedIn(made.id, { typed: 'new', refused: null }, () => false)
+      return made
+    },
+    'the person typed one set aside': async () => {
+      const made = await make(false)
+      await edit(made.vault, made.id, { password: 'put aside' })
+      return made
+    },
+    'the person typed the one waiting': async () => {
+      const made = await make(false)
+      await made.vault.setNext(made.id, 'new')
+      await edit(made.vault, made.id, { password: 'new' })
+      return made
+    },
+    'a file of 1.1.0': () => oldFile(false),
+    'a file of 1.1.0, made by an agent': () => oldFile(true),
+    'changed by an older version, which kept the mark': async () => {
+      const path = newPath()
+      await make(false, path)
+      const file: unknown = JSON.parse(await cipher.decrypt(readFileSync(path)))
+      assert.ok(typeof file === 'object' && file && 'logins' in file && Array.isArray(file.logins))
+      const changed = file.logins.map((login: unknown) => {
+        assert.ok(typeof login === 'object' && login)
+        return { ...login, password: 'of the older version' }
+      })
+      const vault = await rewritten(path, changed)
+      return { vault, id: vault.list()[0]?.id ?? '' }
+    },
+  }
+
+  const held = ({ password, next, discarded }: Held) =>
+    [password, next ?? '', ...discarded].filter((one) => one !== '')
+  const failures: string[] = []
+  for (const [state, start] of Object.entries(states)) {
+    for (const isWaiting of [false, true]) {
+      for (const [method, cases] of Object.entries(writes)) {
+        for (const [name, write] of Object.entries(cases)) {
+          const label = `${state}${isWaiting ? ', one waiting' : ''} > ${method} ${name}`
+          const { vault, id } = await start()
+          if (isWaiting) await vault.setNext(id, 'waiting')
+          const before = vault.reveal(id)
+          await write(vault, id, before)
+          if (!vault.find(id)) {
+            // Only a new account that holds nothing else, which no page got.
+            assert.deepEqual([method, held(before).length], ['withdrawNew', 1], label)
+            continue
+          }
+          const after = vault.reveal(id)
+          const mayGo = new Set<string>()
+          // The person's own, which they replace themselves.
+          const isTheirs = state === 'typed by the person' && !name.startsWith('agent')
+          if (isTheirs && after.password !== before.next) mayGo.add(before.password)
+          if (method === 'withdrawNext') mayGo.add(before.next ?? '')
+          const kept = held(after)
+          const lost = held(before).filter((one) => !kept.includes(one) && !mayGo.has(one))
+          if (lost.length > 0) failures.push(`${label}: lost ${lost.join(', ')}`)
+          assert.equal(new Set(kept).size, kept.length, label)
+          if (isTheirs && name === 'typed: a new one') assert.ok(!kept.includes('in use'), label)
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, [])
+})
+
+void test('agents stop while one place is free, and what is typed still fits', async () => {
+  for (const byAgent of [false, true]) {
+    const vault = new Vault(newPath(), cipher)
+    const { id } = await vault.save(form, byAgent)
+    for (let count = 0; !vault.isFull(id); count++) {
+      await vault.setNext(id, `made ${count}`)
+      // The last one is taken by the site: the one before it is set aside, and this one typed over.
+      await vault.settleNext(id, count === 8)
+    }
+    await assert.rejects(vault.setNext(id, 'one more'), /all the other passwords/)
+    await vault.save({ ...form, id, password: 'typed' })
+    assert.equal(vault.reveal(id).discarded.length, 10)
+  }
+})
+
+void test('a damaged file puts none of what was decrypted in the log', async (t) => {
+  const path = newPath()
+  writeFileSync(path, await cipher.encrypt('hunter2 is not JSON'))
+  const log = t.mock.method(console, 'error', () => undefined)
+  await new Vault(path, cipher).ready
+  assert.deepEqual(log.mock.calls[0]?.arguments, ['The accounts cannot be read:', 'SyntaxError'])
+})
+
 void test('a file that cannot be read is never replaced', async () => {
   const path = newPath()
   writeFileSync(path, 'damaged')
@@ -99,41 +317,6 @@ void test('a file that cannot be read is never replaced', async () => {
   assert.deepEqual(vault.list(), [])
   await assert.rejects(vault.save(form))
   assert.equal(readFileSync(path, 'utf8'), 'damaged')
-})
-
-void test('permission is for one agent program, in one project, on one account', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  const desk = deskOf(vault)
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
-  const asked = desk.allow(agent, login, 1000)
-  await desk.answer(desk.prompt?.id ?? 0, { type: 'always' })
-  assert.equal(await asked, 'yes')
-  assert.ok(vault.isAllowed(login.id, agent))
-  assert.ok(!vault.isAllowed(login.id, { ...agent, folder: '~/other/shop' }))
-  assert.ok(!vault.isAllowed(login.id, { ...agent, client: 'codex' }))
-  // With another username it is another account, even if it keeps the nickname.
-  assert.ok(
-    !vault.isAllowed(
-      (await vault.save({ ...form, id: login.id, username: 'bia@shop.test' })).id,
-      agent,
-    ),
-  )
-})
-
-void test('agents ask for no account while the person allows them all, but still for files', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  let all = false
-  const desk = deskOf(vault, () => all)
-  const asked = desk.allow(agent, login, 1000)
-  all = true
-  desk.settle()
-  assert.equal(await asked, 'yes')
-  assert.equal(await desk.allow({ ...agent, id: 'agent-2' }, login, 5), 'yes')
-  assert.equal(await desk.allowFiles(agent, { origin: site, paths: ['/a'] }, 5), 'waiting')
-  all = false
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
 })
 
 void test('files are asked for each time, until the person always allows them on that site', async () => {
@@ -151,21 +334,6 @@ void test('files are asked for each time, until the person always allows them on
     await desk.allowFiles(agent, { origin: 'https://other.test', paths: ['/a'] }, 5),
     'waiting',
   )
-})
-
-void test('access is taken from one agent at a time, along with what was "for now"', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const login = await vault.save(form)
-  const desk = deskOf(vault)
-  const asked = desk.allow(agent, login, 1000)
-  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
-  assert.equal(await asked, 'yes')
-  await vault.allow(login.id, agent)
-  await vault.allow(login.id, { ...agent, folder: '~/other/shop' })
-  const [first = '', second] = vault.list()[0]?.allowed ?? []
-  await desk.revoke(login.id, first)
-  assert.deepEqual(vault.list()[0]?.allowed, [second])
-  assert.equal(await desk.allow(agent, login, 5), 'waiting')
 })
 
 void test('"for now" ends when the agent leaves, and a "no" is not asked again', async () => {
@@ -348,39 +516,6 @@ void test('a changed password keeps the old one until the site takes the new one
   assert.equal(again.reveal(id).next, null)
 })
 
-void test('changing the password of an account of the person is asked every time', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault, () => true)
-  const login = await vault.save(form)
-  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
-  const asked = promptOf(desk)
-  assert.equal(asked?.kind, 'change')
-  await desk.answer(asked.id, { type: 'now' })
-  assert.equal(await desk.allowChange(agent, login, 1), 'yes')
-  await desk.settlePassword(agent, login, true)
-  assert.equal(await desk.allowChange(agent, login, 1), 'waiting')
-})
-
-void test('an agent may go on creating accounts only on the site and in the folder allowed', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault)
-  const wanted = { origin: site, name: 'buyer', username: 'b@shop.test' }
-  assert.equal(await desk.allowNew(agent, wanted, 1), 'waiting')
-  await desk.answer(promptOf(desk)?.id ?? 0, { type: 'always' })
-  await desk.create(agent, { ...form, ...wanted })
-  desk.forget(agent.id)
-  assert.equal(await desk.allowNew(agent, wanted, 1), 'yes')
-  assert.equal(await desk.allowNew({ ...agent, folder: '~/other' }, wanted, 1), 'waiting')
-  assert.equal(await desk.allowNew(agent, { ...wanted, origin: 'https://b.test' }, 1), 'waiting')
-})
-
-void test('an account the site refused is forgotten', async () => {
-  const vault = new Vault(newPath(), cipher)
-  const desk = deskOf(vault)
-  await desk.settlePassword(agent, await desk.create(agent, form), false)
-  assert.equal(vault.list().length, 0)
-})
-
 void test('passwords made up have every kind of character and the length asked for', () => {
   for (let round = 0; round < 200; round++) {
     assert.match(
@@ -414,7 +549,7 @@ void test('a password is seen by its owner only, and leaves the clipboard', asyn
   assert.equal(await viewer.copy(id), false)
   assert.equal(copied, '')
   isOwner = true
-  assert.deepEqual(await viewer.see(id), { password: form.password, next: null })
+  assert.deepEqual(await viewer.see(id), { password: form.password, next: null, discarded: [] })
   assert.equal(await viewer.copy(id), true)
   assert.equal(asked, 3, 'seeing and then copying asks once')
   assert.equal(copied, form.password)

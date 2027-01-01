@@ -383,7 +383,7 @@ test('avoids duplicate host labels in accounts and filters across site and accou
     hasCode: false,
     byAgent: false,
     isChanging: false,
-    allowed: [],
+    isRefused: false,
   })
   const list = [
     makeLogin('1', 'Work', 'alice@work.test'),

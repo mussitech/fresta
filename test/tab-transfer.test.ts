@@ -366,6 +366,7 @@ function makeTransferWindow(
       tabs.releasedIds.push(tabId)
     },
     blockAgentCertificate: () => false,
+    openerOf: () => undefined,
   }
 
   const ctrl: FakeTransferWindow = {

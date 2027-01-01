@@ -15,7 +15,8 @@ import {
   type PermissionSessionLike,
 } from '../src/main/permissions.ts'
 import type { TabAccount } from '../src/main/profile-context.ts'
-import { LoginDesk, type LoginOwnerResolver } from '../src/main/vault/login-desk.ts'
+import { LoginDesk } from '../src/main/vault/login-desk.ts'
+import type { LoginOwnerResolver } from '../src/main/vault/prompt-targets.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import {
   WindowManager,
@@ -67,7 +68,7 @@ function setupDesk(t: TestContext) {
     }),
   )
   const files = new Set<string>()
-  const desk = new LoginDesk(vault, noop, noop, () => false, {
+  const desk = new LoginDesk(vault, noop, noop, () => 'ask', {
     takesFiles: (origin) => files.has(origin),
     takeFiles: (origin) => void files.add(origin),
   })
@@ -194,7 +195,7 @@ void test('LoginDesk isolates prompts/offers/drafts per window, anchors tabless 
   )
   tabOwners.delete(20)
   desk.dropForTab(20)
-  assert.equal(await filesP, 'no')
+  assert.equal(await filesP, 'closed')
   assert.equal(desk.promptFor(2, resolveOwner, focused), null)
   assert.equal(await desk.answer(p1.id, { type: 'now' }, { windowId: 1 }), true)
   assert.equal(await useP, 'yes')
@@ -224,7 +225,7 @@ void test('LoginDesk isolates prompts/offers/drafts per window, anchors tabless 
   assert.equal(desk.draftFor(2)?.name, 'sales')
   desk.dropForWindow(2, (tabId) => tabOwners.get(tabId) === 2)
   assert.equal(desk.draftFor(2), null)
-  assert.equal(await reqP, 'no')
+  assert.equal(await reqP, 'closed')
 })
 
 void test('LoginDesk.save blocks cross-window TOCTOU, keeps concurrent drafts isolated, and settles denied saves immediately', async (t) => {
@@ -253,24 +254,23 @@ void test('LoginDesk.save blocks cross-window TOCTOU, keeps concurrent drafts is
   assert.equal(desk.draftFor(1)?.name, 'sales')
   assert.equal(desk.draftFor(2)?.name, 'billing')
 
-  // Completing Window 1's save grants ONLY Agent A and preserves Window 2's draft for Agent B.
+  // Completing Window 1's save lets the site and preserves Window 2's draft for Agent B.
   gate.resolve(undefined)
   assert.equal(await saveWin1, true)
   const savedA = vault.list('https://crm.test')[0]
   assert.ok(savedA)
-  assert.equal(vault.isAllowed(savedA.id, agentA), true)
-  assert.equal(vault.isAllowed(savedA.id, agentB), false)
+  assert.equal(vault.isSiteAllowed('https://crm.test', 'sign-in'), true)
   assert.equal(await reqA, 'yes')
   assert.equal(desk.draftFor(1), null)
   assert.equal(desk.draftFor(2)?.name, 'billing')
 
-  // Saving Window 2's draft with allowAgent=false settles Agent B immediately as 'no'.
+  // Saving Window 2's draft without the option settles Agent B for this time only.
   assert.equal(await desk.save(formB, false, { consumeDraft: true, windowId: 2 }), true)
   assert.equal(desk.draftFor(2), null)
-  assert.equal(await reqB, 'no')
+  assert.equal(await reqB, 'yes')
   const savedB = vault.list('https://pay.test')[0]
   assert.ok(savedB)
-  assert.equal(vault.isAllowed(savedB.id, agentB), false)
+  assert.equal(vault.isSiteAllowed('https://pay.test', 'sign-in'), false)
 
   // Direct callers omitting windowId fall back to windowId = 0 consistently between answer() and save().
   const formZero = form('https://zero.test', 'zero', 'z@zero.test', 'pass-z')
@@ -314,7 +314,7 @@ void test('LoginDesk preserves colliding targets on tab close, handles answer-ca
   desk.dropForTab(20)
   gate.resolve(undefined)
   assert.equal(await answering, false)
-  assert.equal(await raceP, 'no')
+  assert.equal(await raceP, 'closed')
 
   // Cancelling request() mid-answer drops any newly created draft without refusing, and skips vault.allow on fill.
   const moreReq = desk.request(agentB, form('https://more.test', 'ops', 'o@m.test'), 60_000, {
@@ -325,7 +325,7 @@ void test('LoginDesk preserves colliding targets on tab close, handles answer-ca
   const moreAnswering = desk.answer(morePrompt.id, { type: 'now' }, answerOpt(2))
   desk.dropForTab(20)
   assert.equal(await moreAnswering, false)
-  assert.equal(await moreReq, 'no')
+  assert.equal(await moreReq, 'closed')
   assert.equal(desk.draftFor(2), null)
 
   const fillReq = desk.request(agentB, form('https://more.test', 'ops', 'o@m.test'), 60_000, {
@@ -336,13 +336,13 @@ void test('LoginDesk preserves colliding targets on tab close, handles answer-ca
   const fillGate = pauseNextSave()
   const fillAnswering = desk.answer(
     fillPrompt.id,
-    { type: 'fill', username: 'o@m.test', password: 'pw' },
+    { type: 'fill', username: 'o@m.test', password: 'pw', allowAgents: true },
     answerOpt(2),
   )
   desk.dropForTab(20)
   fillGate.resolve(undefined)
   assert.equal(await fillAnswering, false)
-  assert.equal(await fillReq, 'no')
+  assert.equal(await fillReq, 'closed')
   const savedFill = vault.list('https://more.test')[0]
   assert.ok(savedFill)
   assert.equal(vault.isAllowed(savedFill.id, agentB), false)
@@ -369,7 +369,7 @@ void test('LoginDesk preserves colliding targets on tab close, handles answer-ca
   assert.equal(desk.draftFor(2)?.name, 'acc-b')
   desk.forget(agentB.id)
   assert.equal(desk.draftFor(2), null)
-  assert.equal(await reqB, 'no')
+  assert.equal(await reqB, 'closed')
 })
 
 interface FakeTabPage extends TabPageLike<{ readonly name: string }> {
@@ -493,6 +493,7 @@ function makeWin(
       tabs.releasedIds.push(tabId)
     },
     blockAgentCertificate: () => false,
+    openerOf: () => undefined,
   }
   const ctrl: FakeHostedWindow = {
     id,

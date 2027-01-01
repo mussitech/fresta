@@ -1,8 +1,8 @@
 import { useId } from 'react'
 import type { AgentState } from '../shared/agents.ts'
 import {
+  AGENT_ACCOUNT_LEVELS,
   AGENT_ATTENTION_MODES,
-  type AgentAccounts,
   type AgentAttentionMode,
   type Settings,
 } from '../shared/settings.ts'
@@ -12,7 +12,6 @@ import { BELL, KEY, VOLUME, VOLUME_OFF } from './icons.tsx'
 import { Segments } from './Segments.tsx'
 import { useText } from './text.ts'
 
-const ACCESS: readonly AgentAccounts[] = ['ask', 'allow']
 const ATTENTION_MODES: readonly AgentAttentionMode[] = AGENT_ATTENTION_MODES
 
 /** How Fresta gets the person's attention when an agent needs input or approval. */
@@ -74,14 +73,14 @@ function Attention({ settings }: { settings: Settings }) {
   )
 }
 
-/** Whether agents stop to ask; the only way for one that works with nobody around. */
+/** What agents stop to ask; the only way for one that works with nobody around. */
 function Access({ settings }: { settings: Settings }) {
   const { agents: words } = useText()
   const accessHintId = useId()
   const { agentAccounts } = settings
   return (
     <section className="card">
-      <div className="setting">
+      <div className="setting setting-attention">
         <span className="app-icon">{KEY}</span>
         <span>
           {words.savedAccounts}
@@ -91,7 +90,7 @@ function Access({ settings }: { settings: Settings }) {
           label={words.savedAccounts}
           describedBy={accessHintId}
           name="agent-accounts"
-          options={ACCESS.map((value) => ({ value, text: words.access[value] }))}
+          options={AGENT_ACCOUNT_LEVELS.map((value) => ({ value, text: words.access[value] }))}
           value={agentAccounts}
           onPick={(value) => {
             void window.browser.run({

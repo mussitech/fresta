@@ -103,7 +103,7 @@ import type { TabDragStartInput, TabDragTabMeta } from './tab-drag.ts'
 import { Tabs, type TransferredTab } from './tabs.ts'
 import type { TabTransferDestination } from './window-manager.ts'
 import { MAX_CSV_BYTES, parsePasswordCsv } from './vault/csv.ts'
-import type { LoginPromptTarget } from './vault/login-desk.ts'
+import type { LoginPromptTarget } from './vault/prompt-targets.ts'
 import { LoginFiller } from './vault/login-filler.ts'
 import { systemCipher } from './vault/system-cipher.ts'
 
@@ -666,7 +666,7 @@ export class WindowController {
               const account =
                 accountId === null
                   ? undefined
-                  : (this.profile.vault.list().find((item) => item.id === accountId) ?? {
+                  : (this.profile.vault.find(accountId) ?? {
                       id: accountId,
                       name: texts().common.account,
                     })
@@ -1007,6 +1007,7 @@ export class WindowController {
       prompt: this.#permissionPrompt(),
       siteRules: permissions.rules,
       logins: vault.list(),
+      agentPermissions: vault.permissions(),
       sites: vault.sites(),
       accountsOpen: vault.isOpen,
       loginPrompt: this.#loginPrompt(),
@@ -2412,11 +2413,11 @@ export class WindowController {
         }
         return
       case 'save-site':
-        await vault.saveSite(command.site, command.address)
+        await desk.saveSite(command.site, command.address)
         this.#host.publishProfile(this.profile.id)
         return
       case 'remove-login': {
-        await removeLogin(vault, command.id, (type) => {
+        await removeLogin(desk, command.id, (type) => {
           this.#erased(type)
         })
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
@@ -2445,13 +2446,13 @@ export class WindowController {
         }
         return
       }
-      case 'revoke-login':
-        await desk.revoke(command.id, command.agent)
+      case 'remove-agent-permission':
+        await desk.removePermission(command.id)
         this.#erased(command.type)
         this.#host.publishProfile(this.profile.id)
         return
       case 'open-login': {
-        const login = vault.list().find(({ id }) => id === command.id)
+        const login = vault.find(command.id)
         if (!login) return
         this.#leaveSettings()
         this.tabs.open(login.origin, login)

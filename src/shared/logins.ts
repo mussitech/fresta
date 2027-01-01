@@ -11,6 +11,8 @@ export interface SeenPassword {
   password: string
   /** A newer one, which the site may have or not. */
   next: string | null
+  /** Others, put aside by an agent or a sign-in: the site may have one of them. */
+  discarded: string[]
 }
 
 /** What may be known about an account without asking its owner. */
@@ -26,8 +28,35 @@ export interface LoginInfo {
   byAgent: boolean
   /** A new password waits until the site takes it; the old one is still in use. */
   isChanging: boolean
-  /** The agents that use it without asking, as "Claude in ~/my-project". */
-  allowed: string[]
+  /** The agent that created it said the site did not. */
+  isRefused: boolean
+}
+
+export type AgentAction = 'sign-in' | 'create'
+
+/** Something the person said agents may go on doing. It never holds a username or a secret. */
+export interface AgentPermission {
+  /** What `remove-agent-permission` takes. */
+  id: string
+  origin: string
+  action: AgentAction
+  /** Null for every agent; otherwise the one program and folder, as "Claude in ~/my-project". */
+  agent: string | null
+  /** The account it is limited to; null for the whole site. */
+  account: { id: string; name: string } | null
+  /** When it was given; null for one from before dates were kept. */
+  at: number | null
+}
+
+/** The permissions to show with an account: its own, and those of its whole site. */
+export function permissionsToUse(
+  permissions: readonly AgentPermission[],
+  login: Pick<LoginInfo, 'id' | 'origin'>,
+): AgentPermission[] {
+  return permissions.filter(
+    ({ origin, account }) =>
+      origin === login.origin && (account === null || account.id === login.id),
+  )
 }
 
 /** The usual environments, in order; any other name works too. */
@@ -105,7 +134,7 @@ export type LoginAnswer =
   /** The account just used; without a nickname it gets one from its username. */
   | { type: 'save'; username: string; name: string }
   /** The account an agent asked for. */
-  | { type: 'fill'; username: string; password: string }
+  | { type: 'fill'; username: string; password: string; allowAgents: boolean }
 
 /** The nickname of an account that was not given one. */
 export const nicknameOf = (username: string, origin: string): string =>

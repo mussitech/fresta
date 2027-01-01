@@ -220,7 +220,7 @@ void test('erasing history takes the past of unproven tabs, and names them while
 void test('each removal reports its old file when it is not a proven copy', (t) => {
   const reports: [BrowserCommand['type'], string][] = [
     ['remove-login', 'accounts'],
-    ['revoke-login', 'accounts'],
+    ['remove-agent-permission', 'accounts'],
     ['remove-download', 'downloads.json'],
     ['clear-downloads', 'downloads.json'],
     ['forget-permission', 'permissions.json'],

@@ -63,13 +63,34 @@ Each tool describes itself to the agent. The definitions are in
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
   its own: signing in or out there changes no other tab. It is gone when the browser closes.
-- An agent asks before it uses an account for the first time. The person can allow it once or always,
-  for that program in that project folder, and take it back in Settings, **Accounts**.
-- To let every agent use every saved account without asking, choose **Always allow** in Settings,
-  **Agents**. An agent that works with nobody around needs this, or an account you already allowed always.
+- An agent asks before it signs in with a saved account. **Just this time** is one sign-in, two-step and
+  2FA included, by the agent that asked; one that does not finish can be tried again for five minutes.
+  With `open_tab` and `as` it covers one tab and the sign-in in it.
+  **Always on this site** is for every agent and project, and every account of that site, also ones saved
+  later.
 - An agent can create an account, or change a password, without seeing one: the browser makes it up, fills
-  it in and saves it. The person allows it once per site, or always; changing the password of an account
-  they saved themselves is asked every time. The old password stays until the site takes the new one.
+  it in and saves it. It asks first: **Just this time** is one new account, which that agent may then sign
+  in to; **Always on this site** lets every agent create accounts there and sign in to the ones agents
+  created. Changing the password of an account you saved yourself is asked every time, and a yes lasts
+  five minutes or until the site takes or refuses the new password. The old one stays until then, and only the agent
+  that changed it can confirm it. A sign-in that works settles it when it shows which one the site has; the
+  new one is dropped on a refusal only once that agent is gone, and once refused, sign-ins try the old one
+  first. Fresta does not throw away a password you did
+  not type or import: when another takes its place, or a change is not confirmed, it is put aside and shows
+  with the saved one. One it cannot tell about, saved by an earlier version or typed when Fresta already
+  had it, is treated the same. Your own password goes when you replace it yourself. An account keeps up to
+  ten of them, and agents stop getting new ones at nine, so that what you type still fits; then remove the
+  account and save it again. A "no" to
+  creating an account holds for five minutes on
+  that site, whatever nickname comes next. Typing a password into an account an agent created makes it
+  yours, and ends the permissions given for that account.
+- Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
+  account (**Sign in**), or also creating accounts (**Sign in and create**). An agent that works with
+  nobody around needs one of the last two, or an "always" you already gave. Whoever had **Always allow**
+  in 1.1.0 is on **Sign in**.
+- Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
+  for. What lets agents use an account is listed when you edit it, in Settings, **Accounts**, where you
+  can remove it. The permission to create accounts on a site shows with every account of that site.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file or you chose
   **Always here** for that site (which you can take back in Settings, **Privacy**).
 - Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive

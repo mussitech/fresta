@@ -24,8 +24,9 @@ export interface Credentials {
 
 /** Where a sign-in stopped. */
 export type SignIn =
-  | { end: 'done' }
-  | { end: 'needs-code' }
+  /** `withoutPassword`: it got there with no password typed, so it proves none. */
+  | { end: 'done'; withoutPassword?: true }
+  | { end: 'needs-code'; withoutPassword?: true }
   | { end: 'needs-username' }
   | { end: 'email-sent' }
   | { end: 'no-form' }
@@ -97,7 +98,9 @@ export async function signInSites(
 export async function signIn(hands: Hands, credentials: Credentials): Promise<SignIn> {
   const flow = new Flow(hands, credentials)
   try {
-    return await flow.run()
+    const result = await flow.run()
+    const isIn = result.end === 'done' || result.end === 'needs-code'
+    return isIn && !flow.typedPassword ? { ...result, withoutPassword: true } : result
   } finally {
     // Some sites keep the form, hidden or disabled: "show password" would then reveal it.
     await flow.clear().catch(() => undefined)
@@ -220,6 +223,10 @@ class Flow {
     if (form) return { end: 'no-form' }
     if (given.has('password') || given.has('code')) return { end: 'done' }
     return { end: password === '' && given.has('username') ? 'email-sent' : 'no-form' }
+  }
+
+  get typedPassword(): boolean {
+    return this.#given.has('password')
   }
 
   async clear(): Promise<void> {

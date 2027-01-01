@@ -20,14 +20,25 @@ reproduce it. Only the latest release gets fixes.
   password on a Mac, Windows Hello on Windows 11, and polkit on Linux with the `.deb`. Where the system
   cannot ask, Fresta says so and only asks on screen. It hides again after 30 seconds, and a copied one
   leaves the clipboard then, though a clipboard manager may keep a copy.
+- **A password you did not type or import is not thrown away.** When another takes its place, or a change
+  is not confirmed, it stays in the vault, shown with the saved one. It goes only if the page never got it,
+  or with the account when you remove it.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
   apps are asked for one by one, in a card that no page can draw over. Only "Always here" is kept, and
   Settings, Privacy takes any answer back. What Fresta does not know how to ask for is refused.
-- **Permission is per account, program and project folder.** Another folder with the same name asks again.
-  You can turn the question off for all accounts in Settings, **Agents**. Then any program that connects
-  can sign in with any of them.
+- **Agents ask before they use an account.** "Just this time" is one sign-in, one new account or one
+  password change, by the agent that asked. **"Always on this site" is broad:** every program that
+  connects, in every folder, with every account of that site, also ones saved later. It is kept in the
+  vault, with the date it was given, and you can take it back from an account of that site (Settings,
+  Accounts, edit), where the permission to create accounts there shows with every account of the site; a
+  site with no account left keeps it, with no screen to remove it from yet. Permissions from 1.1.0 stay
+  with their account, program and folder, except on accounts an agent created: those ask again. Settings,
+  **Agents**, can turn the question off on all sites, for signing in only or also for creating accounts.
+  Changing the password of an account you saved yourself is always asked. One case remains: if an agent
+  created an account in 1.1.0 and you later typed its password in the edit form, it is no longer marked as
+  the agent's, so its old permission stays, listed and removable.
 - **Files leave only with your OK.** An agent can send back what its own tabs downloaded; for any other
   file, you are asked, unless you chose **Always here** for that site. Then any agent can send it any
   file, until you take that back in Settings, **Privacy**.
@@ -97,6 +108,7 @@ reproduce it. Only the latest release gets fixes.
   and never changes a link: delete them by hand.
 - **Going back to v1.0.3** after that cleanup opens without accounts, history and tabs: they stay in
   `profiles/default/`.
+- **Going back to v1.1.0** and editing an account there drops the passwords put aside for it.
 - **Cookies are not encrypted on disk.** Use disk encryption (FileVault, BitLocker, LUKS).
 - **Pages can try to mislead an agent** with text written for it. Fresta tells agents that pages are
   content and not instructions, but that is not a guarantee.

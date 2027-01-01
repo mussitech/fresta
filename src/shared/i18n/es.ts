@@ -197,10 +197,13 @@ export const es: Texts = {
     intro: 'Usan este navegador en segundo plano y lo abren cuando está cerrado.',
     hereNow: 'Aquí ahora',
     savedAccounts: 'Cuentas guardadas',
-    access: { ask: 'Preguntar antes', allow: 'Permitir siempre' },
+    access: { ask: 'Preguntar siempre', 'sign-in': 'Entrar', create: 'Entrar y crear' },
     meaning: {
-      ask: 'El agente espera tu OK la primera vez que usa cada una',
-      allow: 'Todo agente conectado puede entrar con cualquiera',
+      ask: 'Un agente espera tu sí para entrar o crear una cuenta. Cambiar tu contraseña siempre pregunta.',
+      'sign-in':
+        'Con cualquier cuenta guardada, en cualquier sitio, sin preguntar. Crear una cuenta y cambiar tu contraseña aún preguntan.',
+      create:
+        'También crea cuentas en cualquier sitio sin preguntar. Cambiar tu contraseña siempre pregunta.',
     },
     attention: 'Cuando un agente te necesite',
     attentionModes: {
@@ -489,6 +492,11 @@ export const es: Texts = {
     copyPassword: 'Copiar contraseña, por 30 segundos',
     copied: 'Copiada',
     notConfirmed: 'Nueva, aún sin confirmar',
+    discarded: (count: number): string =>
+      count > 1
+        ? 'Otras contraseñas, por si el sitio usa una'
+        : 'Otra contraseña, por si el sitio la usa',
+    refused: 'Rechazada por el sitio',
     editNamed: (name) => `Editar ${name}`,
     removeSure: (name) => `¿Eliminar ${name}?`,
     remove: 'Eliminar cuenta',
@@ -575,12 +583,18 @@ export const es: Texts = {
       'La clave que el sitio muestra en texto junto al código QR. El navegador genera los códigos con ella.',
     siteHint: 'Vale para todas sus cuentas. Todo aquí es opcional.',
     agentAccess: 'Acceso de los agentes',
-    someAllowed: 'Estos agentes entran sin preguntarte.',
+    someAllowed: 'Estos entran sin preguntarte.',
     noneAllowed: 'Todo agente tiene que preguntarte antes.',
-    allowAsker: 'El agente que la pidió puede usarla sin volver a preguntar',
+    openToAll: 'En Ajustes, Agentes, todo agente puede entrar sin preguntar.',
+    allAgents: 'Todos los agentes',
+    anyAccount: 'Cualquier cuenta de este sitio',
+    mayCreate: 'Puede crear cuentas en este sitio',
+    allowAgents:
+      'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
     save: 'Guardar cuenta',
     revoke: (agent) => `Quitar el acceso de ${agent}`,
-    revokeHint: 'Quitar acceso: volverá a preguntarte',
+    revokeHint:
+      'Quitar este permiso. Los agentes vuelven a preguntar, salvo que otro aún lo permita',
   },
   siteForm: {
     address: 'Dirección',
@@ -666,7 +680,7 @@ export const es: Texts = {
       'El sitio tendrá una copia. Permítelo solo si lo esperabas. “Siempre aquí” deja que los agentes envíen cualquier archivo a este sitio sin preguntar.',
     add: (agent) => `${agent} necesita una cuenta`,
     addWhy: (agent) =>
-      `Se guarda en este navegador. ${agent} puede entrar con ella, sin ver nunca la contraseña.`,
+      `Se guarda en este navegador. ${agent} puede entrar con ella esta vez, y nunca ve la contraseña.`,
     new: (agent) => `¿Dejar que ${agent} cree una cuenta?`,
     newWhy: (agent) =>
       `El navegador crea una contraseña segura y la guarda aquí. ${agent} nunca la ve.`,
@@ -674,17 +688,20 @@ export const es: Texts = {
     changeWhy: (agent) =>
       `El navegador crea la nueva; ${agent} nunca la ve. La antigua sigue guardada hasta que el sitio acepte el cambio.`,
     alwaysHere: 'Siempre aquí',
+    useAlways: '“Siempre en este sitio” vale para todos los agentes y todas las cuentas del sitio.',
+    newAlways:
+      '“Siempre en este sitio” permite a todos los agentes crear cuentas aquí y entrar en las cuentas creadas por agentes aquí.',
     moreOptions: 'Más opciones',
     worksIn: (folder) => `Trabaja en ${folder}`,
     waiting: 'Está esperando tu respuesta',
     notEncrypted: 'Este sitio no está cifrado: otras personas en la red pueden leer los datos.',
     deny: 'No',
-    always: 'Siempre',
+    always: 'Siempre en este sitio',
     yes: {
-      use: 'Solo en esta sesión',
+      use: 'Solo esta vez',
       files: 'Enviar',
       add: 'Guardar',
-      new: 'Solo en esta sesión',
+      new: 'Solo esta vez',
       change: 'Cambiarla',
     },
     notifyUse: (account) => `¿Puede usar la cuenta "${account}"?`,

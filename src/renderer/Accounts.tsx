@@ -6,6 +6,8 @@ import {
   type LoginForm,
   type LoginInfo,
   type SiteInfo,
+  permissionsToUse,
+  type AgentPermission,
 } from '../shared/logins.ts'
 import type { ImportPasswordsResult } from '../shared/types.ts'
 import { AccountForm } from './AccountForm.tsx'
@@ -96,6 +98,16 @@ function Password({ login, label }: { login: LoginInfo; label: string }) {
           <small>{words.notConfirmed}</small>
         </p>
       )}
+      {seen && seen.discarded.length > 0 && (
+        <p>
+          {seen.discarded.map((other) => (
+            <span key={other} className="seen-password">
+              {other}
+            </span>
+          ))}
+          <small>{words.discarded(seen.discarded.length)}</small>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </div>
   )
@@ -114,6 +126,7 @@ function Account({ login, host, onEdit }: AccountProps) {
             {hasPrimary ? primary : words.noUsername}
           </strong>
           {login.hasCode && <span className="chip badge-2fa">2FA</span>}
+          {login.isRefused && <span className="chip">{words.refused}</span>}
         </p>
         {secondary !== null && <p className="label account-sub">{secondary || words.noUsername}</p>}
       </div>
@@ -334,12 +347,14 @@ function Site({ site, accounts, onEdit, onConfigure }: SiteProps) {
 interface Props {
   isOpen: boolean
   logins: LoginInfo[]
+  permissions: AgentPermission[]
+  isOpenToAll: boolean
   sites: SiteInfo[]
   /** An account an agent asked for. */
   draft: LoginForm | null
 }
 
-export function Accounts({ isOpen, logins, sites, draft }: Props) {
+export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAll }: Props) {
   const { accounts: words, common, siteForm } = useText()
   const [chosen, setChosen] = useState<LoginForm | null>(null)
   const [configured, setConfigured] = useState<SiteInfo | null>(null)
@@ -423,7 +438,9 @@ export function Accounts({ isOpen, logins, sites, draft }: Props) {
           key={`${form.origin} ${form.name}`}
           start={form}
           sites={sites}
-          allowed={saved?.allowed ?? []}
+          permissions={saved ? permissionsToUse(permissions, saved) : []}
+          isByAgent={saved?.byAgent === true}
+          isOpenToAll={isOpenToAll}
           isAsked={draft !== null}
           onClose={close}
         />

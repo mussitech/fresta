@@ -687,7 +687,7 @@ const TOOL_PARSERS: ToolParsers = {
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,
-  fillNewPassword: (value) => value === true,
+  fillNewPassword: (value) => (value === null ? null : value === true),
   clearLogin: () => undefined,
   veil: () => undefined,
   unveil: () => undefined,
@@ -1156,7 +1156,10 @@ export class PageFrames {
     try {
       return await invoke(false)
     } catch (error: unknown) {
-      if (options.expectedLoaderId !== undefined || !isStaleContextError(error, name)) throw error
+      // A fill of a new password may have written before the error, and a second one, in the page
+      // that came after, would answer that nothing was.
+      const isOnce = options.expectedLoaderId !== undefined || name === 'fillNewPassword'
+      if (isOnce || !isStaleContextError(error, name)) throw error
       this.#evictWorld(frame.session, frame.id)
       return invoke(true)
     }

@@ -234,10 +234,13 @@ export const en = {
     intro: 'They use this browser in the background, and open it when it is closed.',
     hereNow: 'Here now',
     savedAccounts: 'Saved accounts',
-    access: { ask: 'Ask me first', allow: 'Always allow' },
+    access: { ask: 'Ask me first', 'sign-in': 'Sign in', create: 'Sign in and create' },
     meaning: {
-      ask: 'An agent waits for your OK the first time it uses each one',
-      allow: 'Every connected agent can sign in with all of them',
+      ask: 'An agent waits for your OK to sign in or create an account. Changing your password always asks.',
+      'sign-in':
+        'Any saved account, on any site, without asking. Creating one and changing your password still ask.',
+      create:
+        'Also creates accounts on any site without asking. Changing your password always asks.',
     },
     attention: 'When an agent needs you',
     attentionModes: {
@@ -521,6 +524,11 @@ export const en = {
     copyPassword: 'Copy password, for 30 seconds',
     copied: 'Copied',
     notConfirmed: 'New, not confirmed yet',
+    discarded: (count: number): string =>
+      count > 1
+        ? 'Other passwords, in case the site uses one'
+        : 'Another password, in case the site uses it',
+    refused: 'Refused by the site',
     editNamed: (name: string) => `Edit ${name}`,
     removeSure: (name: string) => `Remove ${name}?`,
     remove: 'Remove account',
@@ -608,12 +616,16 @@ export const en = {
       'The key a site shows as text next to the QR code. The browser makes the codes from it.',
     siteHint: 'Shared by all its accounts. Everything here is optional.',
     agentAccess: 'Agent access',
-    someAllowed: 'These agents sign in without asking you.',
+    someAllowed: 'These sign in without asking you.',
     noneAllowed: 'Every agent has to ask you first.',
-    allowAsker: 'The agent that asked can use it without asking again',
+    openToAll: 'Settings, Agents lets every agent sign in without asking.',
+    allAgents: 'All agents',
+    anyAccount: 'Any account of this site',
+    mayCreate: 'May create accounts on this site',
+    allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',
     revoke: (agent: string) => `Remove access of ${agent}`,
-    revokeHint: 'Remove access: it will ask you again',
+    revokeHint: 'Remove this permission. Agents ask again unless something else still allows it',
   },
   siteForm: {
     address: 'Address',
@@ -698,7 +710,7 @@ export const en = {
       'The site will have a copy. Allow it only if you expected this. “Always here” lets agents send any file to this site without asking.',
     add: (agent: string) => `${agent} needs an account`,
     addWhy: (agent: string) =>
-      `It is saved in this browser. ${agent} can sign in with it, and never sees the password.`,
+      `It is saved in this browser. ${agent} can sign in with it this time, and never sees the password.`,
     new: (agent: string) => `Let ${agent} create an account?`,
     newWhy: (agent: string) =>
       `The browser makes up a strong password and saves it here. ${agent} never sees it.`,
@@ -706,17 +718,20 @@ export const en = {
     changeWhy: (agent: string) =>
       `The browser makes up the new one; ${agent} never sees it. The old one stays saved until the site takes the change.`,
     alwaysHere: 'Always here',
+    useAlways: '“Always on this site” covers every agent and every account of this site.',
+    newAlways:
+      '“Always on this site” lets every agent create accounts here, and sign in to the accounts agents created here.',
     moreOptions: 'More options',
     worksIn: (folder: string) => `It works in ${folder}`,
     waiting: 'It is waiting for your answer',
     notEncrypted: 'This site is not encrypted: others on the network can read it.',
     deny: 'Don’t allow',
-    always: 'Always allow',
+    always: 'Always on this site',
     yes: {
-      use: 'Allow this session',
+      use: 'Just this time',
       files: 'Send',
       add: 'Save',
-      new: 'Allow this session',
+      new: 'Just this time',
       change: 'Change it',
     },
     notifyUse: (account: string) => `Can it use the account "${account}"?`,

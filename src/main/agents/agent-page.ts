@@ -1818,7 +1818,7 @@ export class AgentPage {
     return (await newPasswordForm(this.#frames, isChange))?.view ?? null
   }
 
-  fillNewPassword(password: NewPassword): Promise<boolean> {
+  fillNewPassword(password: NewPassword): Promise<boolean | null> {
     return fillNewPassword(this.#hands(), password)
   }
 
