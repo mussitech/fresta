@@ -15,7 +15,7 @@ import type { Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
 import { AgentError } from './agent-error.ts'
 import { AgentPage, type AgentWebContents } from './agent-page.ts'
-import { ApprovedFiles, fileToSend, type SentFile } from './approved-files.ts'
+import { ApprovedFiles, contentStamp, fileToSend } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
 import {
   formatClickResult,
@@ -565,16 +565,23 @@ export class ToolRunner {
   }
 
   /**
-   * The paths to hand to the page. What the agent downloaded can go back out; for any other file the
-   * person decides, and what they approved is sent as it was then.
+   * The paths to hand to the page. With the question off for the site, the files themselves. Else
+   * copies of approved content: what the agent downloaded, while it is as it arrived, and for any
+   * other file what the person is asked about.
    */
-  async #toSend(agent: Agent, origin: string, files: SentFile[], tabId?: number) {
-    const asked = files.filter(({ path }) => !agent.hasDownloaded(path))
-    const asTheyAre = files.map(({ path }) => path)
-    if (asked.length === 0 || this.#desk.maySend(origin)) return asTheyAre
+  async #toSend(agent: Agent, origin: string, paths: string[], tabId?: number) {
+    if (this.#desk.maySend(origin)) return paths
+    const files = await Promise.all(
+      paths.map(async (path) => ({ path, stamp: await contentStamp(path) })),
+    )
+    const own = await Promise.all(
+      files.map(async ({ path, stamp }) => stamp === (await agent.downloadStamp(path))),
+    )
+    const asked = files.filter((_, index) => !own[index])
+    if (asked.length === 0) return this.#approved.copy(files)
     if (HIDDEN) {
       throw new AgentError(
-        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded can be sent.',
+        'Nobody can see this hidden browser to allow it. Only files that your own tabs downloaded, and that did not change since, can be sent.',
       )
     }
     const outcome = await this.#desk.allowFiles(
@@ -588,8 +595,7 @@ export class ToolRunner {
       throw new AgentError('The person has not answered yet. Call this again to keep waiting.')
     }
     if (outcome !== 'yes') throw new AgentError(CLOSED)
-    const copies = await this.#approved.copy(asked)
-    return files.map((file) => copies[asked.indexOf(file)] ?? file.path)
+    return this.#approved.copy(files)
   }
 
   #tabOf(agent: Agent, wanted?: number): number {
@@ -1021,7 +1027,10 @@ export class ToolRunner {
             : 'the person did not allow it, cancelled it or did not answer. Do not try again unless they ask.'
         throw new AgentError(`"${refused.name}" was not downloaded: ${why}`)
       }
-      return `Downloaded to ${agent.takeDownload() ?? ''}`
+      const path = agent.takeDownload() ?? ''
+      // The path is told only once what arrived there is on record.
+      await agent.downloadStamp(path)
+      return `Downloaded to ${path}`
     },
     page_problems: async (agent, { tab }) => {
       const page = this.#pageOf(agent, this.#tabOf(agent, tab))

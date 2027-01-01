@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { registerHooks } from 'node:module'
@@ -16,7 +18,7 @@ import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import { Agent } from '../src/main/agents/agents.ts'
-import { ApprovedFiles, fileToSend } from '../src/main/agents/approved-files.ts'
+import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
@@ -524,8 +526,10 @@ void test('B1 B5 B7: an upload is asked about for the frame, and the page gets a
   assert.ok(typeof shown === 'object' && shown !== null && 'origin' in shown && 'paths' in shown)
   assert.deepEqual([shown.origin, shown.paths], [frame, [theirs]])
   const [[first, second] = []] = given
-  assert.equal(first, downloaded, 'its own download goes as it is')
+  assert.ok(first !== undefined && first !== downloaded, 'its own download goes as a copy too')
   assert.ok(second !== undefined && second !== theirs)
+  writeFileSync(downloaded, 'swapped after the page got it')
+  assert.equal(readFileSync(first, 'utf8'), 'its own')
   writeFileSync(theirs, 'swapped after the yes')
   assert.equal(readFileSync(second, 'utf8'), 'approved')
 })
@@ -535,6 +539,19 @@ void test('B6: a file swapped or turned into a link after the question is not se
   const approved = new ApprovedFiles(join(dir, 'copies'))
   const secret = join(dir, 'secret')
   writeFileSync(secret, 'secret')
+  const first = join(dir, 'first')
+  writeFileSync(first, 'fine')
+  const approve = async (path: string) => ({
+    path: await fileToSend(path),
+    stamp: await contentStamp(path),
+  })
+  // New dates, as opening a file to look at it gives it on macOS, are no new content.
+  writeFileSync(secret, 'secret')
+  const looked = await approve(secret)
+  utimesSync(secret, new Date(0), new Date(0))
+  const [copy = ''] = await approved.copy([looked])
+  assert.equal(readFileSync(copy, 'utf8'), 'secret')
+  approved.clear()
   for (const swap of [
     (path: string) => {
       writeFileSync(path, 'SHOWN')
@@ -547,10 +564,33 @@ void test('B6: a file swapped or turned into a link after the question is not se
     const path = join(dir, 'shown')
     rmSync(path, { force: true })
     writeFileSync(path, 'shown')
-    const file = await fileToSend(path)
+    const files = [await approve(first), await approve(path)]
     swap(path)
-    await assert.rejects(approved.copy([file]), /changed after the person was asked/)
+    await assert.rejects(approved.copy(files), /changed, so it was not sent/)
+    assert.deepEqual(readdirSync(join(dir, 'copies')), [], 'no part of a copy stays')
   }
+})
+
+void test('A1: a download written over after it arrived is asked about', async (t) => {
+  const { call, agent } = setup(t)
+  const path = join(folder(t), 'export.csv')
+  writeFileSync(path, 'its own')
+  agent.addDownload(path)
+  await call('wait_for_download', {})
+  writeFileSync(path, 'private')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  await call('open_tab', { url: site })
+  const result = await call('upload_files', { ref: 1, paths: [path] })
+  assert.deepEqual([result.isError, result.asked], [true, ['files']], result.text)
+})
+
+void test('A2: a relative path is refused before any question', async (t) => {
+  const { call } = setup(t)
+  await call('open_tab', { url: site })
+  // It is there from the folder this test runs in, which is not the one of the agent.
+  const result = await call('upload_files', { ref: 1, paths: ['package.json'] })
+  assert.deepEqual([result.isError, result.asked], [true, []])
+  assert.match(result.text, /not an absolute path/)
 })
 
 void test('B8: a missing file, a folder or no access is said before any question', async (t) => {

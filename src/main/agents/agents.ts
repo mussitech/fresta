@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
+import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
 const KEPT_ENTRIES = 100
@@ -24,7 +25,8 @@ export class Agent {
   readonly #downloads: string[] = []
   /** The downloads it does not get, still to be told. */
   #refused: { name: string; why: NotDownloaded }[] = []
-  readonly #downloaded = new Set<string>()
+  /** What each download held when it arrived; nothing when it could not be read. */
+  readonly #downloaded = new Map<string, Promise<string | undefined>>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
   #paused = false
@@ -162,7 +164,10 @@ export class Agent {
 
   addDownload(path: string): void {
     this.#downloads.push(path)
-    this.#downloaded.add(path)
+    this.#downloaded.set(
+      path,
+      contentStamp(path).catch(() => undefined),
+    )
     this.#changed()
   }
 
@@ -170,9 +175,9 @@ export class Agent {
     return this.#downloads.length > 0 || this.#refused.length > 0
   }
 
-  /** Whether the file came from one of its own tabs. */
-  hasDownloaded(path: string): boolean {
-    return this.#downloaded.has(path)
+  /** The content one of its own tabs downloaded to that path; nothing for any other file. */
+  downloadStamp(path: string): Promise<string | undefined> {
+    return this.#downloaded.get(path) ?? Promise.resolve(undefined)
   }
 
   takeDownload(): string | undefined {
