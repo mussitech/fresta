@@ -661,7 +661,7 @@ export class Downloads {
       askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
       // Who drives a page, and where an agent sent it, went with the profile.
-      { ofMove: () => undefined, awaits: () => false, now: () => ({ by: 'unknown' }) },
+      { ofMove: () => undefined, now: () => ({ by: 'unknown' }) },
     )
     if (start.by !== 'person') {
       item.cancel()

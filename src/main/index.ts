@@ -763,7 +763,6 @@ function startApp(): void {
           const agent = target.tools?.moveOf(pageId, url, asking)
           return agent === undefined ? undefined : authorOf(agent, find)
         },
-        awaits: (pageId, url) => target.tools?.awaits(pageId, url) ?? false,
         now: (pageId) => authorOf(target.tools?.driverOf(pageId), find),
       },
       partition,

@@ -1287,7 +1287,6 @@ async function browser(t: TestContext) {
       const by = runner.moveOf(id, url, asking)
       return by === undefined ? undefined : authorOf(by, find)
     },
-    awaits: (id, url) => runner.awaits(id, url),
     now: authorNow,
   }
   return {
@@ -1375,7 +1374,6 @@ async function movedTab(t: TestContext) {
         const by = runner.moveOf(id, address, asking)
         return by === undefined ? undefined : authorOf(by, find)
       },
-      awaits: (id, address) => runner.awaits(id, address),
       now: (id) => authorOf(runner.driverOf(id), find),
     }).by
   /** A new document begins to load: by the browser itself, or by a page. */
@@ -1675,14 +1673,23 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
-    'nor when the person presses in the tab again before their file comes',
+    'nor by what a frame goes back to, which may be what the move brings',
     'person',
     async (m) => {
-      await m.go('reload')
-      m.request(m.file, site)
-      m.download(m.file, site)
-      m.press()
-      return m.download(m.file, site)
+      await m.go('back')
+      m.loads(`${site}/framed`, 'browser', false)
+      m.request(`${site}/framed`, site)
+      m.download(`${site}/framed`, site)
+      return m.download(`${site}/framed`, site)
+    },
+  ],
+  [
+    "the agent's request, which names no page, does not speak for what a press started",
+    'person',
+    async (m) => {
+      await m.go()
+      m.sends()
+      return m.download(m.file, site, true)
     },
   ],
   [

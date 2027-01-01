@@ -17,11 +17,12 @@
  * 1. Unknown, when a request of that tab was dropped to keep the list short and none of the person's
  *    from the starter the download names is left.
  * 2. A request from that starter: the person's, or else one asked for as a download and not as a page.
- *    The person's always comes first. While the address an agent sent the tab to has no request, the
- *    person's is not used up: the file may be what that move brings, with the person's still to come.
- *    So an agent's file can be the person's, also each later one asked for while their request is open.
+ *    The person's always comes first, and a file that may be what an agent's move brings (3) does not
+ *    use it up: the person's own may be still to come. So an agent's file can be the person's, also
+ *    each later one asked for while their request is open.
  * 3. The agent whose move of the tab it answers, whoever pressed in the page since: `AgentMoves`.
- * 4. Any other request of its page and address.
+ * 4. Any other request of its page and address. But a file that a press started, and that names its
+ *    starter, takes no agent's request that does not name it: that one did not start it.
  * 5. Whoever drives the page as it arrives: no request is seen for `blob:`, `data:`, or what a service
  *    worker answers.
  *
@@ -139,11 +140,6 @@ export class AgentMoves {
     return isAnswer ? move.agent : undefined
   }
 
-  /** Whether the address the agent sent the tab to has yet to be asked of the network. */
-  awaits(tab: number, url: string): boolean {
-    return this.#moves.get(tab)?.awaited === url
-  }
-
   /** The tab is gone, or the person moved it. */
   forget(tab: number): void {
     this.#moves.delete(tab)
@@ -171,8 +167,6 @@ export interface Asking {
 export interface PageAuthors {
   /** The agent whose move of the page this download may answer. */
   ofMove: (pageId: number, url: string, asking: Asking) => Author | undefined
-  /** Whether what that move asked for is still on its way, with no request seen. */
-  awaits: (pageId: number, url: string) => boolean
   /** Who drives the page. */
   now: (pageId: number) => Author
 }
@@ -334,18 +328,18 @@ export class DownloadStarts {
       const named = seen.filter((one) => one.initiator === initiator)
       // 1. The dropped one may have been the person's, or have spoken for this file.
       if (this.#overflowed.has(tab.id) && !named.some(isPersons)) return { by: 'unknown' }
+      const moved = authors.ofMove(tab.id, first, { initiator, hasUserGesture })
       // 2. Before the move: what the person asks in a tab an agent sent there is theirs. A page can
       // send a decoy, so it is from the starter the download names, if any.
       const own = named.findLast(isPersons) ?? named.findLast((one) => one.isDownload)
       if (own) {
         shareWithPerson(own, seen)
-        // While the agent's address is awaited, this file may be what that move brings, such as a
-        // worker's answer, with the person's still to come: their request is not used up.
-        if (!isPersons(own) || !authors.awaits(tab.id, first)) take(this.#requests, own)
+        // This file may be what the move brings, such as a worker's answer, with the person's still
+        // to come: their request is not used up.
+        if (!moved || !isPersons(own)) take(this.#requests, own)
         return byRequest(own)
       }
       // 3. Before the other requests: one of the same address must not speak for what the agent asked.
-      const moved = authors.ofMove(tab.id, first, { initiator, hasUserGesture })
       if (moved) {
         // Its request, if one was seen, is used up with it.
         const answered = seen.find(({ author }) => author.by === moved.by)
@@ -353,7 +347,9 @@ export class DownloadStarts {
         return byRequest({ author: moved, page: tab })
       }
       // 4. Spent, also beside a decoy of it: kept, it would take the person's next file from there.
-      const request = answering(seen)
+      const isPressed = hasUserGesture && initiator !== ''
+      const fits = seen.filter((one) => !isPressed || isPersons(one) || one.initiator === initiator)
+      const request = answering(fits)
       if (request) {
         shareWithPerson(request, seen)
         return byRequest(take(this.#requests, request))

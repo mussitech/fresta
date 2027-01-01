@@ -355,11 +355,6 @@ export class ToolRunner {
     return this.#moves.ownerOf(tab, url, asking)
   }
 
-  /** Whether what an agent sent the tab to has yet to be asked of the network. */
-  awaits(tab: number, url: string): boolean {
-    return this.#moves.awaits(tab, url)
-  }
-
   /**
    * The person used a control of the browser that moves the tab. It counts once something loads for
    * it: one with nowhere to go, or that the page refuses or cancels, changes nothing.

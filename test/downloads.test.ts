@@ -54,7 +54,6 @@ const person: Author = { by: 'person' }
 /** A page no agent sent anywhere. */
 const driven = (now: PageAuthors['now']): PageAuthors => ({
   ofMove: () => undefined,
-  awaits: () => false,
   now,
 })
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
