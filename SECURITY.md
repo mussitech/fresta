@@ -22,7 +22,7 @@ reproduce it. Only the latest release gets fixes.
   leaves the clipboard then, though a clipboard manager may keep a copy.
 - **A password you did not type or import is not thrown away.** When another takes its place, or a change
   is not confirmed, it stays in the vault, shown with the saved one. It goes only if the page never got it,
-  or with the account when you remove it.
+  or with the account when you remove it, or when you clear it.
 - **A password goes only to the site it was saved for**, or to the associated domains you added. A page
   cannot open the list of saved accounts, or read it: nothing is filled in until you choose.
 - **Sites ask before using the computer.** Camera, microphone, location, notifications, clipboard and other
