@@ -687,7 +687,7 @@ const TOOL_PARSERS: ToolParsers = {
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,
-  fillNewPassword: (value) => value === true,
+  fillNewPassword: (value) => (value === null ? null : value === true),
   clearLogin: () => undefined,
   veil: () => undefined,
   unveil: () => undefined,

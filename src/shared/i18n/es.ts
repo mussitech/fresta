@@ -492,7 +492,11 @@ export const es: Texts = {
     copyPassword: 'Copiar contraseña, por 30 segundos',
     copied: 'Copiada',
     notConfirmed: 'Nueva, aún sin confirmar',
-    discarded: 'Anterior, por si el sitio aún la usa',
+    discarded: (count: number): string =>
+      count > 1
+        ? 'Otras contraseñas, por si el sitio usa una'
+        : 'Otra contraseña, por si el sitio la usa',
+    refused: 'Rechazada por el sitio',
     editNamed: (name) => `Editar ${name}`,
     removeSure: (name) => `¿Eliminar ${name}?`,
     remove: 'Eliminar cuenta',
@@ -578,7 +582,7 @@ export const es: Texts = {
     openToAll: 'En Ajustes, Agentes, todo agente puede entrar sin preguntar.',
     allAgents: 'Todos los agentes',
     anyAccount: 'Cualquier cuenta de este sitio',
-    mayCreate: 'También puede crear cuentas en este sitio',
+    mayCreate: 'Puede crear cuentas en este sitio',
     allowAgents:
       'Todos los agentes pueden entrar en este sitio sin preguntar, con cualquiera de sus cuentas',
     save: 'Guardar cuenta',

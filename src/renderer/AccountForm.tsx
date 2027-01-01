@@ -14,6 +14,8 @@ interface Props {
   permissions: AgentPermission[]
   /** Settings, Agents, lets every agent sign in without asking. */
   isOpenToAll: boolean
+  /** An agent created the account being edited. */
+  isByAgent: boolean
   /** Whether an agent is waiting for this account. */
   isAsked: boolean
   onClose: () => void
@@ -28,7 +30,8 @@ function Grants({ permissions }: { permissions: AgentPermission[] }) {
       {permissions.map(({ id, action, agent }) => {
         const [name = '', ...project] = (agent ?? words.allAgents).split(' in ')
         const covers = action === 'create' ? words.mayCreate : words.anyAccount
-        const detail = agent === null ? covers : project.join(' in ')
+        const isNamed = agent === null || action === 'create'
+        const detail = [project.join(' in '), isNamed ? covers : ''].filter(Boolean).join(' · ')
         return (
           <li key={id}>
             <Monogram host={name} />
@@ -53,7 +56,8 @@ function Grants({ permissions }: { permissions: AgentPermission[] }) {
 }
 
 /** Adds an account, or edits the one whose id is in `start`. */
-export function AccountForm({ start, sites, permissions, isOpenToAll, isAsked, onClose }: Props) {
+export function AccountForm(props: Props) {
+  const { start, sites, permissions, isByAgent, isOpenToAll, isAsked, onClose } = props
   const { accountForm: words, common } = useText()
   const [form, setForm] = useState(start)
   const origin = siteOf(form.origin) ?? ''
@@ -169,7 +173,8 @@ export function AccountForm({ start, sites, permissions, isOpenToAll, isAsked, o
             <small>
               {isOpenToAll
                 ? words.openToAll
-                : permissions.length > 0
+                : // Creating on a site covers signing in only to what agents created.
+                  permissions.some(({ action }) => action === 'sign-in' || isByAgent)
                   ? words.someAllowed
                   : words.noneAllowed}
             </small>

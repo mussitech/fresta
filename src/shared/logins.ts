@@ -11,8 +11,8 @@ export interface SeenPassword {
   password: string
   /** A newer one, which the site may have or not. */
   next: string | null
-  /** An earlier one, put aside by an agent or a sign-in. */
-  discarded: string | null
+  /** Others, put aside by an agent or a sign-in: the site may have one of them. */
+  discarded: string[]
 }
 
 /** What may be known about an account without asking its owner. */
@@ -28,6 +28,8 @@ export interface LoginInfo {
   byAgent: boolean
   /** A new password waits until the site takes it; the old one is still in use. */
   isChanging: boolean
+  /** The agent that created it said the site did not. */
+  isRefused: boolean
 }
 
 export type AgentAction = 'sign-in' | 'create'
@@ -46,17 +48,14 @@ export interface AgentPermission {
   at: number | null
 }
 
-/** The permissions that let some agent sign in to this account without asking. */
+/** The permissions to show with an account: its own, and those of its whole site. */
 export function permissionsToUse(
   permissions: readonly AgentPermission[],
-  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+  login: Pick<LoginInfo, 'id' | 'origin'>,
 ): AgentPermission[] {
   return permissions.filter(
-    ({ origin, action, agent, account }) =>
-      origin === login.origin &&
-      (action === 'sign-in'
-        ? account === null || account.id === login.id
-        : login.byAgent && agent === null),
+    ({ origin, account }) =>
+      origin === login.origin && (account === null || account.id === login.id),
   )
 }
 

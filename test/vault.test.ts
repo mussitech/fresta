@@ -341,7 +341,7 @@ void test('a password is seen by its owner only, and leaves the clipboard', asyn
   assert.equal(await viewer.copy(id), false)
   assert.equal(copied, '')
   isOwner = true
-  assert.deepEqual(await viewer.see(id), { password: form.password, next: null, discarded: null })
+  assert.deepEqual(await viewer.see(id), { password: form.password, next: null, discarded: [] })
   assert.equal(await viewer.copy(id), true)
   assert.equal(asked, 3, 'seeing and then copying asks once')
   assert.equal(copied, form.password)

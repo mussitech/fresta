@@ -463,7 +463,7 @@ export class ToolRunner {
 
   /** Signs in, and learns which password the site has when a change was never confirmed. */
   async #fillIn(agent: Agent, tabId: number, page: AgentPage, login: LoginInfo): Promise<SignIn> {
-    const { username, password, next, code } = this.#vault.reveal(login.id)
+    const { username, password, next, isNextRefused, code } = this.#vault.reveal(login.id)
     const { domains } = this.#vault.siteFor(login.origin)
     const origins = [login.origin, ...domains]
     const getCode = code
@@ -505,14 +505,21 @@ export class ToolRunner {
       if (result.end !== 'done' && result.end !== 'needs-code') return
       if (!result.withoutPassword) await this.#desk.learned(login.id, typed, refused)
     }
-    if (next !== null) {
-      const result = await enter(next)
-      await learn(result, next, null)
-      if (result.end !== 'refused' || result.codeTried || result.onMfa) return result
+    // The one waiting goes first until the site refused it once; then the one in use does.
+    let refused = isNextRefused ? next : null
+    const [first, second] =
+      next === null ? [password] : isNextRefused ? [password, next] : [next, password]
+    const result = await enter(first)
+    await learn(result, first, refused)
+    const isRefusal = result.end === 'refused' && !result.codeTried && !result.onMfa
+    if (second === undefined || !isRefusal) return result
+    if (first === next) {
+      refused = next
+      await this.#vault.refuseNext(login.id, next)
     }
-    const result = await enter(password)
-    await learn(result, password, next)
-    return result
+    const again = await enter(second)
+    await learn(again, second, refused)
+    return again
   }
 
   /** What the agent downloaded can go back out; for any other file the person decides. */
@@ -709,6 +716,11 @@ export class ToolRunner {
           'That form is in a frame that does not say which site it is, so no password goes there.',
         )
       }
+      if (input.length !== undefined && longest !== null && input.length > longest) {
+        throw new AgentError(
+          `That field takes at most ${longest} characters: give a length up to that, or none.`,
+        )
+      }
       const length = input.length ?? longest
       if (length !== null && length < SHORTEST_PASSWORD) {
         throw new AgentError(
@@ -744,8 +756,8 @@ export class ToolRunner {
       )
       if (accepted) return `"${login.name}" is saved: call login to sign in with it.`
       return isNew
-        ? `Noted that the site did not create "${login.name}". It stays saved in case it did: call set_password to try again, or ask the person to remove it.`
-        : `"${login.name}" keeps its old password.`
+        ? `Noted that the site did not create "${login.name}". It stays saved in case it did: call set_password with the length and symbols the site asks for, or ask the person to remove it.`
+        : `"${login.name}" keeps its old password. The new one is kept too: the person can see it in Settings, Accounts, in case the site did take it.`
     },
     list_tabs: (agent) => {
       const tabs = this.#tabs.ownedBy(agent.id).map((id) => this.#describe(id))

@@ -47,7 +47,7 @@ interface Site {
   url: string
   longest: number | null
   signIn: (password: string) => Promise<SignIn>
-  fill: () => Promise<boolean>
+  fill: () => Promise<boolean | null>
   openFails: boolean
 }
 
@@ -286,7 +286,7 @@ void test('the old password working drops the new one only once its agent is gon
   agent.disconnect()
   desk.forget(agent.id)
   await done('login', { account: 'admin' })
-  assert.deepEqual([waiting(), vault.reveal(id).discarded], ['', next])
+  assert.deepEqual([waiting(), vault.reveal(id).discarded], ['', [next]])
 })
 
 void test('a sign-in that stops at a code proves the password it typed', async (t) => {
@@ -301,10 +301,74 @@ void test('the yes to a change lasts through a refusal, and the refused one is k
   const { vault, done, id, waiting } = await withChange(t)
   const next = waiting()
   await done('confirm_password', { account: 'admin', accepted: false })
-  assert.equal(vault.reveal(id).discarded, next)
+  assert.deepEqual(vault.reveal(id).discarded, [next])
   await done('set_password', { ...changing, length: 12 })
   await done('confirm_password', { account: 'admin', accepted: true })
-  assert.equal(vault.reveal(id).discarded, own.password, 'a wrong "yes" keeps the old one')
+  assert.deepEqual(
+    vault.reveal(id).discarded,
+    [next, own.password],
+    'a wrong "yes" or "no" loses neither',
+  )
+})
+
+void test('every password set aside is kept and hidden, up to a limit that stops new ones', async (t) => {
+  const { vault, call, done, waiting } = await withChange(t)
+  const all = [own.password]
+  for (let count = 0; count < 10; count++) {
+    if (count > 0) await done('set_password', changing)
+    all.push(waiting())
+    await done('confirm_password', { account: 'admin', accepted: false })
+  }
+  assert.deepEqual(vault.passwordsOf(site).passwords, all)
+  const more = await call('set_password', changing)
+  assert.match(more.text, /already keeps 10 /)
+  assert.deepEqual(vault.passwordsOf(site).passwords, all)
+})
+
+void test('a password the page got in part stays saved and waiting', async (t) => {
+  const { vault, level, call, done, web } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  web.fill = () => Promise.resolve(false)
+  assert.equal((await call('set_password', creating)).isError, true)
+  assert.equal(vault.list().length, 1)
+})
+
+void test('a write of the person that fails leaves the agent its claim', async (t) => {
+  const { vault, desk, level, call, done } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  await done('set_password', creating)
+  const [made] = vault.list()
+  assert.ok(made)
+  const failing = t.mock.method(vault, 'save', () => Promise.reject(new Error('disk full')))
+  const form = { ...own, id: made.id, name: 'buyer', password: 'mine' }
+  await assert.rejects(desk.save(form, false, { consumeDraft: false }), /disk full/)
+  failing.mock.restore()
+  const confirmed = await call('confirm_password', { account: 'buyer', accepted: true })
+  assert.match(confirmed.text, /is saved/)
+})
+
+void test('another username does not replace an account the site may have', async (t) => {
+  const { vault, level, call, done } = setup(t)
+  level.value = 'create'
+  await done('open_tab', { url: site })
+  await done('set_password', creating)
+  const again = await call('set_password', { ...creating, username: 'c@shop.test' })
+  assert.equal(again.isError, true, again.text)
+  assert.equal(vault.list()[0]?.username, creating.username)
+})
+
+void test('a new password the site refused once is not tried first again', async (t) => {
+  const { done, web, waiting } = await withChange(t)
+  const typed: string[] = []
+  web.signIn = (password) => {
+    typed.push(password)
+    return Promise.resolve(password === own.password ? { end: 'done' } : refused)
+  }
+  await done('login', { account: 'admin' })
+  await done('login', { account: 'admin' })
+  assert.deepEqual(typed, [waiting(), own.password, own.password])
 })
 
 void test('the limit of a field is not a rule of the agent: a retry fills the same one', async (t) => {
@@ -334,7 +398,7 @@ void test('a new password not confirmed is not written over until the site refus
   assert.equal(vault.reveal(made.id).password, password)
   await done('confirm_password', { account: 'buyer', accepted: false })
   await done('set_password', { ...creating, length: 12 })
-  assert.equal(vault.reveal(made.id).discarded, password)
+  assert.deepEqual(vault.reveal(made.id).discarded, [password])
 })
 
 void test('a confirm by nickname is about the account on the site of the tab', async (t) => {

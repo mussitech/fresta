@@ -11,7 +11,11 @@ export function mustBeYes(outcome: Outcome, what: string, whenHidden: string): v
       'The person changed or removed that account meanwhile. Call list_logins and try again.',
     )
   }
-  if (outcome === 'no') throw new AgentError(`The person did not allow you to ${what}.`)
+  if (outcome === 'no') {
+    throw new AgentError(
+      `The person did not allow you to ${what}. This question about that site stays closed for five minutes.`,
+    )
+  }
   if (outcome === 'waiting') {
     throw new AgentError(
       HIDDEN

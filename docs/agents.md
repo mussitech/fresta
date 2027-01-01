@@ -74,8 +74,10 @@ Each tool describes itself to the agent. The definitions are in
   created. Changing the password of an account you saved yourself is asked every time, and a yes lasts
   five minutes or until the site takes the new password. The old one stays until then, and only the agent
   that changed it can confirm it. A sign-in that works settles it when it shows which one the site has; the
-  new one is dropped on a refusal only once that agent is gone. A password put aside by an agent or a
-  sign-in is kept, and shows with the saved one. A "no" to creating an account holds for five minutes on
+  new one is dropped on a refusal only once that agent is gone, and once refused, sign-ins try the old one
+  first. A password put aside by an agent or a sign-in is kept, and shows with the saved one. An account
+  keeps up to ten of them; then no agent gets a new one until you type the right one in. A "no" to
+  creating an account holds for five minutes on
   that site, whatever nickname comes next. Typing a password into an account an agent created makes it
   yours, and ends the permissions given for that account.
 - Settings, **Agents**, chooses what is not asked: nothing (**Ask me first**), signing in with any saved
@@ -84,7 +86,7 @@ Each tool describes itself to the agent. The definitions are in
   in 1.1.0 is on **Sign in**.
 - Permissions given in 1.1.0 keep covering only the account, program and project folder they were given
   for. What lets agents use an account is listed when you edit it, in Settings, **Accounts**, where you
-  can remove it.
+  can remove it. The permission to create accounts on a site shows with every account of that site.
 - It asks before it sends a file to a site, unless its own tabs downloaded the file or you chose
   **Always here** for that site (which you can take back in Settings, **Privacy**).
 - Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive

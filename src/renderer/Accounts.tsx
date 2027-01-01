@@ -98,10 +98,14 @@ function Password({ login, label }: { login: LoginInfo; label: string }) {
           <small>{words.notConfirmed}</small>
         </p>
       )}
-      {seen?.discarded && (
+      {seen && seen.discarded.length > 0 && (
         <p>
-          <span className="seen-password">{seen.discarded}</span>
-          <small>{words.discarded}</small>
+          {seen.discarded.map((other) => (
+            <span key={other} className="seen-password">
+              {other}
+            </span>
+          ))}
+          <small>{words.discarded(seen.discarded.length)}</small>
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -122,6 +126,7 @@ function Account({ login, host, onEdit }: AccountProps) {
             {hasPrimary ? primary : words.noUsername}
           </strong>
           {login.hasCode && <span className="chip badge-2fa">2FA</span>}
+          {login.isRefused && <span className="chip">{words.refused}</span>}
         </p>
         {secondary !== null && <p className="label account-sub">{secondary || words.noUsername}</p>}
       </div>
@@ -434,6 +439,7 @@ export function Accounts({ isOpen, logins, sites, draft, permissions, isOpenToAl
           start={form}
           sites={sites}
           permissions={saved ? permissionsToUse(permissions, saved) : []}
+          isByAgent={saved?.byAgent === true}
           isOpenToAll={isOpenToAll}
           isAsked={draft !== null}
           onClose={close}

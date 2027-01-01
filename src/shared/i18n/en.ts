@@ -524,7 +524,11 @@ export const en = {
     copyPassword: 'Copy password, for 30 seconds',
     copied: 'Copied',
     notConfirmed: 'New, not confirmed yet',
-    discarded: 'Earlier one, in case the site still has it',
+    discarded: (count: number): string =>
+      count > 1
+        ? 'Other passwords, in case the site uses one'
+        : 'Another password, in case the site uses it',
+    refused: 'Refused by the site',
     editNamed: (name: string) => `Edit ${name}`,
     removeSure: (name: string) => `Remove ${name}?`,
     remove: 'Remove account',
@@ -610,7 +614,7 @@ export const en = {
     openToAll: 'Settings, Agents lets every agent sign in without asking.',
     allAgents: 'All agents',
     anyAccount: 'Any account of this site',
-    mayCreate: 'May also create accounts on this site',
+    mayCreate: 'May create accounts on this site',
     allowAgents: 'All agents may sign in on this site without asking, with any of its accounts',
     save: 'Save account',
     revoke: (agent: string) => `Remove access of ${agent}`,

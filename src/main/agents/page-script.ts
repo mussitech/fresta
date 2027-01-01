@@ -146,7 +146,12 @@ export interface PageTools extends CursorTools {
   viewNewPassword: (isChange: boolean) => NewPasswordView | null
   newPasswordField: (isChange: boolean) => Point | null
   /** Fills in the new password, its confirmation and the current one, if the page is still of that site. */
-  fillNewPassword: (origin: string, isChange: boolean, current: string, fresh: string) => boolean
+  fillNewPassword: (
+    origin: string,
+    isChange: boolean,
+    current: string,
+    fresh: string,
+  ) => boolean | null
   /** Empties every field a secret went into, wherever the page has put it since. */
   clearLogin: () => void
   /** Turns those fields, and any text of this frame with one of the secrets, into dots; or back. */
@@ -3800,10 +3805,11 @@ export function createPageTools(
     isChange: boolean,
     current: string,
     fresh: string,
-  ): boolean {
-    if (window.origin !== origin) return false
+  ): boolean | null {
+    // Null: nothing was written. False: something was, and not all of it was taken.
+    if (window.origin !== origin) return null
     const fields = newPasswordFields(isChange)
-    if (!fields) return false
+    if (!fields) return null
     const fill = (field: HTMLInputElement, value: string): boolean => {
       filled.add(field)
       setValue(field, value)

@@ -48,8 +48,6 @@ type Agent = Asker & {
 interface Claim {
   readonly by: Agent
   readonly isNew: boolean
-  /** The agent says the site did not create it: it stays saved, in case the agent is wrong. */
-  readonly isRefused?: true
   /** The one fill that gave it, which alone may take it back. */
   readonly attempt: object
 }
@@ -241,6 +239,8 @@ export class LoginDesk {
   readonly #refused = new Map<string, number>()
   /** By account. Only its agent may confirm it or go on with it. */
   readonly #claims = new Map<string, Claim>()
+  /** Accounts the person is writing right now: no agent writes to them meanwhile. */
+  readonly #writing = new Set<string>()
   #pending: Pending[] = []
   readonly #drafts = new Map<number, DraftEntry>()
   #nextId = 1
@@ -536,15 +536,16 @@ export class LoginDesk {
   /**
    * Keeps an account the agent is creating, before the site gets its password. Null when it may not:
    * a "just this time" makes one account, and only its own unconfirmed one is written over, with
-   * another password only once the agent said the site refused it.
+   * another username or password only once the agent said the site refused it.
    */
   async create(agent: Agent, form: LoginForm, attempt: object = {}): Promise<LoginInfo | null> {
     if (this.#isDisposed()) throw new Error('LoginDesk is disposed')
     const { id } = form
     if (id !== undefined) {
-      if (!this.isUnproven(agent, id)) return null
-      if (!this.isRefusedBySite(id) && this.#vault.reveal(id).password !== form.password)
-        return null
+      if (this.#writing.has(id) || !this.isUnproven(agent, id)) return null
+      const { username, password } = this.#vault.reveal(id)
+      const isSame = username === form.username.trim() && password === form.password
+      if (!isSame && !this.isRefusedBySite(id)) return null
     }
     const origin = this.#vault.homeOf(form.origin)
     const key = newKey(agent, origin, form.name, form.username)
@@ -568,7 +569,9 @@ export class LoginDesk {
     }
     if (this.#isDisposed()) return login
     // The person took it over while it was being written.
-    if (id !== undefined && this.#claims.get(id) !== claim) return null
+    if (this.#writing.has(login.id) || (id !== undefined && this.#claims.get(id) !== claim)) {
+      return null
+    }
     this.#claims.set(login.id, claim)
     if (once || isOld) await this.#vault.allow(login.id, agent)
     this.#onChange()
@@ -581,14 +584,16 @@ export class LoginDesk {
    */
   async change(agent: Agent, id: string, next: string, attempt: object = {}): Promise<boolean> {
     const login = this.#account(id)
-    if (this.#isDisposed() || !login || !this.#mayChange(agent, login)) return false
+    if (this.#isDisposed() || !login || this.#writing.has(id)) return false
+    if (!this.#mayChange(agent, login)) return false
     const held = this.#claims.get(id)
     if (this.isHeldByAnother(agent, id) || (!held && login.isChanging)) return false
     // An account whose password is changed is on the site: it is no longer a new one.
     const claim: Claim = { by: agent, isNew: false, attempt }
     this.#claims.set(id, claim)
     await this.#vault.setNext(id, next)
-    return this.#claims.get(id) === claim && this.#vault.reveal(id).next === next
+    const isHeldStill = this.#claims.get(id) === claim && !this.#writing.has(id)
+    return isHeldStill && this.#vault.reveal(id).next === next
   }
 
   /** Takes back what a fill saved and the page did not get, unless another has gone on with it. */
@@ -613,7 +618,7 @@ export class LoginDesk {
 
   /** Whether the agent that made it said the site did not create it. */
   isRefusedBySite(id: string): boolean {
-    return this.#claims.get(id)?.isRefused === true
+    return this.#account(id)?.isRefused === true
   }
 
   /** Whether it is this agent that gave the site the password waiting to be confirmed. */
@@ -632,25 +637,22 @@ export class LoginDesk {
 
   /** The accounts whose password this agent still has to confirm. */
   unconfirmedBy(agent: Agent): LoginInfo[] {
-    return this.claimedBy(agent).filter(({ id }) => !this.isRefusedBySite(id))
+    return this.claimedBy(agent).filter(({ isChanging, isRefused }) => isChanging || !isRefused)
   }
 
   /** The agent says whether the site took its password. False when it is not for it to say. */
   async settlePassword(agent: Agent, id: string, accepted: boolean): Promise<boolean> {
     const claim = this.#claims.get(id)
-    if (this.#isDisposed() || claim?.by.id !== agent.id) return false
-    if (claim.isNew && !accepted) {
-      this.#claims.set(id, { ...claim, isRefused: true })
-      this.#onChange()
-      return true
-    }
-    if (!claim.isNew) await this.#vault.settleNext(id, accepted)
+    if (this.#isDisposed() || claim?.by.id !== agent.id || this.#writing.has(id)) return false
+    if (claim.isNew) await this.#vault.setRefused(id, !accepted)
+    else await this.#vault.settleNext(id, accepted)
     // The person may have taken the account meanwhile, or another fill gone on with it.
     if (this.#claims.get(id) !== claim) return true
     if (accepted) this.#accepted(id)
     else {
-      // The yes to the change stays: the agent may try again with other rules.
-      this.#claims.delete(id)
+      // A new account stays claimed, so that its agent may correct itself. After a refused change
+      // the yes stays: the agent may try again with other rules.
+      if (!claim.isNew) this.#claims.delete(id)
       this.#onChange()
     }
     return true
@@ -663,13 +665,19 @@ export class LoginDesk {
   async learned(id: string, typed: string, refused: string | null): Promise<void> {
     const claim = this.#claims.get(id)
     // Most sign-ins have nothing waiting, and write nothing.
-    const isWaiting = claim !== undefined || this.#account(id)?.isChanging === true
+    const account = this.#account(id)
+    const isRefused = account?.isRefused === true
+    const isWaiting = claim !== undefined || account?.isChanging === true || isRefused
     if (this.#isDisposed() || !isWaiting) return
     const isHeld = (): boolean =>
       this.#claims.get(id) !== undefined && this.#claims.get(id)?.by.connected !== false
     const outcome = await this.#vault.signedIn(id, { typed, refused }, isHeld)
     // The password in use working says nothing of a change that is not written yet.
-    if (outcome === 'nothing' || (outcome === 'current' && claim?.isNew !== true)) return
+    if (outcome === 'nothing') return
+    if (outcome === 'current' && claim?.isNew !== true) {
+      if (isRefused) this.#onChange()
+      return
+    }
     if (this.#claims.get(id) !== claim) return
     if (outcome !== 'dropped') this.#accepted(id)
     else {
@@ -681,8 +689,7 @@ export class LoginDesk {
   /** The person removed the account. */
   async remove(id: string): Promise<void> {
     if (this.#isDisposed()) return
-    this.#release(id)
-    await this.#vault.remove(id)
+    await this.#byPerson(id, () => this.#vault.remove(id))
     this.#onChange()
   }
 
@@ -837,9 +844,9 @@ export class LoginDesk {
     const kept = draft?.saved === undefined ? undefined : this.#account(draft.saved)
     const isRetry = kept?.origin === this.#vault.homeOf(siteOf(form.origin) ?? '')
     const id = form.id ?? (isRetry ? kept.id : undefined)
-    // Before the write: nothing an agent asks meanwhile may come after it.
-    if (id !== undefined) this.#release(id)
-    const login = await this.#vault.save({ ...form, ...(id !== undefined && { id }) })
+    const write = (): Promise<LoginInfo> =>
+      this.#vault.save({ ...form, ...(id !== undefined && { id }) })
+    const login = await (id === undefined ? write() : this.#byPerson(id, write))
     if (this.#isDisposed()) return false
     // The account shows even if what comes next fails.
     this.#onChange()
@@ -1003,9 +1010,20 @@ export class LoginDesk {
     }
   }
 
+  /** A write of the person: agents keep their claims on the account only if it fails. */
+  async #byPerson<Result>(id: string, write: () => Promise<Result>): Promise<Result> {
+    this.#writing.add(id)
+    try {
+      const result = await write()
+      this.#release(id)
+      return result
+    } finally {
+      this.#writing.delete(id)
+    }
+  }
+
   #setByPerson(id: string, password: string): Promise<void> {
-    this.#release(id)
-    return this.#vault.setPassword(id, password)
+    return this.#byPerson(id, () => this.#vault.setPassword(id, password))
   }
 
   /** The site took the password: what was for now and led to it is spent. */
