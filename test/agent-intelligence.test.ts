@@ -5493,7 +5493,7 @@ const codeFields: [
   what: string,
   words: string,
   attrs: Record<string, string>,
-  takes: boolean,
+  takes: boolean | 'not-a-code-field',
   type?: string,
   boxes?: number,
 ][] = [
@@ -5519,6 +5519,12 @@ const codeFields: [
     false,
   ],
   ['a security code to place an order', 'Place your order', { name: 'security_code' }, false],
+  [
+    'a security code with words of paying and of signing in',
+    'Sign in to checkout',
+    { name: 'security_code' },
+    'not-a-code-field',
+  ],
   ['six masked boxes', 'Enter the code we sent', {}, true, 'password', 6],
   ['masked boxes of a new passcode', 'Create your passcode', {}, false, 'password', 6],
 ]
@@ -5542,6 +5548,7 @@ for (const [what, words, attrs, takes, type = 'text', boxes = 1] of codeFields) 
     )
     const tools = makeSandbox(doc, 'https://app.test/verify')
     tools.read()
-    assert.equal(typeof tools.codeField(2) === 'object', takes)
+    const field = tools.codeField(2)
+    assert.equal(typeof field === 'object' || (takes === 'not-a-code-field' && field), takes)
   })
 }
