@@ -78,7 +78,9 @@ reproduce it. Only the latest release gets fixes.
   page does ends this or uses it up. It ends when you use Fresta's address bar, Back, Forward or
   Reload (also by the menu, the keys, the right-click menu or the side buttons of a mouse), pass or
   leave a certificate warning, or when Fresta reloads the page for a setting you changed; when the
-  agent sends the tab elsewhere, which starts the same again; and with the tab.
+  agent sends the tab elsewhere, which starts the same again; and with the tab. One case escapes it: after the agent's Back, Forward or Reload of a page that a link
+  had opened, if you press in the page before its request leaves and the tab closes just as the
+  download begins, the file counts as yours.
 
   Some downloads of yours cannot be told from what the agent asked for, and then Fresta takes them as
   the agent's: asked about at **Always ask**, else saved in `Downloads/Fresta` with its path given to
