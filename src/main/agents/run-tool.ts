@@ -704,6 +704,9 @@ export class ToolRunner {
         this.#targetOf(tabId),
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
+      if (typeof outcome === 'object') {
+        return `The person saved it as "${outcome.savedAs}" for ${origin}: call login with that account.`
+      }
       if (outcome === 'closed') throw new AgentError(CLOSED)
       if (outcome === 'elsewhere') {
         throw new AgentError(

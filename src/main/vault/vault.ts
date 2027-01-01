@@ -83,6 +83,24 @@ interface Secrets {
 /** What a sign-in that worked showed about the passwords of its account. */
 export type SignedIn = 'promoted' | 'dropped' | 'current' | 'nothing'
 
+/** An account as it was seen: what is typed goes over it only while it is still so. */
+export interface Seen {
+  readonly id: string
+  readonly name: string
+  readonly username: string
+  readonly password: string
+}
+
+/** `base`, or with a number after it: the vault ignores letter case and keeps 60 characters. */
+export function freeName(base: string, taken: ReadonlySet<string>, separator: string): string {
+  let name = base.slice(0, 60).trim()
+  for (let count = 2; taken.has(name.toLowerCase()); count++) {
+    const suffix = `${separator}${count}`
+    name = `${base.slice(0, 60 - suffix.length).trim()}${suffix}`
+  }
+  return name
+}
+
 /** The spelling already in use, so that "dev" and "Dev" are one. */
 function spelled(input: string, known: string[]): string {
   const text = input.trim().slice(0, 40)
@@ -302,8 +320,11 @@ export class Vault {
     return this.#accounts.get(id)?.info
   }
 
-  /** Adds an account, or changes the one whose id is in the form. */
-  async save(form: LoginForm, byAgent = false): Promise<LoginInfo> {
+  /**
+   * Adds an account, or changes the one whose id is in the form. With `over`, that one is written
+   * only while it is as it was seen, or already holds what is typed: else what is typed is a new one.
+   */
+  async save(form: LoginForm, byAgent = false, over?: Seen): Promise<LoginInfo> {
     const typed = siteOf(form.origin)
     const name = form.name.trim().slice(0, 60)
     const username = form.username.trim()
@@ -313,20 +334,33 @@ export class Vault {
     // A router, for one, asks only for a password.
     if (username === '' && form.kind === 'email') throw new Error(texts().vault.noEmail)
     if (code !== '' && !parseCodeKey(code)) throw new Error(texts().vault.notACodeKey)
-    const id = form.id ?? randomUUID()
+    let id = over?.id ?? form.id ?? randomUUID()
     await this.#change((logins) => {
       const origin = this.homeOf(typed)
-      const known = logins.find((login) => login.id === id)
-      if (form.id !== undefined && known?.origin !== origin) {
+      let known = logins.find((login) => login.id === id)
+      let nickname = name
+      const isAsSeen =
+        known?.origin === origin &&
+        known.name === over?.name &&
+        known.username === over.username &&
+        (known.password === over.password || known.password === form.password)
+      if (over && !isAsSeen) {
+        id = randomUUID()
+        known = undefined
+        const there = logins.filter((login) => login.origin === origin)
+        nickname = freeName(name, new Set(there.map((login) => login.name.toLowerCase())), '-')
+      }
+      // An account that was to be changed must still be there.
+      if ((id === form.id || id === over?.id) && known?.origin !== origin) {
         throw new Error(texts().vault.gone)
       }
       const isTaken = logins.some(
         (login) =>
           login !== known &&
           login.origin === origin &&
-          login.name.toLowerCase() === name.toLowerCase(),
+          login.name.toLowerCase() === nickname.toLowerCase(),
       )
-      if (isTaken) throw new Error(texts().vault.taken(name))
+      if (isTaken) throw new Error(texts().vault.taken(nickname))
       const password = form.kind === 'email' ? '' : form.password || (known?.password ?? '')
       if (form.kind === 'password' && password === '') throw new Error(texts().vault.noPassword)
       const isSame = form.password === '' && form.kind === 'password'
@@ -337,13 +371,13 @@ export class Vault {
       const grants = known?.username === username && !isTakenOver ? known.grants : []
       // An agent's password over another keeps that one; one typed by the person starts afresh.
       const kept = isSame || byAgent ? known?.discarded : undefined
-      const isReplaced = byAgent && known !== undefined && known.password !== password
-      if (isReplaced) this.#checkRoom(known)
-      const discarded = isReplaced ? setAside(kept, known.password) : kept
+      const replaced = byAgent && known?.password !== password ? known : undefined
+      if (replaced) this.#checkRoom(replaced)
+      const discarded = replaced ? setAside(kept, replaced.password) : kept
       const login: Login = {
         id,
         origin,
-        name,
+        name: nickname,
         username,
         kind: form.kind,
         password,
@@ -395,11 +429,7 @@ export class Vault {
           takenByOrigin.set(origin, names)
         }
         const base = rawBase.slice(0, 60).trim() || new URL(origin).hostname.slice(0, 60)
-        let candidate = base
-        for (let count = 2; names.has(candidate.toLowerCase()); count++) {
-          const suffix = ` ${count}`
-          candidate = `${base.slice(0, Math.max(1, 60 - suffix.length)).trimEnd()}${suffix}`
-        }
+        const candidate = freeName(base, names, ' ')
         names.add(candidate.toLowerCase())
         return candidate
       }
@@ -440,20 +470,6 @@ export class Vault {
       return { logins: [...logins, ...imported] }
     })
     return { added, skipped, failed }
-  }
-
-  /** The person gave the password: the account is theirs, and no agent keeps a grant on it. */
-  setPassword(id: string, password: string): Promise<void> {
-    return this.#edit(id, (login) => {
-      const changed: Login = { ...login, password, kind: 'password' }
-      if (login.byAgent) changed.grants = []
-      delete changed.next
-      delete changed.nextRefused
-      delete changed.discarded
-      delete changed.byAgent
-      delete changed.isRefused
-      return changed
-    })
   }
 
   /**

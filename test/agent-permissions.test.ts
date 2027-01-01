@@ -349,7 +349,7 @@ void test('the password the person types over an agent account makes it theirs',
   assert.equal(vault.reveal(made.id).next, 'waiting secret', 'the first is kept')
   await vault.settleNext(made.id, true)
   assert.equal(byName(vault, 'buyer').byAgent, true, 'the agent change stays its account')
-  await vault.setPassword(made.id, 'typed by the person')
+  await typeOver(vault, byName(vault, 'buyer'), { password: 'typed by the person' })
   assert.equal(byName(vault, 'buyer').byAgent, false)
 })
 
@@ -550,7 +550,11 @@ void test('a password the person gives an account an agent made ends the grants 
   await vault.allow(own.id, claude)
   const takeOver = [
     (id: string) => vault.save({ ...newAccount, id, password: 'typed by the person' }),
-    (id: string) => vault.setPassword(id, 'typed by the person'),
+    (id: string) => {
+      const own = vault.find(id)
+      assert.ok(own)
+      return typeOver(vault, own, { password: 'typed by the person' })
+    },
   ]
   for (const [index, take] of takeOver.entries()) {
     const name = `made-${index}`
@@ -562,7 +566,7 @@ void test('a password the person gives an account an agent made ends the grants 
     await take(made.id)
     assert.equal(vault.isAllowed(made.id, claude), false, name)
   }
-  await vault.setPassword(own.id, 'changed by the person')
+  await typeOver(vault, own, { password: 'changed by the person' })
   assert.equal(vault.isAllowed(own.id, claude), true, 'always theirs: the grant stays')
 })
 
@@ -666,7 +670,7 @@ void test('what the person typed is not lost to an account being withdrawn', asy
 void test('an account withdrawn before the person answered is saved with what they typed', async (t) => {
   const { vault, desk, claim, update, saved } = await madeThenTyped(t)
   await desk.withdraw(claim)
-  await assert.rejects(vault.setPassword(claim.login.id, 'of the person'), /no longer there/)
+  assert.equal(vault.find(claim.login.id), undefined)
   await update()
   assert.deepEqual(saved(), ['of the person'])
 })
@@ -732,45 +736,114 @@ void test('a withdrawn password change does not free the "just this time" that c
   assert.equal(await created(desk, claude, newAccount), null)
 })
 
-void test('updating an account that is gone keeps one account of that username, and always saves', async (t) => {
+/** The account and password of each one saved. */
+const savedAs = (vault: Vault): string[] =>
+  vault.list().map((one) => `${one.name} ${one.username} ${vault.reveal(one.id).password}`)
+
+/** The person types over an account, in its editor. */
+const typeOver = (vault: Vault, login: LoginInfo, changes: Partial<LoginForm>) =>
+  vault.save({ ...login, password: '', code: '', ...changes })
+
+/** Signs in by hand as the first account, changes something meanwhile, and presses Update. */
+async function updateAfter(desk: LoginDesk, meanwhile: () => Promise<unknown>): Promise<void> {
+  desk.offer({ origin: site, username: form.username, password: 'typed by hand' })
+  const { prompt } = desk
+  assert.equal(prompt?.kind, 'update')
+  await meanwhile()
+  assert.equal(await desk.answer(prompt.id, { type: 'now' }), true)
+}
+
+void test('Update never writes an account that is not the one on the card', async (t) => {
   const { vault, desk } = setup(t)
-  const typed = { origin: site, username: form.username, password: 'typed by hand' }
-  const update = async (meanwhile: () => Promise<unknown>): Promise<void> => {
-    desk.offer(typed)
-    const { prompt } = desk
-    assert.equal(prompt?.kind, 'update')
-    await meanwhile()
-    assert.equal(await desk.answer(prompt.id, { type: 'now' }), true)
+  const work = await vault.save({ ...form, name: 'Work' })
+  await vault.save({ ...form, name: 'Personal', password: 'of home' })
+  await updateAfter(desk, () => vault.remove(work.id))
+  assert.deepEqual(savedAs(vault), [
+    'Personal ana@shop.test of home',
+    'Work ana@shop.test typed by hand',
+  ])
+})
+
+void test('Update leaves an account that is no longer what the card showed', async (t) => {
+  for (const changes of [
+    { username: 'bob@shop.test', password: 'of bob' },
+    { name: 'other' },
+    { password: 'newer' },
+  ]) {
+    const { vault, desk } = setup(t)
+    const login = await vault.save(form)
+    await updateAfter(desk, () => typeOver(vault, login, changes))
+    const { name, username, password } = { ...form, ...changes }
+    assert.deepEqual(savedAs(vault), [
+      `${name} ${username} ${password}`,
+      `${name === 'admin' ? 'admin-2' : 'admin'} ana@shop.test typed by hand`,
+    ])
   }
-  const saved = (): string[] =>
-    vault.list().map(({ id, name }) => `${name} ${vault.reveal(id).password}`)
+})
 
-  const first = await vault.save(form)
-  await update(async () => {
-    await vault.remove(first.id)
-    await vault.save({ ...form, name: 'again' })
-  })
-  assert.deepEqual(saved(), ['again typed by hand'])
+void test('Update that the account already holds makes no second one', async (t) => {
+  const { vault, desk } = setup(t)
+  const login = await vault.save(form)
+  await updateAfter(desk, () => typeOver(vault, login, { password: 'typed by hand' }))
+  assert.deepEqual(savedAs(vault), ['admin ana@shop.test typed by hand'])
+})
 
-  // Its nickname went to another username, in other letters.
-  const second = byName(vault, 'again')
-  await vault.setPassword(second.id, 'old')
-  await update(async () => {
-    await vault.remove(second.id)
-    await vault.save({ ...form, name: 'AGAIN', username: 'other@shop.test' })
-  })
-  assert.deepEqual(saved(), ['AGAIN correct horse', 'again-2 typed by hand'])
+void test('Save writes over an account only when the username points at one', async (t) => {
+  const { vault, desk } = setup(t)
+  await vault.save({ ...form, name: 'router', username: '' })
+  await vault.save(form)
+  const save = async (username: string, name: string, password: string): Promise<void> => {
+    desk.offer({ origin: site, username: 'guessed by the page', password })
+    const { prompt } = desk
+    assert.equal(prompt?.kind, 'save')
+    await desk.answer(prompt.id, { type: 'save', username, name })
+  }
+  await save('', '', 'typed')
+  await save(form.username, 'second', 'of the second')
+  await save(form.username, '', 'which one')
+  await save(form.username, 'second', 'for the second')
+  assert.deepEqual(savedAs(vault), [
+    'router  correct horse',
+    'admin ana@shop.test correct horse',
+    'shop.test  typed',
+    'second ana@shop.test for the second',
+    'ana ana@shop.test which one',
+  ])
+})
 
-  // Removed between the lookup and the write.
-  const third = byName(vault, 'again-2')
-  await vault.setPassword(third.id, 'old')
-  const write = vault.setPassword.bind(vault)
-  t.mock.method(vault, 'setPassword', async (id: string, password: string) => {
-    await vault.remove(id)
-    await write(id, password)
-  })
-  await update(() => Promise.resolve())
-  assert.deepEqual(saved(), ['AGAIN correct horse', 'again-2 typed by hand'])
+void test('a retry does not write over what the person changed meanwhile', async (t) => {
+  for (const way of ['card', 'form']) {
+    const { vault, desk } = setup(t)
+    const asked = desk.request(claude, { ...form, password: '' }, 1000)
+    const id = desk.prompt?.id ?? 0
+    if (way === 'form') await desk.answer(id, { type: 'now' })
+    const attempt = async (password: string): Promise<unknown> =>
+      way === 'card'
+        ? desk.answer(id, { type: 'fill', username: form.username, password, allowAgents: true })
+        : desk.save({ ...form, password }, true, { windowId: 0 })
+    const failing = t.mock.method(vault, 'allowSite', () => Promise.reject(new Error('disk full')))
+    await assert.rejects(attempt('first try'), /disk full/)
+    failing.mock.restore()
+    await typeOver(vault, byName(vault, 'admin'), { username: 'bob@shop.test', password: 'of bob' })
+    await attempt('second try')
+    assert.deepEqual(
+      savedAs(vault),
+      ['admin bob@shop.test of bob', 'admin-2 ana@shop.test second try'],
+      way,
+    )
+    desk.dispose()
+    await asked
+  }
+})
+
+void test('an account saved under another nickname answers the request, and says so', async (t) => {
+  const { vault, desk } = setup(t)
+  const first = desk.request(claude, { ...form, password: '' }, 1000)
+  await answer(desk, 'now')
+  const second = desk.request(claude, { ...form, password: '' }, 1000)
+  await desk.save({ ...form, name: 'boss' }, false, { windowId: 0 })
+  assert.deepEqual([await first, await second], [{ savedAs: 'boss' }, { savedAs: 'boss' }])
+  assert.equal(vault.list().length, 1)
 })
 
 void test('an account the person saved for another site is not a question closed unanswered', async (t) => {
