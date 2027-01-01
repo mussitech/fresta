@@ -185,7 +185,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
   const call = async (
     tool: string,
     input: object,
-    answer: Exclude<LoginAnswer['type'], 'save' | 'fill'> = 'no',
+    answer: Exclude<LoginAnswer['type'], 'save' | 'fill'> | 'later' = 'no',
     by = agent,
   ): Promise<{ text: string; isError: boolean; asked: string[] }> => {
     const questions: string[] = []
@@ -194,7 +194,9 @@ function setup(t: TestContext, { damaged = false } = {}) {
       if (seen.has(prompt.id)) return
       seen.add(prompt.id)
       questions.push(prompt.kind)
-      queueMicrotask(() => void desk.answer(prompt.id, { type: answer }))
+      if (answer !== 'later') {
+        queueMicrotask(() => void desk.answer(prompt.id, { type: answer }))
+      }
     }
     const { content, isError = false } = await runner.run(by, tool, input)
     const text = content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
@@ -901,14 +903,15 @@ void test('copies whose yes no call collects are removed when the yes ends', asy
     t.mock.timers.tick(0)
     return waiting
   })
-  const uploading = call('upload_files', { ref: 1, paths: [path] })
+  const uploading = call('upload_files', { ref: 1, paths: [path] }, 'later')
   const upload: { isOver: boolean } = { isOver: false }
   void uploading.finally(() => (upload.isOver = true))
   while (!upload.isOver) {
     await new Promise(setImmediate)
     t.mock.timers.tick(1)
   }
-  await desk.answer(desk.prompt?.id ?? 0, { type: 'now' })
+  assert.match((await uploading).text, /not answered yet/)
+  assert.equal(await desk.answer(desk.prompt?.id ?? 0, { type: 'now' }), true)
   await new Promise(setImmediate)
   assert.equal(readdirSync(approved).length, 1)
   t.mock.timers.tick(5 * 60_000)
