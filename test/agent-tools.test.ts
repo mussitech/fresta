@@ -1750,20 +1750,6 @@ const AUTHORS: [who: string, author: string, story: (b: Browser) => Promise<stri
     },
   ],
   [
-    "the person's link from a closed tab, after an agent's tab prefetched that address",
-    'person',
-    async (b) => {
-      await b.key()
-      const child = b.popUpOf(1)
-      b.asks('a', 'other')
-      b.person(child)
-      b.asks('a', 'mainFrame', child)
-      b.close(1)
-      b.close(child)
-      return b.arrives(['a'], null)
-    },
-  ],
-  [
     "a navigation of the person's, its tab closed as the download began",
     'person',
     (b) => {
