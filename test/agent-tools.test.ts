@@ -1512,14 +1512,27 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
-    'nor does what the page rewrites count for it, once the agent acted',
+    'a control that loaded no new document undoes nothing the agent did after it',
     'agent',
     async (m) => {
       await m.go()
       m.toolbar()
+      m.rewrites()
       await m.acts()
       m.rewrites()
-      m.request()
+      m.loads(`${site}/framed`, 'browser', false)
+      return m.download(m.file, site)
+    },
+  ],
+  [
+    "the person's request that waits comes before what the agent's move may answer",
+    'person',
+    async (m) => {
+      await m.go('reload')
+      m.sends()
+      m.download(m.file, site)
+      m.loads(m.file, 'page')
+      m.sends(m.file, site)
       return m.download(m.file, site)
     },
   ],

@@ -303,12 +303,14 @@ export class ToolRunner {
       const isBrowsers = !initiator
       if (this.#disposed) return
       const isPersons = isBrowsers && this.#leavingByPerson.has(tab)
+      // Once an agent acted, only the main frame's load is still taken for what the control asked:
+      // anything less is more likely the page's, and must not undo the act.
+      const isUnacted = this.#leavingByPerson.get(tab) === false
       if (isSameDocument) {
-        // One an agent acted before is more likely the page's than what the control asked.
-        if (isPersons && this.#leavingByPerson.get(tab) === false) this.touched(tab)
+        if (isPersons && isUnacted) this.touched(tab)
         return
       }
-      if (isPersons) {
+      if (isPersons && (isMainFrame || isUnacted)) {
         this.touched(tab)
         // A frame that loads leaves the main one as it was, with what an agent asked of it and what
         // the control has yet to load there.
