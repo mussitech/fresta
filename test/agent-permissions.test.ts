@@ -654,7 +654,12 @@ async function madeThenTyped(t: TestContext) {
   desk.offer({ origin: site, username: wanted.username, password: 'of the person' })
   const { prompt } = desk
   assert.equal(prompt?.kind, 'update')
-  const update = (): Promise<boolean> => desk.answer(prompt.id, { type: 'now' })
+  /** Presses the card as it reads now. */
+  const update = (): Promise<boolean> => {
+    const shown = desk.prompt
+    const isCopy = shown?.kind === 'update' && shown.isCopy === true
+    return desk.answer(prompt.id, { type: 'now', isCopy })
+  }
   const saved = (): string[] => vault.list().map(({ id }) => vault.reveal(id).password)
   return { ...tools, claim, update, saved }
 }
@@ -758,7 +763,12 @@ async function updateAfter(desk: LoginDesk, meanwhile: () => Promise<unknown>): 
   const { prompt } = desk
   assert.equal(prompt?.kind, 'update')
   await meanwhile()
-  assert.equal(await desk.answer(prompt.id, { type: 'now' }), true)
+  // The press on "Update" that finds another account writes nothing: the card says so, and stays.
+  if (!(await desk.answer(prompt.id, { type: 'now' }))) {
+    const told = desk.prompt
+    assert.ok(told?.kind === 'update' && told.isCopy)
+    assert.equal(await desk.answer(prompt.id, { type: 'now', isCopy: true }), true)
+  }
 }
 
 void test('Update never writes an account that is not the one on the card', async (t) => {

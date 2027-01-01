@@ -23,7 +23,9 @@ import {
   type SiteInfo,
 } from '../../shared/logins.ts'
 import type { AgentAccounts, Settings } from '../../shared/settings.ts'
+import { quotedName } from '../../shared/unseen.ts'
 import { AgentError } from '../agents/agent-error.ts'
+import { texts } from '../language.ts'
 import {
   addTarget,
   bodyOfAgentPrompt,
@@ -129,6 +131,8 @@ interface AnswerContext {
   readonly windowId: number | undefined
   readonly isActive: () => boolean
   rollback?: (() => void) | undefined
+  /** Nothing was written: the press was for something the card no longer does. */
+  mustAskAgain?: boolean
 }
 
 interface Pending {
@@ -418,6 +422,12 @@ export class LoginDesk {
       this.#onChange()
       return false
     }
+    if (context.mustAskAgain) {
+      // The card to update tells this by itself; the card to save is told here.
+      if (prompt.kind === 'save') asked.prompt = { ...prompt, isCopy: true }
+      this.#onChange()
+      return false
+    }
     this.#close(asked)
     // "Always" also answers what others wait for on the same site.
     this.settle()
@@ -667,6 +677,8 @@ export class LoginDesk {
       }
       throw error
     }
+    // A card about this account shows it as it is now.
+    this.#onChange()
     const isHeldStill = this.#claims.get(id) === claim && !this.#writing.has(id)
     return isHeldStill && this.#vault.reveal(id).next === next ? claim : null
   }
@@ -1199,7 +1211,13 @@ export class LoginDesk {
         isCopy: () => !this.#vault.isAsSeen(seen, origin, password),
         prompt: { kind: 'update', origin, username, name: login.name },
         // Only the account the card showed, as it showed it: else what they typed is a new one.
-        answer: async () => {
+        answer: async (answer, context) => {
+          // A press on "Update" is not one for a new account: the card says so first.
+          const saidNew = answer.type === 'now' && answer.isCopy === true
+          if (!saidNew && !this.#vault.isAsSeen(seen, origin, password)) {
+            context.mustAskAgain = true
+            return
+          }
           const { name } = seen
           await this.#write({ origin, name, username, kind, password, code: '' }, seen)
         },
@@ -1210,15 +1228,22 @@ export class LoginDesk {
     this.#add({
       key,
       prompt: { kind: 'save', origin, username, hasPassword: password !== '' },
-      answer: async (answer) => {
+      answer: async (answer, context) => {
         if (answer.type !== 'save') return
         // The page may not have said who signed in, or said it wrong: the person's word counts.
         const typed = answer.username.trim()
         const nickname = answer.name.trim()
         const owner = ownerOf(this.#vault.list(origin), typed, nickname)
-        if (owner && kind !== 'password') return
+        if (owner && kind !== 'password') {
+          const name = quotedName(owner.name, new URL(origin).host)
+          throw new Error(texts().save.alreadySaved(name))
+        }
         // Only the account the card named, as it was then: else what they typed is a new one.
         const over = owner && isAsShown(owner, answer.over) ? owner : undefined
+        if (answer.over && !over) {
+          context.mustAskAgain = true
+          return
+        }
         const base = nickname || (owner?.name ?? nicknameOf(typed, origin))
         // A nickname of theirs that is taken is refused, unless it is the one of that account.
         const isKept = nickname !== '' && !owner && !answer.over
