@@ -1106,7 +1106,7 @@ void test(
 )
 
 void test(
-  '"Go to tab" of the side panel opens the tab that asks, not the last one',
+  'the person answers an agent from the side panel, on the tab that asks',
   { timeout: 90_000 },
   async (context) => {
     const { call, profile, origin, press } = await drive(context, (_, response) => {

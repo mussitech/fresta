@@ -349,12 +349,6 @@ export class LoginDesk {
     return this.#pending.find(({ prompt }) => isAgentPrompt(prompt)) ?? this.#pending[0]
   }
 
-  /** The agent that waits for the answer to the question on screen. */
-  get askedBy(): string | null {
-    const asked = this.#current
-    return asked && isAgentPrompt(asked.prompt) ? asked.prompt.agentId : null
-  }
-
   /** True when `agentId` currently has any pending consent question open. */
   isWaiting(agentId: string): boolean {
     return this.#pending.some(({ prompt }) => isAgentPrompt(prompt) && prompt.agentId === agentId)

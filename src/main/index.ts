@@ -385,14 +385,27 @@ function startApp(): void {
     })
   }
 
+  /**
+   * How many agents of a profile wait for the person. A request counts with no window to show it
+   * in; a site's question is on a tab, so it comes with its window.
+   */
+  const waitingAgentsOf = (target: ProfileContext): number => {
+    const requests = requestsOf(waitingTargetsOf(target))
+    const prompting = new Set(target.desk.pendingAgentPrompts().map(({ agentId }) => agentId))
+    return target.agents
+      .all()
+      .filter(
+        ({ id, connected, needs }) =>
+          connected && (needs !== null || prompting.has(id) || requests.has(id)),
+      ).length
+  }
+
   let lastDockBadge = ''
   const syncAppBadge = (): void => {
     // The agents that wait, whatever for: ask_human, an account or a file, a site's question.
     const waiting = appContext.profiles.reduce(
       (count, item) =>
-        item.disposed || deletingProfiles.has(item.id)
-          ? count
-          : count + requestsOf(waitingTargetsOf(item)).size,
+        item.disposed || deletingProfiles.has(item.id) ? count : count + waitingAgentsOf(item),
       0,
     )
     const next = waiting === 0 ? '' : String(waiting)
