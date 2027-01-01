@@ -87,6 +87,24 @@ function removeLabelOf(decision: SiteDecision, { label }: Row, words: Texts): st
   return words.permission.forget(label, site)
 }
 
+/** A page already open goes on with what these gave it, such as a camera that is recording. */
+const HELD_BY_PAGES: readonly RuleSubject[] = ['camera', 'microphone', 'geolocation']
+
+/** The choices by which agents do not ask, and the screen where the first of them is made. */
+function generalChoicesOf({ agentAccounts, agentUploads, agentDownloads }: Settings, words: Texts) {
+  const { site } = words.privacy
+  const open = [
+    agentAccounts !== 'ask' && site.signsIn,
+    agentAccounts === 'create' && site.creates,
+    agentUploads === 'any-site' && site.uploads,
+    agentDownloads === 'any-site' && site.downloads,
+  ].filter((choice) => choice !== false)
+  const section: SettingsSection = agentAccounts === 'ask' ? 'agents/files' : 'agents/accounts'
+  // Downloading without asking is how Fresta comes: said, but not as a warning.
+  const isDefault = open.length === 1 && open[0] === site.downloads
+  return { open, section, isDefault }
+}
+
 function removedText(
   { item, isDone }: Removal<SiteDecision>,
   { adBlock }: Settings,
@@ -95,8 +113,10 @@ function removedText(
   if (!isDone) return ''
   const { site } = words.privacy
   if (item.kind === 'certificate') return site.removedCertificate
-  if (item.kind === 'permission') return site.removed
-  return adBlock ? site.removedAds : words.agents.record.removedOnly
+  if (item.kind === 'permission') {
+    return HELD_BY_PAGES.includes(item.rule.permission) ? site.removedInUse : site.removed
+  }
+  return adBlock ? site.removedAds : site.removedAdsOff
 }
 
 const openSettings = (section: SettingsSection): void => {
@@ -126,7 +146,8 @@ export function SitePermissionsScreen({
   const { privacy, settings: titles } = words
   const { site: texts } = privacy
   const [query, setQuery] = useState('')
-  const { failed, saidOf, remove, rowsOf } = useRemovals<SiteDecision>()
+  const { removed, failed, saidOf, remove, rowsOf } = useRemovals<SiteDecision>()
+  const choices = generalChoicesOf(settings, words)
 
   const rows = rowsOf(
     siteDecisions({
@@ -134,6 +155,7 @@ export function SitePermissionsScreen({
       adBlockAllow: settings.adBlockAllow,
       certificates,
       agentPermissions: permissions,
+      shown: removed.map(({ item }) => item.origin),
     }),
   )
   const lastSaid = rows.find(({ item, gone }) => gone && item.id === saidOf)?.gone
@@ -156,15 +178,15 @@ export function SitePermissionsScreen({
       <span className="sr-only" role="status" aria-live="polite">
         {lastSaid && removedText(lastSaid, settings, words)}
       </span>
-      {settings.agentAccounts !== 'ask' && (
-        <div className="record-note">
+      {choices.open.length > 0 && (
+        <div className={choices.isDefault ? 'record-note calm' : 'record-note'}>
           {INFO}
-          <span>{texts.everyAccount}</span>
+          <span>{texts.generalChoices(choices.open.join(', '))}</span>
           <button
             type="button"
             className="secondary compact"
             onClick={() => {
-              openSettings('agents/accounts')
+              openSettings(choices.section)
             }}
           >
             {texts.openChoice}
@@ -185,13 +207,15 @@ export function SitePermissionsScreen({
           onChange={setQuery}
         />
       )}
-      {rows.length === 0 ? (
-        <Empty icon={SHIELD} title={words.permission.none} hint={words.permission.noneHint} />
-      ) : (
-        sites.length === 0 && (
-          <Empty icon={SEARCH} title={words.agents.record.notFound} hint={texts.notFoundHint} />
-        )
-      )}
+      {/* With the vault shut there may be decisions that cannot be seen: the note above says so. */}
+      {rows.length === 0
+        ? isOpen &&
+          isReadable && (
+            <Empty icon={SHIELD} title={words.permission.none} hint={words.permission.noneHint} />
+          )
+        : sites.length === 0 && (
+            <Empty icon={SEARCH} title={words.agents.record.notFound} hint={texts.notFoundHint} />
+          )}
       {sites.map(([origin, own]) => (
         <SiteCard key={origin} origin={origin}>
           {own.map(({ item, gone, index }) => {

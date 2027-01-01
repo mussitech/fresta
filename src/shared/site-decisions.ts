@@ -1,4 +1,5 @@
 import { hostOf } from './address.ts'
+import { siteHostOf } from './settings.ts'
 import type { AgentPermission } from './logins.ts'
 import type { SiteRule } from './permissions.ts'
 
@@ -17,6 +18,8 @@ interface Decided {
   /** Origins whose certificate warning the person went past. */
   certificates: readonly string[]
   agentPermissions: readonly AgentPermission[]
+  /** Origins of the cards on screen, which may have a row already removed. */
+  shown: readonly string[]
 }
 
 const ORDER: Record<SiteDecision['kind'], number> = {
@@ -32,16 +35,28 @@ export function siteDecisions({
   adBlockAllow,
   certificates,
   agentPermissions,
+  shown,
 }: Decided): SiteDecision[] {
   const idOf = (...parts: string[]): string => JSON.stringify(parts)
+  /** The card of the site of `host`, whatever its scheme and port; else that of its plain address. */
+  const cardOf = (host: string): string => {
+    const plain = `https://${host}`
+    const cards = [
+      ...shown,
+      ...rules.map(({ origin }) => origin),
+      ...certificates,
+      ...agentPermissions.map(({ origin }) => origin),
+    ].filter((origin) => siteHostOf(origin) === host)
+    return cards.includes(plain) ? plain : (cards.toSorted()[0] ?? plain)
+  }
   const all: SiteDecision[] = [
     ...rules.map((rule): SiteDecision => {
       const { origin, permission, app } = rule
       return { kind: 'permission', id: idOf('permission', origin, permission, app), origin, rule }
     }),
-    // Paused by host, whatever the scheme and the port: it is the site of the plain address.
+    // Paused by host, whatever the scheme and the port: one row, in a card of that host if any.
     ...adBlockAllow.map((host): SiteDecision => {
-      return { kind: 'ads', id: idOf('ads', host), origin: `https://${host}`, host }
+      return { kind: 'ads', id: idOf('ads', host), origin: cardOf(host), host }
     }),
     ...certificates.map((origin): SiteDecision => {
       return { kind: 'certificate', id: idOf('certificate', origin), origin }

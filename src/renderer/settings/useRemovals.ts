@@ -59,5 +59,5 @@ export function useRemovals<T extends { id: string }>() {
     return rows.map((row, index) => ({ ...row, index }))
   }
 
-  return { failed, saidOf, remove, rowsOf }
+  return { removed, failed, saidOf, remove, rowsOf }
 }
