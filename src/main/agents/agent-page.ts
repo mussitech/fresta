@@ -17,7 +17,7 @@ import {
 } from './click-screenshot.ts'
 import type { CursorLook, Point } from './cursor-script.ts'
 import { isCaptchaUrl, isInternalNonWebUrl, type FramePolicy } from './frame-policy.ts'
-import { InputReceipts } from './input-receipt.ts'
+import { InputProofs, type Context, type Proof } from './input-proof.ts'
 import { keyStepsForText, parseKey, type KeyPress, type KeyStep } from './keys.ts'
 import {
   isBlankOrSrcdocUrl,
@@ -55,6 +55,8 @@ const LONGEST_PROBLEM = 8000
 const TAP = 110
 const SCROLL_STEPS = 18
 const ANCESTOR_SCROLL_PAUSE = 80
+/** A frame that is slow to be set up must not hold the input. */
+const SESSION_WAIT = 1000
 
 const MAX_FRAMES = 8
 const MAX_FRAME_DEPTH = 3
@@ -63,6 +65,28 @@ const MAX_FRAME_NODES = 1500
 const FRAME_READ_TIMEOUT = 1500
 const MAX_FRAME_CHARS = 8000
 const MAX_TOTAL_CHARS = 48_000
+
+/** The frame that must get a press, and how to find its target again once it is drawn. */
+export interface Aim {
+  wanted?: Frame
+  relocate?: () => Promise<Point>
+}
+
+interface ClickOptions extends Aim {
+  double?: boolean
+  acceptDialogs?: boolean
+  settleMs?: number
+}
+
+/** Where a key must go, what must still hold when it is sent, and what an error says. */
+export interface KeyTarget {
+  wanted?: Frame
+  /** Throws, or answers false to send nothing. */
+  stillWanted?: () => Promise<unknown>
+  undone?: string
+}
+
+const TYPED_NOT_SENT = 'The text was typed, Enter was not pressed'
 
 export interface PageDebugger {
   on(event: 'detach', listener: () => void): unknown
@@ -337,7 +361,7 @@ export class AgentPage {
   readonly #onAct: () => void
   readonly #isWatched: () => boolean
   readonly #frames: PageFrames
-  readonly #receipts: InputReceipts
+  readonly #proofs: InputProofs
   #refs = new Map<number, RefEntry>()
   #cursor: Point | null = null
   #cursorShown = false
@@ -375,15 +399,15 @@ export class AgentPage {
       (method, params, session, effect) => this.#send(method, params, session, effect),
       policy,
     )
-    this.#receipts = new InputReceipts(
+    this.#proofs = new InputProofs(
       (method, params, session) => this.#send(method, params, session),
       async () => {
-        await Promise.all(this.#enablingSessions)
+        await Promise.race([Promise.all(this.#enablingSessions), sleep(SESSION_WAIT)])
         return this.#frames.all()
       },
     )
     page.debugger.on('detach', () => {
-      this.#receipts.reset()
+      this.#proofs.reset()
       this.#ready = null
       this.#cursorShown = false
       this.#frames.reset()
@@ -516,6 +540,7 @@ export class AgentPage {
         this.#send('Network.disable').catch(() => undefined),
       ])
       this.#frames.clearWorlds()
+      this.#proofs.reset()
       this.#ready = null
     })
     this.#queue = run.catch(() => undefined)
@@ -728,7 +753,12 @@ export class AgentPage {
     if (target.kind === 'select') throw new AgentError('This is a list: use select_option.')
     if (target.kind === 'file') throw new AgentError('This is a file field: use upload_files.')
     const before = await this.#actionContext(resolved)
-    await this.clickAt(target.x, target.y, { double, acceptDialogs })
+    await this.clickAt(target.x, target.y, {
+      double,
+      acceptDialogs,
+      wanted: resolved.frame,
+      relocate: () => this.#relocate(ref),
+    })
     const after = await this.#actionContext(resolved)
     const feedback = formatActionFeedback(before, after, 'click')
     if (!double && target.toggle !== null) {
@@ -749,21 +779,27 @@ export class AgentPage {
   async clickAt(
     x: number,
     y: number,
-    { double = false, acceptDialogs = true, settleMs = 150 } = {},
+    { double = false, acceptDialogs = true, settleMs = 150, ...aim }: ClickOptions = {},
   ): Promise<void> {
     this.#acceptDialogs = acceptDialogs
+    // Moving the pointer may wait for the page to be drawn, and another page come meanwhile.
+    const since = this.#proofs.documents()
     await this.#point(x, y)
     if (this.#isWatched()) {
       await this.#call('tapCursor').catch(() => undefined)
       await sleep(TAP)
     }
     this.#mustDrive()
+    const { at, proof } = await this.#aim({ x, y }, { ...aim, since })
     for (let clickCount = 1; clickCount <= (double ? 2 : 1); clickCount++) {
-      const button = { x, y, button: 'left', clickCount }
-      await this.#deliver('click', () =>
-        this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button }),
+      const button = { ...at, button: 'left', clickCount }
+      await this.#once(
+        'click',
+        proof,
+        clickCount === 1 ? 'Nothing was pressed' : 'The first click was made, the second was not',
+        () => this.#send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button }),
       )
-      await this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
+      await this.#release(proof, button)
     }
     if (settleMs < 150) {
       await sleep(settleMs)
@@ -877,16 +913,23 @@ export class AgentPage {
       previewEnd = toSpec.point
     }
 
+    const since = this.#proofs.documents()
     await this.#glide(start)
     this.#mustDrive()
-    await this.#send('Input.dispatchMouseEvent', {
-      type: 'mouseMoved',
-      x: start.x,
-      y: start.y,
-      buttons: 0,
-    })
-    // Nothing moves before the page has the press.
-    await this.#deliver('press', () =>
+    const hover = (point: Point): Promise<unknown> =>
+      this.#send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, buttons: 0 })
+    await hover(start)
+    const aim = await this.#aim(
+      start,
+      fromSpec.kind === 'ref' && fromResolved
+        ? { since, wanted: fromResolved.frame, relocate: () => this.#relocate(fromSpec.ref) }
+        : { since },
+    )
+    if (aim.at !== start) {
+      start = aim.at
+      await hover(start)
+    }
+    await this.#once('press', aim.proof, 'Nothing was pressed', () =>
       this.#send('Input.dispatchMouseEvent', {
         type: 'mousePressed',
         x: start.x,
@@ -959,14 +1002,7 @@ export class AgentPage {
       }
 
       await sleep(80)
-      await this.#send('Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        x: end.x,
-        y: end.y,
-        button: 'left',
-        buttons: 0,
-        clickCount: 1,
-      })
+      await this.#release(aim.proof, { ...end, button: 'left', buttons: 0, clickCount: 1 })
       pressed = false
     } finally {
       if (pressed && !this.#page.isDestroyed()) {
@@ -1004,7 +1040,12 @@ export class AgentPage {
     const shouldSelect = inputMode === 'insert' || selectBeforeKeys
     const keySteps = inputMode === 'keys' && text !== '' ? keyStepsForText(text) : null
     const before = await this.#actionContext(resolved)
-    await this.clickAt(target.x, target.y, { settleMs: 30 })
+    const inField = {
+      settleMs: 30,
+      wanted: resolved.frame,
+      relocate: () => this.#relocate(ref),
+    }
+    await this.clickAt(target.x, target.y, inField)
     if (resolved.frame.parent !== null) {
       let selected = false
       if (shouldSelect) {
@@ -1016,7 +1057,7 @@ export class AgentPage {
         .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
         .catch(() => false)
       if (!focused) {
-        await this.clickAt(target.x, target.y, { settleMs: 30 })
+        await this.clickAt(target.x, target.y, inField)
         if (shouldSelect) {
           selected = await this.#frames
             .call(resolved.frame, 'selectText', resolved.entry.localRef)
@@ -1059,13 +1100,29 @@ export class AgentPage {
       }
     }
     this.#mustDrive()
-    if (text === '') await this.press('Backspace')
-    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps)
+    const wanted = resolved.frame
+    if (text === '') await this.press('Backspace', { wanted })
+    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, { wanted })
     else await this.#insertText(text)
     let valueMismatch: { actualLength: number; expectedLength: number } | undefined
     if (submit) {
       this.#mustDrive()
-      await this.press('Enter')
+      await this.press('Enter', {
+        wanted,
+        undone: TYPED_NOT_SENT,
+        stillWanted: async () => {
+          // Keys may move on by themselves, as from one box of a date to the next.
+          if (inputMode === 'keys') return
+          const held = await this.#frames
+            .call(resolved.frame, 'hasFocusOn', resolved.entry.localRef)
+            .catch(() => false)
+          if (!held) {
+            throw new AgentError(
+              `The focus left "${target.label}". ${TYPED_NOT_SENT}. Read the page before you try again.`,
+            )
+          }
+        },
+      })
     } else if (inputMode === 'insert') {
       if (text !== '') await this.settle(50)
       const normalize = (value: string): string => value.replace(/\r\n?/g, '\n')
@@ -1091,7 +1148,7 @@ export class AgentPage {
               .catch(() => false)))
         if (stillFocused) {
           if (text === '') {
-            await this.press('Backspace')
+            await this.press('Backspace', { wanted })
           } else {
             this.#mustDrive()
             await this.#send('Input.insertText', { text })
@@ -1211,10 +1268,25 @@ export class AgentPage {
     const hasFocus = await this.#frames.call(resolved.frame, 'codeHasFocus').catch(() => false)
     if (!hasFocus) return { site, submitted: false }
     // The keys go to the frame that was last clicked.
-    if (resolved.frame.parent) await this.clickAt(target.x, target.y, { settleMs: 30 })
-    await this.press('Enter')
+    const wanted = resolved.frame
+    if (wanted.parent) {
+      await this.clickAt(target.x, target.y, {
+        settleMs: 30,
+        wanted,
+        relocate: () => this.#relocate(ref),
+      })
+    }
+    let submitted = true
+    await this.press('Enter', {
+      wanted,
+      undone: 'The code was filled in, Enter was not pressed',
+      stillWanted: async () => {
+        submitted = await this.#frames.call(wanted, 'codeHasFocus').catch(() => false)
+        return submitted
+      },
+    })
     await this.settle()
-    return { site, submitted: true }
+    return { site, submitted }
   }
 
   async #insertText(text: string, onStep?: () => Promise<void>): Promise<void> {
@@ -1232,21 +1304,105 @@ export class AgentPage {
     }
   }
 
-  /** A press or a key, which is never taken for done while the page does not have it. */
-  async #deliver(what: 'click' | 'press' | 'key', send: () => Promise<unknown>): Promise<void> {
-    const receipt = await this.#receipts.deliver(
-      send,
-      () => {
+  /** Asks the document that will get a press or a key whether it takes input. */
+  #prove(
+    probe: 'mouse' | 'key',
+    at: Point,
+    { wanted, since, undone }: { wanted?: Frame; since?: ReadonlySet<Context>; undone: string },
+  ): Promise<Proof> {
+    // Neither does anything to the page, nor counts as a gesture of a person.
+    const release = (): Promise<unknown> =>
+      this.#send(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 },
+        undefined,
+        'reads',
+      )
+    const keyUp = (): Promise<unknown> =>
+      this.#send(
+        'Input.dispatchKeyEvent',
+        { type: 'keyUp', key: 'Unidentified' },
+        undefined,
+        'reads',
+      )
+    return this.#proofs.prove({
+      ...(probe === 'mouse' ? { probe: release, otherProbe: keyUp } : { probe: keyUp }),
+      ...(wanted ? { wanted } : {}),
+      ...(since ? { since } : {}),
+      check: () => {
         this.#mustDrive()
       },
-      () => this.#page.isDestroyed(),
-    )
-    const note = `Could not confirm that the page got the ${what}. It was sent once: read the page before you do it again.`
-    if (receipt === 'unknown' && !this.#notes.includes(note)) this.#notes.push(note)
+      isClosed: () => this.#page.isDestroyed(),
+      undone,
+    })
   }
 
-  async #dispatchKeyPress(press: KeyPress): Promise<void> {
-    await this.#deliver('key', () =>
+  /** Proves the document under a point, and finds the target again if it was drawn only now. */
+  async #aim(
+    point: Point,
+    { wanted, since, relocate }: Aim & { since?: ReadonlySet<Context> },
+  ): Promise<{ at: Point; proof: Proof }> {
+    const options = {
+      ...(wanted ? { wanted } : {}),
+      ...(since ? { since } : {}),
+      undone: 'Nothing was pressed',
+    }
+    const proof = await this.#prove('mouse', point, options)
+    if (!proof.wasAsked || !relocate) return { at: point, proof }
+    // A late stylesheet moves what was found before the page was drawn.
+    const now = await relocate()
+    if (now.x === point.x && now.y === point.y) return { at: point, proof }
+    await this.#point(now.x, now.y)
+    return { at: now, proof: await this.#prove('mouse', now, options) }
+  }
+
+  async #relocate(ref: number, { allowLocalCovered = false } = {}): Promise<Point> {
+    const { target } = await this.#locateTarget(ref, { allowLocalCovered })
+    return { x: target.x, y: target.y }
+  }
+
+  /** Sends a press or a key, once, to the document that was proven and no other. */
+  async #once(
+    what: 'click' | 'press' | 'key',
+    proof: Proof,
+    undone: string,
+    send: () => Promise<unknown>,
+  ): Promise<void> {
+    this.#mustDrive()
+    if (!this.#proofs.isSame(proof)) {
+      throw new AgentError(`The page changed. ${undone}. Read the page before you try again.`)
+    }
+    await send()
+    if (proof.isUnconfirmed) this.#unconfirmed(what)
+  }
+
+  /** Lets the button go, and again if the page got the press and not this. */
+  async #release(proof: Proof, button: object): Promise<void> {
+    const release = (): Promise<unknown> =>
+      this.#send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
+    await release()
+    if (this.#page.isDestroyed() || !(await this.#proofs.isHeld(proof))) return
+    await release()
+    this.#unconfirmed('release of the button')
+  }
+
+  #unconfirmed(what: string): void {
+    const note = `Could not confirm that the page got the ${what}. It was sent once: read the page before you do it again.`
+    if (!this.#notes.includes(note)) this.#notes.push(note)
+  }
+
+  async #dispatchKeyPress(
+    press: KeyPress,
+    { wanted, stillWanted, undone = 'Nothing was pressed' }: KeyTarget = {},
+  ): Promise<void> {
+    const proof = await this.#prove(
+      'key',
+      { x: 0, y: 0 },
+      { ...(wanted ? { wanted } : {}), undone },
+    )
+    // After the wait: the focus may have gone elsewhere during it.
+    if ((await stillWanted?.()) === false) return
+    await this.#once('key', proof, undone, () =>
       this.#send('Input.dispatchKeyEvent', {
         type: press.text ? 'keyDown' : 'rawKeyDown',
         ...press,
@@ -1263,18 +1419,23 @@ export class AgentPage {
 
   async #dispatchKeySequence(
     steps: readonly KeyStep[],
-    onStep?: () => Promise<void>,
+    { wanted, onStep }: { wanted: Frame; onStep?: () => Promise<void> },
   ): Promise<void> {
+    let isPartly = false
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]
       if (!step) continue
       if (onStep && index > 0) await onStep()
       this.#mustDrive()
       if (step.kind === 'key') {
-        await this.#dispatchKeyPress(step.press)
+        await this.#dispatchKeyPress(step.press, {
+          wanted,
+          undone: isPartly ? 'Only part of the text was typed' : 'Nothing was typed',
+        })
       } else {
         await this.#send('Input.insertText', { text: step.text })
       }
+      isPartly = true
     }
   }
 
@@ -1634,6 +1795,8 @@ export class AgentPage {
         )
       }
     }
+    // A page that has not drawn drops typed text too.
+    await this.#prove('key', { x: 0, y: 0 }, { wanted: focused.frame, undone: 'Nothing was typed' })
     await this.#reverifyFocusedTarget(focused, { requireSameInputMode: true })
     // What the field held: text that was there already is no proof that it was typed.
     const held =
@@ -1666,17 +1829,23 @@ export class AgentPage {
       focused.targetToken = nextToken
     }
     this.#mustDrive()
-    if (text === '') await this.press('Backspace')
-    else if (keySteps !== null) await this.#dispatchKeySequence(keySteps, verifyFocusedStep)
-    else await this.#insertText(text, verifyFocusedStep)
+    const wanted = focused.frame
+    if (text === '') await this.press('Backspace', { wanted })
+    else if (keySteps !== null) {
+      await this.#dispatchKeySequence(keySteps, { wanted, onStep: verifyFocusedStep })
+    } else await this.#insertText(text, verifyFocusedStep)
     let valueMismatch: TypeResult['valueMismatch']
     if (submit) {
-      await this.#reverifyFocusedTarget(focused, {
-        requireSameInputMode: true,
-        allowSpinbuttonAdvance,
-      })
       this.#mustDrive()
-      await this.press('Enter')
+      await this.press('Enter', {
+        wanted,
+        undone: TYPED_NOT_SENT,
+        stillWanted: () =>
+          this.#reverifyFocusedTarget(focused, {
+            requireSameInputMode: true,
+            allowSpinbuttonAdvance,
+          }),
+      })
     } else if (focused.inputMode === 'insert') {
       if (text !== '') await this.settle(50)
       if (!this.#page.isDestroyed() && this.#focusedFrameMatches(focused)) {
@@ -1717,11 +1886,11 @@ export class AgentPage {
     }
   }
 
-  async press(key: string): Promise<void> {
+  async press(key: string, target: KeyTarget = {}): Promise<void> {
     const press = parseKey(key)
     if (!press) throw new AgentError(`Unknown key "${key}". Examples: Enter, Escape, Control+A.`)
     this.#mustDrive()
-    await this.#dispatchKeyPress(press)
+    await this.#dispatchKeyPress(press, target)
     await this.settle()
   }
 
@@ -1809,6 +1978,11 @@ export class AgentPage {
       resolved.frame.parent === null || resolved.frame.parent.session !== expectedSession
     const verifyLiveFrame = (): boolean =>
       this.#frames.matchesFrame(expectedFrameId, expectedSession, expectedOrigin, expectedLoaderId)
+    // Before the wait for the file dialog starts, which is shorter than the wait for a page.
+    const { at } = await this.#aim(target, {
+      wanted: resolved.frame,
+      relocate: () => this.#relocate(ref, { allowLocalCovered: true }),
+    })
     let timer: NodeJS.Timeout | undefined
     const chosen = new Promise<{ backendNodeId: number; sessionId: string | undefined }>(
       (resolve, reject) => {
@@ -1844,7 +2018,7 @@ export class AgentPage {
         }
       },
     )
-    const [chooser] = await Promise.all([chosen, this.clickAt(target.x, target.y)]).finally(() => {
+    const [chooser] = await Promise.all([chosen, this.clickAt(at.x, at.y)]).finally(() => {
       clearTimeout(timer)
       this.#fileChooser = null
     })
@@ -2079,8 +2253,8 @@ export class AgentPage {
           await sleep(TAP)
         }
       },
-      clickAt: (x, y) => this.clickAt(x, y),
-      press: (key) => this.press(key),
+      clickAt: (x, y, aim) => this.clickAt(x, y, aim),
+      press: (key, target) => this.press(key, target),
     }
   }
 
@@ -2523,7 +2697,7 @@ export class AgentPage {
     })
     on('Target.detachedFromTarget', ({ sessionId }) => {
       this.#frames.onDetached(sessionId)
-      this.#receipts.onCleared(sessionId)
+      this.#proofs.onCleared(sessionId)
       this.#pruneRefsForSession(sessionId)
       if (this.#fileChooser?.watchedSessions.has(sessionId)) {
         this.#fileChooser.abort('Upload cancelled: the frame disconnected before selecting a file.')
@@ -2564,16 +2738,16 @@ export class AgentPage {
       }
     })
     on('Runtime.executionContextCreated', ({ context }) => {
-      this.#receipts.onCreated(eventSession, context)
+      this.#proofs.onCreated(eventSession, context)
     })
     on('Runtime.executionContextDestroyed', ({ executionContextId, executionContextUniqueId }) => {
-      this.#receipts.onDestroyed(eventSession, executionContextUniqueId)
+      this.#proofs.onDestroyed(eventSession, executionContextUniqueId)
       if (typeof executionContextId === 'number') {
         this.#frames.onExecutionContextDestroyed(executionContextId, eventSession)
       }
     })
     on('Runtime.executionContextsCleared', () => {
-      this.#receipts.onCleared(eventSession)
+      this.#proofs.onCleared(eventSession)
       this.#frames.onExecutionContextsCleared(eventSession)
     })
     on('Runtime.exceptionThrown', ({ exceptionDetails }) => {

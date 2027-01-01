@@ -171,7 +171,7 @@ function adviceOn({ site, isDenied, isOwnSession }: RefusedReach): string {
   if (site === 'null') {
     return (
       'A page with no site of its own, such as a data: frame, cannot be allowed, nor can a page ' +
-      'that a sandboxed frame loads from the network, unless every page above it is local.'
+      'that a sandboxed frame loads from the network, unless it and every page above it are local.'
     )
   }
   if (isOwnSession) {

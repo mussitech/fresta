@@ -164,6 +164,8 @@ export interface PageTools extends CursorTools {
   fillCode: (ref: number, code: string) => CodeFill
   /** Whether a field of the last code filled in is still there and has the focus. */
   codeHasFocus: () => boolean
+  /** Whether a field of that step has the focus, so that Enter goes to it. */
+  loginHasFocus: (step: LoginStep) => boolean
   /** The button of that step; null while there is none that works. */
   loginButton: (step: LoginStep) => Point | null
   /** The form to create an account or, for a change, to replace its password. */
@@ -3922,6 +3924,13 @@ export function createPageTools(
     )
   }
 
+  function loginHasFocus(step: LoginStep): boolean {
+    if (step === 'use-password') return false
+    return loginFields()[step].some(
+      (input) => Reflect.get(input.getRootNode(), 'activeElement') === input,
+    )
+  }
+
   function loginButton(step: LoginStep): Point | null {
     if (step === 'use-password') {
       const choice = passwordChoice()
@@ -4150,6 +4159,7 @@ export function createPageTools(
     codeField,
     fillCode,
     codeHasFocus,
+    loginHasFocus,
     loginButton,
     viewNewPassword,
     newPasswordField,

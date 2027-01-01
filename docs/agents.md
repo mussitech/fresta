@@ -75,6 +75,8 @@ not out of what it can read.
 - A tab belongs to the agent that opened it until the person releases it. It is still there when the
   agent comes back.
 - If the person uses a page where an agent is working, the agent stops until they give it back.
+- A press or a key is sent once. To a new page it waits, up to 10 s, until the page has drawn, or fails
+  saying what was not done; "Could not confirm" means it was sent and the agent should read the page.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
   its own: signing in or out there changes no other tab. It is gone when the browser closes.
 - An agent asks before it signs in with a saved account. **This time** is one sign-in, two-step and

@@ -39,7 +39,7 @@ reproduce it. Only the latest release gets fixes.
   elsewhere counts in a tab with a session of its own. A sandboxed frame loaded from an address counts
   as the site of that address, and an `srcdoc` or `blob:` one as the page that wrote it; a `data:` frame
   has no site and is refused. What a sandboxed frame loads from the network as a page of a frame is
-  refused unless every page above it is local. An `<object>` or `<embed>` counts as a frame. A frame
+  refused unless it and every page above it are local. An `<object>` or `<embed>` counts as a frame. A frame
   that goes back to the local site of the tab itself, as after a sign-in or a payment elsewhere,
   passes; an `<object>` or `<embed>` that does is not let through for that. It keeps common sites
   from probing your network, and is not a wall. It goes by the name, so a public name that leads to a

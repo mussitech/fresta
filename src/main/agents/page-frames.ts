@@ -125,6 +125,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   viewLogin: 'reads',
   codeField: 'reads',
   codeHasFocus: 'reads',
+  loginHasFocus: 'reads',
   viewNewPassword: 'reads',
   veil: 'reads',
   unveil: 'reads',
@@ -760,6 +761,7 @@ const TOOL_PARSERS: ToolParsers = {
       ? value
       : 'not-a-code-field',
   codeHasFocus: (value) => value === true,
+  loginHasFocus: (value) => value === true,
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,
