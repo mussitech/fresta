@@ -71,7 +71,8 @@ reproduce it. Only the latest release gets fixes.
   - It belongs to whoever used the tab when the file was asked for: an agent once it acts there (reading
     and waiting are not acting), or you once you click, type or use a button of Fresta that loads a page.
   - What an agent's address, Back, Forward or Reload brings is the agent's, though you click meanwhile.
-  - If you and an agent asked for the same address in one tab, yours comes first while it waits.
+  - If you and an agent asked for the same address in one tab, Fresta cannot always tell the two files
+    apart, and then both count as yours.
   - **Retry** of an agent's file stays the agent's while it is connected, asked about only with **Always
     ask**.
 
@@ -79,7 +80,9 @@ reproduce it. Only the latest release gets fixes.
 
   - you click or type in the tab after the agent acts and before the file is asked for, or press a button
     of Fresta before the agent's page begins to load;
-  - your own request of that address still waits there, or ended within a second;
+  - you press a button of Fresta that loads nothing, such as Back with nowhere to go, and later the page
+    moves by itself, even if the agent has clicked or typed there since;
+  - you asked for the same address in that tab, and your request still waits or ended within a second;
   - a tab closes just as a download starts.
 
   A page made to trick can bring these about.
@@ -87,9 +90,8 @@ reproduce it. Only the latest release gets fixes.
   Your file can be taken for the agent's if:
 
   - the agent acts after your click and before the file is asked for;
-  - the agent sent that tab somewhere and the file starts there by itself, not from your click, before you
-    use Back, Forward, Reload or the address bar;
-  - your Download in a PDF or media viewer and the agent's Reload of that file are on their way at once;
+  - a page starts the file by itself, not from your click, in a tab the agent sent somewhere and where
+    you have not used Back, Forward, Reload or the address bar since;
   - a tab closes as a download starts and you press **Retry** for the same address.
 
   Some files are made by the page itself, or by a script the site keeps in the background, and Fresta
