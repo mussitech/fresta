@@ -707,6 +707,8 @@ export const en = {
     access: {
       title: 'Who can use this account',
       change: (screen: string) => `To change it, go to ${screen}.`,
+      changeBoth: (one: string, other: string): string =>
+        `It is allowed in two places. Change both: ${one} and ${other}.`,
       none: 'No agent. They ask first.',
       open: (screen: string) => `Open ${screen}`,
       since: (date: string): string => `since ${date}`,

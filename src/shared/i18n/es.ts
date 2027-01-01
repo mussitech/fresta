@@ -677,6 +677,8 @@ export const es: Texts = {
     access: {
       title: 'Quién puede usar esta cuenta',
       change: (screen) => `Para cambiarlo, ve a ${screen}.`,
+      changeBoth: (one, other) =>
+        `Está permitido en dos lugares. Cambia los dos: ${one} y ${other}.`,
       none: 'Ningún agente. Preguntan antes.',
       open: (screen) => `Abrir ${screen}`,
       since: (date) => `desde ${date}`,

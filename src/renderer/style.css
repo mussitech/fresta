@@ -4209,6 +4209,11 @@ button.chip {
   justify-content: space-between;
   gap: 12px;
 }
+.access-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .settings .access-head h2 {
   font-size: 13px;
 }

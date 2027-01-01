@@ -12,6 +12,7 @@ import type { AgentAccounts } from '../src/shared/settings.ts'
 import {
   editedSignIn,
   typedInto,
+  signInAccessOf,
   SECRET_SHOWN_FOR,
   siteOf,
   type LoginForm,
@@ -738,4 +739,35 @@ void test('two editors that choose email do not conflict', async () => {
   await vault.save({ ...opened(vault, id), kind: 'email' })
   await vault.save({ ...stale, kind: 'email' })
   assert.equal(vault.find(id)?.kind, 'email')
+})
+
+void test('an account names every place that lets agents sign in to it', async () => {
+  const either = [false, true]
+  for (const isChosen of either) {
+    for (const byAgent of either) {
+      for (const [forSite, forCreate, own] of either.flatMap((one) =>
+        either.flatMap((two) => either.map((three) => [one, two, three] as const)),
+      )) {
+        const vault = new Vault(newPath(), cipher)
+        const { id } = await vault.save(form, byAgent)
+        if (forSite) await vault.allowSite(site, 'sign-in')
+        if (forCreate) await vault.allowSite(site, 'create')
+        if (own) await vault.allow(id, agent)
+        const level = isChosen ? 'sign-in' : 'ask'
+        const desk = deskOf(vault, () => level)
+        const login = vault.find(id)
+        assert.ok(login)
+        const { screens } = signInAccessOf(vault.permissions(), login, level)
+        const given = forSite || (forCreate && byAgent) || own
+        const what = JSON.stringify({ isChosen, byAgent, forSite, forCreate, own })
+        assert.deepEqual(
+          screens,
+          [...(isChosen ? ['agents/accounts'] : []), ...(given ? ['agents/permissions'] : [])],
+          what,
+        )
+        // The same rule as an agent at work.
+        assert.equal(desk.reserveTab(agent, login) !== null, screens.length > 0, what)
+      }
+    }
+  }
 })

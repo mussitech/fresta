@@ -72,13 +72,20 @@ export interface Choices {
   agentDownloads: Settings['agentDownloads']
 }
 
+/** The same, for what is done with accounts. */
+export const isAccountAllowedByChoice = (
+  action: 'sign-in' | 'create',
+  level: AgentAccounts,
+): boolean => (action === 'sign-in' ? level !== 'ask' : level === 'create')
+
 /** Whether the choice in Settings, Agents, for all agents allows this by itself. */
 export function isAllowedByChoice(
   action: AgentAction,
   { agentAccounts, agentUploads, agentDownloads }: Choices,
 ): boolean {
-  if (action === 'sign-in') return agentAccounts !== 'ask'
-  if (action === 'create') return agentAccounts === 'create'
+  if (action === 'sign-in' || action === 'create') {
+    return isAccountAllowedByChoice(action, agentAccounts)
+  }
   return (action === 'upload' ? agentUploads : agentDownloads) === 'any-site'
 }
 
@@ -104,6 +111,33 @@ export function permissionsToUse(
       origin === login.origin &&
       (account === null || account.id === login.id),
   )
+}
+
+/** What a permission of a whole site must be to sign in: creating covers what agents created. */
+export const signInSiteActions = (byAgent: boolean): readonly AgentAction[] =>
+  byAgent ? ['sign-in', 'create'] : ['sign-in']
+
+export type AccessScreen = 'agents/accounts' | 'agents/permissions'
+
+/**
+ * Everything that lets agents sign in to an account without asking, and each screen where one of
+ * those is taken back: what the person is shown, by the rule that decides for an agent.
+ */
+export function signInAccessOf(
+  permissions: readonly AgentPermission[],
+  login: Pick<LoginInfo, 'id' | 'origin' | 'byAgent'>,
+  level: AgentAccounts,
+): { isChosen: boolean; grants: AgentPermission[]; screens: AccessScreen[] } {
+  const siteActions = signInSiteActions(login.byAgent)
+  // A permission of one program to create accounts, from 1.1.0, signs in to none.
+  const grants = permissionsToUse(permissions, login).filter(({ action, agent }) =>
+    agent === null ? siteActions.includes(action) : action === 'sign-in',
+  )
+  const isChosen = isAccountAllowedByChoice('sign-in', level)
+  const screens: AccessScreen[] = []
+  if (isChosen) screens.push('agents/accounts')
+  if (grants.length > 0) screens.push('agents/permissions')
+  return { isChosen, grants, screens }
 }
 
 /** The usual environments, in order; any other name works too. */
