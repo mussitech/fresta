@@ -1,6 +1,7 @@
 import { isMfaLocation } from '../../shared/mfa.ts'
 import { sleep } from '../sleep.ts'
-import { AgentError } from './agent-error.ts'
+import type { Aim, KeyTarget } from './agent-page.ts'
+import { AgentError, PageReplaced } from './agent-error.ts'
 import type { Point } from './cursor-script.ts'
 import type { Frame, PageFrames } from './page-frames.ts'
 import type { LoginField, LoginStep, LoginView } from './page-script.ts'
@@ -43,8 +44,8 @@ export interface Hands {
   isLoading: (withFrames: boolean) => boolean
   /** Shows the pointer there, as in a click. */
   pointAt: (place: Point) => Promise<void>
-  clickAt: (x: number, y: number) => Promise<void>
-  press: (key: string) => Promise<void>
+  clickAt: (x: number, y: number, aim: Aim) => Promise<void>
+  press: (key: string, target: KeyTarget) => Promise<void>
   /** Test hook for deterministic timing without real sleeps. */
   wait?: (ms: number) => Promise<void>
   /** Test hook for controllable clock. */
@@ -286,17 +287,39 @@ class Flow {
   async #send({ frame }: Form, step: LoginStep): Promise<void> {
     const { frames } = this.#hands
     const deadline = this.#now() + 2000
+    const find = async (): Promise<Point | null> =>
+      frames.inPage(frame, await frames.call(frame, 'loginButton', step))
     for (;;) {
-      const button = await frames.inPage(frame, await frames.call(frame, 'loginButton', step))
+      const button = await find()
       if (button) {
-        await this.#hands.clickAt(button.x, button.y)
+        // A site that sends by itself once filled takes the button or the page away: nothing is
+        // left to press.
+        const gone = new Error('The button of the form is gone.')
+        await this.#hands
+          .clickAt(button.x, button.y, {
+            wanted: frame,
+            relocate: async () => {
+              const now = await find()
+              if (now) return now
+              throw gone
+            },
+          })
+          .catch((error: unknown) => {
+            if (error !== gone && !(error instanceof PageReplaced)) throw error
+          })
         return
       }
       if (this.#now() >= deadline) break
       await this.#wait(100)
     }
     // Some send themselves once the last digit is in.
-    if (step !== 'use-password') await this.#hands.press('Enter')
+    if (step !== 'use-password') {
+      await this.#hands.press('Enter', {
+        wanted: frame,
+        undone: 'The form was filled in, Enter was not pressed',
+        stillWanted: () => frames.call(frame, 'loginHasFocus', step),
+      })
+    }
   }
 
   /** Waits for the page to answer a step: other fields, another page, or a complaint. */

@@ -140,6 +140,7 @@ export interface PageTools extends CursorTools {
   locate: (ref: number, scroll?: LocateScroll, localOnly?: boolean) => Target | null
   scrollLocalTo: (ref: number) => boolean
   hasFocusOn: (ref: number) => boolean
+  spinbuttonHasFocus: () => boolean
   focusElement: (ref: number) => boolean
   focusedTarget: (localOnly?: boolean) => FocusedTarget
   checkFocusedToken: (expectedToken: number, allowSpinbuttonAdvance?: boolean) => number | null
@@ -164,6 +165,8 @@ export interface PageTools extends CursorTools {
   fillCode: (ref: number, code: string) => CodeFill
   /** Whether a field of the last code filled in is still there and has the focus. */
   codeHasFocus: () => boolean
+  /** Whether a field of that step has the focus, so that Enter goes to it. */
+  loginHasFocus: (step: LoginStep) => boolean
   /** The button of that step; null while there is none that works. */
   loginButton: (step: LoginStep) => Point | null
   /** The form to create an account or, for a change, to replace its password. */
@@ -2797,6 +2800,14 @@ export function createPageTools(
     )
   }
 
+  /** Whether the focus is on a part of a value typed by keys, whatever it holds. */
+  function spinbuttonHasFocus(): boolean {
+    if (!document.hasFocus()) return false
+    let active = document.activeElement
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+    return active !== null && isSpinbutton(active)
+  }
+
   function focusElement(ref: number): boolean {
     const element = ref > 0 ? refs[ref - 1] : undefined
     if (!element?.isConnected || isEmbeddedFrameElement(element)) return false
@@ -3941,6 +3952,13 @@ export function createPageTools(
     )
   }
 
+  function loginHasFocus(step: LoginStep): boolean {
+    if (step === 'use-password') return false
+    return loginFields()[step].some(
+      (input) => Reflect.get(input.getRootNode(), 'activeElement') === input,
+    )
+  }
+
   function loginButton(step: LoginStep): Point | null {
     if (step === 'use-password') {
       const choice = passwordChoice()
@@ -4243,6 +4261,7 @@ export function createPageTools(
     locate,
     scrollLocalTo,
     hasFocusOn,
+    spinbuttonHasFocus,
     focusElement,
     focusedTarget,
     checkFocusedToken,
@@ -4258,6 +4277,7 @@ export function createPageTools(
     codeField,
     fillCode,
     codeHasFocus,
+    loginHasFocus,
     loginButton,
     viewNewPassword,
     newPasswordField,

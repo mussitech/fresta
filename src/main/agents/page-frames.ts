@@ -117,6 +117,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   resetFrameIds: 'reads',
   setFrameId: 'reads',
   hasFocusOn: 'reads',
+  spinbuttonHasFocus: 'reads',
   focusedTarget: 'reads',
   checkFocusedToken: 'reads',
   actionContext: 'reads',
@@ -125,6 +126,7 @@ const EFFECTS: Record<keyof PageTools, Effect | ((args: readonly unknown[]) => E
   viewLogin: 'reads',
   codeField: 'reads',
   codeHasFocus: 'reads',
+  loginHasFocus: 'reads',
   viewNewPassword: 'reads',
   site: 'reads',
   shownTexts: 'reads',
@@ -743,6 +745,7 @@ const TOOL_PARSERS: ToolParsers = {
   locate: parseTargetOrNull,
   scrollLocalTo: (value) => value === true,
   hasFocusOn: (value) => value === true,
+  spinbuttonHasFocus: (value) => value === true,
   focusElement: (value) => value === true,
   focusedTarget: parseFocusedTarget,
   checkFocusedToken: (value) =>
@@ -762,6 +765,7 @@ const TOOL_PARSERS: ToolParsers = {
       ? value
       : 'not-a-code-field',
   codeHasFocus: (value) => value === true,
+  loginHasFocus: (value) => value === true,
   loginButton: parsePointOrNull,
   viewNewPassword: parseNewPasswordViewOrNull,
   newPasswordField: parsePointOrNull,

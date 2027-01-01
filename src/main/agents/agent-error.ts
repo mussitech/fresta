@@ -7,3 +7,10 @@ export class PersonHasControl extends AgentError {
     super('The person has control of this tab. Call wait_for_human.')
   }
 }
+
+/** The document that was meant gave way to another, and so nothing was sent to it. */
+export class PageReplaced extends AgentError {
+  constructor(undone: string) {
+    super(`The page changed. ${undone}. Read the page before you try again.`)
+  }
+}

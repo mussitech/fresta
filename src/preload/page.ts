@@ -29,6 +29,7 @@ import {
   shownEmail,
 } from './fields.ts'
 import { offerLogins } from './fill.ts'
+import { countInputs } from './input-count.ts'
 import { tellPermissionStates } from './permission-state.ts'
 
 /** Runs beside every page, out of its reach, and notices sign-ins typed by a real person. */
@@ -260,6 +261,7 @@ function report(): void {
   }, 300)
 }
 
+countInputs()
 if (process.isMainFrame) tellPermissionStates()
 // Asked by the browser, to know whether this page came before or after an exception was taken back.
 ipcRenderer.on('page-began', (_event, commit: number, asked: number) => {

@@ -169,7 +169,10 @@ export interface RefusedReach {
 /** Why it was refused and what can be done, which is not the same for every site and tab. */
 function adviceOn({ site, isDenied, isOwnSession }: RefusedReach): string {
   if (site === 'null') {
-    return 'A page with no site of its own, such as a data: frame, cannot be allowed.'
+    return (
+      'A page with no site of its own, such as a data: frame, cannot be allowed, nor can a page ' +
+      'that a sandboxed frame loads from the network, unless it and every page above it are local.'
+    )
   }
   if (isOwnSession) {
     return (

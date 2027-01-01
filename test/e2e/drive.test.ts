@@ -144,27 +144,35 @@ async function press(
   isAsked: (url: string) => boolean = () => true,
 ): Promise<void> {
   for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
-    const { send, click, close } = await debuggerOf(target.webSocketDebuggerUrl)
+    const { send, close } = await debuggerOf(target.webSocketDebuggerUrl)
     const evaluate = evaluatorOf(send)
     const element = `document.querySelector(${JSON.stringify(selector)})`
     try {
-      // A page that has not drawn a frame yet drops what is pressed, without a word.
-      const found = await evaluate(`new Promise((done) => {
-        if (!${element}) return done(undefined)
-        setTimeout(() => done('not drawn'), 10000)
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          globalThis.pressed = new Promise((arrived) => {
-            ${element}.addEventListener('click', () => arrived('arrived'), { capture: true, once: true })
-            setTimeout(() => arrived('lost'), 10000)
-          })
-          done(JSON.stringify(${element}.getBoundingClientRect()))
-        }))
-      })`)
+      const found = await evaluate(`(() => {
+        const element = ${element}
+        if (!element) return undefined
+        globalThis.down = false
+        element.addEventListener('pointerdown', () => { globalThis.down = true }, { capture: true, once: true })
+        globalThis.pressed = new Promise((arrived) => {
+          element.addEventListener('click', () => arrived('arrived'), { capture: true, once: true })
+          setTimeout(() => arrived('lost'), 20000)
+        })
+        return JSON.stringify(element.getBoundingClientRect())
+      })()`)
       if (found === undefined) continue
-      assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
       const box = BOX.parse(JSON.parse(found))
-      const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      await click(at, 'left')
+      const button = {
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+        button: 'left',
+        clickCount: 1,
+      }
+      // A page that has not drawn drops what is pressed, without a word: until it has the press.
+      await waitFor(AbortSignal.timeout(10_000), `the press on ${selector}`, async () => {
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button })
+        return (await evaluate('String(globalThis.down)')) === 'true'
+      })
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button })
       // The timer of a page not in front may be late: the click itself settles this.
       assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
       if (typing === undefined) return
