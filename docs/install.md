@@ -48,14 +48,9 @@ These settings are environment variables, such as `curl ... | FRESTA_VERSION=1.1
 | `FRESTA_INSTALL_DIR` | macOS and Linux: the folder, as an absolute path |
 | `FRESTA_PACKAGE`     | Linux: `appimage` or `deb`                       |
 
-Fresta updates an older version that you chose, unless you turn that off in Settings, **About** (see
-[Update](#update)). Installing an older version over a newer one is at your own risk: the script does not
-stop it, and an older Fresta may not read what a newer one saved. v1.0.3, for one, opens without the
-accounts, history and tabs of later versions, which stay in `profiles/default/`.
+An older version updates itself again (see [Update](#update)) and may not read what a newer one saved.
 
-If the computer loses power while the script replaces Fresta on macOS and the app is gone afterwards, the
-previous one is `old.app`, in a hidden `.fresta-install.*` folder next to where it was. Running the
-script again installs Fresta too.
+If Fresta is gone after a power cut on macOS, run the script again.
 
 **What the check protects.** The script compares the file with `SHA256SUMS.txt` before it opens or runs
 it. That stops a damaged or cut download, and a file that does not match the list of its release. It does

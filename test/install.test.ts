@@ -36,7 +36,7 @@ function badSums(name: string): Record<string, string> {
 /** One with characters of the shell, and one of the wrong shape. */
 const HOSTILE = ['1.1.0; touch pwned', '1.1']
 
-function sandbox(context: TestContext) {
+function tempBox(context: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'fresta-install-'))
   context.after(() => {
     rmSync(root, { recursive: true, force: true })
@@ -49,7 +49,7 @@ function sandbox(context: TestContext) {
   return { root, at, env, calls }
 }
 
-type Sandbox = ReturnType<typeof sandbox>
+type TempBox = ReturnType<typeof tempBox>
 
 // Replaces, after the functions of the script and before it runs, what reaches outside.
 const REPLACEMENTS = `
@@ -60,6 +60,7 @@ fetch() {
 }
 latest_url() { echo "$repo/releases/tag/v9.9.9"; }
 id() { echo 1000; }
+userns_restriction() { echo "\${FAKE_RESTRICTED:-0}"; }
 unshare() { [ -z "\${FAKE_NO_SANDBOX:-}" ]; }
 uname() { if [ "$1" = -s ]; then echo "$FAKE_OS"; else echo x86_64; fi; }
 mv() {
@@ -73,7 +74,7 @@ mv() {
 }
 `
 
-function install(box: Sandbox, os: 'Darwin' | 'Linux', env: Record<string, string> = {}) {
+function install(box: TempBox, os: 'Darwin' | 'Linux', env: Record<string, string> = {}) {
   assert.ok(script.endsWith(LAST_CALL))
   const harness = join(box.root, 'harness.sh')
   writeFileSync(harness, `${script.slice(0, -LAST_CALL.length)}${REPLACEMENTS}main\n`)
@@ -95,7 +96,7 @@ function install(box: Sandbox, os: 'Darwin' | 'Linux', env: Record<string, strin
   return { status: run.status, output: run.stdout + run.stderr }
 }
 
-function release(box: Sandbox, name: string, content: string, sums = sumLine(content, name)) {
+function release(box: TempBox, name: string, content: string, sums = sumLine(content, name)) {
   writeFileSync(box.at('fixtures', name), content)
   writeFileSync(box.at('fixtures', 'SHA256SUMS.txt'), sums)
 }
@@ -106,7 +107,7 @@ void test(
   'Linux: only a download that matches its one checksum line is installed',
   { skip: noShell },
   (context) => {
-    const box = sandbox(context)
+    const box = tempBox(context)
     const name = 'Fresta-linux-x86_64.AppImage'
     const target = box.at('dir', 'Fresta.AppImage')
     writeFileSync(target, 'old')
@@ -120,7 +121,10 @@ void test(
     }
 
     release(box, name, 'new')
-    assert.equal(install(box, 'Linux', { ...appimage, FAKE_PS: '/opt/Fresta/fresta' }).status, 1)
+    assert.equal(
+      install(box, 'Linux', { ...appimage, FAKE_PS: '1000 /opt/Fresta/fresta' }).status,
+      1,
+    )
     assert.equal(install(box, 'Linux', { ...appimage, FAULT: 'download' }).status, 143)
     assert.equal(readFileSync(target, 'utf8'), 'old')
 
@@ -135,11 +139,15 @@ void test(
   'Linux: without a sandbox the AppImage is refused, and the .deb is only saved',
   { skip: noShell },
   (context) => {
-    const box = sandbox(context)
+    const box = tempBox(context)
     const none = { FAKE_NO_SANDBOX: '1' }
     const refused = install(box, 'Linux', { ...none, FRESTA_PACKAGE: 'appimage' })
     assert.equal(refused.status, 1, refused.output)
     assert.match(refused.output, /Use the \.deb/)
+    assert.equal(box.calls(), '')
+
+    const restricted = { FAKE_RESTRICTED: '1', FRESTA_PACKAGE: 'appimage' }
+    assert.equal(install(box, 'Linux', restricted).status, 1, 'unshare passes, AppArmor restricts')
     assert.equal(box.calls(), '')
 
     release(box, 'Fresta-linux-amd64.deb', 'new')
@@ -152,7 +160,7 @@ void test(
 )
 
 void test('a version that is not three numbers downloads nothing', { skip: noShell }, (context) => {
-  const box = sandbox(context)
+  const box = tempBox(context)
   for (const version of HOSTILE) {
     assert.equal(install(box, 'Linux', { FRESTA_VERSION: version }).status, 1, version)
   }
@@ -160,7 +168,7 @@ void test('a version that is not three numbers downloads nothing', { skip: noShe
 })
 
 void test('a script cut short runs nothing', { skip: noShell }, (context) => {
-  const box = sandbox(context)
+  const box = tempBox(context)
   writeFileSync(box.at('bin', 'curl'), '#!/bin/sh\necho curl >>"$CALLS"\n')
   chmodSync(box.at('bin', 'curl'), 0o755)
   const body = script.slice(0, -LAST_CALL.length)
@@ -183,7 +191,7 @@ void test('a script cut short runs nothing', { skip: noShell }, (context) => {
 })
 
 /** A zip of a Fresta.app that holds only what the script looks at. */
-function macRelease(box: Sandbox, version: string) {
+function macRelease(box: TempBox, version: string) {
   const app = join(box.root, 'build', 'Fresta.app')
   rmSync(app, { recursive: true, force: true })
   fakeApp(app, version, 'tech.mussi.fresta')
@@ -210,7 +218,7 @@ void test(
   'macOS: the app is replaced whole, marked, or left as it was',
   { skip: notMac },
   (context) => {
-    const box = sandbox(context)
+    const box = tempBox(context)
     const target = box.at('dir', 'Fresta.app')
     const installed = () => {
       assert.deepEqual(readdirSync(box.at('dir')), ['Fresta.app'], 'nothing else is left')
@@ -227,9 +235,18 @@ void test(
       execFileSync('realpath', [target], { encoding: 'utf8' }).trim(),
       'Contents',
     )
-    const running = install(box, 'Darwin', { FAKE_PS: `${program}/MacOS/Fresta` })
-    assert.match(running.output, /Fresta is running/)
-    assert.equal(installed(), 'old')
+    const translocated =
+      '/private/var/folders/x/AppTranslocation/y/d/Fresta.app/Contents/MacOS/Fresta'
+    for (const [why, processes] of Object.entries({
+      'this copy': `1000 ${program}/MacOS/Fresta`,
+      'another letter case': `1000 ${program.toUpperCase()}/MACOS/FRESTA`,
+      translocated: `1000 ${translocated}`,
+      'this copy, by another person': `  502 ${program}/MacOS/Fresta`,
+    })) {
+      const running = install(box, 'Darwin', { FAKE_PS: processes })
+      assert.match(running.output, /Fresta is running/, why)
+      assert.equal(installed(), 'old', why)
+    }
 
     assert.equal(install(box, 'Darwin', { FAULT: 'download' }).status, 143)
     assert.equal(installed(), 'old')
@@ -237,14 +254,16 @@ void test(
     assert.equal(installed(), 'old')
 
     // A signal between the two renames waits, and an agent's connector does not count as running.
-    const connector = `${program}/MacOS/Fresta ${program}/Resources/app.asar/out/main/connector.js`
-    assert.equal(install(box, 'Darwin', { FAULT: 'signal', FAKE_PS: connector }).status, 0)
+    // Nor does another person's own copy.
+    const connector = `1000 ${program}/MacOS/Fresta ${program}/Resources/app.asar/out/main/connector.js`
+    const others = `${connector}\n502 /Users/other/Applications/Fresta.app/Contents/MacOS/Fresta`
+    assert.equal(install(box, 'Darwin', { FAULT: 'signal', FAKE_PS: others }).status, 0)
     assert.equal(installed(), 'new')
   },
 )
 
 void test('macOS: what is not Fresta is never replaced', { skip: notMac }, (context) => {
-  const box = sandbox(context)
+  const box = tempBox(context)
   const target = box.at('dir', 'Fresta.app')
   macRelease(box, 'new')
 
@@ -262,7 +281,7 @@ void test(
   'Windows: the installer runs only when it matches, and success is confirmed',
   { skip: !windows && 'needs Windows PowerShell' },
   (context) => {
-    const box = sandbox(context)
+    const box = tempBox(context)
     const name = 'Fresta-win-x64.exe'
     // Windows PowerShell cannot load its own modules with the module path of PowerShell 7.
     const inherited = Object.entries(process.env).filter(([key]) => !/^psmodulepath$/i.test(key))
@@ -292,6 +311,8 @@ void test(
       assert.equal(run({}, shell), 0, shell)
       assert.match(box.calls(), /v9\.9\.9[\s\S]*ran \[ZoneTransfer\] ZoneId=3/, shell)
     }
+    assert.equal(run({ FAKE_RUNNING: 'other' }), 0, "another person's Fresta")
+    assert.equal(run({ FAKE_ALREADY: '1' }), 0, 'the same version again')
     assert.notEqual(run({ FAKE_CANCELLED: '1' }), 0, 'not installed')
     assert.notEqual(run({ FAKE_RUNNING: 'late' }), 0, 'opened during the download')
     assert.doesNotMatch(box.calls(), /ran/)

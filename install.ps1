@@ -10,6 +10,9 @@ function Invoke-SecureCurl {
     # A download under 1 KB a second for a minute has stalled, and ends.
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
     if (-not (Test-Path -LiteralPath $curl)) { throw 'This script needs Windows 10 1803 or later.' }
+    # PowerShell ISE 5.1 turns what curl writes to stderr, such as the progress, into errors that
+    # would end the script. The exit code is what tells.
+    $ErrorActionPreference = 'Continue'
     & $curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --speed-limit 1024 --speed-time 60 --fail --show-error --location @args
     if ($LASTEXITCODE -ne 0) {
         throw 'The download failed. Behind a proxy, set HTTPS_PROXY. Fresta was not installed.'
@@ -54,7 +57,9 @@ function Get-LocalFolder { [Environment]::GetFolderPath('LocalApplicationData') 
 
 # The installer closes a running Fresta, and the connections of its agents with it.
 function Assert-NotRunning {
-    if (Get-Process -Name Fresta -ErrorAction SilentlyContinue) {
+    # Only of this session: other people of the computer have their own copy.
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    if (Get-Process -Name Fresta -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) {
         throw 'Fresta is running. Quit it, and the agents connected to it, then run this again.'
     }
 }
@@ -73,7 +78,7 @@ function Install-Fresta {
     if ($env:OS -ne 'Windows_NT') { throw 'This script is for Windows. On macOS and Linux use install.sh.' }
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'There is only a 64-bit build for Windows.' }
     if (Test-Elevated) {
-        throw 'This PowerShell runs as administrator. Fresta installs for your user: open a normal one.'
+        throw "This PowerShell runs as administrator. Fresta installs for your user: open a normal one. Where every PowerShell is an administrator's, download $name from $repository/releases and run it."
     }
     Assert-NotRunning
 
@@ -103,11 +108,17 @@ function Install-Fresta {
         Set-Content -LiteralPath $installer -Stream Zone.Identifier -Value '[ZoneTransfer]', 'ZoneId=3', "HostUrl=$base/$name"
         Write-Output 'The installer is not signed by Microsoft. If SmartScreen appears, press More info and Run anyway.'
         Assert-NotRunning
+        $already = Test-Installed $version
         Invoke-Installer $installer
         if (-not (Test-Installed $version)) {
             throw "The installer ended, but Fresta $version is not among your installed programs."
         }
-        Write-Output "Fresta $version is installed."
+        if ($already) {
+            Write-Output "Fresta $version was already installed. If you cancelled the installer, nothing changed."
+        }
+        else {
+            Write-Output "Fresta $version is installed."
+        }
     }
     finally {
         Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue

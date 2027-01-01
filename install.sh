@@ -113,16 +113,30 @@ bundle_id() {
   /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true
 }
 
-# $1 is where the program is. Also found by its name on Linux, where the AppImage mounts itself
-# somewhere else. The connectors that agents start run from the same program and are not the browser.
+# $1 is where the program is. This person's Fresta is also found by its name: the AppImage mounts
+# itself somewhere else, and macOS runs a translocated copy from a folder of its own. Another
+# person's counts only when it runs from $1, as a shared /Applications allows. Letter case is
+# ignored, as the disks of macOS do. The connectors that agents start are not the browser.
 check_running() {
-  processes=$(ps -A -ww -o args=) || die "could not tell whether Fresta is running."
-  ! printf '%s\n' "$processes" | PROGRAM="$1" awk '
-    { program = $1; sub(/.*\//, "", program) }
-    (index($0, ENVIRON["PROGRAM"]) == 1 || program == "fresta" || program == "Fresta.AppImage") &&
-      !index($0, "/app.asar/out/main/connector.js") { found = 1 }
-    END { exit !found }
-  ' || die "Fresta is running. Quit it and run this again."
+  processes=$(ps -A -ww -o uid=,args=) || die "could not tell whether Fresta is running."
+  found=$(printf '%s\n' "$processes" | PROGRAM="$1" ME="$(id -u)" awk '
+    {
+      user = $1
+      sub(/^ *[0-9]+ +/, "")
+      line = tolower($0)
+      program = tolower($1)
+      sub(/.*\//, "", program)
+      here = index(line, tolower(ENVIRON["PROGRAM"])) == 1
+      if (index(line, "/app.asar/out/main/connector.js")) next
+      if (user != ENVIRON["ME"]) { if (here) other = 1 }
+      else if (here || program == "fresta" || program == "fresta.appimage") mine = 1
+    }
+    END { if (mine) print "mine"; else if (other) print "other" }
+  ')
+  case $found in
+    mine) die "Fresta is running. Quit it and run this again." ;;
+    other) die "Fresta is running: another person who uses this computer may have it open." ;;
+  esac
 }
 
 # What is at $target may be replaced only if it is Fresta, and it is not running.
@@ -197,9 +211,12 @@ place() {
   mv -f "$stage/$name" "$target" || die "could not write $target."
 }
 
-# The same test as the launcher of the AppImage: where it fails, the launcher turns the sandbox
-# off, and Fresta does not run without it.
-has_sandbox() { unshare -Ur true 2>/dev/null; }
+userns_restriction() { cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null; }
+
+# The first test is that of the launcher of the AppImage: where it fails, the launcher turns the
+# sandbox off, and Fresta does not run without it. An AppArmor profile may let `unshare` pass on a
+# system that still restricts other programs, so the restriction is read too.
+has_sandbox() { [ "$(userns_restriction)" != 1 ] && unshare -Ur true 2>/dev/null; }
 
 download_dir() {
   found=
