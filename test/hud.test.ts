@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { AgentEntry } from '../src/shared/agents.ts'
 import { readSettings, writeSettings } from '../src/main/settings-file.ts'
 import {
   clampHudPosition,
@@ -11,6 +12,7 @@ import {
   HUD_WIDTH,
   hudBounds,
   hudBoundsForCorner,
+  hudLine,
   nearestHudCorner,
   updateOverlayBounds,
   type HudArea,
@@ -204,4 +206,53 @@ test('settings validate and persist hudCorner and hudCompact with safe defaults'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+const SAID = 'Your request is sent. Now the notifications.'
+const READING = 5000 + SAID.length * 60
+
+const entry = (id: number, kind: AgentEntry['kind'], at: number): AgentEntry => ({
+  id,
+  kind,
+  text: kind === 'message' ? SAID : `Step ${id}`,
+  at,
+})
+
+const working = (...entries: AgentEntry[]) => ({
+  needs: null,
+  paused: false,
+  connected: true,
+  doing: 'Thinking',
+  entries,
+})
+
+test('the age of a message counts from when it was said, over any number of new states', () => {
+  const said = entry(1, 'message', 0)
+  for (let now = 0; now < READING; now += 1000) {
+    const line = hudLine(structuredClone(working(said)), 'Thinking', now)
+    assert.equal(line?.kind, 'message')
+  }
+  assert.equal(hudLine(structuredClone(working(said)), 'Thinking', READING), null)
+})
+
+test('an old message does not come back when the card returns after a silence', () => {
+  const agent = working(entry(1, 'message', 0), entry(2, 'action', 1000))
+  assert.equal(hudLine(agent, 'Waiting for the page', 60_000), null)
+})
+
+test('after its message a card says the latest current step, once', () => {
+  const agent = working(entry(1, 'message', 0), entry(2, 'action', 8000))
+  assert.deepEqual(hudLine(agent, 'Thinking', READING), {
+    kind: 'action',
+    id: 2,
+    text: 'Step 2',
+    until: 28_000,
+  })
+  assert.equal(hudLine(agent, 'Step 2', READING), null)
+})
+
+test('what an agent needs from the person wins over what it said and did', () => {
+  const agent = { ...working(entry(1, 'message', 0)), needs: 'Solve the captcha', paused: true }
+  assert.deepEqual(hudLine(agent, 'Needs you', 0), { kind: 'needs', text: 'Solve the captcha' })
+  assert.deepEqual(hudLine({ ...agent, needs: null }, 'Paused', 0), { kind: 'paused' })
 })

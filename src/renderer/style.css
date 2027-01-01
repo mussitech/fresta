@@ -2179,6 +2179,11 @@ html.hud.compact-hud #root {
     transform: scale(3.2);
   }
 }
+/* Holds the margins of its line, so that its height is the whole of what changes. */
+.hud-line {
+  display: flow-root;
+  overflow: hidden;
+}
 .hud-page,
 .hud-message {
   margin: 2px 0 0 18px;

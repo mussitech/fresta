@@ -1,3 +1,4 @@
+import type { AgentState } from './agents.ts'
 import { HUD_CORNERS, type HudCorner } from './settings.ts'
 
 export const HUD_WIDTH = 360
@@ -159,4 +160,49 @@ export function updateOverlayBounds(
     width: safeWidth,
     height: safeHeight,
   }
+}
+
+/**
+ * How long a step still counts as what the agent is doing now: the same time after which a silent
+ * agent is taken as quiet, so nothing from before a silence comes back with the card.
+ */
+const ACTION_CURRENT = 20_000
+
+const readingTime = (text: string): number => 5000 + text.length * 60
+
+/** What a card says under the name, and until when if it ends by itself. */
+export type HudLine =
+  | { kind: 'needs'; text: string }
+  | { kind: 'paused' }
+  | { kind: 'message' | 'action'; id: number; text: string; until: number }
+
+/**
+ * Decided from the times of the entries alone, so that no new state, remount or change of tab makes a
+ * message stay longer or come back. `status` is what the card already says next to the name.
+ */
+export function hudLine(
+  {
+    needs,
+    paused,
+    connected,
+    doing,
+    entries,
+  }: Pick<AgentState, 'needs' | 'paused' | 'connected' | 'doing' | 'entries'>,
+  status: string,
+  now: number,
+): HudLine | null {
+  if (needs !== null) return { kind: 'needs', text: needs }
+  if (paused) return { kind: 'paused' }
+  const message = entries.findLast((entry) => entry.kind === 'message')
+  if (message) {
+    const { id, text, at } = message
+    const until = at + readingTime(text)
+    if (now < until) return { kind: 'message', id, text, until }
+  }
+  if (!connected || doing === null) return null
+  const action = entries.findLast((entry) => entry.kind === 'action')
+  if (!action || action.text === status) return null
+  const { id, text, at } = action
+  const until = at + ACTION_CURRENT
+  return now < until ? { kind: 'action', id, text, until } : null
 }

@@ -6,8 +6,14 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import type { AgentEntry, AgentState } from '../shared/agents.ts'
-import { HUD_COMPACT_SIZE, HUD_DRAG_THRESHOLD, HUD_WIDTH } from '../shared/hud.ts'
+import type { AgentState } from '../shared/agents.ts'
+import {
+  HUD_COMPACT_SIZE,
+  HUD_DRAG_THRESHOLD,
+  HUD_WIDTH,
+  hudLine,
+  type HudLine,
+} from '../shared/hud.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, statusOf, titleOf } from './agent-status.ts'
@@ -252,22 +258,44 @@ function useHudDrag(activeKey: string) {
   }
 }
 
-/** Stays long enough to be read, then leaves; the panel keeps it. */
-function Message({ entry }: { entry: AgentEntry }) {
-  const [read, setRead] = useState(false)
+/** The line under the name, drawn again when its time ends. */
+function useHudLine(agent: AgentState, status: string): HudLine | null {
+  const [, setEnded] = useState(0)
+  const line = hudLine(agent, status, Date.now())
+  const until = line !== null && 'until' in line ? line.until : null
   useEffect(() => {
-    const timer = setTimeout(
-      () => {
-        setRead(true)
-      },
-      5000 + entry.text.length * 60,
-    )
+    if (until === null) return
+    const timer = setTimeout(() => {
+      setEnded(until)
+    }, until - Date.now())
     return () => {
       clearTimeout(timer)
     }
-  }, [entry])
-  useLayoutEffect(fitView, [read])
-  return read ? null : <p className="hud-message">{entry.text}</p>
+  }, [until])
+  return line
+}
+
+/** When the line changes, slides to its height instead of jumping. */
+function useSmoothHeight(line: HudLine | null) {
+  const key = line === null ? '' : `${line.kind} ${'id' in line ? line.id : ''}`
+  const ref = useRef<HTMLDivElement>(null)
+  const last = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    for (const animation of element.getAnimations()) animation.cancel()
+    const height = element.offsetHeight
+    const from = last.current
+    last.current = height
+    if (from !== null && from !== height && !prefersReducedMotion()) {
+      element.animate([{ height: `${from}px` }, { height: `${height}px` }], {
+        duration: 200,
+        easing: 'ease-out',
+      })
+    }
+    fitView()
+  }, [key])
+  return ref
 }
 
 interface CardProps {
@@ -285,7 +313,8 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
   const texts = useText()
   const { common, hud: words } = texts
   const { run } = window.browser
-  const message = agent.entries.filter((entry) => entry.kind === 'message').at(-1)
+  const line = useHudLine(agent, statusOf(agent, tab ? 1 : 0, texts))
+  const body = useSmoothHeight(line)
   const isWaiting = isWaitingAgent(agent)
   const isPaused = agent.paused && !isWaiting
   const isLive = (agent.doing !== null || isWaiting) && agent.connected && !isPaused
@@ -352,13 +381,19 @@ function Card({ agent, tab, watching, showCollapse, agentAttention }: CardProps)
         )}
       </header>
       {tab && !watching && <p className="label hud-page">{tab.title}</p>}
-      {agent.needs !== null ? (
-        <p className="hud-message">{agent.needs}</p>
-      ) : agent.paused ? (
-        <p className="hud-message">{words.yours(titleOf(agent))}</p>
-      ) : (
-        message && <Message key={message.id} entry={message} />
-      )}
+      <div className="hud-line" ref={body}>
+        {line?.kind === 'needs' ? (
+          <p className="hud-message">{line.text}</p>
+        ) : line?.kind === 'paused' ? (
+          <p className="hud-message">{words.yours(titleOf(agent))}</p>
+        ) : line?.kind === 'message' ? (
+          <p key={line.id} className="hud-message">
+            {line.text}
+          </p>
+        ) : (
+          line && <p className="label hud-page">{line.text}</p>
+        )}
+      </div>
     </section>
   )
 }
