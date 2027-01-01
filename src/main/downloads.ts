@@ -20,8 +20,15 @@ import {
 } from '../shared/downloads.ts'
 import { isFromTheInternet } from '../shared/address.ts'
 import { freePath } from './agents/downloads.ts'
-import { markDownload, markDownloadNow } from './agents/quarantine.ts'
-import { DownloadStarts, type Author, type ByAgent, type Start } from './download-starts.ts'
+import { isUnmarked, markDownload, markDownloadNow, markWaitingNow } from './agents/quarantine.ts'
+import {
+  DownloadStarts,
+  type Asking,
+  type Author,
+  type ByAgent,
+  type PageAuthors,
+  type Start,
+} from './download-starts.ts'
 import { codeOf } from './error-code.ts'
 import { readJson, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
@@ -32,6 +39,11 @@ const SAVE_AFTER = 1000
 const PROGRESS_THROTTLE = 200
 /** Which of these a session tells of its downloads now: a profile opened again watches it too. */
 const WATCHERS = new WeakMap<DownloadSession, Downloads>()
+/**
+ * Where a download will be, before a file is there. One list for all profiles, which share the
+ * downloads folder, and past the closing of each: what it was saving goes on.
+ */
+const RESERVED = new Set<string>()
 
 interface StoredDownload extends Omit<DownloadItemInfo, 'exists' | 'canRetry' | 'canResume'> {
   partition: string | null
@@ -63,6 +75,7 @@ export interface LiveDownload {
   getInitiatorOrigin: () => string
   /** The addresses it went through, the first one first. */
   getURLChain?: () => string[]
+  hasUserGesture?: () => boolean
   isPaused: () => boolean
   canResume: () => boolean
   pause: () => void
@@ -165,6 +178,11 @@ const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.is
 
 const nonNegativeNumber = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+
+const askingOf = (item: LiveDownload): Asking => ({
+  initiator: item.getInitiatorOrigin(),
+  hasUserGesture: item.hasUserGesture?.() ?? false,
+})
 
 const originOf = (raw: string): string => {
   const clean = sanitizeDownloadUrl(raw)
@@ -270,7 +288,6 @@ export class Downloads {
   readonly #live = new Map<number, LiveDownload>()
   readonly #sessions = new Map<number, WeakRef<DownloadSession>>()
   readonly #endedSessions = new WeakSet<DownloadSession>()
-  readonly #reserved = new Set<string>()
   readonly #watched = new WeakSet<DownloadSession>()
   /** What ends each download that waits for the yes of the person, question and file. */
   readonly #held = new Map<number, () => void>()
@@ -306,8 +323,10 @@ export class Downloads {
     page: DownloadPage,
     author: Author,
     requestId?: number,
+    initiator?: string,
   ): void {
-    if (!this.#disposed) this.#starts.requested(url, resourceType, page, author, requestId)
+    if (this.#disposed) return
+    this.#starts.requested(url, resourceType, page, author, requestId, initiator)
   }
 
   /** A request is over: one that did not become a download by now does not answer for another. */
@@ -316,7 +335,7 @@ export class Downloads {
   }
 
   /** Watches a session once; agent downloads and direct user downloads save without asking. */
-  watch(session: DownloadSession, authorOf: (pageId: number) => Author, partition?: string): void {
+  watch(session: DownloadSession, authors: PageAuthors, partition?: string): void {
     if (this.#disposed || this.#watched.has(session)) return
     this.#watched.add(session)
     const isPrivate = !session.isPersistent()
@@ -330,7 +349,7 @@ export class Downloads {
         if (WATCHERS.get(session) === this) this.#handleAfterClose(item, page)
         return
       }
-      this.#handleDownload(item, page, authorOf, session, isPrivate, persistedPartition)
+      this.#handleDownload(item, page, authors, session, isPrivate, persistedPartition)
     })
   }
 
@@ -548,7 +567,9 @@ export class Downloads {
   dispose(): void {
     if (this.#disposed) return
     try {
-      // What arrived is not lost: marked now, and on the list as completed.
+      // What arrived is not lost: marked now, and on the list as completed, as far as the time to
+      // close allows.
+      markWaitingNow(this)
       for (const end of [...this.#marking.values()]) end()
       for (const item of this.#items) {
         if (!this.#held.has(item.id)) continue
@@ -568,10 +589,13 @@ export class Downloads {
       }
       // Each removes its own folder: the whole one may hold what a profile opened again is saving.
       for (const end of [...this.#held.values()]) end()
+      // Nothing resumes these now, and what is on the disk keeps its name anyway.
+      for (const live of this.#live.values()) {
+        if (live.isPaused() || live.canResume()) RESERVED.delete(live.getSavePath())
+      }
       this.#getters.clear()
       this.#live.clear()
       this.#sessions.clear()
-      this.#reserved.clear()
     }
   }
 
@@ -634,25 +658,33 @@ export class Downloads {
     const chain = (item.getURLChain?.() ?? []).map(sanitizeDownloadUrl)
     const start = this.#starts.startOf(
       [...chain, sanitizeDownloadUrl(item.getURL())],
-      item.getInitiatorOrigin(),
+      askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
-      // Who drives a page went with the profile.
-      () => ({ by: 'unknown' }),
+      // Who drives a page, and where an agent sent it, went with the profile.
+      { ofMove: () => undefined, now: () => ({ by: 'unknown' }) },
     )
     if (start.by !== 'person') {
       item.cancel()
       return
     }
+    let reservedPath: string | null = null
     if (!this.#deps.askWhereToSave()) {
       try {
         const folder = this.#deps.userDownloadsFolder()
         mkdirSync(folder, { recursive: true })
-        item.setSavePath(freePath(folder, item.getFilename(), this.#reserved))
+        reservedPath = freePath(folder, item.getFilename(), RESERVED)
+        RESERVED.add(reservedPath)
+        item.setSavePath(reservedPath)
       } catch (error: unknown) {
         console.error('Could not prepare download path:', codeOf(error))
       }
     }
+    // Nobody is there to resume it.
+    item.on('updated', (_event, state) => {
+      if (state === 'interrupted' && reservedPath !== null) RESERVED.delete(reservedPath)
+    })
     item.once('done', (_event, state) => {
+      if (reservedPath !== null) RESERVED.delete(reservedPath)
       // The browser may be quitting: it cannot wait.
       if (state === 'completed') markDownloadNow(item.getSavePath())
     })
@@ -661,7 +693,7 @@ export class Downloads {
   #handleDownload(
     item: LiveDownload,
     page: DownloadPage | null | undefined,
-    authorOf: (pageId: number) => Author,
+    authors: PageAuthors,
     session: DownloadSession,
     isPrivate: boolean,
     partition: string | null,
@@ -680,7 +712,7 @@ export class Downloads {
       ),
     )
     const initiator = item.getInitiatorOrigin()
-    const start = this.#starts.startOf([...chain, url], initiator, livePage, authorOf)
+    const start = this.#starts.startOf([...chain, url], askingOf(item), livePage, authors)
     const agent = start.by === 'agent' ? start.agent : undefined
     // An opaque origin, as a sandboxed frame has, is no site: no "always" of another covers it.
     const origin =
@@ -709,12 +741,12 @@ export class Downloads {
       try {
         const folder = agent ? this.#deps.agentFolder() : this.#deps.userDownloadsFolder()
         mkdirSync(folder, { recursive: true })
-        candidate = freePath(folder, item.getFilename(), this.#reserved)
-        this.#reserved.add(candidate)
+        candidate = freePath(folder, item.getFilename(), RESERVED)
+        RESERVED.add(candidate)
         item.setSavePath(candidate)
         reservedPath = candidate
       } catch (error: unknown) {
-        if (candidate !== null) this.#reserved.delete(candidate)
+        if (candidate !== null) RESERVED.delete(candidate)
         reservedPath = null
         if (agent) agentSaveFailed = true
         console.error('Could not prepare download path:', codeOf(error))
@@ -758,7 +790,10 @@ export class Downloads {
     }
 
     item.on('updated', (_event, state) => {
-      if (this.#disposed) return
+      if (this.#disposed) {
+        if (state === 'interrupted' && reservedPath !== null) RESERVED.delete(reservedPath)
+        return
+      }
       const nextPath = heldFolder === null ? item.getSavePath() : ''
       if (nextPath !== '') notifyHumanStart()
       if (!this.#items.includes(entry)) return
@@ -790,8 +825,8 @@ export class Downloads {
       why: NotDownloaded,
       { received, total }: { received: number; total: number },
     ): void => {
+      if (reservedPath !== null) RESERVED.delete(reservedPath)
       if (this.#disposed) return
-      if (reservedPath !== null) this.#reserved.delete(reservedPath)
       this.#live.delete(id)
       if (this.#items.includes(entry)) {
         if (finalPath !== '') {
@@ -856,13 +891,18 @@ export class Downloads {
       }
       // Marked before it is completed, and before an agent learns where it is.
       const end = (): void => {
-        if (this.#marking.delete(id)) settle(state, finalPath, why, bytes)
+        if (!this.#marking.delete(id)) return
+        if (!isUnmarked(finalPath)) {
+          settle(state, finalPath, why, bytes)
+          return
+        }
+        // Closing could not wait for its mark: it stays where it is, and nothing here opens it,
+        // shows it or tells of it.
+        entry.savePath = ''
+        settle('interrupted', '', why, bytes)
       }
-      this.#marking.set(id, () => {
-        markDownloadNow(finalPath)
-        end()
-      })
-      void markDownload(finalPath).then(end)
+      this.#marking.set(id, end)
+      void markDownload(finalPath, this).then(end)
     }
 
     if (heldFolder !== null && verdict !== true) {
@@ -936,12 +976,12 @@ export class Downloads {
       // too long to make while it closes.
       this.#marking.set(id, () => {
         if (!this.#marking.delete(id) || !this.#held.has(id)) return
-        markDownloadNow(held)
         try {
-          const moved = this.#renameToAgent(held)
+          // One that closing could not mark is not handed over.
+          const moved = isUnmarked(held) ? '' : this.#renameToAgent(held)
           if (moved === null) return
           this.#held.delete(id)
-          finish('completed', moved, 'failed', true)
+          finish(moved === '' ? 'interrupted' : 'completed', moved, 'failed', true)
           this.#discard(folder)
         } catch (error: unknown) {
           report(error)
@@ -949,9 +989,11 @@ export class Downloads {
       })
       try {
         // Marked while nothing can reach it: a move keeps the mark.
-        await markDownload(held)
+        await markDownload(held, this)
         this.#marking.delete(id)
-        if (this.#held.has(id)) path = await this.#moveToAgent(held, () => this.#held.has(id))
+        if (this.#held.has(id) && !isUnmarked(held)) {
+          path = await this.#moveToAgent(held, () => this.#held.has(id))
+        }
       } catch (error: unknown) {
         report(error)
       }
@@ -992,7 +1034,7 @@ export class Downloads {
   #renameToAgent(held: string): string | null {
     const folder = this.#deps.agentFolder()
     mkdirSync(folder, { recursive: true })
-    const path = freePath(folder, parse(held).base, this.#reserved)
+    const path = freePath(folder, parse(held).base, RESERVED)
     try {
       renameSync(held, path)
       return path
@@ -1014,9 +1056,9 @@ export class Downloads {
     const part = join(folder, `.${randomUUID()}.part`)
     try {
       await copyFile(held, part, constants.COPYFILE_EXCL)
-      await markDownload(part)
-      if (!isWanted()) return ''
-      const name = freePath(folder, parse(held).base, this.#reserved)
+      await markDownload(part, this)
+      if (!isWanted() || isUnmarked(part)) return ''
+      const name = freePath(folder, parse(held).base, RESERVED)
       renameSync(part, name)
       return name
     } finally {

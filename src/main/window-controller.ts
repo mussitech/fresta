@@ -176,7 +176,14 @@ const LEAVE_SETTINGS: readonly BrowserCommand['type'][] = [
 ]
 
 /** The person takes the page on screen somewhere, without touching the page itself. */
-const PERSON_MOVES: readonly BrowserCommand['type'][] = ['navigate', 'back', 'forward', 'reload']
+const PERSON_MOVES: readonly BrowserCommand['type'][] = [
+  'navigate',
+  'back',
+  'forward',
+  'reload',
+  'allow-certificate',
+  'leave-insecure',
+]
 
 /** Tab-strip actions that still work on tabs in the strip while settings are on screen. */
 const WHILE_SETTINGS: readonly BrowserCommand['type'][] = [
@@ -734,6 +741,9 @@ export class WindowController {
       // As with a tab: what waits for an answer on its behalf goes with it.
       this.profile.desk.dropForTab(popup)
       this.profile.tools?.closed(popup)
+    }
+    this.tabs.onTabMoved = (tab) => {
+      this.profile.tools?.moved(tab)
     }
     this.tabs.onTabInput = (tab) => {
       const tools = this.profile.tools
@@ -2591,12 +2601,13 @@ export class WindowController {
           // The page behind the settings is not the one the person means to replace.
           if (this.#settingsTab?.active) this.tabs.run({ type: 'new-tab' })
         }
-        if (PERSON_MOVES.includes(command.type) && this.tabs.activeId !== null) {
-          this.profile.tools?.touched(this.tabs.activeId)
-        }
         if (LEAVE_SETTINGS.includes(command.type)) this.#leaveSettings()
         // Going back, reloading or zooming is for the page on screen, not for one behind.
         else if (this.#settingsTab?.active && !WHILE_SETTINGS.includes(command.type)) return
+        // Only now: a command that moved nothing leaves the tab as the agent moved it.
+        if (PERSON_MOVES.includes(command.type) && this.tabs.activeId !== null) {
+          this.profile.tools?.moved(this.tabs.activeId)
+        }
         this.tabs.run(command)
         // Nothing to reopen or to go to: the settings do not leave the window without a tab.
         if (this.tabs.isEmpty && this.#settingsTab?.active === false) this.tabs.open()

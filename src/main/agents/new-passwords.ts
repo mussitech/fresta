@@ -3,7 +3,7 @@ import { generatePassword } from '../vault/generate-password.ts'
 import type { LoginDesk } from '../vault/login-desk.ts'
 import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import type { Vault } from '../vault/vault.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, PersonHasControl } from './agent-error.ts'
 import type { AgentPage } from './agent-page.ts'
 import type { Agent } from './agents.ts'
 import { HUMAN_WAIT, mustBeYes } from './consent.ts'
@@ -153,7 +153,10 @@ export class NewPasswords {
     if (current !== '') this.#given.add(current, origins)
     const password: NewPassword = { isChange: change, origins, current, fresh }
     // Null is the only proof that the page got nothing: an error is none.
-    const isTaken = await page.fillNewPassword(password).catch(() => false)
+    const isTaken = await page.fillNewPassword(password).catch((error: unknown) => {
+      if (error instanceof PersonHasControl) throw error
+      return false
+    })
     if (isTaken === null) {
       if (!tried) await this.#desk.withdraw(claim)
       throw new AgentError(
