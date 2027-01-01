@@ -42,10 +42,7 @@ export class Agent {
   /** The downloads it does not get, still to be told. */
   #refused: { name: string; why: NotDownloaded }[] = []
   /** What each download held when it arrived; nothing when it could not be read. */
-  readonly #downloaded = new Map<
-    string,
-    { stamp: Promise<string | undefined>; isFromTheInternet: boolean }
-  >()
+  readonly #downloaded = new Map<string, Promise<string | undefined>>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
   #paused = false
@@ -221,8 +218,12 @@ export class Agent {
   addDownload(path: string, isFromTheInternet: boolean): void {
     this.#downloads.push(path)
     const file = canonical(path)
-    const stamp = contentStamp(file).catch(() => undefined)
-    this.#downloaded.set(file, { stamp, isFromTheInternet })
+    if (isFromTheInternet) {
+      this.#downloaded.set(
+        file,
+        contentStamp(file).catch(() => undefined),
+      )
+    } else this.#downloaded.delete(file)
     this.#changed()
   }
 
@@ -232,13 +233,7 @@ export class Agent {
 
   /** The content one of its own tabs downloaded to that path; nothing for any other file. */
   downloadStamp(path: string): Promise<string | undefined> {
-    const download = this.#downloaded.get(canonical(path))
-    return download?.isFromTheInternet ? download.stamp : Promise.resolve(undefined)
-  }
-
-  /** As `downloadStamp`, but of a download from anywhere, this computer too. */
-  arrivalStamp(path: string): Promise<string | undefined> {
-    return this.#downloaded.get(canonical(path))?.stamp ?? Promise.resolve(undefined)
+    return this.#downloaded.get(canonical(path)) ?? Promise.resolve(undefined)
   }
 
   takeDownload(): string | undefined {
