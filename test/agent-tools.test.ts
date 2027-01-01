@@ -1480,6 +1480,17 @@ const MOVES: [rule: string, by: 'agent' | 'person', story: (m: Moved) => Promise
     },
   ],
   [
+    'nor does that frame use the control up: the main one that loads next is theirs',
+    'person',
+    async (m) => {
+      await m.go()
+      m.toolbar()
+      m.loads(`${site}/framed`, 'browser', false)
+      m.loads(`${site}/b`)
+      return m.download()
+    },
+  ],
+  [
     'an agent acting does not take a control of the person whose load has yet to begin',
     'person',
     async (m) => {
