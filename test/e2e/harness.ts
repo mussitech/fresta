@@ -42,13 +42,14 @@ export async function startBrowser(
   serve: RequestListener,
   {
     settings,
-    args = [],
+    args = () => [],
     stdio = 'inherit',
-  }: { settings?: object; args?: string[]; stdio?: StdioOptions } = {},
+  }: { settings?: object; args?: (origin: string) => string[]; stdio?: StdioOptions } = {},
 ) {
   const site = createServer(serve).listen(0, '127.0.0.1')
   await once(site, 'listening')
   const { port } = ADDRESS.parse(site.address())
+  const origin = `http://127.0.0.1:${port}`
 
   const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
   if (settings) await writeFile(join(profile, 'settings.json'), JSON.stringify(settings))
@@ -82,7 +83,7 @@ export async function startBrowser(
       // For the tests that press as a person would.
       '--remote-debugging-port=0',
       '--lang=en',
-      ...args,
+      ...args(origin),
     ],
     { stdio, env: { ...process.env, FRESTA_TEST_DOWNLOADS_DIR: got } },
   )
@@ -114,5 +115,5 @@ export async function startBrowser(
     const line = page.split('\n').find((text) => text.includes(label) && /\[\d+\]/.test(text))
     return Number(/\[(\d+)\]/.exec(line ?? '')?.[1])
   }
-  return { call, answer, refOf, browser, profile, origin: `http://127.0.0.1:${port}`, got }
+  return { call, answer, refOf, browser, profile, origin, got }
 }

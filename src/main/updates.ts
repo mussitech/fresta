@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { AppImageUpdater, autoUpdater, DebUpdater } from 'electron-updater'
+import { parseWebUrl } from '../shared/address.ts'
 import type { UpdateState } from '../shared/types.ts'
 
 const FIRST_CHECK = 15_000
@@ -103,7 +104,9 @@ export class Updates {
         giveUp()
         return
       }
-      app.relaunch({ execPath: file, args: process.argv.slice(1) })
+      // Without the address this start came with: it is open already.
+      const args = process.argv.slice(1).filter((arg) => parseWebUrl(arg) === null)
+      app.relaunch({ execPath: file, args })
       app.quit()
       return
     }
