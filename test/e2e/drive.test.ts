@@ -75,21 +75,24 @@ async function pagesOf(profile: string): Promise<z.output<typeof TARGETS>> {
   return (await targetsOf(profile)).filter(({ type }) => type === 'page')
 }
 
+/** How long a debugger has for an answer. */
+const PATIENCE = 20_000
+
 /** Talks to the debugger of one page. */
-async function debuggerOf(url: string) {
+async function debuggerOf(url: string, toOpen = PATIENCE) {
   const socket = new WebSocket(url)
   // A page that closes meanwhile neither opens nor answers.
-  const awaits = async (event: string, what: string): Promise<unknown[]> =>
-    once(socket, event, { signal: AbortSignal.timeout(20_000) }).catch((cause: unknown) => {
+  const awaits = async (event: string, what: string, limit: number): Promise<unknown[]> =>
+    once(socket, event, { signal: AbortSignal.timeout(limit) }).catch((cause: unknown) => {
       throw new Error(`No ${what} from the debugger of ${url}`, { cause })
     })
-  await awaits('open', 'connection')
+  await awaits('open', 'connection', toOpen)
   let sent = 0
-  const send = async (method: string, params: object): Promise<unknown> => {
+  const send = async (method: string, params: object, limit = PATIENCE): Promise<unknown> => {
     const id = ++sent
     socket.send(JSON.stringify({ id, method, params }))
     for (;;) {
-      const [event] = MESSAGE.parse(await awaits('message', `answer to ${method}`))
+      const [event] = MESSAGE.parse(await awaits('message', `answer to ${method}`, limit))
       const message = REPLY.parse(JSON.parse(event.data))
       if (message.id !== id) continue
       assert.equal(message.error, undefined, `${method}: ${message.error?.message ?? ''}`)
@@ -146,11 +149,10 @@ async function press(
   typing?: string,
   isAsked: (url: string) => boolean = () => true,
 ): Promise<void> {
-  for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
-    const { send, click, close } = await debuggerOf(target.webSocketDebuggerUrl)
-    const evaluate = evaluatorOf(send)
-    const element = `document.querySelector(${JSON.stringify(selector)})`
-    try {
+  const pressed = await onPage(
+    profile,
+    async (evaluate, send, click) => {
+      const element = `document.querySelector(${JSON.stringify(selector)})`
       // A page that has not drawn a frame yet drops what is pressed, without a word.
       const found = await evaluate(`new Promise((done) => {
         if (!${element}) return done(undefined)
@@ -163,14 +165,14 @@ async function press(
           done(JSON.stringify(${element}.getBoundingClientRect()))
         }))
       })`)
-      if (found === undefined) continue
+      if (found === undefined) return false
       assert.notEqual(found, 'not drawn', `${selector} was never drawn`)
       const box = BOX.parse(JSON.parse(found))
       const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       await click(at, 'left')
       // The timer of a page not in front may be late: the click itself settles this.
       assert.equal(await evaluate('globalThis.pressed'), 'arrived', `the press on ${selector}`)
-      if (typing === undefined) return
+      if (typing === undefined) return true
       await send('Input.insertText', { text: typing })
       for (const type of ['keyDown', 'keyUp']) {
         const text = type === 'keyDown' ? '\r' : ''
@@ -181,12 +183,11 @@ async function press(
           windowsVirtualKeyCode: 13,
         })
       }
-      return
-    } finally {
-      close()
-    }
-  }
-  assert.fail(`Nothing to press at ${selector}`)
+      return true
+    },
+    isAsked,
+  )
+  assert.ok(pressed, `Nothing to press at ${selector}`)
 }
 
 void test(
@@ -542,26 +543,56 @@ void test(
  */
 const isScreen = (url: string): boolean => url.startsWith('file:')
 
-/** Gives `act` each of the pages in turn, until one says it was the one. */
+/** A screen that is stopped must not use up the time of the others. */
+const SILENCE = 2_000
+
+/** The debugger of a page that answers soon: one that is stopped, or closing, says nothing. */
+async function awakeDebuggerOf(url: string) {
+  const page = await debuggerOf(url, SILENCE)
+  try {
+    await page.send('Runtime.evaluate', { expression: '0' }, SILENCE)
+    return page
+  } catch (error) {
+    page.close()
+    throw error
+  }
+}
+
+/**
+ * Gives `act` each of the pages in turn, until one says it was the one. A page that does not answer
+ * is passed over, and all are asked again while none says so.
+ */
 async function onPage(
   profile: string,
-  act: (evaluate: Evaluate, send: Send) => Promise<boolean>,
+  act: (evaluate: Evaluate, send: Send, click: Click) => Promise<boolean>,
   isAsked: (url: string) => boolean = () => true,
 ): Promise<boolean> {
-  for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
-    const { send, close } = await debuggerOf(target.webSocketDebuggerUrl)
-    const evaluate = evaluatorOf(send)
-    try {
-      if (await act(evaluate, send)) return true
-    } finally {
-      close()
+  const late = AbortSignal.timeout(PATIENCE)
+  for (;;) {
+    let silent: Error | undefined
+    for (const target of (await pagesOf(profile)).filter(({ url }) => isAsked(url))) {
+      const page = await awakeDebuggerOf(target.webSocketDebuggerUrl).catch((cause: unknown) => {
+        silent = new Error(`No answer from the screen at ${target.url}`, { cause })
+        // Many silent screens make a round longer than the patience.
+        if (late.aborted) throw silent
+        return undefined
+      })
+      if (!page) continue
+      try {
+        if (await act(evaluatorOf(page.send), page.send, page.click)) return true
+      } finally {
+        page.close()
+      }
     }
+    if (!silent) return false
+    if (late.aborted) throw silent
+    await sleep(100)
   }
-  return false
 }
 
 type Send = (method: string, params: object) => Promise<unknown>
 type Evaluate = (expression: string) => Promise<string | undefined>
+type Click = Awaited<ReturnType<typeof debuggerOf>>['click']
 
 const evaluatorOf =
   (send: Send): Evaluate =>
