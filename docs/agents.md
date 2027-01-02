@@ -76,7 +76,8 @@ not out of what it can read.
   agent comes back.
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
-  its own: signing in or out there changes no other tab. It is gone when the browser closes.
+  its own: signing in or out there changes no other tab. It is gone when the browser closes. After a
+  release, the next tab opened with that `session` starts signed out, apart from tabs still open with it.
 - An agent asks before it signs in with a saved account. **This time** is one sign-in, two-step and
   2FA included, by the agent that asked; one that does not finish can be tried again for five minutes.
   With `open_tab` and `as` it covers one tab and the sign-in in it.

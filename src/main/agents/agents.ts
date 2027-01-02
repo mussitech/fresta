@@ -165,14 +165,23 @@ export class Agent {
   }
 
   /**
-   * What the partition of its temporary sign-in called `name` is made of. Random, so that no other
-   * agent, of this profile or another, before or after a restart, gets the same cookies; and the
-   * name it gave is no part of it.
+   * What the partition of its temporary sign-in called `name` is made of: random, and no part of the
+   * name. The same one comes back until a tab of it is released, also to a connection that
+   * `Agents.connect` takes for this agent again. Another agent, or this one after a restart, gets
+   * other cookies.
    */
   apartId(name: string): string {
     const id = this.#apart.get(name) ?? randomUUID()
     this.#apart.set(name, id)
     return id
+  }
+
+  /**
+   * The temporary sign-in `id` is the person's now: its name starts empty the next time. A name that
+   * was given a newer one since keeps that.
+   */
+  forgetApart(id: string): void {
+    for (const [name, one] of this.#apart) if (one === id) this.#apart.delete(name)
   }
 
   setSession(name: string | null): void {
@@ -358,27 +367,39 @@ export class Agent {
   }
 }
 
+/**
+ * Every agent of the browser, owned by the app: no two of them, of any profile, get the same id or
+ * name, and colours repeat only when none is free. A profile reaches only its own, through its
+ * `Agents`.
+ */
+export class AgentList {
+  readonly byId = new Map<string, { agent: Agent; of: Agents }>()
+  nextId = 1
+}
+
+/** The agents of one profile. */
 export class Agents {
   readonly #onChange: () => void
-  readonly #agents = new Map<string, Agent>()
-  #nextId = 1
+  readonly #list: AgentList
   /** Whose request the person was taken to last: the next click goes on from there. */
   shownRequest: string | null = null
 
-  constructor(onChange: () => void) {
+  constructor(onChange: () => void, list: AgentList) {
     this.#onChange = onChange
+    this.#list = list
   }
 
   get state(): AgentState[] {
-    return [...this.#agents.values()].map((agent) => agent.state)
+    return this.all().map((agent) => agent.state)
   }
 
   all(): readonly Agent[] {
-    return [...this.#agents.values()]
+    return [...this.#list.byId.values()].filter((one) => one.of === this).map((one) => one.agent)
   }
 
   get(id: string | null): Agent | undefined {
-    return id === null ? undefined : this.#agents.get(id)
+    const one = id === null ? undefined : this.#list.byId.get(id)
+    return one?.of === this ? one.agent : undefined
   }
 
   /** An agent that comes back to the same project gets its name, colour and tabs again. */
@@ -386,46 +407,48 @@ export class Agents {
     const home = homedir()
     const isHome = path === home || path.startsWith(home + sep)
     const folder = isHome ? `~${path.slice(home.length)}` : path
-    const agents = [...this.#agents.values()]
-    const known = agents.findLast(
+    const known = this.all().findLast(
       (agent) => !agent.connected && agent.client === client && agent.folder === folder,
     )
     if (known) {
       known.greet()
       return known
     }
+    const agents = [...this.#list.byId.values()].map((one) => one.agent)
     const name = nameAgent(
       client,
       agents.map((agent) => agent.name),
     )
-    const number = this.#nextId++
+    const number = this.#list.nextId++
     // The first one nobody has, so a lone agent always looks the same.
     const color =
       COLORS.find((one) => agents.every((agent) => agent.color !== one)) ??
       COLORS[number % COLORS.length] ??
       COLORS[0]
     const agent = new Agent({ id: `agent-${number}`, name, folder, color, client }, this.#onChange)
-    this.#agents.set(agent.id, agent)
+    this.#list.byId.set(agent.id, { agent, of: this })
     agent.greet()
     return agent
   }
 
   /** Forgets agents that left, once their goodbye was shown and none of their tabs is open. */
   prune(hasTabs: (id: string) => boolean): void {
-    for (const [id, agent] of this.#agents) {
-      if (!agent.connected && agent.doing === null && !hasTabs(id)) this.#agents.delete(id)
+    for (const { id, connected, doing } of this.all()) {
+      if (!connected && doing === null && !hasTabs(id)) this.#list.byId.delete(id)
     }
   }
 
   /** Marks all connected agents as disconnected without disposing the registry. */
   disconnectAll(): void {
-    for (const agent of this.#agents.values()) {
+    for (const agent of this.all()) {
       if (agent.connected) agent.disconnect()
     }
   }
 
   dispose(): void {
-    for (const agent of this.#agents.values()) agent.dispose()
-    this.#agents.clear()
+    for (const agent of this.all()) {
+      agent.dispose()
+      this.#list.byId.delete(agent.id)
+    }
   }
 }

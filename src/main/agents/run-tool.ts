@@ -3,7 +3,13 @@ import { isAbsolute } from 'node:path'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
-import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
+import {
+  isToolName,
+  profileClosed,
+  TOOLS,
+  type ToolName,
+  type ToolResult,
+} from '../../shared/tools.ts'
 import { AgentMoves, type Asking } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
@@ -381,9 +387,11 @@ export class ToolRunner {
   }
 
   /** The tab stops being the agent's, for good. */
-  release(id: number): void {
+  release(id: number, agent: Agent | undefined): void {
     if (this.#disposed) return
     this.#rest(id)
+    const account = this.#tabs.accountOf(id)
+    if (account?.isTemporary) agent?.forgetApart(account.id)
     // It stays the agent's doing until the person uses it, also where the agent only read it.
     const driver = this.driverOf(id)
     if (driver !== undefined) this.#drive(id, driver)
@@ -424,13 +432,13 @@ export class ToolRunner {
 
   async run(agent: Agent, tool: string, input: unknown): Promise<ToolResult> {
     if (this.#isDisposed()) {
-      return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+      return profileClosed()
     }
     try {
       if (!isToolName(tool)) throw new AgentError(`Unknown tool "${tool}".`)
       const result = await this.#dispatch(agent, tool, input)
       if (this.#isDisposed()) {
-        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+        return profileClosed()
       }
       const { content } =
         typeof result === 'string' ? { content: [{ type: 'text' as const, text: result }] } : result
@@ -441,7 +449,7 @@ export class ToolRunner {
       }
     } catch (error) {
       if (this.#isDisposed()) {
-        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+        return profileClosed()
       }
       // Its words are the person's: agents are answered in English.
       const said =
@@ -1329,7 +1337,7 @@ export class ToolRunner {
     },
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
-      this.release(id)
+      this.release(id, agent)
       agent.log('action', texts().log.gaveTab)
       return Promise.resolve(`Tab ${id} is now the person's: you cannot use it any more.`)
     },

@@ -4,7 +4,7 @@ import { dirname } from 'node:path'
 import { onMessages } from '../../shared/lines.ts'
 import type { FromBrowser, ToBrowser, ToolResult } from '../../shared/tools.ts'
 import { newAddress } from './address.ts'
-import type { Agent, Agents } from './agents.ts'
+import type { Agent } from './agents.ts'
 
 const isWindows = process.platform === 'win32'
 
@@ -41,7 +41,8 @@ function listenAsOwners(server: Server, address: string, path: string): void {
  */
 export function listenForAgents(
   path: string,
-  agents: Agents,
+  /** Where a new connection goes; null when no profile takes it, and it is then closed. */
+  agents: { connect: (client: string, folder: string) => Agent | null },
   call: (agent: Agent, tool: string, input: unknown) => Promise<ToolResult>,
   onArrive: (agent: Agent) => void,
   onLeave: (agent: Agent) => void,
@@ -70,6 +71,10 @@ export function listenForAgents(
       if (message.type === 'hello') {
         if (agent) return
         agent = agents.connect(message.client, message.folder)
+        if (!agent) {
+          socket.destroy()
+          return
+        }
         sockets.set(socket, agent)
         onArrive(agent)
         return

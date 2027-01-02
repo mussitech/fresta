@@ -54,7 +54,7 @@ export const TOOLS = {
         .max(40)
         .optional()
         .describe(
-          'A name you choose, such as "buyer", for a tab with cookies and sign-ins of its own, empty at first (cannot be combined with as). Use it to test several users at once without a saved account. Tabs with the same name share them; they are gone when the browser closes.',
+          'A name you choose, such as "buyer", for a tab with cookies and sign-ins of its own, empty at first (cannot be combined with as). Use it to test several users at once without a saved account. Tabs with the same name share them; they are gone when the browser closes. Once a tab of the name is released to the person, the next open_tab with it starts signed out, apart from tabs still open with it.',
         ),
     }),
   },
@@ -157,7 +157,7 @@ export const TOOLS = {
     title: 'Give a tab to the person',
     openWorld: false,
     description:
-      'Give one of your tabs to the person for good. Only when they ask for it: you cannot use it afterwards.',
+      'Give one of your tabs to the person for good. Only when they ask for it: you cannot use it afterwards. A tab opened with a session also takes the name with it: the next open_tab with that name starts signed out, apart from tabs still open with it.',
     input: z.object({ tab }),
   },
   navigate: {
@@ -426,6 +426,11 @@ export interface ToolResult {
   content: ToolContent[]
   isError?: boolean
 }
+
+export const profileClosed = (): ToolResult => ({
+  content: [{ type: 'text', text: 'Browser profile is closed.' }],
+  isError: true,
+})
 
 /** What the connector and the browser say to each other, one JSON per line. */
 export type ToBrowser =

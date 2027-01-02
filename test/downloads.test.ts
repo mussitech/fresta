@@ -19,6 +19,7 @@ import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { freePath } from '../src/main/agents/downloads.ts'
 import { markDownload } from '../src/main/agents/quarantine.ts'
+import { AgentList } from '../src/main/agents/agents.ts'
 import { AppContext } from '../src/main/app-context.ts'
 import { authorOf, type Author, type PageAuthors } from '../src/main/download-starts.ts'
 import { ProfileContext } from '../src/main/profile-context.ts'
@@ -1597,6 +1598,7 @@ function browsing(t: TestContext, level: 'ask' | 'any-site' = 'ask') {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'fresta-dl-profile-')))
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ agentDownloads: level }))
   const profile = new ProfileContext({
+    agentList: new AgentList(),
     id: 'default',
     dataDir: dir,
     cipher: {

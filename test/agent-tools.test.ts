@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { SignIn } from '../src/main/agents/sign-in.ts'
 import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
+import type { TabAccount } from '../src/main/profile-context.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
 import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
@@ -80,6 +81,7 @@ interface Site {
 /** Tabs with no page in them. A pop-up is a tab that another one opened. */
 function fakeTabs(web: Site) {
   const owners = new Map<number, string>()
+  const temporary = new Map<number, TabAccount>()
   const openers = new Map<number, number>()
   // It can be listened to for anything, as the page of Electron can.
   const page: ToolPage & Pick<EventEmitter, 'on'> = {
@@ -109,15 +111,16 @@ function fakeTabs(web: Site) {
     on: web.events.on.bind(web.events),
     session: { fetch: () => Promise.reject(new Error('no network')) },
   }
+  let opened = 0
   const add = (owner: string): number => {
-    const id = owners.size + 1
+    const id = ++opened
     owners.set(id, owner)
     return id
   }
   const tabs: ToolTabs = {
     ownerOf: (id) => owners.get(id),
     ownedBy: (agentId) => [...owners].filter(([, owner]) => owner === agentId).map(([id]) => id),
-    accountOf: () => undefined,
+    accountOf: (id) => temporary.get(id),
     openerOf: (id) => openers.get(id),
     stateOf: () => ({ url: web.url, title: 'Shop', account: null, error: null, loading: false }),
     contentsOf: () => page,
@@ -127,7 +130,9 @@ function fakeTabs(web: Site) {
     openFor: (agentId, account) => {
       if (web.openFails) return Promise.reject(new Error('no window'))
       web.apart.push(account?.id)
-      return Promise.resolve(add(agentId))
+      const id = add(agentId)
+      if (account?.isTemporary) temporary.set(id, account)
+      return Promise.resolve(id)
     },
     close: (id) => void owners.delete(id),
     release: (id) => void owners.delete(id),
@@ -257,6 +262,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     popUp,
     agent,
     other,
+    newAgent,
     runner,
     approved,
     shownFiles,
@@ -281,8 +287,10 @@ void test('what the person saved over an account an agent created is out of its 
 })
 
 void test('a session name gives each agent cookies of its own, and the same ones back', async (t) => {
-  const { call, web, other } = setup(t)
-  for (const by of [undefined, other, undefined]) {
+  const { call, done, web, newAgent } = setup(t)
+  // As one of another profile could be: the same id, and still not the same cookies.
+  const twin = newAgent('agent-1', 'claude-code')
+  for (const by of [undefined, twin, undefined]) {
     await call('open_tab', { session: 'buyer' }, 'no', by)
   }
   const [mine, theirs, again] = web.apart
@@ -291,6 +299,15 @@ void test('a session name gives each agent cookies of its own, and the same ones
   assert.equal(again, mine)
   // Nothing of it comes from what another run or another profile would repeat.
   assert.doesNotMatch(mine, /agent|buyer/)
+
+  // Released, the tab is the person's with its cookies: the name starts empty.
+  await done('release_tab', { tab: 1 })
+  await call('open_tab', { session: 'buyer' })
+  assert.notEqual(web.apart[3], mine)
+  // The other tab of the old one does not take the new one with it.
+  await done('release_tab', { tab: 3 })
+  await call('open_tab', { session: 'buyer' })
+  assert.equal(web.apart[4], web.apart[3])
 })
 
 void test('one "just this time" is one tab opened as the account, and the sign-in in it', async (t) => {

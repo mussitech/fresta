@@ -9,6 +9,7 @@ import {
   type TabPageLike,
   type WindowTabsLike,
 } from '../src/main/agents/tab-host.ts'
+import { AgentList } from '../src/main/agents/agents.ts'
 import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
 import {
   PrivateSessionTracker,
@@ -74,6 +75,7 @@ void test('ProfileContext private session refcounting survives transfer and wipe
   const endedSessions: FakePrivateSession[] = []
   const profile = new ProfileContext<string, FakePermPage, { dispose(): void }, FakePrivateSession>(
     {
+      agentList: new AgentList(),
       id: 'default',
       dataDir: dir,
       cipher,

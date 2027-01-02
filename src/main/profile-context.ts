@@ -13,7 +13,7 @@ import {
   type Settings,
 } from '../shared/settings.ts'
 import { AdBlocker, SessionAllowlist } from './ad-block.ts'
-import { Agents } from './agents/agents.ts'
+import { Agents, type AgentList } from './agents/agents.ts'
 import type { ToolRunner } from './agents/run-tool.ts'
 import { Bookmarks } from './bookmarks.ts'
 import { CertificateAllowlist, SiteCertStore } from './certificates.ts'
@@ -196,6 +196,8 @@ export interface ProfileContextOptions<
     'askWhereToSave' | 'isViewingDownloads' | 'onHumanDownloadStart' | 'mayDownload' | 'heldFolder'
   >
   readonly permissionsRuntime?: PermissionsRuntime<Page>
+  /** The app's list of agents, where this profile has its own. */
+  readonly agentList: AgentList
   readonly host?: Partial<ProfileContextHost<Page, Sess>>
   /** What v1.0.3 left behind, to erase from it too. Only the default profile has it. */
   readonly oldCopies?: Pick<LegacyCopies, 'erase' | 'untell' | 'sweepAccounts'>
@@ -295,7 +297,7 @@ export class ProfileContext<
     this.privateAdBlock = new SessionAllowlist()
     this.adBlock = new AdBlocker(notify)
     this.icons = new SiteIcons(notify)
-    this.agents = new Agents(notify)
+    this.agents = new Agents(notify, options.agentList)
     this.desk = new LoginDesk(
       this.vault,
       notify,

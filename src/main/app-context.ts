@@ -8,10 +8,10 @@ import {
   type AgentAttentionMode,
   type AppSettings,
 } from '../shared/settings.ts'
-import type { ToolResult } from '../shared/tools.ts'
+import { profileClosed, type ToolResult } from '../shared/tools.ts'
 import type { UpdateState } from '../shared/types.ts'
 import { socketPathFor } from './agents/address.ts'
-import type { Agent, Agents } from './agents/agents.ts'
+import { AgentList, type Agent, type Agents } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
 import { markAllWaitingNow } from './agents/quarantine.ts'
 import { listenForAgents } from './agents/server.ts'
@@ -68,10 +68,11 @@ export interface ManagedProfile {
   dispose(): void
 }
 
-export interface AgentSocketHandlers {
-  readonly call: (agent: Agent, tool: string, input: unknown) => Promise<ToolResult>
-  readonly onArrive: (agent: Agent) => void
-  readonly onLeave: (agent: Agent) => void
+/** What an agent asks for, done by the profile it is of. */
+export interface AgentSocketHandlers<P> {
+  readonly call: (profile: P, agent: Agent, tool: string, input: unknown) => Promise<ToolResult>
+  readonly onArrive: (profile: P, agent: Agent) => void
+  readonly onLeave: (profile: P, agent: Agent) => void
 }
 
 export interface AppContextOptions {
@@ -96,7 +97,7 @@ export interface SavedAppSettingsResult {
 /**
  * Owns app-wide services and global configuration: `app.json` (`language` and `updates`),
  * `Updates`, `AgentApps`, global language synchronization, the registry of active profiles,
- * copied-password aggregation across profiles, and the `default`-profile-only MCP agent socket.
+ * copied-password aggregation across profiles, the MCP agent socket and the list of agents.
  */
 export class AppContext<P extends ManagedProfile = ProfileContext> {
   readonly userDataDir: string
@@ -104,6 +105,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   readonly socketPath: string
   readonly updates: UpdatesLike | null
   readonly agentApps: AgentApps | null
+  readonly agentList = new AgentList()
   readonly #getLocale: () => string
   readonly #listenAgents: typeof listenForAgents
   readonly #profiles = new Map<string, P>()
@@ -314,24 +316,38 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   }
 
   /**
-   * Starts listening on the MCP agent socket (`agents.sock`) bound strictly to the `default`
-   * profile. Non-default profiles are never allowed to bind the agent socket in v1.1.0.
+   * Starts listening on the MCP agent socket (`agents.sock`). A new connection is of the `default`
+   * profile, the only one agents reach for now. What it asks then goes to the profile that has the
+   * agent, and to no other: with that one gone, it is an error.
    */
-  bindAgentSocket(profile: P, handlers: AgentSocketHandlers): () => void {
+  startAgentSocket(handlers: AgentSocketHandlers<P>): () => void {
     if (this.#disposed) throw new Error('AppContext is disposed')
-    if (profile.id !== DEFAULT_PROFILE_ID) {
-      throw new Error('The agent socket may only be bound to the default profile')
-    }
-    if (this.#profiles.get(DEFAULT_PROFILE_ID) !== profile) {
-      throw new Error('The default profile must be registered before binding the agent socket')
+    if (!this.#profiles.has(DEFAULT_PROFILE_ID)) {
+      throw new Error('The default profile must be registered before the agent socket starts')
     }
     this.#stopAgentSocket()
     const stop = this.#listenAgents(
       this.socketPath,
-      profile.agents,
-      handlers.call,
-      handlers.onArrive,
-      handlers.onLeave,
+      {
+        connect: (client, folder) => {
+          const profile = this.#profiles.get(DEFAULT_PROFILE_ID)
+          if (!profile || profile.disposed) return null
+          return profile.agents.connect(client, folder)
+        },
+      },
+      (agent, tool, input) => {
+        const profile = this.#profileOf(agent)
+        if (profile) return handlers.call(profile, agent, tool, input)
+        return Promise.resolve(profileClosed())
+      },
+      (agent) => {
+        const profile = this.#profileOf(agent)
+        if (profile) handlers.onArrive(profile, agent)
+      },
+      (agent) => {
+        const profile = this.#profileOf(agent)
+        if (profile) handlers.onLeave(profile, agent)
+      },
     )
     const teardown = (): void => {
       if (this.#disposeAgentServer === teardown) this.#disposeAgentServer = null
@@ -339,6 +355,12 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
     }
     this.#disposeAgentServer = teardown
     return teardown
+  }
+
+  #profileOf(agent: Agent): P | undefined {
+    return this.profiles.find(
+      (profile) => !profile.disposed && profile.agents.get(agent.id) === agent,
+    )
   }
 
   /** Idempotently tears down the agent socket, updater, all profiles, and global language binding. */
