@@ -30,7 +30,7 @@ win:
 linux:
   target: [AppImage, deb]
   category: Network
-  icon: build/icon-full.png
+  icon: build/linux/icons
   maintainer: Mussi Tech <noreply@mussi.tech>
 # Without this, the menu entry of the AppImage always starts it with `--no-sandbox`.
 appImage:
