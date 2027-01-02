@@ -100,8 +100,7 @@ export function listenForAgents(
       const message = TO_BROWSER.parse(raw)
       if (message.type === 'hello') {
         if (session) return
-        const { type: _, ...hello } = message
-        session = open(hello, link)
+        session = open(message, link)
         if (!session) {
           socket.destroy()
           return

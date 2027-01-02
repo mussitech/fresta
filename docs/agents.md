@@ -67,6 +67,19 @@ SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
 not out of what it can read.
 
+## Which profile an agent works in
+
+With no project rule saved, every agent uses the default profile. With rules, the profile is chosen at the
+agent's first tool call, from the folder it was started in:
+
+- A rule for that folder: the profile opens in the background and the agent works there.
+- No rule, two rules, or folders that disagree: Fresta asks the person, for that session or to remember.
+  The call waits 45 seconds, then answers with an error that says to ask the person. It never falls back
+  to the default profile.
+- Cursor and Claude Desktop run one process for every project, so they count as "no project folder".
+- A changed rule does not move a working agent: the person moves it. A moved agent starts anew in the
+  other profile, without its earlier tabs.
+
 ## How it behaves
 
 - The list of agents shows the name you gave to the session, if any. Today only Claude Code tells it.
@@ -118,14 +131,14 @@ not out of what it can read.
   **Always on this site** for that site, or Settings, **Agents**, **Files**, says **Send without asking**. A
   missing file, a
   folder or a file with no read access is an error, with nothing asked.
-- Downloads go to `Downloads/Fresta` without a question. With **Downloading files** on **Always ask**,
+- Downloads go to `Downloads/Fresta` without a question (`Downloads/Fresta-<profile id>` for another\n profile). With **Downloading files** on **Always ask**,
   the file has no path until the person says yes: `wait_for_download` says it is still waiting, or that it
   was refused. Do not try another way to get a refused file.
 - What you allow with **Always on this site**, for sending or downloading, covers every agent and project on that
   site, and is listed in Settings, **Agents**, **Permissions given**, where it can be removed.
-- Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
-  tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
-  recent `default` window, and moving a tab between windows preserves agent routing).
+- Agents connect over `agents.sock` (`agents.pipe` on Windows) and drive the tabs of one profile, across
+  all its windows; new agent tabs open in its window used last, and moving a tab between windows changes
+  nothing.
 - `read_page` exposes `spinbutton` and `slider` controls with their values and ranges; `type_text` uses
   rapid keystrokes for segmented controls. With `ref` it replaces all of the field, a signature and quoted
   text too. Without `ref` it types into the currently focused control at the cursor, or over what is

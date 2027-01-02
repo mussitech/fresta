@@ -1517,7 +1517,9 @@ function startApp(): void {
       remember: (folder, id, replaces, startOver) => {
         if (folder === null) return projectRules.setNoProject(id, startOver)
         // A rule that is already on the folder keeps what it covers.
-        const kept = projectRules.list().rules.find((rule) => rule.folder === folder)
+        const stored = readProfileRules(userDataDir)
+        const kept =
+          stored.state === 'ok' ? stored.rules.rules.find((rule) => rule.folder === folder) : null
         return projectRules.add([folder], id, kept?.inside ?? false, replaces, startOver)
       },
       canAsk: !HIDDEN,
