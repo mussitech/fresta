@@ -7,7 +7,7 @@ import type {
 } from '../shared/project-rules.ts'
 import { insideProblem, realFolder, routeAgent, standings, type Standing } from './profile-route.ts'
 import type { ProfileRule, ProfileRules, StoredRules } from './profile-rules.ts'
-import { shortFolder } from './short-folder.ts'
+import { shownShort } from './shown-text.ts'
 
 /** Whose a stored key is today. Only `ok` is a profile that routing reaches. */
 export type Owner =
@@ -55,11 +55,11 @@ function ruleView(
     place.kind === 'folder' ? insideProblem(place.path, downloadFolders) : ('unchecked' as const)
   return {
     folder: rule.folder,
-    short: shortFolder(rule.folder),
+    short: shownShort(rule.folder),
     inside: rule.inside,
     profile: owner.profile,
     state,
-    ...(leads !== null && { leads, leadsShort: shortFolder(leads) }),
+    ...(leads !== null && { leads, leadsShort: shownShort(leads) }),
     mayCoverInside: problem === null,
     insideProblem: problem,
   }

@@ -3,6 +3,7 @@
  * passes calls to the browser. It opens the browser only when a tool is really used.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { connect, type Socket } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
@@ -11,6 +12,7 @@ import { homepage, version } from '../../package.json'
 import { onMessages } from '../shared/lines.ts'
 import {
   INSTRUCTIONS,
+  MOST_ROOTS,
   SANDBOX_REFUSED,
   TOOLS,
   type FromBrowser,
@@ -25,6 +27,7 @@ import { sleep } from './sleep.ts'
 
 const START_TIMEOUT = 20_000
 const PRESENCE_INTERVAL = 3000
+const ROOTS_LIMIT = 2000
 
 // What agents send passes through here, and the browser it starts takes the limit from it.
 turnOffCoreDumps()
@@ -42,10 +45,23 @@ let connection: Promise<Socket> | null = null
 let toldName: string | null = null
 // Read once: the folder of a session can be deleted while it runs, and `cwd` then throws.
 const folder = process.cwd()
+// What tells the browser that a new connection is this same process. It chooses no profile.
+const token = randomUUID()
 
 const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
 const send = (socket: Socket, message: ToBrowser): void => {
   socket.write(`${JSON.stringify(message)}\n`)
+}
+
+/** The folders the program says it works in; none when it does not say, or not in time. */
+async function askRoots(): Promise<string[]> {
+  if (!server.server.getClientCapabilities()?.roots) return []
+  try {
+    const { roots } = await server.server.listRoots(undefined, { timeout: ROOTS_LIMIT })
+    return roots.slice(0, MOST_ROOTS).map((root) => root.uri)
+  } catch {
+    return []
+  }
 }
 
 /** The person can name a session, or change its name, at any time. */
@@ -64,16 +80,22 @@ async function join(path: string): Promise<Socket> {
   connection = new Promise<Socket>((resolve, reject) => {
     socket.on('error', reject)
     socket.on('connect', () => {
-      send(socket, {
-        type: 'hello',
-        client: server.server.getClientVersion()?.name ?? 'Agent',
-        folder,
+      void askRoots().then((roots) => {
+        if (socket.destroyed) return
+        send(socket, {
+          type: 'hello',
+          client: server.server.getClientVersion()?.name ?? 'Agent',
+          folder,
+          token,
+          roots,
+        })
+        toldName = null
+        tellName(socket)
+        resolve(socket)
       })
-      toldName = null
-      tellName(socket)
-      resolve(socket)
     })
     socket.on('close', () => {
+      reject(new Error('The browser was closed.'))
       connection = null
       for (const answer of waiting.values()) {
         answer(failure('The browser was closed. Call the tool again to reopen it.'))

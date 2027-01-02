@@ -60,6 +60,7 @@ function workspace(t: TestContext) {
     downloadFolders: () => downloads,
     openAccessOf: () => null,
     setAccess,
+    onSave: () => undefined,
     onChange: () => undefined,
   })
   const states = (): Record<string, string> =>
@@ -91,18 +92,21 @@ void test('a profile key is made once and never used again; a copied or broken o
   // A new profile under the same id gets none of the old one's rules.
   rmSync(profileDir('acme'), { recursive: true })
   mkdirSync(profileDir('acme'))
-  saved(service.add([two], 'acme', false, [{ folder: two, profile: null }]))
+  saved(service.add([two], 'acme', false, [{ folder: two, profile: null, inside: false }]))
   assert.notEqual(keyOf('acme'), first)
   assert.deepEqual(states(), { [one]: 'profile-gone', [two]: 'ok' })
 
   writeFileSync(join(profileDir('studio'), PROFILE_KEY_FILE_NAME), keyOf('acme'))
   assert.equal(states()[two], 'profile-gone')
   writeFileSync(join(profileDir('studio'), PROFILE_KEY_FILE_NAME), 'not a key')
-  assert.deepEqual(service.add([one], 'studio', false, [{ folder: one, profile: null }]), {
-    ok: false,
-    error: 'profile-unavailable',
-    folder: null,
-  })
+  assert.deepEqual(
+    service.add([one], 'studio', false, [{ folder: one, profile: null, inside: false }]),
+    {
+      ok: false,
+      error: 'profile-unavailable',
+      folder: null,
+    },
+  )
   assert.equal(keyOf(profiles[2] ?? ''), 'not a key')
 })
 
@@ -290,15 +294,15 @@ void test('a rule shows as fine only when routing follows it, and a double one c
   writeProfileRules(data, doubled)
   assert.deepEqual(states(), { [old]: 'moved', [next]: 'doubled' })
   // Only rules that the request names are replaced, each as the person saw it.
-  const seen = (folder: string): ReplacedRule => ({ folder, profile: 'acme' })
+  const seen = (folder: string): ReplacedRule => ({ folder, profile: 'acme', inside: false })
   const unseen = service.useNewPlace(old, next, [])
   assert.deepEqual(unseen, {
     ok: false,
     error: 'replaces-differ',
     folder: null,
-    replaces: [{ folder: next, short: shortFolder(next), profile: 'acme' }],
+    replaces: [{ folder: next, short: shortFolder(next), profile: 'acme', inside: false }],
   })
-  const another = service.add([next], 'acme', false, [seen(old), { folder: next, profile: null }])
+  const another = service.add([next], 'acme', false, [seen(old), { ...seen(next), profile: null }])
   assert.equal(another.ok ? null : another.error, 'replaces-differ')
   assert.deepEqual(states(), { [old]: 'moved', [next]: 'doubled' })
   saved(service.useNewPlace(old, next, [seen(next)]))
@@ -331,7 +335,9 @@ void test('a deleted profile leaves no rule that could turn to another one, read
   assert.deepEqual(service.list().unreadableProfiles, ['studio'])
   service.releaseProfile('studio')
   release()
-  assert.deepEqual(states(), { [one]: 'ok', [two]: 'profile-gone' })
+  // The key that cannot be read may be a copy of any: no rule is kept.
+  assert.deepEqual(states(), { [one]: 'profile-gone', [two]: 'profile-gone' })
+  saved(service.add([one], 'acme', false, [{ folder: one, profile: null, inside: false }]))
 
   // A copy keeps the same key: both ask, and deleting either does not hand the rule to the other.
   writeFileSync(join(profileDir('studio'), PROFILE_KEY_FILE_NAME), key)

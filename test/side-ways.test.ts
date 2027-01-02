@@ -8,10 +8,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { addressIn } from '../src/main/agents/address.ts'
 import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.ts'
-import { Agent, AgentList, Agents } from '../src/main/agents/agents.ts'
+import { Agent } from '../src/main/agents/agents.ts'
 import { GivenPasswords } from '../src/main/agents/given.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { listenForAgents } from '../src/main/agents/server.ts'
+import type { AgentSession } from '../src/main/agents/server.ts'
 import {
   Permissions,
   type PermissionPageLike,
@@ -198,18 +199,19 @@ void test('a sandboxed frame has no site, so what the person allowed its address
   assert.equal(permissions.pendingEntries().length, 1)
 })
 
+/** Takes every connection, and answers every call with nothing. */
+const takeAny = (): AgentSession => ({
+  name: () => undefined,
+  call: () => Promise.resolve({ content: [] }),
+  close: () => undefined,
+})
+
 void test(
   'the socket for agents is its owner alone from the moment it is there',
   { skip: process.platform === 'win32' },
   (t) => {
     const path = join(temporary(t), 'agents.sock')
-    const stop = listenForAgents(
-      path,
-      new Agents(() => undefined, new AgentList()),
-      () => Promise.resolve({ content: [] }),
-      () => undefined,
-      () => undefined,
-    )
+    const stop = listenForAgents(path, takeAny)
     t.after(stop)
     // Read at once: nothing has run since the file was made.
     assert.equal(statSync(path).mode & 0o777, 0o600)
@@ -218,13 +220,7 @@ void test(
 
 void test('a message that cannot be read closes only the socket that sent it', async (t) => {
   const path = join(temporary(t), 'agents.sock')
-  const stop = listenForAgents(
-    path,
-    new Agents(() => undefined, new AgentList()),
-    () => Promise.resolve({ content: [] }),
-    () => undefined,
-    () => undefined,
-  )
+  const stop = listenForAgents(path, takeAny)
   t.after(stop)
   const open = async (): Promise<Socket> => {
     const socket = connect(addressIn(path))

@@ -2,9 +2,16 @@ import { chmodSync, rmSync, statSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { dirname } from 'node:path'
 import { onMessages } from '../../shared/lines.ts'
-import { TO_BROWSER, type FromBrowser, type ToolResult } from '../../shared/tools.ts'
+import {
+  CALL_FAILED,
+  refusal,
+  TO_BROWSER,
+  type FromBrowser,
+  type ToBrowser,
+  type ToolResult,
+} from '../../shared/tools.ts'
+import { codeOf } from '../error-code.ts'
 import { newAddress } from './address.ts'
-import type { Agent } from './agents.ts'
 
 const isWindows = process.platform === 'win32'
 
@@ -35,19 +42,31 @@ function listenAsOwners(server: Server, address: string, path: string): void {
   }
 }
 
+export type AgentHello = Omit<Extract<ToBrowser, { type: 'hello' }>, 'type'>
+
+export interface AgentLink {
+  /** Answers what is still being asked with `why`, and closes the socket. */
+  drop: (why: string) => void
+}
+
+/** What the browser does with one connection. */
+export interface AgentSession {
+  name: (name: string | null) => void
+  call: (tool: string, input: unknown) => Promise<ToolResult>
+  /** `leaving`: false when the browser stops listening. */
+  close: (leaving: boolean) => void
+}
+
 /**
  * Listens for the connectors that agents start. Web pages can never reach it, and neither can
  * other users. The caller must be the only instance.
  */
 export function listenForAgents(
   path: string,
-  /** Where a new connection goes; null when no profile takes it, and it is then closed. */
-  agents: { connect: (client: string, folder: string) => Agent | null },
-  call: (agent: Agent, tool: string, input: unknown) => Promise<ToolResult>,
-  onArrive: (agent: Agent) => void,
-  onLeave: (agent: Agent) => void,
+  /** Takes a new connection; null when no one does, and it is then closed. */
+  open: (hello: AgentHello, link: AgentLink) => AgentSession | null,
 ): () => void {
-  const sockets = new Map<Socket, Agent | null>()
+  const sockets = new Map<Socket, AgentSession | null>()
   let disposed = false
   const serve = (socket: Socket): void => {
     if (disposed) {
@@ -55,41 +74,58 @@ export function listenForAgents(
       return
     }
     sockets.set(socket, null)
-    let agent: Agent | null = null
+    let session: AgentSession | null = null
+    let dropped = false
+    const asked = new Set<number>()
+    const answer = (id: number, result: ToolResult): void => {
+      if (!asked.delete(id) || disposed || socket.destroyed) return
+      const message: FromBrowser = { id, result }
+      socket.write(`${JSON.stringify(message)}\n`)
+    }
+    const link: AgentLink = {
+      drop: (why) => {
+        dropped = true
+        for (const id of [...asked]) answer(id, refusal(why))
+        socket.end(() => socket.destroy())
+      },
+    }
     socket.on('error', () => {
       // `close` always follows and does the cleaning.
     })
     socket.on('close', () => {
       sockets.delete(socket)
-      if (!agent || disposed) return
-      agent.disconnect()
-      onLeave(agent)
+      if (!disposed) session?.close(true)
     })
     onMessages(socket, (raw) => {
-      if (disposed) return
+      if (disposed || dropped) return
       // Any program of this user can write here. What does not parse ends this socket alone.
       const message = TO_BROWSER.parse(raw)
       if (message.type === 'hello') {
-        if (agent) return
-        agent = agents.connect(message.client, message.folder)
-        if (!agent) {
+        if (session) return
+        session = open(message, link)
+        if (!session) {
           socket.destroy()
           return
         }
-        sockets.set(socket, agent)
-        onArrive(agent)
+        sockets.set(socket, session)
         return
       }
-      if (!agent) return
+      if (!session) return
       if (message.type === 'session') {
-        agent.setSession(message.name)
+        session.name(message.name)
         return
       }
       const { id } = message
-      void call(agent, message.tool, message.input).then((result) => {
-        const answer: FromBrowser = { id, result }
-        if (!disposed && !socket.destroyed) socket.write(`${JSON.stringify(answer)}\n`)
-      })
+      asked.add(id)
+      void session.call(message.tool, message.input).then(
+        (result) => {
+          answer(id, result)
+        },
+        (error: unknown) => {
+          console.error('An agent call failed:', codeOf(error))
+          answer(id, refusal(CALL_FAILED))
+        },
+      )
     })
   }
 
@@ -110,9 +146,9 @@ export function listenForAgents(
     process.off('exit', cleanup)
     const active = [...sockets.entries()]
     sockets.clear()
-    for (const [socket, agent] of active) {
+    for (const [socket, session] of active) {
       socket.destroy()
-      if (agent?.connected) agent.disconnect()
+      session?.close(false)
     }
     server.close()
     cleanup()

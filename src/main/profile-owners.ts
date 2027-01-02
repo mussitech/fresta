@@ -60,11 +60,6 @@ export class ProfileOwners {
     return { ownerOf, unreadable }
   }
 
-  /** Every key that could be read from a profile. */
-  readableKeys(): ReadonlySet<string> {
-    return new Set(this.#keys().byKey.keys())
-  }
-
   isUsable(id: string): boolean {
     return this.#folders.profiles().includes(id) && this.#usable(id)
   }

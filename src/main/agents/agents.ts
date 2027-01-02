@@ -5,8 +5,8 @@ import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { readingLeft } from '../../shared/hud.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
-import { cleanName } from '../../shared/profiles.ts'
 import { shortFolder } from '../short-folder.ts'
+import { shownPath, shownSession } from '../shown-text.ts'
 import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
@@ -37,6 +37,10 @@ export class Agent {
   readonly color: string
   readonly client: string
   #connected = true
+  /** What a connection has to show to be this agent again; none once it was moved. */
+  returnKey: string | undefined
+  /** Whether it ever made a call here: one given back is then never taken for a new one. */
+  hasWorked = false
   readonly #onChange: () => void
   readonly #entries: AgentEntry[] = []
   readonly #downloads: string[] = []
@@ -74,7 +78,12 @@ export class Agent {
       folder,
       color,
       client,
-    }: Pick<AgentState, 'id' | 'name' | 'color'> & { client: string; folder: string },
+      returnKey,
+    }: Pick<AgentState, 'id' | 'name' | 'color'> & {
+      client: string
+      folder: string
+      returnKey?: string | undefined
+    },
     onChange: () => void,
   ) {
     this.id = id
@@ -82,6 +91,7 @@ export class Agent {
     this.folder = folder
     this.color = color
     this.client = client
+    this.returnKey = returnKey
     this.#onChange = onChange
   }
 
@@ -89,7 +99,7 @@ export class Agent {
     return {
       id: this.id,
       name: this.name,
-      project: basename(this.folder).slice(0, 60),
+      project: shownPath(basename(this.folder)).slice(0, 60),
       session: this.#session,
       color: this.color,
       connected: this.connected,
@@ -185,7 +195,7 @@ export class Agent {
   }
 
   setSession(name: string | null): void {
-    this.#session = name === null ? null : cleanName(name, 60)
+    this.#session = shownSession(name)
     this.#changed()
   }
 
@@ -402,11 +412,19 @@ export class Agents {
     return one?.of === this ? one.agent : undefined
   }
 
-  /** An agent that comes back to the same project gets its name, colour and tabs again. */
-  connect(client: string, path: string): Agent {
+  /**
+   * An agent that comes back gets its name, colour and tabs again: one that shows the `returnKey`
+   * it left with. With none, it is always a new one.
+   */
+  connect(client: string, path: string, returnKey?: string): Agent {
     const folder = shortFolder(path)
     const known = this.all().findLast(
-      (agent) => !agent.connected && agent.client === client && agent.folder === folder,
+      (agent) =>
+        returnKey !== undefined &&
+        !agent.connected &&
+        agent.returnKey === returnKey &&
+        agent.client === client &&
+        agent.folder === folder,
     )
     if (known) {
       known.greet()
@@ -423,10 +441,22 @@ export class Agents {
       COLORS.find((one) => agents.every((agent) => agent.color !== one)) ??
       COLORS[number % COLORS.length] ??
       COLORS[0]
-    const agent = new Agent({ id: `agent-${number}`, name, folder, color, client }, this.#onChange)
+    const agent = new Agent(
+      { id: `agent-${number}`, name, folder, color, client, returnKey },
+      this.#onChange,
+    )
     this.#list.byId.set(agent.id, { agent, of: this })
     agent.greet()
     return agent
+  }
+
+  /** Takes away an agent that did nothing here. */
+  drop(id: string): void {
+    const agent = this.get(id)
+    if (!agent) return
+    agent.dispose()
+    this.#list.byId.delete(id)
+    this.#onChange()
   }
 
   /** Forgets agents that left, once their goodbye was shown and none of their tabs is open. */

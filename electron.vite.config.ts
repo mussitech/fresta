@@ -162,7 +162,11 @@ export default defineConfig({
     plugins: [copyExtensionPreload],
     build: {
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', connector: 'src/main/connector.ts' },
+        input: {
+          index: 'src/main/index.ts',
+          connector: 'src/main/connector.ts',
+          'route-worker': 'src/main/route-worker.ts',
+        },
       },
     },
   },
