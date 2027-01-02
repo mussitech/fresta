@@ -44,6 +44,7 @@ import {
 } from '../shared/profiles.ts'
 import { isRecord } from '../shared/is-record.ts'
 import { codeOf } from './error-code.ts'
+import { renameWhenFree } from './json-file.ts'
 
 export const PROFILES_FILE_NAME = 'profiles.json'
 export const PROFILES_DIR_NAME = 'profiles'
@@ -388,7 +389,7 @@ export function writeFileAtomic(filePath: string, content: string | Buffer): voi
     fsyncSync(fd)
     closeSync(fd)
     fd = null
-    renameSync(tmpPath, filePath)
+    renameWhenFree(tmpPath, filePath)
   } catch (error: unknown) {
     if (fd !== null) {
       try {
@@ -1290,7 +1291,7 @@ export class ProfileManager {
       }
       const markerPath = join(migratingDir, MIGRATION_MARKER_NAME)
       writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, hashes }))
-      renameSync(migratingDir, defaultDir)
+      renameWhenFree(migratingDir, defaultDir)
       tryFsyncDir(this.profilesRoot)
       this.#migratedNow = true
     } catch (error: unknown) {

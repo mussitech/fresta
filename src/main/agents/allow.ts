@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { renameWhenFree } from '../json-file.ts'
 import { texts } from '../language.ts'
 
 /** Replaces the file in one go, so the program never reads half of it. Follows links. */
@@ -10,7 +11,7 @@ async function replace(path: string, text: string): Promise<void> {
   const mode = existsSync(file) ? (await stat(file)).mode : 0o600
   const draft = `${file}.${process.pid}.tmp`
   await writeFile(draft, text, { mode })
-  await rename(draft, file)
+  renameWhenFree(draft, file)
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
