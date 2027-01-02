@@ -103,6 +103,13 @@ void test('what is typed is never hidden, and no amount of visits passes it', ()
   assert.equal(urlsOf(history.suggest('www.shop'))[0], 'https://www.shop.test/')
 })
 
+void test('a sign-in page takes no place from an ordinary page of its site', () => {
+  const history = newHistory()
+  for (const page of ['login', 'login', 'login', 'orders'])
+    history.add(`https://app.test/${page}`, 'App', null)
+  assert.deepEqual(urlsOf(history.suggest('app')), ['https://app.test/orders'])
+})
+
 void test('two bookmarks of one title keep their own lines', () => {
   const bookmarks = ['a', 'b'].map((page) => ({ url: `https://wiki.test/${page}`, title: 'Wiki' }))
   assert.equal(newHistory().suggest('wiki', bookmarks).length, 2)

@@ -54,13 +54,17 @@ const byRank = (one: Line, other: Line): number =>
 
 /** One line for each site and title; a page with no title joins one of its address. Best first. */
 function linesOf(pages: Iterable<Page>, typed: string): Line[] {
-  const candidates: Line[] = []
+  const hasPath = /\/./.test(typed)
+  const found: Line[] = []
+  /** Plain sign-in pages that only stand in for a site with no ordinary page that matches. */
+  const spare: Line[] = []
+  const ordinary = new Set<string>()
   for (const page of pages) {
     const [, site = '', path = '', query = '', hash = ''] = PARTS.exec(page.url) ?? []
     const step = signInStepOf(path, query, hash)
     // A bookmark was chosen by the person, and an address that they are typing is what they want:
     // the middle of a sign-in only once they type into its path.
-    const isTyped = page.isStart && (step === 'plain' || /\/./.test(typed))
+    const isTyped = page.isStart && (step === 'plain' || hasPath)
     if (step !== 'none' && !page.isBookmarked && !isTyped) continue
     const isNamedRoot =
       path === '/' &&
@@ -68,8 +72,12 @@ function linesOf(pages: Iterable<Page>, typed: string): Line[] {
       hash === '' &&
       (site.startsWith(typed) || brandNameOf(site).startsWith(typed))
     const address = `${site}${path.replace(/\/$/, '')}`
-    candidates.push({ ...page, site, address, isNamedRoot })
+    const isSpare = step === 'plain' && !page.isBookmarked && !hasPath
+    const kept = isSpare ? spare : found
+    kept.push({ ...page, site, address, isNamedRoot })
+    if (step === 'none') ordinary.add(site)
   }
+  const candidates = found.concat(spare.filter(({ site }) => !ordinary.has(site)))
   // The first of a name stands for it: a bookmark, then a site that was typed by name.
   candidates.sort(
     (one, other) =>

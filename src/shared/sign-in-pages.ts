@@ -52,6 +52,8 @@ const BEFORE_A_STEP = new Set([
   'secure',
   'web',
   'api',
+  'app',
+  'cas',
   'flow',
   'member',
   'members',
