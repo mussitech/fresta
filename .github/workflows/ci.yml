@@ -48,6 +48,12 @@ jobs:
         run: xvfb-run --auto-servernum npm run test:e2e
       - if: runner.os != 'Linux'
         run: npm run test:e2e
+      # Linux finds no icon in a size that its theme does not list, and shows a generic one.
+      - name: The .deb holds an icon that Linux finds
+        if: runner.os == 'Linux'
+        run: |
+          npx electron-builder --linux deb --prepackaged dist/linux-unpacked --publish never -c.deb.compression=gz
+          dpkg-deb --contents dist/*.deb | grep 'usr/share/icons/hicolor/48x48/apps/fresta\.png$'
   # The one required check: its name stays the same when jobs are added or split.
   ci:
     needs: [check, app]

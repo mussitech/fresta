@@ -13,6 +13,7 @@
   },
   "bugs": "https://github.com/mussitech/fresta/issues",
   "main": "out/main/index.js",
+  "desktopName": "fresta.desktop",
   "engines": {
     "node": ">=24"
   },
