@@ -45,7 +45,7 @@ import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
 import { certOriginOf, toSiteCertificate } from './certificates.ts'
 import { turnOffCoreDumps } from './core-dumps.ts'
-import { HIDDEN, QUIET } from './hidden.ts'
+import { HIDDEN, isFromPerson, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
 import { LegacyCopies } from './legacy-copies.ts'
@@ -83,9 +83,11 @@ import { WindowController } from './window-controller.ts'
 import { WindowManager, type BrowserWindowManager } from './window-manager.ts'
 
 const MAX_PENDING_EXTERNAL_URLS = 20
-const pendingExternalUrls: string[] = []
+/** What came from outside before the browser was ready for it. */
+const pendingExternalUrls: { url: string; toFront: boolean }[] = []
 let pendingFocusOnly = false
-let handleExternalOpen: ((url: string | null) => void) | null = null
+/** Opens what came from outside. `toFront` is whether the person asked, and may be shown it. */
+let handleExternalOpen: ((url: string | null, toFront: boolean) => void) | null = null
 let isProfileTransitioning = (): boolean => false
 
 function downloadsRoot(): string {
@@ -1424,11 +1426,11 @@ function startApp(): void {
   }
   app.on('activate', onActivate)
 
-  handleExternalOpen = (url) => {
+  handleExternalOpen = (url, toFront) => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     const target = findLiveWindow()
     if (target) {
-      focusWindow(target)
+      if (toFront) focusWindow(target)
       if (url !== null) {
         target.handleCommand({ type: 'new-tab', url }).catch((error: unknown) => {
           console.error('Could not open external URL:', error)
@@ -1436,18 +1438,20 @@ function startApp(): void {
       }
       return
     }
+    // An agent's start with no address has nothing to show the person.
+    if (url === null && !toFront) return
     const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
     openFreshWindow(defaultTarget, {
       ...(url !== null ? { url } : {}),
-      userInitiated: true,
+      ...(toFront ? { userInitiated: true } : { background: true }),
     })
   }
-  for (const queuedUrl of pendingExternalUrls.splice(0)) {
-    handleExternalOpen(queuedUrl)
+  for (const queued of pendingExternalUrls.splice(0)) {
+    handleExternalOpen(queued.url, queued.toFront)
   }
   if (pendingFocusOnly) {
     pendingFocusOnly = false
-    handleExternalOpen(null)
+    handleExternalOpen(null, true)
   }
 
   // Everything above started: the default profile is in use once its accounts are read.
@@ -1475,6 +1479,17 @@ function startApp(): void {
   })
 }
 
+/** An address given to the browser, or with `null` only a call to show itself. */
+function openFromOutside(url: string | null, toFront: boolean): void {
+  if (handleExternalOpen) {
+    handleExternalOpen(url, toFront)
+  } else if (url === null) {
+    pendingFocusOnly ||= toFront
+  } else if (pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
+    pendingExternalUrls.push({ url, toFront })
+  }
+}
+
 watchForErrors()
 // Before any page is born, and before anything is typed.
 turnOffCoreDumps()
@@ -1493,23 +1508,14 @@ if (isSandboxOff()) {
   app.on('open-url', (event, rawUrl) => {
     event.preventDefault()
     const url = parseWebUrl(rawUrl)
-    if (url === null) return
-    if (handleExternalOpen) {
-      handleExternalOpen(url)
-    } else if (pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
-      pendingExternalUrls.push(url)
-    }
+    if (url !== null) openFromOutside(url, true)
   })
   app.on('second-instance', (_event, argv) => {
-    const url = extractWebUrlFromArgv(argv)
-    if (handleExternalOpen) {
-      handleExternalOpen(url)
-    } else if (url !== null && pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
-      pendingExternalUrls.push(url)
-    } else if (url === null) {
-      pendingFocusOnly = true
-    }
+    openFromOutside(extractWebUrlFromArgv(argv), isFromPerson(argv))
   })
+  // The address this start came with: `second-instance` only tells of the later ones.
+  const launchUrl = extractWebUrlFromArgv(process.argv)
+  if (launchUrl !== null) openFromOutside(launchUrl, isFromPerson(process.argv))
   void app.whenReady().then(startApp)
   app.on('window-all-closed', () => {
     if (isProfileTransitioning()) return

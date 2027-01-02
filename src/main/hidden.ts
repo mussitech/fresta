@@ -8,3 +8,7 @@ export const STARTED_BY_AGENT = app.commandLine.hasSwitch('started-by-agent')
 
 /** For tests: what their agents ask must not reach the person at this computer. */
 export const QUIET = app.commandLine.hasSwitch('quiet')
+
+/** Whether a start with these arguments is the person's own, which may bring a window forward. */
+export const isFromPerson = (argv: readonly string[]): boolean =>
+  !['--started-by-agent', '--hidden', '--quiet'].some((flag) => argv.includes(flag))

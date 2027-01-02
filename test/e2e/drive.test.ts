@@ -35,7 +35,10 @@ async function drive(
   settings?: object,
   args: string[] = [],
 ) {
-  const started = await startBrowser(context, serve, { args, ...(settings ? { settings } : {}) })
+  const started = await startBrowser(context, serve, {
+    args: () => args,
+    ...(settings ? { settings } : {}),
+  })
   const { call, profile, origin } = started
   await call('open_tab', { url: origin })
   return {
@@ -1157,4 +1160,25 @@ void test('a site is not told of Fresta or Electron', async (context) => {
   const page = await call('read_page')
   assert.match(page, /Chrome\/\d/)
   assert.doesNotMatch(`${page}\n${headers.join('\n')}`, /Fresta\/|Electron/)
+})
+
+// A desktop gives a link to a closed browser as an argument of its start.
+void test('a browser started with an address opens it in front', async (context) => {
+  const { profile, origin } = await startBrowser(
+    context,
+    (_, response) => {
+      response.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
+    },
+    { args: (site) => [`${site}/linked`] },
+  )
+  await waitFor(context.signal, 'the tab of the link on screen', async () =>
+    onPage(
+      profile,
+      async (evaluate) =>
+        (await evaluate(
+          'window.browser?.getState().then((state) => state.tabs.find((tab) => tab.id === state.activeId)?.url)',
+        )) === `${origin}/linked`,
+      isScreen,
+    ),
+  )
 })

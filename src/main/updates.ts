@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { AppImageUpdater, autoUpdater, DebUpdater } from 'electron-updater'
+import { parseWebUrl } from '../shared/address.ts'
 import type { UpdateState } from '../shared/types.ts'
 
 const FIRST_CHECK = 15_000
@@ -93,9 +94,11 @@ export class Updates {
     const giveUp = (): void => {
       this.#set({ step: 'by-hand', version, isAnnounced: true })
     }
-    if (autoUpdater instanceof AppImageUpdater) {
-      // The library opens the new version while this one is still saving the tabs.
-      let file = process.env['APPIMAGE']
+    if (autoUpdater instanceof AppImageUpdater || autoUpdater instanceof DebUpdater) {
+      // Not `quitAndInstall`: the library would open the new version of an AppImage while this one
+      // is still saving the tabs, and that of a .deb with the arguments of this start.
+      // A .deb replaces this program: its path is the one from before the install.
+      let file = autoUpdater instanceof DebUpdater ? process.execPath : process.env['APPIMAGE']
       autoUpdater.once('appimage-filename-updated', (path) => {
         file = path
       })
@@ -103,7 +106,9 @@ export class Updates {
         giveUp()
         return
       }
-      app.relaunch({ execPath: file, args: process.argv.slice(1) })
+      // Without the address this start came with: it is open already.
+      const args = process.argv.slice(1).filter((arg) => parseWebUrl(arg) === null)
+      app.relaunch({ execPath: file, args })
       app.quit()
       return
     }
