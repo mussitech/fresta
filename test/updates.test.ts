@@ -5,7 +5,8 @@ import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 
 const app = Object.assign(new EventEmitter(), {
-  quit: () => app.emit('quit'),
+  // As the real one: the app ends later, or not at all if a page refuses.
+  quit: () => undefined,
   getPath: () => '/home/owner',
 })
 
@@ -58,12 +59,14 @@ void test('a .deb restarts only into a version that dpkg says is installed', (t)
   const updates = new Updates(() => undefined)
   updates.state = { step: 'ready', version: '1.1.2', isAnnounced: true }
   updates.install()
+  assert.equal(spawn.mock.callCount(), 0)
+  app.emit('quit')
   assert.equal(spawn.mock.callCount(), 1)
   const [command, args] = spawn.mock.calls[0]?.arguments ?? []
   assert.equal(command, '/bin/bash')
   assert.ok(Array.isArray(args))
   // After the constant script: its name, the process to wait for, and what to start.
-  assert.deepEqual(args.slice(2), [
+  assert.deepEqual(args.slice(3), [
     'restart',
     String(process.pid),
     process.execPath,

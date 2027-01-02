@@ -61,7 +61,8 @@ function restarter(file: string): () => void {
   return () => {
     // Not `app.relaunch`: what it starts may not gain privileges, so it can neither ask for the
     // password of the next update nor use the setuid sandbox.
-    spawn('/bin/bash', ['-c', RESTART, 'restart', String(process.pid), file, ...args], {
+    // `-p`: neither BASH_ENV nor an exported function of the environment gets into the script.
+    spawn('/bin/bash', ['-p', '-c', RESTART, 'restart', String(process.pid), file, ...args], {
       detached: true,
       stdio: 'ignore',
       env,
@@ -77,9 +78,10 @@ function restarter(file: string): () => void {
 function isInstalled(version: string): boolean {
   try {
     const found = execFileSync(
-      'dpkg-query',
+      '/usr/bin/dpkg-query',
       ['--show', '--showformat=${db:Status-Status} ${Version}', 'fresta'],
-      { encoding: 'utf8' },
+      // The window waits for this answer.
+      { encoding: 'utf8', timeout: 10_000 },
     )
     return found === `installed ${version}`
   } catch {
@@ -99,6 +101,8 @@ export class Updates {
   #disposed = false
   /** Opens the new version, once it is installed and this one still has to quit. */
   #restart: (() => void) | undefined
+  /** Gives up on a restart whose quit did not happen. */
+  #forgetRestart: NodeJS.Timeout | undefined
 
   constructor(publish: () => void) {
     this.#publish = publish
@@ -198,7 +202,9 @@ export class Updates {
   #quitInto(restart: () => void): void {
     app.off('quit', restart)
     app.once('quit', restart)
-    setTimeout(() => app.off('quit', restart), QUIT_WAIT).unref()
+    // The time counts from the latest press.
+    clearTimeout(this.#forgetRestart)
+    this.#forgetRestart = setTimeout(() => app.off('quit', restart), QUIT_WAIT).unref()
     app.quit()
   }
 
