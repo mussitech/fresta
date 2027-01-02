@@ -1,17 +1,10 @@
 // The file that says which browser profile an agent's folder belongs to, and its marker.
 // Any doubt about what is on disk reads as "damaged", which the matcher answers with "ask".
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  renameSync,
-} from 'node:fs'
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, renameSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isRecord } from '../shared/is-record.ts'
 import { codeOf } from './error-code.ts'
+import { AS_IT_IS } from './open-as-it-is.ts'
 import { lstatOrNull, writeFileAtomic } from './profiles.ts'
 
 export const RULES_FILE_NAME = 'agent-profiles.json'
@@ -20,9 +13,6 @@ export const RULES_MARKER_NAME = 'agent-profiles.on'
 
 /** Far above what any number of rules made by hand takes. */
 const LARGEST_RULES = 1024 * 1024
-
-// A link put in its place is not followed, and a pipe does not make this wait. Windows has neither.
-const AS_IT_IS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
 export interface ProfileRule {
   /** The real path of the folder, as `realFolder` answered when the rule was made. */

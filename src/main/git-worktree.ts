@@ -1,8 +1,7 @@
 // Whether a folder is inside a linked git worktree, proved from both sides. Git is never run, and
 // `commondir` is never read: a folder could write either to pass for part of another repository.
 import { realpathSync } from 'node:fs'
-import path, { basename, dirname, join, type PlatformPath } from 'node:path'
-import { codeOf } from './error-code.ts'
+import path, { basename, dirname, join, parse, sep, type PlatformPath } from 'node:path'
 import { readSmallFile } from './profile-rules.ts'
 import { lstatOrNull } from './profiles.ts'
 
@@ -22,9 +21,10 @@ function lineOf(file: string): string | null {
 }
 
 /**
- * Where a pointer written in `base` leads, worked out without touching the disk. Throws when that
- * is off the root of `folder`, or a device path: opening a network path reaches another computer,
- * which Windows may sign in to as the person.
+ * Where a pointer written in `base` leads, worked out without touching the disk. Throws for a
+ * network or device path: opening one reaches another computer, which Windows may sign in to as
+ * the person. On Windows that is any share but the one `folder` is on; elsewhere, `/net/`, which
+ * mounts whatever host is named.
  */
 export function pointedAt(
   folder: string,
@@ -34,21 +34,38 @@ export function pointedAt(
 ): string {
   const target = paths.resolve(base, pointer)
   const { root } = paths.parse(target)
-  const own = paths.parse(folder).root
-  if (/^\\\\[?.]\\/.test(root) || root.toLowerCase() !== own.toLowerCase()) {
-    throw new Error('A git pointer leads to another disk, share or device')
-  }
+  // shortcut: a drive letter mapped to a share reads as a local drive; only a share the person
+  // has already connected can be reached so. Ask Windows for the drive's type if that matters.
+  const refused =
+    paths.sep === '/'
+      ? /^(\/system\/volumes\/data)?\/net\//i.test(target)
+      : /^\\\\[?.]\\/.test(root) ||
+        (!/^[a-z]:\\$/i.test(root) && root.toLowerCase() !== paths.parse(folder).root.toLowerCase())
+  if (refused) throw new Error('A git pointer leads to a network or device path')
   return target
 }
 
-/** The real path, or null when the pointer leads nowhere. */
-function follow(path: string): string | null {
-  try {
-    return realpathSync.native(path)
-  } catch (error: unknown) {
-    if (codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR') return null
-    throw error
+/**
+ * The deepest part of a path that is there, looked at from its root one name at a time, so that no
+ * link is ever followed; null when a link or junction is on the way.
+ */
+export function thereWithoutLinks(path: string): string | null {
+  let there = parse(path).root
+  for (const name of path.slice(there.length).split(sep).filter(Boolean)) {
+    const next = join(there, name)
+    const status = lstatOrNull(next)
+    if (status === null) break
+    if (status.isSymbolicLink()) return null
+    there = next
   }
+  return there
+}
+
+/** The real path, or null when the pointer leads nowhere. Throws for a link on the way. */
+function follow(path: string): string | null {
+  const there = thereWithoutLinks(path)
+  if (there === null) throw new Error('A link on the way of a git pointer')
+  return there === path ? realpathSync.native(path) : null
 }
 
 function prove(root: string): Worktree | null {

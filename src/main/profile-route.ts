@@ -3,11 +3,9 @@
 // whole segments, on their real form.
 import { realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
-import { codeOf } from './error-code.ts'
-import { linkedWorktree, type Worktree } from './git-worktree.ts'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { linkedWorktree, thereWithoutLinks, type Worktree } from './git-worktree.ts'
 import type { ProfileRule, StoredRules } from './profile-rules.ts'
-import { lstatOrNull } from './profiles.ts'
 
 export type Route =
   /** No rule was ever saved: the caller does what it did before there were rules. */
@@ -55,17 +53,6 @@ function within(path: string, parent: string): boolean {
 }
 
 const isRoot = (folder: string): boolean => dirname(folder) === folder
-
-/** The disk or share that a path is on, as far as its text says. */
-function volumeOf(path: string): string {
-  // shortcut: knows only the usual places of mounted disks; a share mounted elsewhere counts as
-  // the system disk and is still asked of the disk. Read the table of mounts when that shows.
-  const top = MOUNTS[process.platform]?.find((place) => path !== place && within(path, place))
-  if (top === undefined) return parse(path).root.toLowerCase()
-  // Under `media` a folder of each user holds their disks.
-  const below = segments(top).length + (top.endsWith('media') ? 2 : 1)
-  return join(sep, ...segments(path).slice(0, below))
-}
 
 /**
  * Whether a rule on this folder may cover what is inside it: not a whole disk, nor the home,
@@ -135,15 +122,8 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
 
 /** Whether the path, as far as it is there, is its own real path: no link takes it elsewhere. */
 function leadsNowhereElse(path: string): boolean {
-  for (let probe = path; ; probe = dirname(probe)) {
-    try {
-      return realpathSync.native(probe) === probe
-    } catch (error: unknown) {
-      if (codeOf(error) !== 'ENOENT' && codeOf(error) !== 'ENOTDIR') throw error
-      // Something is there and leads nowhere: a broken link.
-      if (lstatOrNull(probe) !== null || isRoot(probe)) return false
-    }
-  }
+  const there = thereWithoutLinks(path)
+  return there !== null && realpathSync.native(there) === there
 }
 
 function matchFolder(
@@ -183,12 +163,10 @@ export function routeAgent(request: RouteRequest): Route {
     if (real === '/') return noProjectRoute()
     const worktree = linkedWorktree(real)
     const named = resolve(folder)
-    // A rule on a disk or share that none of these is on is left alone: it may be away, and asking
-    // the disk for it would stall the browser. The system disk is always asked.
-    const near = new Set([homedir(), named, real, worktree?.main ?? real].map(volumeOf))
-    const found = rules
-      .filter((rule) => near.has(volumeOf(rule.folder)))
-      .map((rule) => ({ rule, real: realFolder(rule.folder) }))
+    // Every rule, on any disk: one whose folder is now a link may lead to this one.
+    // shortcut: a rule on a share that is away can hold this call; move it off the main thread
+    // if that happens.
+    const found = rules.map((rule) => ({ rule, real: realFolder(rule.folder) }))
     // Reached through a link from where a rule no longer holds: that rule may have meant it.
     if (named !== real && found.some((one) => isBroken(one) && within(named, one.rule.folder))) {
       return ASK

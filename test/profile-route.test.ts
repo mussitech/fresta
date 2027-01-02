@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, parse, win32 } from 'node:path'
+import { dirname, join, parse, posix, win32 } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pointedAt } from '../src/main/git-worktree.ts'
 import { mayCoverInside, routeAgent } from '../src/main/profile-route.ts'
@@ -258,7 +258,36 @@ void test('what only looks like a worktree is an ordinary folder', (t) => {
   assert.equal(route(stale), 'app', 'named back again')
 })
 
-void test('a pointer to a network, device or other disk is refused before it is opened', () => {
+void test('a link on the way of either git pointer asks', (t) => {
+  const { dir, save, route } = workspace(t)
+  const main = repository(dir('work', 'app'))
+  const parent = dir('elsewhere')
+  const tree = addWorktree(main, join(parent, 'wt'))
+  save([covering(parent, 'around'), covering(main, 'app')])
+  const dotGit = join(tree, '.git')
+  const pointer = readFileSync(dotGit, 'utf8')
+
+  linkFolder(main, join(tree, 'x'))
+  writeFileSync(dotGit, 'gitdir: x/.git/worktrees/wt\n')
+  assert.equal(route(tree), 'ask', 'on the way of the .git pointer')
+
+  writeFileSync(dotGit, pointer)
+  linkFolder(tree, join(tree, 'y'))
+  writeFileSync(join(main, '.git', 'worktrees', 'wt', 'gitdir'), `${join(tree, 'y', '.git')}\n`)
+  assert.equal(route(tree), 'ask', 'on the way of the back pointer')
+})
+
+void test('a rule whose folder moved and left a link asks, not the wider rule', (t) => {
+  const { dir, save, route } = workspace(t)
+  const old = dir('volume', 'app')
+  const work = dir('work')
+  save([covering(old, 'a'), covering(work, 'b')])
+  renameSync(old, join(work, 'app'))
+  linkFolder(join(work, 'app'), old)
+  assert.equal(route(join(work, 'app')), 'ask')
+})
+
+void test('a pointer to a network or device path is refused before it is opened', () => {
   const at = (folder: string, pointer: string): string => pointedAt(folder, folder, pointer, win32)
   const refused = [
     '\\\\host\\share\\x',
@@ -267,11 +296,12 @@ void test('a pointer to a network, device or other disk is refused before it is 
     '\\\\?\\UNC\\host\\share\\x',
     '//?/C:/x',
     '\\\\.\\pipe\\x',
-    'D:/x',
   ]
   for (const pointer of refused) assert.throws(() => at('C:\\repo', pointer), pointer)
   assert.throws(() => at('\\\\host\\share\\repo', '\\\\other\\share\\x'))
   assert.equal(at('C:\\repo', 'c:/main/.git'), 'c:\\main\\.git')
+  assert.equal(at('C:\\repo', 'D:/main/.git'), 'D:\\main\\.git', 'another local drive')
+  assert.throws(() => pointedAt('/repo', '/repo', '/net/host/share', posix))
   assert.equal(at('\\\\host\\share\\repo', '../main'), '\\\\host\\share\\main')
 })
 
