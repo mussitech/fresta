@@ -1478,6 +1478,12 @@ function startApp(): void {
 watchForErrors()
 // Before any page is born, and before anything is typed.
 turnOffCoreDumps()
+// Sites such as WhatsApp Web refuse a user agent that names the app or Electron: plain Chromium's,
+// before any session exists.
+app.userAgentFallback = app.userAgentFallback.replace(
+  /(?<=Gecko\) ).*(?=Chrome\/)| Electron\/\S+/g,
+  '',
+)
 
 // Before the lock, which is the first thing written to the profile.
 if (isSandboxOff()) {

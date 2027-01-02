@@ -133,7 +133,9 @@ These three come from Apple's rules, not from a fault in your copy:
 ## Use it responsibly
 
 Agents act in your name. Fresta does not restrict where you go, and it does not disguise itself or get
-around captchas. What you do with it, and the rules of the sites you use, are your responsibility.
+around captchas. To sites it is the Chromium it is built on: its user agent gives that version and your
+system, and does not name Fresta or Electron. What you do with it, and the rules of the sites you use,
+are your responsibility.
 
 ## Contribute
 

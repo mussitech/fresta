@@ -1143,3 +1143,18 @@ void test(
     await answered
   },
 )
+
+void test('a site is not told of Fresta or Electron', async (context) => {
+  const headers: string[] = []
+  const serve: RequestListener = (request, response) => {
+    headers.push(request.headers['user-agent'] ?? '')
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end(
+      '<p></p><script>document.querySelector("p").textContent = navigator.userAgent</script>',
+    )
+  }
+  const { call } = await drive(context, serve)
+  const page = await call('read_page')
+  assert.match(page, /Chrome\/\d/)
+  assert.doesNotMatch(`${page}\n${headers.join('\n')}`, /Fresta\/|Electron/)
+})
