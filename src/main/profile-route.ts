@@ -51,12 +51,15 @@ const ruleText = ({ folder, profile, inside }: ProfileRule): string =>
   JSON.stringify([folder, profile, inside])
 const noProjectText = (key: string | null): string => JSON.stringify([null, key])
 
-/** Each saved rule as one text, to tell later which are new or changed; null when unknown. */
+/**
+ * Each saved rule as one text, to tell later which are new or changed; null when unknown. A
+ * damaged file holds none.
+ */
 export const savedRules = (stored: StoredRules): string[] | null => {
-  if (stored.state === 'off') return []
+  if (stored.state === 'unreadable') return null
   return stored.state === 'ok'
     ? [noProjectText(stored.rules.noProject), ...stored.rules.rules.map(ruleText)]
-    : null
+    : []
 }
 
 /** `from` as `resolvePlace` takes it: the folder that the agent, or the person, is in. */

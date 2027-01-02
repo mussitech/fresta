@@ -405,6 +405,9 @@ function startApp(): void {
       if (found === null) throw new Error('The profile cannot be opened')
       found.savePreferences({ ...found.settings, ...access })
     },
+    onSave: (before) => {
+      appContext.agentRouter?.rulesSaved(before)
+    },
     onChange: () => {
       publishAll()
       void appContext.agentRouter?.rulesChanged()

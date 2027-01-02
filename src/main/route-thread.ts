@@ -6,6 +6,8 @@ import { unchecked, type RouteAnswer, type RouteQuery } from './route-query.ts'
 
 const LIMIT = 5_000
 const AT_ONCE = 4
+/** In each line; far more than the agents that one person runs. */
+const MOST_WAITING = 64
 
 /** When a question gets its turn. */
 export interface Turn {
@@ -43,14 +45,19 @@ function ask(script: string, query: RouteQuery): Promise<RouteAnswer> {
   })
 }
 
-/** At most a few threads at once; the rest wait their turn. Every question gets an answer. */
+/**
+ * At most a few threads at once; the rest wait their turn, and past the limit of the line are not
+ * asked at all. Every question gets an answer.
+ */
 export async function routeOffThread(
   script: string,
   query: RouteQuery,
   { first, isWanted }: Turn,
 ): Promise<RouteAnswer> {
+  const line = first ? firstCalls : reChecks
   if (running < AT_ONCE) running += 1
-  else await new Promise<void>((resolve) => (first ? firstCalls : reChecks).push(resolve))
+  else if (line.length >= MOST_WAITING) return unchecked(query)
+  else await new Promise<void>((resolve) => line.push(resolve))
   try {
     return isWanted() ? await ask(script, query) : unchecked(query)
   } catch (error: unknown) {
