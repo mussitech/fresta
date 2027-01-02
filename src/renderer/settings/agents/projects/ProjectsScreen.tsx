@@ -36,7 +36,7 @@ interface Props {
 
 /** Which profile the agents of each project folder use: one list for every profile. */
 export function ProjectsScreen({ profiles, version, isShown }: Props) {
-  const { projects: words, settings: titles } = useText()
+  const { page, projects: words, settings: titles } = useText()
   const ids = profiles.map((profile) => profile.id).join()
   const { list, isUnread, apply, reload } = useProjects(version, ids, isShown)
   const { saidOf, remove, rowsOf, failed, why } = useRemovals<Rule>('li.rule')
@@ -64,7 +64,9 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
     const refused = (reason: ProjectError): void => {
       setError({ at, text: `${operation} ${words.reasons[reason]}` })
       // The list on the screen is behind what is on disk.
-      if (reason === 'unknown-rule' || reason === 'place-changed') reload()
+      const isBehind =
+        reason === 'unknown-rule' || reason === 'place-changed' || reason === 'list-damaged'
+      if (isBehind) reload()
     }
     try {
       const result = await run()
@@ -121,8 +123,8 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
     if (!isDone) return ''
     const follows = typeof answer === 'string' ? answer : null
     if (follows === null) return words.removed
-    const isThere = list?.rules.some((rule) => rule.folder === follows)
-    return isThere ? words.removedFollows(visible(follows)) : words.removedOnly
+    const other = list?.rules.find((rule) => rule.folder === follows)
+    return other ? words.removedFollows(visible(other.short)) : words.removedOnly
   }
   const lastRemoved = rows.find(({ item, gone }) => gone && item.id === saidOf)?.gone
 
@@ -134,7 +136,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           {words.intro}
           {!isUntouched && ` ${words.sameEverywhere}`}
         </p>
-        {list && !isFirstUse && addButton}
+        {list && list.file !== 'unreadable' && !isFirstUse && addButton}
       </header>
       <span className="sr-only" role="status" aria-live="polite">
         {lastRemoved && removedText(lastRemoved)}
@@ -159,18 +161,33 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           </span>
         </div>
       )}
+      {list?.file === 'unreadable' && (
+        <div className="record-note" role="alert">
+          {WARN}
+          <span>
+            <strong>{words.unread}</strong>
+            <br />
+            {words.unreadHint}
+          </span>
+          <button type="button" className="secondary compact" onClick={reload}>
+            {page.retry}
+          </button>
+        </div>
+      )}
       {picked && (
         <AddCard
           key={picked.map((one) => one.folder).join('\n')}
           folders={picked}
           profiles={profiles}
           error={errorAt(ADD)}
+          startsOver={list?.file === 'damaged'}
           onCancel={closeAdding}
           onAdd={(profile, inside) => {
             const folders = picked.map((one) => one.folder)
             const button = document.activeElement
+            const startOver = list?.file === 'damaged'
             void settle(ADD, words.failed.add(folders.length), () =>
-              window.browser.projects.add(folders, profile, inside),
+              window.browser.projects.add(folders, profile, inside, startOver),
             ).then((isSaved) => {
               if (isSaved && button) closeAdding(button)
             })
@@ -201,11 +218,17 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
         <ul className="card">
           {rows.map(({ item: rule, gone, index }) =>
             gone ? (
-              <RemovedRow key={rule.id} folder={rule.folder} says={removedText(gone)} />
+              <RemovedRow key={rule.id} rule={rule} says={removedText(gone)} />
             ) : (
               <RuleRow
                 key={rule.id}
                 rule={rule}
+                replaced={list.rules.find(
+                  (other) =>
+                    rule.leads !== undefined &&
+                    other.folder !== rule.folder &&
+                    (other.folder === rule.leads || other.leads === rule.leads),
+                )}
                 profiles={profiles}
                 error={failed === rule.id ? `${words.failed.remove} ${why}` : errorAt(rule.id)}
                 onChange={(patch) => {
@@ -232,7 +255,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           )}
         </ul>
       )}
-      {list && list.file !== 'none' && (
+      {list?.file === 'ok' && (
         <>
           <NoProjectRow
             row={list.noProject}

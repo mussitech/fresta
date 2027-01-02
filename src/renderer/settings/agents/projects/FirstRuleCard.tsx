@@ -7,7 +7,6 @@ import { ProfileAvatar } from '../../../ProfileAvatar.tsx'
 import { useText } from '../../../text.ts'
 import { useMounted } from '../../../useMounted.ts'
 import { focusAfter } from '../../focus.ts'
-import { copyAsShown } from './copy-access.ts'
 
 interface Props {
   offer: AccessComparison
@@ -45,20 +44,21 @@ export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
   const copy = (button: HTMLElement): void => {
     if (isCopying.current) return
     isCopying.current = true
-    copyAsShown(shown)
+    window.browser.projects
+      .copyAccess(shown.profile, shown.current, shown.defaults)
       .then(
-        (result) => {
+        (answer) => {
           if (!isMounted.current) return
-          if (result === 'nothing') {
+          if (answer.result === 'same') {
             focusAfter(button)
             onDismiss()
-          } else if (result === 'copied') {
+          } else if (answer.result === 'copied') {
             focusAfter(button)
             setOutcome('copied')
-          } else if (result === 'failed') {
+          } else if (answer.result === 'failed') {
             setOutcome('failed')
           } else {
-            setShown(result)
+            setShown(answer.comparison)
             setOutcome('changed')
           }
         },

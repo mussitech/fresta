@@ -14,12 +14,14 @@ interface Props {
   profiles: readonly ProfileSummary[]
   /** Why the last try did not work; empty: it has not failed. */
   error: string
+  /** The list on disk is damaged: adding replaces it, and the button says so. */
+  startsOver: boolean
   onAdd: (profile: string, inside: boolean) => void
   onCancel: (button: HTMLElement) => void
 }
 
 /** The folders just picked, and the one answer for all of them. */
-export function AddCard({ folders, profiles, error, onAdd, onCancel }: Props) {
+export function AddCard({ folders, profiles, error, startsOver, onAdd, onCancel }: Props) {
   const { common, projects: words } = useText()
   const [covers, setCovers] = useState<Covers>('folder')
   const [profile, setProfile] = useState<string | null>(null)
@@ -30,7 +32,8 @@ export function AddCard({ folders, profiles, error, onAdd, onCancel }: Props) {
 
   const count = folders.length
   const problem = folders.find((one) => one.problem !== null)?.problem ?? null
-  const isWide = problem === null && folders.some((one) => !one.mayCoverInside)
+  const wide = folders.find((one) => one.insideProblem !== null)?.insideProblem ?? null
+  const isWide = problem === null && wide !== null
   const inside = covers === 'inside' && !isWide && problem === null
   const taken = profiles.some((one) => one.id === profile) ? profile : null
   const note = inside ? words.coversInside(count) : words.coversWorktrees(count)
@@ -38,10 +41,10 @@ export function AddCard({ folders, profiles, error, onAdd, onCancel }: Props) {
   return (
     <section ref={card} className="card add-card">
       <ul>
-        {folders.map(({ folder }) => (
+        {folders.map(({ folder, short }) => (
           <li key={folder}>
             {FOLDER}
-            <FolderPath folder={folder} />
+            <FolderPath folder={folder} short={short} />
           </li>
         ))}
       </ul>
@@ -64,10 +67,10 @@ export function AddCard({ folders, profiles, error, onAdd, onCancel }: Props) {
           onPick={setProfile}
         />
       </div>
-      {problem !== null || isWide ? (
+      {problem !== null || wide !== null ? (
         <p className="refused">
           {WARN}
-          <span>{problem !== null ? words.problem[problem] : words.wide}</span>
+          <span>{problem !== null ? words.problem[problem] : wide && words.wide[wide]}</span>
         </p>
       ) : (
         <p className="form-note">
@@ -98,7 +101,7 @@ export function AddCard({ folders, profiles, error, onAdd, onCancel }: Props) {
             if (taken !== null) onAdd(taken, inside)
           }}
         >
-          {words.addAction}
+          {startsOver ? words.startOver : words.addAction}
         </button>
       </div>
     </section>

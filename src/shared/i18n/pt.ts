@@ -303,7 +303,10 @@ export const pt: Texts = {
     noFoldersHint: 'Os agentes perguntam qual perfil usar.',
     damaged: 'Não é possível ler a lista de projetos.',
     damagedHint:
-      'Os agentes perguntam qual perfil usar. Sua próxima mudança guarda uma cópia do arquivo antigo e começa uma lista nova.',
+      'Os agentes perguntam qual perfil usar. Adicionar pastas começa uma lista nova e guarda uma cópia do arquivo antigo.',
+    unread: 'Não foi possível ler a lista de projetos.',
+    unreadHint: 'Nada mudou. Tente novamente.',
+    startOver: 'Começar lista nova',
     limit:
       'As pastas evitam confusão, mas não são uma tranca: um programa neste computador pode informar outra pasta.',
     covers: 'Quais pastas',
@@ -322,7 +325,16 @@ export const pt: Texts = {
         ? 'As worktrees deste projeto também entram.'
         : 'As worktrees destes projetos também entram.',
     oneAnswer: (count: number): string => `Uma resposta para as ${count}.`,
-    wide: '“Tudo dentro dela” está desligado aqui: mandaria todos os projetos, e tudo o que você baixa, para um perfil só. Vale para a sua pasta pessoal, um disco inteiro, Downloads, pastas temporárias e as pastas que as contêm.',
+    wide: {
+      home: '“Tudo dentro dela” fica desligado na sua pasta pessoal e nas pastas que a contêm: mandaria todos os projetos, e tudo o que você baixa, para um só perfil.',
+      disk: '“Tudo dentro dela” fica desligado num disco inteiro: mandaria todos os projetos, e tudo o que você baixa, para um só perfil.',
+      downloads:
+        '“Tudo dentro dela” fica desligado em Downloads e nas pastas que a contêm: mandaria tudo o que você baixa para um só perfil.',
+      temporary:
+        '“Tudo dentro dela” fica desligado em pastas temporárias: tudo o que fosse posto ali iria para um só perfil.',
+      unchecked:
+        '“Tudo dentro dela” fica desligado: o Fresta não conseguiu verificar o que há nesta pasta.',
+    },
     problem: {
       'folder-gone': 'Pasta não encontrada. Cancele e escolha de novo.',
       'folder-refused': 'O Fresta não usa este tipo de pasta. Cancele e escolha de novo.',
@@ -337,6 +349,15 @@ export const pt: Texts = {
       `Não é possível abrir ${name}. Os agentes daqui são perguntados.`,
     movedFrom: 'Agora leva a ',
     movedTo: '. Desligada até você confirmar.',
+    wideNow:
+      '“Tudo dentro dela” não vale mais aqui. Esta pasta continua valendo; nas pastas dentro dela, o agente pergunta.',
+    doubled: 'Há outra regra para esta mesma pasta. Aqui o agente pergunta. Remova uma delas.',
+    countsAsNone:
+      'Isto conta como sem pasta de projeto: quem decide é a linha abaixo. Esta regra não faz nada.',
+    replaces: (name: string): string =>
+      name === ''
+        ? 'Substitui a outra regra desse lugar.'
+        : `Substitui a outra regra desse lugar, que usa ${name}.`,
     useNewPlace: 'Usar o novo local',
     remove: (folder: string): string => `Remover ${folder}`,
     removed: 'Removida. Os agentes daqui voltam a ser perguntados.',
@@ -363,14 +384,14 @@ export const pt: Texts = {
         `Não foi possível copiar o acesso do Default para ${name}. Nada mudou. Tente de novo.`,
     },
     reasons: {
-      'too-wide': '“Tudo dentro dela” não é permitido para esta pasta.',
+      'too-wide': 'Esta pasta é ampla demais para isso.',
       'folder-gone': 'A pasta não foi encontrada.',
       'folder-refused': 'O Fresta não usa este tipo de pasta.',
       'folder-unreadable': 'O Fresta não pode ler esta pasta.',
       'unknown-profile': 'Esse perfil não existe mais.',
       'profile-unavailable': 'Não é possível abrir esse perfil.',
       'unknown-rule': 'Esta pasta não está mais na lista.',
-      'already-listed': 'O novo local já está na lista.',
+      'list-damaged': 'A lista de projetos está danificada. Nada mudou.',
       'place-changed': 'A pasta agora leva a outro lugar.',
       'not-saved': 'Nada mudou. Tente de novo.',
     },

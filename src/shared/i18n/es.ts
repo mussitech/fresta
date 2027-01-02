@@ -305,7 +305,10 @@ export const es: Texts = {
     noFoldersHint: 'Los agentes preguntan qué perfil usar.',
     damaged: 'No se puede leer la lista de proyectos.',
     damagedHint:
-      'Los agentes preguntan qué perfil usar. Tu próximo cambio guarda una copia del archivo antiguo y empieza una lista nueva.',
+      'Los agentes preguntan qué perfil usar. Añadir carpetas empieza una lista nueva y guarda una copia del archivo antiguo.',
+    unread: 'No se pudo leer la lista de proyectos.',
+    unreadHint: 'No cambió nada. Inténtalo de nuevo.',
+    startOver: 'Empezar lista nueva',
     limit:
       'Las carpetas evitan confusiones, pero no son un candado: un programa de este equipo puede indicar otra carpeta.',
     covers: 'Qué carpetas',
@@ -324,7 +327,16 @@ export const es: Texts = {
         ? 'Los worktrees de este proyecto también entran.'
         : 'Los worktrees de estos proyectos también entran.',
     oneAnswer: (count: number): string => `Una respuesta para las ${count}.`,
-    wide: '“Todo lo de dentro” está desactivado aquí: mandaría todos los proyectos, y todo lo que descargas, a un solo perfil. Vale para tu carpeta personal, un disco entero, Descargas, las carpetas temporales y las que las contienen.',
+    wide: {
+      home: '“Todo lo de dentro” está desactivado en tu carpeta personal y en las que la contienen: enviaría todos los proyectos, y todo lo que descargas, a un solo perfil.',
+      disk: '“Todo lo de dentro” está desactivado en un disco entero: enviaría todos los proyectos, y todo lo que descargas, a un solo perfil.',
+      downloads:
+        '“Todo lo de dentro” está desactivado en Descargas y en las carpetas que la contienen: enviaría todo lo que descargas a un solo perfil.',
+      temporary:
+        '“Todo lo de dentro” está desactivado en carpetas temporales: todo lo que se pusiera ahí iría a un solo perfil.',
+      unchecked:
+        '“Todo lo de dentro” está desactivado: Fresta no pudo comprobar qué hay en esta carpeta.',
+    },
     problem: {
       'folder-gone': 'Carpeta no encontrada. Cancela y elige de nuevo.',
       'folder-refused': 'Fresta no usa este tipo de carpeta. Cancela y elige de nuevo.',
@@ -339,6 +351,16 @@ export const es: Texts = {
       `No se puede abrir ${name}. Se pregunta a los agentes de aquí.`,
     movedFrom: 'Ahora lleva a ',
     movedTo: '. Desactivada hasta que confirmes.',
+    wideNow:
+      '“Todo lo de dentro” ya no vale aquí. Esta carpeta sigue valiendo; en las carpetas de dentro, el agente pregunta.',
+    doubled:
+      'Hay otra regla para esta misma carpeta. Aquí el agente pregunta. Quita una de las dos.',
+    countsAsNone:
+      'Esto cuenta como sin carpeta de proyecto: decide la fila de abajo. Esta regla no hace nada.',
+    replaces: (name: string): string =>
+      name === ''
+        ? 'Sustituye a la otra regla de ese lugar.'
+        : `Sustituye a la otra regla de ese lugar, que usa ${name}.`,
     useNewPlace: 'Usar la nueva ubicación',
     remove: (folder: string): string => `Quitar ${folder}`,
     removed: 'Quitada. Se vuelve a preguntar a los agentes de aquí.',
@@ -346,7 +368,7 @@ export const es: Texts = {
     removedOnly: 'Quitada.',
     noProject: 'Agentes sin carpeta de proyecto',
     noProjectHint: 'Cursor, Claude Desktop y otros que no dicen dónde trabajan.',
-    askEach: 'Preguntar siempre',
+    askEach: 'Preguntar',
     noProjectGone: 'El perfil elegido se eliminó. Se pregunta a estos agentes.',
     noProjectUnavailable: (name: string): string =>
       `No se puede abrir ${name}. Se pregunta a estos agentes.`,
@@ -363,14 +385,14 @@ export const es: Texts = {
         `No se pudo copiar el acceso de Default a ${name}. Nada cambió. Inténtalo de nuevo.`,
     },
     reasons: {
-      'too-wide': '“Todo lo de dentro” no está permitido para esta carpeta.',
+      'too-wide': 'Esta carpeta es demasiado amplia para eso.',
       'folder-gone': 'No se encontró la carpeta.',
       'folder-refused': 'Fresta no usa este tipo de carpeta.',
       'folder-unreadable': 'Fresta no puede leer esta carpeta.',
       'unknown-profile': 'Ese perfil ya no existe.',
       'profile-unavailable': 'No se puede abrir ese perfil.',
       'unknown-rule': 'Esta carpeta ya no está en la lista.',
-      'already-listed': 'La nueva ubicación ya está en la lista.',
+      'list-damaged': 'La lista de proyectos está dañada. No cambió nada.',
       'place-changed': 'La carpeta ahora lleva a otro sitio.',
       'not-saved': 'Nada cambió. Inténtalo de nuevo.',
     },

@@ -9,6 +9,8 @@ import { FolderPath } from './FolderPath.tsx'
 
 interface Props {
   rule: ProjectRuleView
+  /** The other rule already on the place this one moved to: using that place replaces it. */
+  replaced?: ProjectRuleView | undefined
   profiles: readonly ProfileSummary[]
   error: string
   onChange: (patch: { profile?: string; inside?: boolean }) => void
@@ -22,6 +24,9 @@ function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
   if (rule.state === 'ok') return null
   const name = profiles.find((one) => one.id === rule.profile)?.name ?? ''
   const notes = {
+    'too-wide': words.wideNow,
+    doubled: words.doubled,
+    'no-project': words.countsAsNone,
     'folder-gone': words.gone,
     'folder-refused': words.refused,
     'folder-unreadable': words.unreadable,
@@ -30,7 +35,7 @@ function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
     moved: (
       <>
         {words.movedFrom}
-        <FolderPath folder={rule.leads ?? ''} />
+        <FolderPath folder={rule.leads ?? ''} short={rule.leadsShort ?? ''} />
         {words.movedTo}
       </>
     ),
@@ -44,19 +49,29 @@ function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
 }
 
 /** One folder and the profile its agents use. */
-export function RuleRow({ rule, profiles, error, onChange, onUseNewPlace, onRemove }: Props) {
+export function RuleRow({
+  rule,
+  replaced,
+  profiles,
+  error,
+  onChange,
+  onUseNewPlace,
+  onRemove,
+}: Props) {
   const { projects: words } = useText()
-  const folder = visible(rule.folder)
-  const isOff = rule.state === 'folder-gone' || rule.state === 'moved'
+  const folder = visible(rule.short)
+  const isOff =
+    rule.state === 'folder-gone' || rule.state === 'moved' || rule.state === 'no-project'
+  const taken = profiles.find((one) => one.id === replaced?.profile)?.name ?? ''
   const { leads } = rule
   return (
     <li className={isOff ? 'setting rule off' : 'setting rule'}>
       <span className="app-icon">{FOLDER}</span>
       <span className="rule-path">
-        <FolderPath folder={rule.folder} />
+        <FolderPath folder={rule.folder} short={rule.short} />
         <RuleNote rule={rule} profiles={profiles} />
         {leads !== undefined && (
-          <span>
+          <span className="new-place">
             <button
               type="button"
               className="secondary compact"
@@ -66,6 +81,7 @@ export function RuleRow({ rule, profiles, error, onChange, onUseNewPlace, onRemo
             >
               {words.useNewPlace}
             </button>
+            {replaced && <small>{isolated(words.replaces(taken), [taken])}</small>}
           </span>
         )}
         {error !== '' && (
@@ -116,14 +132,14 @@ export function RuleRow({ rule, profiles, error, onChange, onUseNewPlace, onRemo
 }
 
 /** What stays in the place of a removed rule: which rule its folder follows now. */
-export function RemovedRow({ folder, says }: { folder: string; says: string }) {
+export function RemovedRow({ rule, says }: { rule: ProjectRuleView; says: string }) {
   return (
     <li className="setting rule removed">
       <span className="app-icon ok">{CHECK}</span>
       <span className="rule-path">
         <strong>{says}</strong>
         <small>
-          <FolderPath folder={folder} />
+          <FolderPath folder={rule.folder} short={rule.short} />
         </small>
       </span>
     </li>

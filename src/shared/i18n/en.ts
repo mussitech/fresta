@@ -339,7 +339,10 @@ export const en = {
     noFoldersHint: 'Agents ask which profile to use.',
     damaged: 'The project list cannot be read.',
     damagedHint:
-      'Agents ask which profile to use. Your next change keeps a copy of the old file and starts a new list.',
+      'Agents ask which profile to use. Adding folders starts a new list and keeps a copy of the old file.',
+    unread: 'The project list could not be read.',
+    unreadHint: 'Nothing changed. Try again.',
+    startOver: 'Start a new list',
     limit:
       'Folders prevent mix-ups, but they are not a lock: a program on this computer can name another folder.',
     covers: 'Which folders',
@@ -358,7 +361,15 @@ export const en = {
         ? 'Worktrees of this project are covered too.'
         : 'Worktrees of these projects are covered too.',
     oneAnswer: (count: number): string => `One answer for all ${count}.`,
-    wide: '“Everything inside” is off here: it would send every project, and everything you download, to one profile. That goes for your home folder, a whole disk, Downloads, temporary folders and the folders that hold them.',
+    wide: {
+      home: '“Everything inside” is off for your home folder and the folders that hold it: it would send every project, and everything you download, to one profile.',
+      disk: '“Everything inside” is off for a whole disk: it would send every project, and everything you download, to one profile.',
+      downloads:
+        '“Everything inside” is off for Downloads and the folders that hold it: it would send everything you download to one profile.',
+      temporary:
+        '“Everything inside” is off for temporary folders: anything put there would go to one profile.',
+      unchecked: '“Everything inside” is off: Fresta could not check what this folder holds.',
+    },
     problem: {
       'folder-gone': 'Folder not found. Cancel and choose again.',
       'folder-refused': 'Fresta does not use this kind of folder. Cancel and choose again.',
@@ -372,6 +383,15 @@ export const en = {
     unavailable: (name: string): string => `${name} cannot be opened. Agents here are asked.`,
     movedFrom: 'Now leads to ',
     movedTo: '. Off until you confirm.',
+    wideNow:
+      '“Everything inside” no longer applies here. This folder still works; agents in folders inside it are asked.',
+    doubled: 'Another rule is on this same folder. Agents here are asked. Remove one of them.',
+    countsAsNone:
+      'This counts as no project folder, so the row below decides. This rule does nothing.',
+    replaces: (name: string): string =>
+      name === ''
+        ? 'Replaces the other rule for that place.'
+        : `Replaces the other rule for that place, which uses ${name}.`,
     useNewPlace: 'Use the new place',
     remove: (folder: string): string => `Remove ${folder}`,
     removed: 'Removed. Agents here are asked again.',
@@ -396,14 +416,14 @@ export const en = {
         `Could not copy Default’s access to ${name}. Nothing changed. Try again.`,
     },
     reasons: {
-      'too-wide': '“Everything inside” is not allowed for this folder.',
+      'too-wide': 'This folder is too wide for that.',
       'folder-gone': 'The folder was not found.',
       'folder-refused': 'Fresta does not use this kind of folder.',
       'folder-unreadable': 'Fresta may not read this folder.',
       'unknown-profile': 'That profile no longer exists.',
       'profile-unavailable': 'That profile cannot be opened.',
       'unknown-rule': 'This folder is no longer in the list.',
-      'already-listed': 'The new place is already in the list.',
+      'list-damaged': 'The project list is damaged. Nothing changed.',
       'place-changed': 'The folder leads somewhere else now.',
       'not-saved': 'Nothing changed. Try again.',
     },
