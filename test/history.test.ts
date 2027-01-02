@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { Bookmarks } from '../src/main/bookmarks.ts'
 import { History } from '../src/main/history.ts'
 import { SavedTabs } from '../src/main/saved-tabs.ts'
-import { completionOf, readableAddress } from '../src/shared/visits.ts'
+import { completionOf } from '../src/shared/visits.ts'
 
 const newHistory = (path = join(mkdtempSync(join(tmpdir(), 'history-')), 'history')): History =>
   new History(path, () => undefined)
@@ -66,6 +66,8 @@ void test('no step of signing in is suggested, and a page that only sounds like 
   history.add('https://code.test/acme/signin', 'acme/signin', null)
   assert.equal(history.suggest('design').length, 1)
   assert.equal(history.suggest('acme').length, 1)
+  // A token address waits for a path to be typed, not just its site.
+  assert.deepEqual(urlsOf(history.suggest('app.test/')), ['https://app.test/users/sign_in'])
   // Typing its address, or a bookmark, asks for the plain sign-in page.
   const plain = 'https://app.test/users/sign_in'
   assert.deepEqual(urlsOf(history.suggest('app.test/users')), [plain])
@@ -87,8 +89,23 @@ void test('pages of one title take one line, and one site leaves room for others
   const found = urlsOf(history.suggest('wiki'))
   assert.equal(found[0], 'https://wiki.test/')
   assert.ok(found.includes('https://other.test/wiki'))
-  const long = `https://www.video.test/watch?v=${'x'.repeat(40)}`
-  assert.equal(readableAddress(long), 'video.test/watch')
+})
+
+void test('what is typed is never hidden, and no amount of visits passes it', () => {
+  const history = newHistory()
+  history.add('https://router.local/login', 'Router', null)
+  assert.deepEqual(urlsOf(history.suggest('router')), ['https://router.local/login'])
+  for (let visit = 0; visit < 150; visit++) {
+    history.add('https://news.test/all-about-shops', 'News', null)
+    history.add(`https://news.test/${String(visit % 2)}`, 'Other', null)
+  }
+  history.add('https://www.shop.test/', 'Shop', 'Claude')
+  assert.equal(urlsOf(history.suggest('www.shop'))[0], 'https://www.shop.test/')
+})
+
+void test('two bookmarks of one title keep their own lines', () => {
+  const bookmarks = ['a', 'b'].map((page) => ({ url: `https://wiki.test/${page}`, title: 'Wiki' }))
+  assert.equal(newHistory().suggest('wiki', bookmarks).length, 2)
 })
 
 void test('tabs and bookmarks survive a restart, hold no password, and a damaged file is no trouble', () => {

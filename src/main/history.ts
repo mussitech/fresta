@@ -18,6 +18,9 @@ const AGENT_WEIGHT = 0.2
 /** A bookmark counts as this many visits of today. */
 const BOOKMARK_WEIGHT = 5
 
+/** What people leave out of an address when they type it. */
+const SCHEME_AND_WWW = /^(https?:\/\/)?(www\.)?/i
+
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean)
 const isMatch = ({ url, title }: Suggestion, words: string[]): boolean => {
   const text = `${url} ${title}`.toLowerCase()
@@ -26,47 +29,54 @@ const isMatch = ({ url, title }: Suggestion, words: string[]): boolean => {
 
 /** An address that matches what was typed, with all that was counted for it. */
 interface Page extends Suggestion {
-  /** 100 when what is typed is how the address starts. */
-  start: number
+  /** What is typed is how the address starts. */
+  isStart: boolean
   weight: number
   isBookmarked: boolean
 }
 
-interface Line extends Suggestion {
+interface Line extends Page {
   site: string
+  /** The address without its query and "#". */
+  address: string
   isNamedRoot: boolean
-  start: number
-  weight: number
-  score: number
 }
 
 // Of an address as `keptAddress` writes it: parsing 10,000 of them at each key is too slow.
 const PARTS = /^https?:\/\/(?:www\.)?([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i
 
+/** What starts as typed first, however often the rest was opened; a site before its pages. */
+const byRank = (one: Line, other: Line): number =>
+  Number(other.isStart) - Number(one.isStart) ||
+  other.weight - one.weight ||
+  Number(other.isNamedRoot) - Number(one.isNamedRoot) ||
+  one.url.length - other.url.length
+
 /** One line for each site and title; a page with no title joins one of its address. Best first. */
 function linesOf(pages: Iterable<Page>, typed: string): Line[] {
-  const candidates: (Line & { address: string })[] = []
-  for (const { url, title, start, weight, isBookmarked } of pages) {
-    const [, site = '', path = '', query = '', hash = ''] = PARTS.exec(url) ?? []
+  const candidates: Line[] = []
+  for (const page of pages) {
+    const [, site = '', path = '', query = '', hash = ''] = PARTS.exec(page.url) ?? []
     const step = signInStepOf(path, query, hash)
-    // A bookmark was chosen by the person; so is an address that they are typing.
-    const isTyped = typed.includes('/') && start > 0
-    if (!isBookmarked && (step === 'passing' || (step === 'plain' && !isTyped))) continue
+    // A bookmark was chosen by the person, and an address that they are typing is what they want:
+    // the middle of a sign-in only once they type into its path.
+    const isTyped = page.isStart && (step === 'plain' || /\/./.test(typed))
+    if (step !== 'none' && !page.isBookmarked && !isTyped) continue
     const isNamedRoot =
       path === '/' &&
       query === '' &&
+      hash === '' &&
       (site.startsWith(typed) || brandNameOf(site).startsWith(typed))
     const address = `${site}${path.replace(/\/$/, '')}`
-    const score = start + weight
-    candidates.push({ url, title, site, address, isNamedRoot, start, weight, score })
+    candidates.push({ ...page, site, address, isNamedRoot })
   }
-  // A site that was typed by name stands for its own lines.
+  // The first of a name stands for it: a bookmark, then a site that was typed by name.
   candidates.sort(
     (one, other) =>
+      Number(other.isBookmarked) - Number(one.isBookmarked) ||
       Number(other.isNamedRoot) - Number(one.isNamedRoot) ||
       Number(other.title !== '') - Number(one.title !== '') ||
-      other.score - one.score ||
-      one.url.length - other.url.length,
+      byRank(one, other),
   )
   const lines: Line[] = []
   const titled = new Map<string, Line>()
@@ -74,23 +84,28 @@ function linesOf(pages: Iterable<Page>, typed: string): Line[] {
   for (const candidate of candidates) {
     const { site, title, address } = candidate
     const name = `${site}\n${title.toLowerCase()}`
-    const line = title === '' ? addressed.get(address) : titled.get(name)
+    const named = title === '' ? addressed.get(address) : titled.get(name)
+    // A bookmark and a typed site keep lines of their own.
+    const line = candidate.isBookmarked || candidate.isNamedRoot ? undefined : named
     if (line) {
-      // Their visits add up; that the address starts as typed counts once.
-      line.start = Math.max(line.start, candidate.start)
+      // Their visits add up.
+      line.isStart ||= candidate.isStart
       line.weight += candidate.weight
-      line.score = line.start + line.weight
     } else {
       lines.push(candidate)
-      if (title !== '') titled.set(name, candidate)
+      if (title !== '' && !titled.has(name)) titled.set(name, candidate)
       if (!addressed.has(address)) addressed.set(address, candidate)
     }
   }
-  const best = new Map<string, number>()
-  for (const { site, score } of lines) best.set(site, Math.max(best.get(site) ?? 0, score))
+  lines.sort(byRank)
+  const best = new Map<string, Line>()
+  for (const line of lines) if (!best.has(line.site)) best.set(line.site, line)
   // The site itself goes above its inner pages.
-  for (const line of lines) if (line.isNamedRoot) line.score = best.get(line.site) ?? line.score
-  return lines.sort((one, other) => other.score - one.score || one.url.length - other.url.length)
+  for (const line of lines) {
+    const top = line.isNamedRoot ? best.get(line.site) : undefined
+    if (top) Object.assign(line, { isStart: top.isStart, weight: top.weight })
+  }
+  return lines.sort(byRank)
 }
 
 /** The best lines, where one site leaves room for the others. */
@@ -164,7 +179,7 @@ export class History {
   suggest(text: string, bookmarks: readonly Suggestion[] = []): Suggestion[] {
     const words = wordsOf(text)
     if (words.length === 0) return []
-    const typed = text.trim().toLowerCase()
+    const typed = text.trim().toLowerCase().replace(SCHEME_AND_WWW, '')
     const now = Date.now()
     const found = new Map<string, Page>()
     const count = (page: Suggestion, weight: number, isBookmark: boolean): void => {
@@ -174,7 +189,8 @@ export class History {
       found.set(key, {
         url: page.url,
         title: page.title || (known?.title ?? ''),
-        start: key.toLowerCase().startsWith(typed) ? 100 : 0,
+        isStart:
+          typed !== '' && page.url.replace(SCHEME_AND_WWW, '').toLowerCase().startsWith(typed),
         weight: (known?.weight ?? 0) + weight,
         isBookmarked: isBookmark || (known?.isBookmarked ?? false),
       })

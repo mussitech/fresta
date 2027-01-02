@@ -15,19 +15,13 @@ const STEP = new Set([
   'wplogin',
   'servicelogin',
   'accountchooser',
-  'oauth',
   'oauth2',
   'authorize',
   'authenticate',
-  'auth',
-  'sso',
   'saml',
   'saml2',
-  'callback',
-  'challenge',
   '2fa',
   'mfa',
-  'otp',
   'totp',
   'twofactor',
   'twostep',
@@ -37,12 +31,14 @@ const STEP = new Set([
   'verifyotp',
 ])
 
+/** Words that also name other things: a step only when nothing follows them. */
+const STEP_AT_THE_END = new Set(['auth', 'oauth', 'sso', 'otp', 'challenge', 'callback'])
+
 /**
- * What may come before such a segment: `/users/sign_in`, `/v3/signin`, `/en/login`. After any other
- * word it names something else, as in `/blog/login-design` or the repository `/acme/signin`.
+ * What may come before a step: `/users/sign_in`, `/v3/signin`, `/en/login`. After any other word it
+ * names something else, as in `/blog/login-design` or the repository `/acme/signin`.
  */
 const BEFORE_A_STEP = new Set([
-  ...STEP,
   'user',
   'users',
   'account',
@@ -63,9 +59,15 @@ const BEFORE_A_STEP = new Set([
   'admin',
 ])
 
-/** Versions, languages and other short prefixes: `v2.0`, `pt-br`, `o`, `uas`. */
-const isPrefix = (segment: string): boolean =>
-  /^([a-z]{1,3}|v\d+(\.\d+)?|[a-z]{2}-[a-z]{2})$/.test(segment)
+/** Versions, languages, a tenant id and a few short prefixes: `v2.0`, `pt-br`, `o`, `uas`. */
+const PREFIX =
+  /^([oui]|uas|v\d+(\.\d+)?|[a-z]{2}(-[a-z]{2})?|[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12})$/
+
+/** Keycloak puts the name of the realm, which can be any word, before its steps. */
+const REALM_STEP = /\/realms\/[^/]+\/login-actions(\/|$)/
+
+/** A link to choose a new password, with its one-time token as a segment. */
+const RESET_LINK = /\/password\/reset\/(?=[^/]*\d)[^/]{16}/i
 
 /** Names that only the request or the answer of a sign-in carries. */
 const SIGN_IN_NAMES = [
@@ -82,7 +84,18 @@ const SIGN_IN_NAMES = [
   'samlresponse',
 ]
 /** Names that a page may use for something else: a token only when the value is long. */
-const TOKEN_NAMES = ['token', 'auth_token', 'login_token', 'magic_token', 'reset_token']
+const TOKEN_NAMES = [
+  'token',
+  'token_hash',
+  'auth_token',
+  'login_token',
+  'magic_token',
+  'reset_token',
+  'reset_password_token',
+  'confirmation_token',
+  'invitation_token',
+  'unlock_token',
+]
 const LONG = 16
 /** Part of each of those names: most queries have none, and parsing 10,000 of them is too slow. */
 const MAY_NAME_ONE = /token|code|otp|redirect_uri|response_type|saml|oauth/i
@@ -101,13 +114,17 @@ function hasToken(text: string): boolean {
 }
 
 function isStepPath(path: string): boolean {
-  for (const part of path.toLowerCase().split('/')) {
+  const lower = path.toLowerCase()
+  if (REALM_STEP.test(lower)) return true
+  let isAtTheEnd = false
+  for (const part of lower.split('/')) {
     if (part === '') continue
-    const name = part.replace(/\.(html?|php|aspx?|jsp|do)$/, '').replace(/[-_]/g, '')
+    const name = part.replace(/\.(html?|php|aspx?|jsp|do|srf)$/, '').replace(/[-_]/g, '')
     if (STEP.has(name)) return true
-    if (!BEFORE_A_STEP.has(name) && !isPrefix(part)) return false
+    isAtTheEnd = STEP_AT_THE_END.has(name)
+    if (!isAtTheEnd && !BEFORE_A_STEP.has(name) && !PREFIX.test(part)) return false
   }
-  return false
+  return isAtTheEnd
 }
 
 /**
@@ -119,9 +136,13 @@ export function signInStepOf(
   query: string,
   hash: string,
 ): 'none' | 'plain' | 'passing' {
-  // A page that routes after "#" puts its query there too.
-  const route = hash.slice(hash.indexOf('?') + 1)
-  if (hasToken(query) || hasToken(route)) return 'passing'
-  if (!isStepPath(path)) return 'none'
-  return query === '' && hash === '' ? 'plain' : 'passing'
+  // A page that routes after "#" puts its path and its query there too.
+  const route = hash.startsWith('/') ? (hash.split('?', 1)[0] ?? '') : ''
+  const hashQuery = hash.slice(hash.indexOf('?') + 1)
+  if (hasToken(query) || hasToken(hashQuery)) return 'passing'
+  if (RESET_LINK.test(path) || RESET_LINK.test(route)) return 'passing'
+  const isInRoute = isStepPath(route)
+  if (!isInRoute && !isStepPath(path)) return 'none'
+  const tail = isInRoute ? hash.slice(route.length) : hash
+  return query === '' && tail === '' ? 'plain' : 'passing'
 }
