@@ -931,10 +931,14 @@ export class LoginDesk {
     }
   }
 
-  /** True while a download of the agent waits for the person. */
-  awaitsDownload(agentId: string): boolean {
-    return this.#pending.some(
-      ({ prompt }) => prompt.kind === 'download' && prompt.agentId === agentId,
+  /** True while a download of the agent waits for the person, from a tab not `isGiven` to them. */
+  awaitsDownload(agentId: string, isGiven: (tabId: number) => boolean): boolean {
+    return [...this.#downloads.values()].some(
+      ({ pending: { prompt }, pending, wanted }) =>
+        this.#pending.includes(pending) &&
+        prompt.kind === 'download' &&
+        prompt.agentId === agentId &&
+        wanted.some(({ tabId }) => tabId === undefined || !isGiven(tabId)),
     )
   }
 
@@ -1157,6 +1161,23 @@ export class LoginDesk {
     }
     for (const [winId, draft] of [...this.#drafts]) {
       if (winId === 0 && draft.target?.tabId === tabId) this.#cancelDraft(winId)
+    }
+    if (changed && !this.#isDisposed()) this.#onChange()
+  }
+
+  /**
+   * The tab was given to the person: what an agent asked about it no longer waits for them. The
+   * downloads stay, as the files are theirs to decide on.
+   */
+  withdrawFromTab(tabId: number): void {
+    if (this.#disposed) return
+    let changed = false
+    for (const pending of [...this.#pending]) {
+      const { prompt, targets } = pending
+      if (!isAgentPrompt(prompt) || prompt.kind === 'download') continue
+      if (!targets.tabIds.delete(tabId)) continue
+      if (!hasAnyTarget(targets)) this.#cancel(pending)
+      else changed = true
     }
     if (changed && !this.#isDisposed()) this.#onChange()
   }

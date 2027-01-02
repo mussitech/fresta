@@ -173,7 +173,7 @@ export class ToolRunner {
   readonly #listedFrom = new Map<string, string>()
   /** How many times each tab was read: a read gives the fields new [ref] numbers. */
   readonly #reads = new Map<number, number>()
-  /** Tabs given to the person, for good: kept also once they closed. */
+  /** Tabs given to the person, and their pop-ups, for good: kept also once they closed. */
   readonly #released = new Set<number>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
@@ -197,8 +197,11 @@ export class ToolRunner {
   readonly #approved: ApprovedFiles
   readonly #dataFolder: string
   readonly #showFile: (path: string) => void
-  /** The copies of each upload still being asked about, by question. */
-  readonly #asked = new Map<string, Promise<string[]>>()
+  /**
+   * The copies of each upload still being asked about, by question, and how many calls came for them
+   * and did not give up.
+   */
+  readonly #asked = new Map<string, { copies: Promise<string[]>; calls: number }>()
   readonly #newPasswords: NewPasswords
   #disposed = false
 
@@ -301,7 +304,15 @@ export class ToolRunner {
 
   /** A tab opened by another: what it does comes from who drove that one when it opened. */
   opened(tab: number, opener: number): void {
-    if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
+    if (this.#disposed) return
+    // A pop-up of a tab the person has is theirs too.
+    if (this.#released.has(opener)) this.#released.add(tab)
+    this.#drive(tab, this.driverOf(opener) ?? null)
+  }
+
+  /** Whether the tab, closed since or not, was given to the person or opened from one that was. */
+  isGiven(tab: number): boolean {
+    return this.#released.has(tab)
   }
 
   /** A pop-up window is gone: it is no tab, so nothing else says so. */
@@ -408,7 +419,8 @@ export class ToolRunner {
     }
     for (const tab of given) {
       this.#released.add(tab)
-      this.#rest(tab)
+      this.#rest(tab, { isGiven: true })
+      this.#desk.withdrawFromTab(tab)
       // It stays the agent's doing until the person uses it, also where the agent only read it.
       const driver = this.driverOf(tab)
       if (driver !== undefined) this.#drive(tab, driver)
@@ -441,10 +453,10 @@ export class ToolRunner {
     return this.#disposed
   }
 
-  #rest(id: number): void {
+  #rest(id: number, how?: { isGiven: boolean }): void {
     this.#pages
       .get(id)
-      ?.rest()
+      ?.rest(how)
       .catch((error: unknown) => {
         console.error('A tab was not fully left to the person:', error)
       })
@@ -774,17 +786,29 @@ export class ToolRunner {
     // Before copying: a no that still stands asks nothing.
     if (this.#desk.hasRefusedFiles(agent, question)) throw new AgentError(refused)
     const key = JSON.stringify([agent.id, question])
-    const made = this.#asked.get(key) ?? this.#approved.copy(files, { isShown: true })
-    this.#asked.set(key, made)
-    const copies = await made.catch((error: unknown) => {
+    const asked = this.#asked.get(key) ?? {
+      copies: this.#approved.copy(files, { isShown: true }),
+      calls: 0,
+    }
+    this.#asked.set(key, asked)
+    asked.calls++
+    const copies = await asked.copies.catch((error: unknown) => {
       this.#asked.delete(key)
       throw error
     })
     // Copies a yes took are the page's: only those still waiting go.
     const discard = (): void => {
-      if (this.#asked.get(key) !== made) return
+      if (this.#asked.get(key) !== asked) return
       this.#asked.delete(key)
       void this.#approved.discard(copies)
+    }
+    // The tab may have been given to the person while the copies were made.
+    try {
+      if (tabId !== undefined) this.#mustKeep(agent, tabId)
+    } catch (error) {
+      // Only when no other call of this question is on its way to the card, or put it up.
+      if (--asked.calls === 0) discard()
+      throw error
     }
     const outcome = await this.#desk.allowFiles(
       agent,
@@ -801,7 +825,7 @@ export class ToolRunner {
     )
     if (outcome === 'yes') {
       // Another call of the same question took these, and may remove them: this one gets its own.
-      if (this.#asked.get(key) !== made) return this.#approved.copy(files, { isShown: true })
+      if (this.#asked.get(key) !== asked) return this.#approved.copy(files, { isShown: true })
       this.#asked.delete(key)
       return [...copies]
     }
@@ -916,13 +940,18 @@ export class ToolRunner {
     return [
       told,
       ...page.takeNotes(),
-      ...(this.#desk.awaitsDownload(agent.id)
+      ...(this.#awaitsDownload(agent)
         ? ['A download waits for the person to allow it: call wait_for_download.']
         : []),
       ...(isReminded ? this.#newPasswords.remindOf(agent) : []),
       ...opened.map((tab) => `The page opened a new tab: ${this.#describe(tab)}`),
       this.#describe(id),
     ].join('\n')
+  }
+
+  /** A file of a tab given to the person is not handed over, so it is not one to wait for. */
+  #awaitsDownload(agent: Agent): boolean {
+    return this.#desk.awaitsDownload(agent.id, (tab) => this.isGiven(tab))
   }
 
   #describe(id: number): string {
@@ -1390,7 +1419,7 @@ export class ToolRunner {
     wait_for_download: async (agent, { seconds }) => {
       if (!(await agent.until(() => agent.hasDownload, seconds * 1000))) {
         throw new AgentError(
-          this.#desk.awaitsDownload(agent.id)
+          this.#awaitsDownload(agent)
             ? 'The download waits for the person to allow it. Call wait_for_download again.'
             : `No download finished within ${seconds}s.`,
         )

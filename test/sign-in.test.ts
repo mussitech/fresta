@@ -153,6 +153,7 @@ function makeHarness(
     frames,
     isWatched: () => false,
     isPaused: () => false,
+    isGiven: () => false,
     isClosed: () => false,
     isLoading: () => false,
     pointAt: () => Promise.resolve(),
@@ -169,6 +170,26 @@ function makeHarness(
 }
 
 const mainFrame: Frame = { id: 'main', parent: null, origin: APP_ORIGIN, session: undefined }
+
+void test('a sign-in whose tab is given to the person and closed proves nothing', async () => {
+  const { hands } = makeHarness(
+    [{ frame: mainFrame, view: viewOf({ password: true }) }],
+    () => undefined,
+  )
+  let isGiven = false
+  const press = (): Promise<void> => {
+    isGiven = true
+    return Promise.resolve()
+  }
+  const given = (): boolean => isGiven
+  await assert.rejects(
+    signIn(
+      { ...hands, clickAt: press, press, isPaused: given, isGiven: given, isClosed: given },
+      { origins: [APP_ORIGIN], username: '', password: 'correct horse' },
+    ),
+    /took control/,
+  )
+})
 
 void test('post-password redirect to /mfa with code input and no getCode returns needs-code', async () => {
   const { hands } = makeHarness(

@@ -1217,6 +1217,7 @@ void test('Downloads.dispose and History.dispose stay disposed even if flush thr
   }
   downloads.watch(dlSession, {
     ofMove: () => undefined,
+    isGiven: () => false,
     now: () => ({ by: 'person' }),
   })
   const item: LiveDownload = {
