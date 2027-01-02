@@ -69,6 +69,7 @@ import {
   savedPartitionsForProfile,
 } from './profiles.ts'
 import { ProjectRules } from './project-rules.ts'
+import { readProfileSettings } from './settings-file.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -384,10 +385,13 @@ function startApp(): void {
     dataDirOf: (id) => profileManager.dataDirOf(id),
     isDeleting: (id) => deletingProfiles.has(id),
     downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
+    // Reading three settings opens no profile.
     accessOf: (id) => {
-      const found = ensureProfileContext(id)
-      if (found === null) return null
-      const { agentAccounts, agentUploads, agentDownloads } = found.settings
+      const open = appContext.getProfile(id)
+      const { agentAccounts, agentUploads, agentDownloads } =
+        open && !open.disposed
+          ? open.settings
+          : readProfileSettings(join(profileManager.dataDirOf(id), 'settings.json'))
       return { agentAccounts, agentUploads, agentDownloads }
     },
     setAccess: (id, access) => {
