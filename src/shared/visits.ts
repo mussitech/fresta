@@ -25,6 +25,16 @@ export interface SuggestionList {
 export const plainAddress = (url: string): string =>
   url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
 
+/** A query or "#" longer than this says nothing to a person. */
+const READABLE_TAIL = 24
+
+/** An address for a line of the list: lines that share it have their titles to tell them apart. */
+export function readableAddress(url: string): string {
+  const full = plainAddress(url)
+  const short = full.replace(/[?#].*$/, '')
+  return full.length - short.length > READABLE_TAIL ? short.replace(/\/$/, '') : full
+}
+
 /** The rest of the address being typed, when what is typed is how it starts. */
 export function completionOf(typed: string, { url }: Suggestion): Suggestion | null {
   const address = plainAddress(url)
