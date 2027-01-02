@@ -94,9 +94,11 @@ export class Updates {
     const giveUp = (): void => {
       this.#set({ step: 'by-hand', version, isAnnounced: true })
     }
-    if (autoUpdater instanceof AppImageUpdater) {
-      // The library opens the new version while this one is still saving the tabs.
-      let file = process.env['APPIMAGE']
+    if (autoUpdater instanceof AppImageUpdater || autoUpdater instanceof DebUpdater) {
+      // Not `quitAndInstall`: the library would open the new version of an AppImage while this one
+      // is still saving the tabs, and that of a .deb with the arguments of this start.
+      // A .deb replaces this program: its path is the one from before the install.
+      let file = autoUpdater instanceof DebUpdater ? process.execPath : process.env['APPIMAGE']
       autoUpdater.once('appimage-filename-updated', (path) => {
         file = path
       })

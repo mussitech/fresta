@@ -11,4 +11,4 @@ export const QUIET = app.commandLine.hasSwitch('quiet')
 
 /** Whether a start with these arguments is the person's own, which may bring a window forward. */
 export const isFromPerson = (argv: readonly string[]): boolean =>
-  !argv.includes('--started-by-agent') && !argv.includes('--hidden')
+  !['--started-by-agent', '--hidden', '--quiet'].some((flag) => argv.includes(flag))

@@ -86,12 +86,8 @@ const MAX_PENDING_EXTERNAL_URLS = 20
 /** What came from outside before the browser was ready for it. */
 const pendingExternalUrls: { url: string; toFront: boolean }[] = []
 let pendingFocusOnly = false
-/**
- * Opens what came from outside. `toFront` is whether the person asked, and may be shown it;
- * `fromOutside` is whether it came while the browser was already open.
- */
-let handleExternalOpen:
-  ((url: string | null, toFront: boolean, fromOutside: boolean) => void) | null = null
+/** Opens what came from outside. `toFront` is whether the person asked, and may be shown it. */
+let handleExternalOpen: ((url: string | null, toFront: boolean) => void) | null = null
 let isProfileTransitioning = (): boolean => false
 
 function downloadsRoot(): string {
@@ -441,18 +437,9 @@ function startApp(): void {
     return cascadeWindowBounds(parent, workArea)
   }
 
-  const focusWindow = (target: WindowController, { fromOutside = false } = {}): void => {
+  const focusWindow = (target: WindowController): void => {
     if (HIDDEN || QUIET || target.isDestroyed() || target.isClosing()) return
     if (target.window.isMinimized()) target.window.restore()
-    // Wayland does not tell a program that the desktop minimized its window, and no call brings
-    // it back then: only mapping it again does. One with the focus is not minimized.
-    if (
-      fromOutside &&
-      app.commandLine.getSwitchValue('ozone-platform') === 'wayland' &&
-      !target.window.isFocused()
-    ) {
-      target.window.hide()
-    }
     target.window.show()
     target.window.focus()
   }
@@ -1439,11 +1426,11 @@ function startApp(): void {
   }
   app.on('activate', onActivate)
 
-  handleExternalOpen = (url, toFront, fromOutside) => {
+  handleExternalOpen = (url, toFront) => {
     if (quitting || appContext.disposed || windowManager.disposed) return
     const target = findLiveWindow()
     if (target) {
-      if (toFront) focusWindow(target, { fromOutside })
+      if (toFront) focusWindow(target)
       if (url !== null) {
         target.handleCommand({ type: 'new-tab', url }).catch((error: unknown) => {
           console.error('Could not open external URL:', error)
@@ -1460,11 +1447,11 @@ function startApp(): void {
     })
   }
   for (const queued of pendingExternalUrls.splice(0)) {
-    handleExternalOpen(queued.url, queued.toFront, false)
+    handleExternalOpen(queued.url, queued.toFront)
   }
   if (pendingFocusOnly) {
     pendingFocusOnly = false
-    handleExternalOpen(null, true, false)
+    handleExternalOpen(null, true)
   }
 
   // Everything above started: the default profile is in use once its accounts are read.
@@ -1495,7 +1482,7 @@ function startApp(): void {
 /** An address given to the browser, or with `null` only a call to show itself. */
 function openFromOutside(url: string | null, toFront: boolean): void {
   if (handleExternalOpen) {
-    handleExternalOpen(url, toFront, true)
+    handleExternalOpen(url, toFront)
   } else if (url === null) {
     pendingFocusOnly ||= toFront
   } else if (pendingExternalUrls.length < MAX_PENDING_EXTERNAL_URLS) {
