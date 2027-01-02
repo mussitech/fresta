@@ -354,16 +354,6 @@ function startApp(): void {
     console.error('The skill was not updated:', error)
   })
 
-  // Each profile's files apart, so that the agents of one do not get another's.
-  const agentFolderOf = (profileId: string): string =>
-    join(downloadsRoot(), profileId === DEFAULT_PROFILE_ID ? 'Fresta' : `Fresta-${profileId}`)
-  /** Every download folder in use. */
-  const downloadFolders = (): string[] => [
-    downloadsRoot(),
-    agentFolderOf(DEFAULT_PROFILE_ID),
-    ...profileManager.list().map((each) => agentFolderOf(each.id)),
-  ]
-
   const createProfileContext = (profileId: string): ProfileContext =>
     new ProfileContext({
       id: profileId,
@@ -377,7 +367,7 @@ function startApp(): void {
         return isOwner(targetWindow, account)
       },
       downloadDeps: {
-        agentFolder: () => agentFolderOf(profileId),
+        agentFolder: () => join(downloadsRoot(), 'Fresta'),
         userDownloadsFolder: () => downloadsRoot(),
         openPath: (path) => shell.openPath(path),
         showItemInFolder: (path) => {
@@ -405,7 +395,7 @@ function startApp(): void {
     profiles: () => profileManager.list().map((each) => each.id),
     dataDirOf: (id) => profileManager.dataDirOf(id),
     isDeleting: (id) => deletingProfiles.has(id),
-    downloadFolders,
+    downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
     openAccessOf: (id) => {
       const open = appContext.getProfile(id)
       return open && !open.disposed ? open.settings : null
@@ -618,7 +608,7 @@ function startApp(): void {
       lastUsedAt: 0,
     }
 
-  /** Lazily creates and registers a non-default `ProfileContext`; no agent reaches it yet. */
+  /** Lazily creates and registers a non-default `ProfileContext`. */
   const ensureProfileContext = (profileId: string): ProfileContext | null => {
     if (quitting || appContext.disposed || windowManager.disposed) return null
     if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return null
@@ -1500,27 +1490,31 @@ function startApp(): void {
       rules: () => readProfileRules(userDataDir),
       rulesVersion: () => projectRules.version,
       profileOf: (key) => projectRules.profileOf(key),
-      downloadFolders,
+      downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
       route: (query) => routeOffThread(join(__dirname, 'route-worker.js'), query),
       open: (id, options) => {
-        let target: ProfileContext | null
         try {
-          target = ensureProfileContext(id)
+          const target = ensureProfileContext(id)
+          const isShown = windowManager.windowsForProfile(id).some((win) => !win.isClosing())
+          if (target && options.window && !isShown) openProfileWindows(target, { background: true })
+          return target
         } catch (error: unknown) {
           console.error('A profile could not be opened for an agent:', codeOf(error))
           return null
         }
-        const isShown = windowManager.windowsForProfile(id).some((win) => !win.isClosing())
-        if (target && options.window && !isShown) openProfileWindows(target, { background: true })
-        return target
       },
-      remember: (folder, id, replaces, startOver) => {
-        if (folder === null) return projectRules.setNoProject(id, startOver)
-        // A rule that is already on the folder keeps what it covers.
-        const stored = readProfileRules(userDataDir)
-        const kept =
-          stored.state === 'ok' ? stored.rules.rules.find((rule) => rule.folder === folder) : null
-        return projectRules.add([folder], id, kept?.inside ?? false, replaces, startOver)
+      remember: (folder, id, replaces, leadsHere, startOver) =>
+        projectRules.remember(folder, id, replaces, leadsHere, startOver),
+      // A card that no window shows would leave its agent waiting with no one told.
+      needsPerson: () => {
+        if (quitting || findLiveWindow()) return
+        try {
+          const target = ensureProfileContext(DEFAULT_PROFILE_ID)
+          if (target) openProfileWindows(target, { background: true })
+          syncAttention()
+        } catch (error: unknown) {
+          console.error('No window could be opened for a waiting agent:', codeOf(error))
+        }
       },
       canAsk: !HIDDEN,
       onChange: () => {

@@ -77,6 +77,8 @@ agent's first tool call, from the folder it was started in:
   The call waits 45 seconds, then answers with an error that says to ask the person. It never falls back
   to the default profile.
 - Cursor and Claude Desktop run one process for every project, so they count as "no project folder".
+- A folder that could not be checked is asked again at the next call. After **Not now**, it is asked again
+  only from the agents panel, or when a rule that covers it is saved.
 - A changed rule does not move a working agent: the person moves it. A moved agent starts anew in the
   other profile, without its earlier tabs.
 
@@ -85,8 +87,9 @@ agent's first tool call, from the folder it was started in:
 - The list of agents shows the name you gave to the session, if any. Today only Claude Code tells it.
 - The agents' button in the toolbar opens a panel with who needs you, what each one is doing and the page
   it is on. You can pause one of them, or all.
-- A tab belongs to the agent that opened it until the person releases it. It is still there when the
-  agent comes back.
+- A tab belongs to the agent that opened it until the person releases it. It is still there when the same
+  agent process connects again. A restarted session is a new agent: it does not get the earlier tabs or
+  temporary sign-ins, and cannot confirm a password change that the earlier one started.
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
   its own: signing in or out there changes no other tab. It is gone when the browser closes. A release
@@ -131,7 +134,7 @@ agent's first tool call, from the folder it was started in:
   **Always on this site** for that site, or Settings, **Agents**, **Files**, says **Send without asking**. A
   missing file, a
   folder or a file with no read access is an error, with nothing asked.
-- Downloads go to `Downloads/Fresta` without a question (`Downloads/Fresta-<profile id>` for another\n profile). With **Downloading files** on **Always ask**,
+- Downloads go to `Downloads/Fresta` without a question. With **Downloading files** on **Always ask**,
   the file has no path until the person says yes: `wait_for_download` says it is still waiting, or that it
   was refused. Do not try another way to get a refused file.
 - What you allow with **Always on this site**, for sending or downloading, covers every agent and project on that

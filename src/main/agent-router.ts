@@ -7,104 +7,58 @@ import type {
   RouteDecision,
   RoutingRequest,
   RoutingResult,
-  WaitingWhy,
 } from '../shared/agent-routing.ts'
-import { nameAgent } from '../shared/agents.ts'
-import type { ProjectChange, ReplacedRule } from '../shared/project-rules.ts'
+import type { ProjectChange } from '../shared/project-rules.ts'
 import { DEFAULT_PROFILE_ID } from '../shared/profiles.ts'
 import {
   PROFILE_CHOICE_DECLINED,
   PROFILE_MOVED,
   PROFILE_NOT_CHOSEN,
+  PROFILE_QUEUE_FULL,
   profileClosed,
   refusal,
   type ToolResult,
 } from '../shared/tools.ts'
-import type { Agent, Agents } from './agents/agents.ts'
+import type { Agent } from './agents/agents.ts'
 import type { AgentHello, AgentLink, AgentSession } from './agents/server.ts'
-import type { StoredRules } from './profile-rules.ts'
-import type { RouteAnswer, RouteQuery } from './route-query.ts'
+import { codeOf } from './error-code.ts'
+import { unchecked, type RouteAnswer, type RouteQuery } from './route-query.ts'
+import type { AgentSocketHandlers, RoutedProfile, RoutingHost } from './routing-host.ts'
+import { SessionMoves, type Move } from './session-moves.ts'
 import { shortFolder } from './short-folder.ts'
+import { shownPath, shownSession } from './shown-text.ts'
+import { settleable, WaitingCards } from './waiting-cards.ts'
 
 /** How long a call waits for the person before it is answered with an error. */
 const ANSWER_WITHIN = 45_000
-/** How long the connection of a moved agent has to come back. */
-const MOVE_WITHIN = 30_000
-const MOST_WAITING = 20
 /** These run one process for every project, so the folder they start in says nothing. */
 const SHARED_PROCESS = /cursor|^claude-ai$|claude[ -]desktop/i
-
-export interface RoutedProfile {
-  readonly id: string
-  readonly disposed?: boolean
-  readonly agents: Agents
-}
-
-/** What an agent asks for, done by the profile it is of. */
-export interface AgentSocketHandlers<P> {
-  readonly call: (profile: P, agent: Agent, tool: string, input: unknown) => Promise<ToolResult>
-  readonly onArrive: (profile: P, agent: Agent) => void
-  readonly onLeave: (profile: P, agent: Agent) => void
-}
-
-/** What routing asks of the app. */
-export interface RoutingHost<P> {
-  readonly rules: () => StoredRules
-  /** Goes up with each change of the rules. */
-  readonly rulesVersion: () => number
-  readonly profileOf: (key: string) => string | null
-  readonly downloadFolders: () => readonly string[]
-  readonly route: (query: RouteQuery) => Promise<RouteAnswer>
-  /** Null when it cannot be opened. `window`: show it in the background if it has none. */
-  readonly open: (id: string, options: { window: boolean }) => P | null
-  /** Saves the answer in the project rules; null: the row of agents without a project folder. */
-  readonly remember: (
-    folder: string | null,
-    profile: string,
-    replaces: ReplacedRule[],
-    startOver: boolean,
-  ) => ProjectChange
-  /** False where no one can answer. */
-  readonly canAsk: boolean
-  readonly onChange: () => void
-  readonly answerWithin?: number
-  readonly now?: () => number
-}
 
 interface Connection {
   readonly id: string
   readonly hello: AgentHello
   readonly link: AgentLink
+  /** As it may be shown. */
   session: string | null
   agent: Agent | null
   profile: string | null
   /** Shown in Default since `hello`, with no rule saved and no call made yet. */
   provisional: boolean
   decided: RouteDecision
+  /** What the rules said when it got its profile. */
   ruled: string
-  now: RouteAnswer | null
-  /** The key of the card it waits on. */
-  waiting: string | null
+  answer: RouteAnswer | null
   declined: boolean
-  /** The move it came back from. */
-  moved: Move | null
+  /** The rules as they were at "Not now". */
+  declinedAt: number
+  /** The person pressed "Choose": the rules are followed again. */
+  chosen: boolean
+  /** The profile the person moved it to, for this session only. */
+  move: Move | null
+  matching: Promise<RouteAnswer> | null
   deciding: Promise<void> | null
   readonly wake: Set<() => void>
   closed: boolean
-}
-
-interface Move {
-  readonly profile: string
-  readonly how: RouteDecision
-  readonly until: number
-}
-
-interface Card {
-  readonly id: string
-  readonly folder: string | null
-  resolved: boolean
-  why: WaitingWhy
-  also: readonly string[]
 }
 
 const done: RoutingResult = { ok: true, offer: null }
@@ -115,16 +69,22 @@ const unavailable: RoutingResult = { ok: false, error: 'profile-unavailable' }
 const notSaved = (change: Extract<ProjectChange, { ok: false }>): RoutingResult =>
   change.error === 'replaces-differ' ? change : { ok: false, error: change.error }
 
+/** Why no rule can be saved for this answer. */
+const unsettled = ({ also }: RouteAnswer): RoutingResult => ({
+  ok: false,
+  error: also.length > 0 ? 'folder-in-doubt' : 'folder-unreadable',
+})
+
 const isRouted = (one: Connection): boolean => one.agent !== null && !one.provisional
+const isUnchecked = ({ route }: RouteAnswer): boolean =>
+  route.kind === 'ask' && route.why === 'unchecked'
 
 export class AgentRouter<P extends RoutedProfile> {
   readonly #host: RoutingHost<P>
   readonly #handlers: AgentSocketHandlers<P>
   readonly #connections = new Set<Connection>()
-  /** By folder; '' is "no project folder". */
-  readonly #cards = new Map<string, Card>()
-  /** By the token of a connector: what a move left for its next connection. */
-  readonly #moves = new Map<string, Move>()
+  readonly #cards = new WaitingCards<Connection>()
+  readonly #moves = new SessionMoves(() => this.#now())
   #nextId = 1
 
   constructor(host: RoutingHost<P>, handlers: AgentSocketHandlers<P>) {
@@ -144,25 +104,27 @@ export class AgentRouter<P extends RoutedProfile> {
       provisional: false,
       decided: 'default',
       ruled: 'off',
-      now: null,
-      waiting: null,
+      answer: null,
       declined: false,
-      moved: this.#takeMove(hello.token),
+      declinedAt: 0,
+      chosen: false,
+      move: this.#takeMove(hello.token),
+      matching: null,
       deciding: null,
       wake: new Set(),
       closed: false,
     }
     // With no rule, it shows at once, as before there were rules.
-    if (!one.moved && this.#host.rules().state === 'off') {
+    if (!one.move && this.#host.rules().state === 'off') {
       if (!this.#enter(one, DEFAULT_PROFILE_ID, 'default', 'off', false)) return null
-      one.provisional = true
+      one.provisional = one.agent?.hasWorked === false
     }
     this.#connections.add(one)
     return {
       name: (name) => {
-        one.session = name
+        one.session = shownSession(name)
         one.agent?.setSession(name)
-        if (one.waiting !== null) this.#host.onChange()
+        if (this.#cards.has(one)) this.#host.onChange()
       },
       call: (tool, input) => this.#call(one, tool, input),
       close: (leaving) => {
@@ -172,34 +134,18 @@ export class AgentRouter<P extends RoutedProfile> {
   }
 
   get waiting(): ProfileWaiting[] {
-    return [...this.#cards].map(([key, card]) => {
-      const here = this.#waitingOn(key)
-      return {
-        id: card.id,
-        folder: card.folder,
-        short: card.folder === null ? null : shortFolder(card.folder),
-        agents: here.map((one) => ({
-          id: one.id,
-          name: nameAgent(one.hello.client, []),
-          session: one.session,
-        })),
-        also: [...card.also],
-        why: card.why,
-        asking: here.some((one) => !one.declined),
-        canRemember: card.resolved,
-      }
-    })
+    return this.#cards.shown
   }
 
   routeOf(agentId: string): AgentRouteState | undefined {
     const one = this.#byAgent(agentId)
     if (!one?.profile) return undefined
-    const folder = one.now?.folder ?? one.hello.folder
-    const route = one.now?.route
-    const changed = one.now !== null && one.now.ruled !== one.ruled
+    const folder = one.answer?.folder ?? one.hello.folder
+    const route = one.answer?.route
+    const changed = one.answer !== null && one.answer.ruled !== one.ruled
     return {
-      folder,
-      short: shortFolder(folder),
+      folder: shownPath(folder),
+      short: shownPath(shortFolder(folder)),
       profile: one.profile,
       decided: one.decided,
       ruleChanged: changed,
@@ -211,38 +157,35 @@ export class AgentRouter<P extends RoutedProfile> {
   }
 
   async handle(request: RoutingRequest): Promise<RoutingResult> {
-    if (request.type === 'move') {
-      return this.#move(request)
-    }
-    const found = [...this.#cards].find(([, card]) => card.id === request.id)
-    if (!found) return gone
-    const [key, card] = found
-    const here = this.#waitingOn(key)
+    if (request.type === 'move') return this.#move(request)
+    const members = this.#cards.on(request.id)
+    if (members.length === 0) return gone
     switch (request.type) {
       case 'not-now':
-      case 'choose':
-        for (const one of here) {
-          one.declined = request.type === 'not-now'
-          if (one.declined) this.#wake(one)
+        for (const one of members) {
+          one.declined = true
+          one.declinedAt = this.#host.rulesVersion()
+          this.#wake(one)
         }
         this.#host.onChange()
         return done
+      case 'choose':
+        await Promise.all(
+          members.map(async (one) => {
+            one.chosen = true
+            await this.#settle(one)
+            one.chosen = false
+          }),
+        )
+        return done
       case 'session': {
-        const one = here.find((each) => each.id === request.agent)
+        const one = members.find((each) => each.id === request.agent)
         if (!one) return gone
-        return this.#enter(one, request.profile, 'session', one.ruled) ? done : unavailable
+        const ruled = one.answer?.ruled ?? 'off'
+        return this.#enter(one, request.profile, 'session', ruled) ? done : unavailable
       }
-      case 'remember': {
-        if (!card.resolved) return { ok: false, error: 'folder-unreadable' }
-        if (!this.#host.open(request.profile, { window: false })) return unavailable
-        const { profile, replaces, startOver = false } = request
-        const saved = this.#host.remember(card.folder, profile, replaces, startOver)
-        if (!saved.ok) return notSaved(saved)
-        for (const one of here) {
-          this.#enter(one, request.profile, 'rule', `profile:${request.profile}`)
-        }
-        return { ok: true, offer: saved.offer }
-      }
+      case 'remember':
+        return this.#remember(request, members)
     }
   }
 
@@ -250,14 +193,10 @@ export class AgentRouter<P extends RoutedProfile> {
   async rulesChanged(): Promise<void> {
     await Promise.all(
       [...this.#connections].map(async (one) => {
-        if (!isRouted(one) && (one.waiting === null || one.declined)) return
-        const answer = await this.#ask(one)
-        if (one.closed) return
-        one.now = answer
-        const { route } = answer
-        if (isRouted(one)) return
-        if (one.waiting !== null && !one.declined && route.kind === 'profile') {
-          this.#enter(one, route.profile, 'rule', answer.ruled)
+        if (this.#cards.has(one)) await this.#settle(one)
+        else if (isRouted(one)) {
+          const answer = await this.#match(one)
+          if (!one.closed && !isUnchecked(answer)) one.answer = answer
         }
       }),
     )
@@ -266,8 +205,9 @@ export class AgentRouter<P extends RoutedProfile> {
 
   /** Before a profile is deleted: its agents are gone, and no move leads to it. */
   closeProfile(id: string): void {
-    for (const [token, move] of this.#moves) if (move.profile === id) this.#moves.delete(token)
+    this.#moves.forget(id)
     for (const one of this.#connections) {
+      if (one.move?.profile === id) one.move = null
       if (one.profile === id) this.#drop(one, PROFILE_MOVED)
     }
   }
@@ -286,21 +226,21 @@ export class AgentRouter<P extends RoutedProfile> {
     if (!agent || id === null) return profileClosed()
     const profile = this.#host.open(id, { window: false })
     if (!profile || profile.agents.get(agent.id) !== agent) return profileClosed()
+    agent.hasWorked = true
     return this.#handlers.call(profile, agent, tool, input)
   }
 
-  /** Null once it has a profile; else what its call is answered with. Parallel calls share one. */
+  /** Null once it has a profile; else what its call is answered with. */
   async #routeFirst(one: Connection): Promise<ToolResult | null> {
-    one.deciding ??= this.#decide(one).finally(() => {
-      one.deciding = null
-    })
-    await one.deciding
-    if (!isRouted(one) && one.waiting !== null && !one.declined && this.#host.canAsk) {
+    if (!one.declined) await this.#settle(one)
+    if (!isRouted(one) && !one.declined && this.#cards.has(one) && this.#host.canAsk) {
+      this.#host.needsPerson()
       await this.#answered(one)
     }
     if (isRouted(one)) return null
     if (one.closed) return profileClosed()
-    return refusal(one.declined ? PROFILE_CHOICE_DECLINED : PROFILE_NOT_CHOSEN)
+    if (one.declined) return refusal(PROFILE_CHOICE_DECLINED)
+    return refusal(this.#cards.has(one) ? PROFILE_NOT_CHOSEN : PROFILE_QUEUE_FULL)
   }
 
   #answered(one: Connection): Promise<void> {
@@ -315,27 +255,50 @@ export class AgentRouter<P extends RoutedProfile> {
     })
   }
 
+  /** Parallel calls, "Choose" and a changed rule share one decision. */
+  #settle(one: Connection): Promise<void> {
+    one.deciding ??= this.#decide(one).finally(() => {
+      one.deciding = null
+    })
+    return one.deciding
+  }
+
   async #decide(one: Connection): Promise<void> {
-    if (isRouted(one) || one.waiting !== null) return
-    const move = one.moved
-    if (!move && this.#host.rules().state === 'off') {
+    if (isRouted(one)) return
+    if (one.move && this.#now() > one.move.until) one.move = null
+    if (!one.move && !this.#cards.has(one) && this.#host.rules().state === 'off') {
       // No rule yet: this call counts as routed to Default, and stays there.
       if (one.provisional) one.provisional = false
       else this.#enter(one, DEFAULT_PROFILE_ID, 'default', 'off', false)
       return
     }
-    const answer = await this.#ask(one)
+    const answer = await this.#match(one)
     if (one.closed || isRouted(one)) return
     this.#leaveDefault(one)
-    one.now = answer
-    one.ruled = answer.ruled
-    one.moved = null
-    if (move) {
-      if (this.#enter(one, move.profile, move.how, answer.ruled)) return
-    } else if (answer.route.kind === 'profile') {
-      if (this.#enter(one, answer.route.profile, 'rule', answer.ruled)) return
+    const { move } = one
+    if (move && this.#enter(one, move.profile, 'session', answer.ruled)) return
+    // A check that could not be made says nothing new of one that already waits.
+    const learnt = !isUnchecked(answer) || !this.#cards.has(one)
+    const changed = learnt && answer.ruled !== one.answer?.ruled
+    if (learnt) one.answer = answer
+    // After "Not now", only "Choose" or a rule saved since then decides.
+    const follows =
+      !one.declined || one.chosen || (changed && this.#host.rulesVersion() !== one.declinedAt)
+    const { route } = answer
+    if (!move && follows && route.kind === 'profile') {
+      if (this.#enter(one, route.profile, 'rule', answer.ruled)) return
     }
-    this.#queue(one, answer)
+    if (one.chosen) one.declined = false
+    this.#cards.put(one)
+    this.#host.onChange()
+  }
+
+  /** One question at a time for each connection. */
+  #match(one: Connection): Promise<RouteAnswer> {
+    one.matching ??= this.#ask(one).finally(() => {
+      one.matching = null
+    })
+    return one.matching
   }
 
   /** As the rules stand when the answer comes. */
@@ -347,7 +310,7 @@ export class AgentRouter<P extends RoutedProfile> {
         stored.state === 'ok'
           ? [stored.rules.noProject, ...stored.rules.rules.map((rule) => rule.profile)]
           : []
-      const answer = await this.#host.route({
+      const query: RouteQuery = {
         stored,
         folder: one.hello.folder,
         sharesProcess: SHARED_PROCESS.test(one.hello.client),
@@ -356,9 +319,38 @@ export class AgentRouter<P extends RoutedProfile> {
           keys.flatMap((key) => (key === null ? [] : [[key, this.#host.profileOf(key)]])),
         ),
         downloadFolders: this.#host.downloadFolders(),
-      })
+      }
+      let answer: RouteAnswer
+      try {
+        answer = await this.#host.route(query)
+      } catch (error: unknown) {
+        console.error('The project folder could not be matched:', codeOf(error))
+        answer = unchecked(query)
+      }
       if (version === this.#host.rulesVersion()) return answer
     }
+  }
+
+  async #remember(
+    { id, profile, replaces, startOver = false }: Extract<RoutingRequest, { type: 'remember' }>,
+    members: Connection[],
+  ): Promise<RoutingResult> {
+    // Never from an agent whose folder is itself in doubt.
+    const one = members.find((each) => each.answer !== null && settleable(each.answer))
+    if (!one) {
+      const answer = members[0]?.answer
+      return answer ? unsettled(answer) : gone
+    }
+    if (!this.#host.open(profile, { window: false })) return unavailable
+    const answer = await this.#match(one)
+    if (one.closed) return gone
+    if (!settleable(answer)) return unsettled(answer)
+    if (!this.#cards.isFor(id, answer.folder)) return gone
+    const saved = this.#host.remember(answer.folder, profile, replaces, answer.leadsHere, startOver)
+    if (!saved.ok) return notSaved(saved)
+    // Each is matched again: the rule lets in only those whose doubt it settles.
+    await Promise.all(members.map((each) => this.#settle(each)))
+    return { ok: true, offer: saved.offer }
   }
 
   #enter(
@@ -370,23 +362,29 @@ export class AgentRouter<P extends RoutedProfile> {
   ): boolean {
     const profile = this.#host.open(profileId, { window })
     if (!profile || profile.disposed) return false
-    const { client, folder, token } = one.hello
-    const inUse = [...this.#connections].some(
-      (other) => other !== one && other.hello.token === token,
-    )
-    // What gets a disconnected agent back: the same process, and the folder routed as before.
-    const key = token === undefined || inUse ? undefined : `${token}\n${ruled}`
-    const agent = profile.agents.connect(client, folder, key)
+    const { client, folder } = one.hello
+    const agent = profile.agents.connect(client, folder, this.#returnKey(one, ruled))
     agent.setSession(one.session)
     one.agent = agent
     one.profile = profile.id
     one.decided = how
     one.ruled = ruled
-    this.#unqueue(one)
+    one.declined = false
+    one.move = null
+    this.#cards.remove(one)
     this.#handlers.onArrive(profile, agent)
     this.#wake(one)
     this.#host.onChange()
     return true
+  }
+
+  /** What gets a disconnected agent back: the same process, and the folder routed as before. */
+  #returnKey(one: Connection, ruled: string): string | undefined {
+    const { token } = one.hello
+    const inUse = [...this.#connections].some(
+      (other) => other !== one && other.hello.token === token,
+    )
+    return token === undefined || inUse ? undefined : `${token}\n${ruled}`
   }
 
   /** An agent that only showed in Default, with nothing done, goes away from there. */
@@ -397,39 +395,6 @@ export class AgentRouter<P extends RoutedProfile> {
     one.agent = null
     one.profile = null
     this.#host.open(id, { window: false })?.agents.drop(agent.id)
-  }
-
-  #queue(one: Connection, answer: RouteAnswer): void {
-    const key = answer.folder ?? ''
-    let card = this.#cards.get(key)
-    if (!card) {
-      if (this.#cards.size >= MOST_WAITING) return
-      card = {
-        id: `waiting-${this.#nextId++}`,
-        folder: answer.folder,
-        resolved: false,
-        why: 'no-rule',
-        also: [],
-      }
-      this.#cards.set(key, card)
-    }
-    card.resolved = answer.resolved
-    card.also = answer.also
-    card.why = (answer.route.kind === 'ask' ? answer.route.why : undefined) ?? 'no-rule'
-    one.waiting = key
-    this.#host.onChange()
-  }
-
-  #unqueue(one: Connection): void {
-    const key = one.waiting
-    if (key === null) return
-    one.waiting = null
-    one.declined = false
-    if (this.#waitingOn(key).length === 0) this.#cards.delete(key)
-  }
-
-  #waitingOn(key: string): Connection[] {
-    return [...this.#connections].filter((one) => one.waiting === key)
   }
 
   #byAgent(agentId: string): Connection | undefined {
@@ -443,34 +408,46 @@ export class AgentRouter<P extends RoutedProfile> {
     replaces,
   }: Extract<RoutingRequest, { type: 'move' }>): Promise<RoutingResult> {
     const one = this.#byAgent(agentId)
-    if (!one?.agent || one.hello.token === undefined) return gone
+    if (!one?.agent) return gone
+    const { token } = one.hello
+    if (token === undefined) return { ok: false, error: 'restart-session' }
     if (!this.#host.open(profile, { window: false })) return unavailable
     let offer: Extract<RoutingResult, { ok: true }>['offer'] = null
+    let answer: RouteAnswer | null = null
     if (remember) {
-      const answer = await this.#ask(one)
+      answer = await this.#match(one)
       if (one.closed) return gone
-      if (!answer.resolved) return { ok: false, error: 'folder-unreadable' }
-      const saved = this.#host.remember(answer.folder, profile, replaces, false)
+      if (!settleable(answer)) return unsettled(answer)
+      const saved = this.#host.remember(answer.folder, profile, replaces, answer.leadsHere, false)
       if (!saved.ok) return notSaved(saved)
       offer = saved.offer
-    } else if (profile === one.profile) return done
-    this.#moves.set(one.hello.token, {
-      profile,
-      how: remember ? 'rule' : 'session',
-      until: this.#now() + MOVE_WITHIN,
-    })
-    one.agent.forbidReturn()
+    }
+    if (profile === one.profile) {
+      // It is where it was sent: only the way it got there changes.
+      if (answer) this.#keepByRule(one, answer, profile)
+      return { ok: true, offer }
+    }
+    // A rule saved now is followed as it stands at the next first call, so nothing is kept of it.
+    if (remember) this.#moves.delete(token)
+    else this.#moves.keep(token, profile)
+    one.agent.returnKey = undefined
     this.#drop(one, PROFILE_MOVED)
     return { ok: true, offer }
   }
 
-  /** Used once, by the next connection with the token, and only soon. */
+  #keepByRule(one: Connection, answer: RouteAnswer, profile: string): void {
+    const ruled = `profile:${profile}`
+    one.answer = { ...answer, route: { kind: 'profile', profile }, ruled }
+    one.decided = 'rule'
+    one.ruled = ruled
+    if (one.agent?.returnKey !== undefined) one.agent.returnKey = this.#returnKey(one, ruled)
+    this.#host.onChange()
+  }
+
+  /** Only for a token that no live connection uses. */
   #takeMove(token: string | undefined): Move | null {
-    if (token === undefined) return null
-    if ([...this.#connections].some((one) => one.hello.token === token)) return null
-    const move = this.#moves.get(token)
-    this.#moves.delete(token)
-    return move && this.#now() <= move.until ? move : null
+    const isInUse = [...this.#connections].some((one) => one.hello.token === token)
+    return token === undefined || isInUse ? null : this.#moves.take(token)
   }
 
   #now(): number {
@@ -487,7 +464,7 @@ export class AgentRouter<P extends RoutedProfile> {
     if (one.closed) return
     one.closed = true
     this.#connections.delete(one)
-    this.#unqueue(one)
+    this.#cards.remove(one)
     this.#wake(one)
     const { agent, profile: id } = one
     if (agent?.connected) {

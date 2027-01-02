@@ -15,6 +15,7 @@ export type RouteDecision = 'rule' | 'session' | 'default'
 
 /** Of an agent that has a profile; `AgentState.route`. */
 export interface AgentRouteState {
+  /** `folder` and `short` are only to be read, as in `ProfileWaiting`. */
   folder: string
   short: string
   profile: string
@@ -39,20 +40,29 @@ export type WaitingWhy =
   | 'too-wide'
   /** The program also says it works elsewhere: see `also`. */
   | 'folders-differ'
+  /** The folder could not be checked, as with a disk that does not answer in time. */
+  | 'unchecked'
 
-/** One card: a folder, or "no project folder", with every connection that waits on it. */
+/**
+ * One card: a folder, or "no project folder", with every connection that waits on it. Its folders
+ * and names are only to be read: cut when long, with what hides in them shown as its code.
+ */
 export interface ProfileWaiting {
   id: string
   /** Null: the program says no project folder, and "remember" sets the row for those. */
   folder: string | null
   short: string | null
   agents: WaitingAgent[]
-  /** Other folders the program says it works in. */
+  /** Other folders the programs say they work in; a few at most. */
   also: string[]
   why: WaitingWhy
   /** False after "Not now": no card, and `choose` asks again. */
   asking: boolean
-  /** False for a folder that cannot be resolved: only `session` answers it. */
+  /**
+   * False when no rule can settle it: the folder cannot be resolved, or every program on the card
+   * says it works elsewhere too. Only `session` answers it then. A `remember` lets in the agents
+   * whose doubt the rule settles, and the others stay on the card.
+   */
   canRemember: boolean
 }
 
@@ -75,8 +85,12 @@ export type RoutingRequest =
 export type RoutingResult =
   /** `offer`: as in `ProjectChange`, for "use the same access as Default". */
   | { ok: true; offer: Extract<ProjectChange, { ok: true }>['offer'] }
-  /** `gone`: what was answered is not there any more. */
-  | { ok: false; error: ProjectError | 'gone' }
+  /**
+   * `gone`: what was answered is not there any more. `folder-in-doubt`: the program also works
+   * elsewhere, so no rule is saved. `restart-session`: that agent's program is from before it
+   * could be moved, and moves once it is restarted.
+   */
+  | { ok: false; error: ProjectError | 'gone' | 'folder-in-doubt' | 'restart-session' }
   /** Nothing was written: show `replaces`, and send the answer again with them. */
   | Extract<ProjectChange, { error: 'replaces-differ' }>
 

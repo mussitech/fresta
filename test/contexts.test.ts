@@ -16,9 +16,12 @@ import {
   AppContext,
   DEFAULT_PROFILE_ID,
   type AgentSocketHandlers,
+  type ManagedProfile,
   type UpdatesLike,
 } from '../src/main/app-context.ts'
+import type { RoutingHost } from '../src/main/routing-host.ts'
 import type { AgentSession } from '../src/main/agents/server.ts'
+import { answerRoute } from '../src/main/route-query.ts'
 import { Downloads, type DownloadSession, type LiveDownload } from '../src/main/downloads.ts'
 import { History } from '../src/main/history.ts'
 import { language, texts } from '../src/main/language.ts'
@@ -33,6 +36,20 @@ const cipher: Cipher = {
   encrypt: (text) => Promise.resolve(Buffer.from(Buffer.from(text).map((byte) => byte ^ 0x5a))),
   decrypt: (data) => Promise.resolve(Buffer.from(data.map((byte) => byte ^ 0x5a)).toString()),
 }
+
+/** Routing with no project rule saved: every agent goes to Default. */
+const noRules = <P extends ManagedProfile>(appCtx: AppContext<P>): RoutingHost<P> => ({
+  rules: () => ({ state: 'off' }),
+  rulesVersion: () => 0,
+  profileOf: () => null,
+  downloadFolders: () => [],
+  route: (query) => Promise.resolve(answerRoute(query)),
+  open: (id) => appCtx.getProfile(id) ?? null,
+  remember: () => ({ ok: false, error: 'not-saved', folder: null }),
+  needsPerson: () => undefined,
+  canAsk: false,
+  onChange: () => undefined,
+})
 
 interface FakeSession extends PermissionSessionLike<FakePage>, DownloadSession {
   clearData: () => Promise<void>
@@ -328,11 +345,14 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   appCtx.registerProfile(profileA)
   appCtx.registerProfile(profileB)
 
-  appCtx.startAgentSocket({
-    call: () => Promise.resolve({ content: [] }),
-    onArrive: () => undefined,
-    onLeave: () => undefined,
-  })
+  appCtx.startAgentSocket(
+    {
+      call: () => Promise.resolve({ content: [] }),
+      onArrive: () => undefined,
+      onLeave: () => undefined,
+    },
+    noRules(appCtx),
+  )
 
   // Vault and PasswordViewer 30s grace window are strictly isolated per profile.
   const loginA = await profileA.vault.save({
@@ -868,7 +888,7 @@ void test('an agent reaches only the profile that has it, and none once that one
     onArrive: () => undefined,
     onLeave: () => undefined,
   }
-  appCtx.startAgentSocket(handlers)
+  appCtx.startAgentSocket(handlers, noRules(appCtx))
 
   const mine = hello?.('claude-code', '/shop')
   assert.ok(mine)
@@ -879,6 +899,13 @@ void test('an agent reaches only the profile that has it, and none once that one
   assert.notEqual(theirs.id, agent.id)
   assert.deepEqual([own.agents.all(), work.agents.all()], [[agent], [theirs]])
   assert.equal(work.agents.get(agent.id), undefined)
+  // Nor is it told of, or may send without a question, what an agent of another one downloaded.
+  const file = join(workDir, 'statement.csv')
+  writeFileSync(file, 'a,b')
+  agent.addDownload(file, true)
+  assert.equal(theirs.takeDownload(), undefined)
+  assert.equal(await theirs.downloadStamp(file), undefined)
+  assert.notEqual(await agent.downloadStamp(file), undefined)
   await mine.call('list_tabs', {})
   assert.deepEqual(reached, [DEFAULT_PROFILE_ID])
 

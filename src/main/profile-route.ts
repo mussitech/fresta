@@ -52,6 +52,35 @@ export function realFolder(path: string, from: string): RealFolder {
   return place.kind === 'there' || place.kind === 'gone' ? { kind: 'gone' } : place
 }
 
+/** The folder that counts as the project; null for a program with none. */
+export const reportedProject = (folder: string, sharesProcess: boolean): string | null =>
+  sharesProcess || folder === '/' ? null : folder
+
+export interface Project {
+  /** The real folder; the reported one when it cannot be resolved; null for none. */
+  readonly folder: string | null
+  readonly resolved: boolean
+}
+
+export function projectOf(reported: string, sharesProcess: boolean): Project {
+  const folder = reportedProject(reported, sharesProcess)
+  if (folder === null) return { folder, resolved: true }
+  // Never from the reported folder itself: that would let it name the share that is reached.
+  const place = realFolder(folder, homedir())
+  if (place.kind !== 'folder') return { folder, resolved: false }
+  return { folder: place.path === '/' ? null : place.path, resolved: true }
+}
+
+/**
+ * Whether a rule's folder now leads to one of these, so that both would decide for it. A link
+ * that is not followed leads as far as it is known to.
+ */
+export function leadsTo(folder: string, places: ReadonlySet<string>): boolean {
+  const place = realFolder(folder, folder)
+  if (place.kind === 'gone') return false
+  return places.has(place.kind === 'folder' ? place.path : place.reached)
+}
+
 const segments = (path: string): string[] => path.split(sep).filter((part) => part !== '')
 
 function within(path: string, parent: string): boolean {
@@ -198,19 +227,20 @@ function routeReal(
   return matchFolder(rules, real, worktree, request)
 }
 
-export function routeAgent(request: RouteRequest): Route {
-  const { stored, folder, sharesProcess } = request
+/** `project`: as `projectOf`, for a caller that has already asked. */
+export function routeAgent(
+  request: RouteRequest,
+  project = (): Project => projectOf(request.folder, request.sharesProcess),
+): Route {
+  const { stored, folder } = request
   if (stored.state === 'off') return { kind: 'off' }
   if (stored.state !== 'ok') return ASK
   try {
-    if (sharesProcess) return noProjectRoute(request)
-    // Never from the reported folder itself: that would let it name the share that is reached.
-    const place = realFolder(folder, homedir())
-    if (place.kind !== 'folder') return ASK
-    const real = place.path
-    // Every rule, on any disk: one whose folder is now a link may lead to this one.
-    // shortcut: a rule on a share that is away can hold this call; move it off the main thread
-    // if that happens.
+    const { folder: real, resolved } = project()
+    if (real === null) return noProjectRoute(request)
+    if (!resolved) return ASK
+    // Every rule, on any disk: one whose folder is now a link may lead to this one. A share that
+    // is away can hold this, so routing asks from a thread of its own.
     const found = (): Found[] => stored.rules.rules.map((rule) => find(rule, real))
     return routeReal(found, real, resolve(folder), request)
   } catch {

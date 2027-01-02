@@ -413,7 +413,7 @@ export const isToolName = (name: string): name is ToolName => Object.hasOwn(TOOL
 export const INSTRUCTIONS = `Fresta is a real desktop browser that you drive in the background: you never take the person's mouse, keyboard or focus, and they can watch you.
 Work like this: open_tab, read_page, act by [ref] (click, type_text, select_option, drag, press_key), and read_page again after the page changes. Prefer read_page to screenshot.
 read_page focuses on an open modal automatically (pass scope: "page" for the background, or include_urls: true to see link paths inline). Use select_option on lists; on a combobox (pick from list), type to filter, then read_page and click an option. After submitting a form or modal, check that no [ALERT] or invalid error appeared and the modal closed before moving on.
-Stay in the same tab from one request to the next: it stays yours, even if you leave and come back (list_tabs shows it). Open another only when you need both pages at once, and close the ones you no longer need. If the person should have the page afterwards (a result, a draft, a cart to pay), call keep_tab instead.
+Stay in the same tab from one request to the next: it stays yours while your program keeps running (list_tabs shows it). A restarted session is a new agent, without the tabs from before. Open another only when you need both pages at once, and close the ones you no longer need. If the person should have the page afterwards (a result, a draft, a cart to pay), call keep_tab instead.
 Use say for short updates the person will care about. To sign in, call list_logins and then login: the browser types the password, not you, and the person decided which accounts you may use. To test a site as one or more users, open each user's tab with a session of its own: signing in on an ordinary tab also changes who the person is signed in as, in all their tabs. If the account is missing, call request_login. When the person asks you to create an account or to change a password, call set_password (the browser makes the password up, types it and saves it, so you never see or handle it), submit the form, read the page and call confirm_password. To test with several accounts at once, open one tab per account with open_tab and its "as".
 When the person asks you to get a code from their email, open the message as any site, then call fill_code, and again with pick: the browser types the code, not you. Do so only when the message is from the site that asks and about this sign-in.
 When only a person can continue (SMS code, captcha, a message you cannot open), use ask_human instead of giving up; never ask them to send you a password.
@@ -440,6 +440,10 @@ export const PROFILE_NOT_CHOSEN =
   'The person has not chosen yet which browser profile this project uses. Do not retry in a loop, and do not use another browser: ask them to choose it in Fresta, then call again.'
 export const PROFILE_CHOICE_DECLINED =
   'The person did not give this session a browser profile. Do not retry, and do not use another browser: tell them what you needed it for. They can choose one in the agents panel of Fresta.'
+export const PROFILE_QUEUE_FULL =
+  'Too many agents already wait for a browser profile in Fresta, so this one has no card. Do not retry in a loop, and do not use another browser: ask the person to answer the waiting ones, then call again.'
+export const CALL_FAILED =
+  'Fresta could not do this: something failed inside the browser. Check with list_tabs before you try again.'
 export const PROFILE_MOVED =
   'The person moved this agent to another browser profile, or deleted the one it was in. Call the tool again: its tabs from before are not yours any more.'
 

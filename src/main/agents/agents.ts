@@ -5,8 +5,8 @@ import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { readingLeft } from '../../shared/hud.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
-import { cleanName } from '../../shared/profiles.ts'
 import { shortFolder } from '../short-folder.ts'
+import { shownPath, shownSession } from '../shown-text.ts'
 import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
@@ -38,7 +38,9 @@ export class Agent {
   readonly client: string
   #connected = true
   /** What a connection has to show to be this agent again; none once it was moved. */
-  #returnKey: string | undefined
+  returnKey: string | undefined
+  /** Whether it ever made a call here: one given back is then never taken for a new one. */
+  hasWorked = false
   readonly #onChange: () => void
   readonly #entries: AgentEntry[] = []
   readonly #downloads: string[] = []
@@ -89,7 +91,7 @@ export class Agent {
     this.folder = folder
     this.color = color
     this.client = client
-    this.#returnKey = returnKey
+    this.returnKey = returnKey
     this.#onChange = onChange
   }
 
@@ -97,7 +99,7 @@ export class Agent {
     return {
       id: this.id,
       name: this.name,
-      project: basename(this.folder).slice(0, 60),
+      project: shownPath(basename(this.folder)).slice(0, 60),
       session: this.#session,
       color: this.color,
       connected: this.connected,
@@ -107,14 +109,6 @@ export class Agent {
       doing: this.#doing,
       entries: [...this.#entries],
     }
-  }
-
-  get returnKey(): string | undefined {
-    return this.#returnKey
-  }
-
-  forbidReturn(): void {
-    this.#returnKey = undefined
   }
 
   get connected(): boolean {
@@ -201,7 +195,7 @@ export class Agent {
   }
 
   setSession(name: string | null): void {
-    this.#session = name === null ? null : cleanName(name, 60)
+    this.#session = shownSession(name)
     this.#changed()
   }
 

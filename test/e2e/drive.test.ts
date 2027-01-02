@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, readdir, readFile } from 'node:fs/promises'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { type RequestListener, type ServerResponse } from 'node:http'
-import { createHash, randomBytes, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { createServer as createSecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -201,6 +201,43 @@ void test(
     await call('type_text', { ref: refOf(page, 'Name'), text: 'Ada' })
     await call('click', { ref: refOf(page, 'Greet') })
     assert.match(await call('read_page'), /Hello Ada/)
+  },
+)
+
+/** The real worker of the packaged app matches the folder: with no one to ask, a miss fails. */
+void test(
+  'an agent works in the profile that a saved rule gives its folder',
+  { timeout: 90_000 },
+  async (context) => {
+    const key = randomUUID()
+    const { call, profile, origin } = await startBrowser(
+      context,
+      (_, response) => {
+        response.setHeader('content-type', 'text/html').end(PAGE)
+      },
+      {
+        prepare: async (data) => {
+          const project = realpathSync.native(await mkdtemp(join(tmpdir(), 'fresta-project-')))
+          const work = join(data, 'profiles', 'work')
+          await mkdir(work, { recursive: true })
+          await writeFile(join(work, 'rules-key'), key)
+          const rules = [{ folder: project, profile: key, inside: false }]
+          await writeFile(
+            join(data, 'agent-profiles.json'),
+            JSON.stringify({ version: 1, noProject: null, rules }),
+          )
+          await writeFile(join(data, 'agent-profiles.on'), '')
+          return project
+        },
+      },
+    )
+    await call('open_tab', { url: origin })
+    const visited = async (id: string): Promise<boolean> => {
+      const history = join(profile, 'profiles', id, 'history.json')
+      return existsSync(history) && (await readFile(history, 'utf8')).includes(origin)
+    }
+    await waitFor(context.signal, 'the visit in the history of Work', () => visited('work'))
+    assert.equal(await visited('default'), false)
   },
 )
 

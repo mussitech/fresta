@@ -9,7 +9,7 @@ import {
   type AppSettings,
 } from '../shared/settings.ts'
 import type { UpdateState } from '../shared/types.ts'
-import { AgentRouter, type AgentSocketHandlers, type RoutingHost } from './agent-router.ts'
+import { AgentRouter } from './agent-router.ts'
 import { socketPathFor } from './agents/address.ts'
 import { AgentList, type Agents } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
@@ -17,8 +17,7 @@ import { markAllWaitingNow } from './agents/quarantine.ts'
 import { listenForAgents } from './agents/server.ts'
 import { bindLanguageSource } from './language.ts'
 import type { ProfileContext } from './profile-context.ts'
-import { readProfileRules } from './profile-rules.ts'
-import { answerRoute } from './route-query.ts'
+import type { AgentSocketHandlers, RoutingHost } from './routing-host.ts'
 import { readAppSettings, writeAppSettings } from './settings-file.ts'
 
 export { DEFAULT_PROFILE_ID }
@@ -314,35 +313,15 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
 
   /**
    * Starts listening on the MCP agent socket (`agents.sock`). Which profile each agent works in is
-   * the router's to say; with no `routing`, there are no project rules to go by.
+   * the router's to say.
    */
-  startAgentSocket(
-    handlers: AgentSocketHandlers<P>,
-    routing: Partial<RoutingHost<P>> = {},
-  ): () => void {
+  startAgentSocket(handlers: AgentSocketHandlers<P>, routing: RoutingHost<P>): () => void {
     if (this.#disposed) throw new Error('AppContext is disposed')
     if (!this.#profiles.has(DEFAULT_PROFILE_ID)) {
       throw new Error('The default profile must be registered before the agent socket starts')
     }
     this.#stopAgentSocket()
-    const router = new AgentRouter<P>(
-      {
-        rules: () => readProfileRules(this.userDataDir),
-        rulesVersion: () => 0,
-        profileOf: () => null,
-        downloadFolders: () => [],
-        route: (query) => Promise.resolve(answerRoute(query)),
-        open: (id) => {
-          const profile = this.#profiles.get(id)
-          return profile && !profile.disposed ? profile : null
-        },
-        remember: () => ({ ok: false, error: 'not-saved', folder: null }),
-        canAsk: false,
-        onChange: () => undefined,
-        ...routing,
-      },
-      handlers,
-    )
+    const router = new AgentRouter<P>(routing, handlers)
     const stop = this.#listenAgents(this.socketPath, (hello, link) => router.connect(hello, link))
     this.#router = router
     const teardown = (): void => {

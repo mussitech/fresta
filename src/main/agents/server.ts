@@ -3,12 +3,14 @@ import { createServer, type Server, type Socket } from 'node:net'
 import { dirname } from 'node:path'
 import { onMessages } from '../../shared/lines.ts'
 import {
+  CALL_FAILED,
   refusal,
   TO_BROWSER,
   type FromBrowser,
   type ToBrowser,
   type ToolResult,
 } from '../../shared/tools.ts'
+import { codeOf } from '../error-code.ts'
 import { newAddress } from './address.ts'
 
 const isWindows = process.platform === 'win32'
@@ -115,9 +117,15 @@ export function listenForAgents(
       }
       const { id } = message
       asked.add(id)
-      void session.call(message.tool, message.input).then((result) => {
-        answer(id, result)
-      })
+      void session.call(message.tool, message.input).then(
+        (result) => {
+          answer(id, result)
+        },
+        (error: unknown) => {
+          console.error('An agent call failed:', codeOf(error))
+          answer(id, refusal(CALL_FAILED))
+        },
+      )
     })
   }
 

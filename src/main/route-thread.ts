@@ -1,22 +1,20 @@
 // Asks the matcher in a thread of its own: a rule, or a folder, on a share that is away can hold a
 // disk call for minutes.
 import { Worker } from 'node:worker_threads'
-import type { RouteAnswer, RouteQuery } from './route-query.ts'
+import { codeOf } from './error-code.ts'
+import { unchecked, type RouteAnswer, type RouteQuery } from './route-query.ts'
 
 const LIMIT = 5_000
+const AT_ONCE = 4
 
-export function routeOffThread(script: string, query: RouteQuery): Promise<RouteAnswer> {
+let running = 0
+const queue: (() => void)[] = []
+
+function ask(script: string, query: RouteQuery): Promise<RouteAnswer> {
   const worker = new Worker(script, { workerData: query })
-  const unsure: RouteAnswer = {
-    route: { kind: 'ask' },
-    ruled: 'ask',
-    folder: query.sharesProcess ? null : query.folder,
-    resolved: false,
-    also: [],
-  }
   return new Promise<RouteAnswer>((resolve) => {
     const timer = setTimeout(() => {
-      done(unsure)
+      done(unchecked(query))
     }, LIMIT)
     const done = (answer: RouteAnswer): void => {
       clearTimeout(timer)
@@ -27,11 +25,29 @@ export function routeOffThread(script: string, query: RouteQuery): Promise<Route
       done(answer)
     })
     worker.once('error', (error) => {
-      console.error('The project folder could not be matched:', error)
-      done(unsure)
+      console.error('The project folder could not be matched:', codeOf(error))
+      done(unchecked(query))
     })
     worker.once('exit', () => {
-      done(unsure)
+      done(unchecked(query))
     })
   })
+}
+
+/** At most a few threads at once; the rest wait their turn. Every question gets an answer. */
+export async function routeOffThread(script: string, query: RouteQuery): Promise<RouteAnswer> {
+  if (running < AT_ONCE) running += 1
+  else await new Promise<void>((resolve) => queue.push(resolve))
+  try {
+    return await ask(script, query)
+  } catch (error: unknown) {
+    console.error('The project folder could not be matched:', codeOf(error))
+    return unchecked(query)
+  } finally {
+    // shortcut: the turn passes on once there is an answer, though a thread stuck in a disk call
+    // may live on; count the stuck ones if that ever piles up.
+    const next = queue.shift()
+    if (next) next()
+    else running -= 1
+  }
 }
