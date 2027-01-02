@@ -3,10 +3,11 @@
 // whole segments, on their real form.
 import { realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import { codeOf } from './error-code.ts'
-import { linkedWorktree } from './git-worktree.ts'
+import { linkedWorktree, type Worktree } from './git-worktree.ts'
 import type { ProfileRule, StoredRules } from './profile-rules.ts'
+import { lstatOrNull } from './profiles.ts'
 
 export type Route =
   /** No rule was ever saved: the caller does what it did before there were rules. */
@@ -55,12 +56,27 @@ function within(path: string, parent: string): boolean {
 
 const isRoot = (folder: string): boolean => dirname(folder) === folder
 
+/** The disk or share that a path is on, as far as its text says. */
+function volumeOf(path: string): string {
+  // shortcut: knows only the usual places of mounted disks; a share mounted elsewhere counts as
+  // the system disk and is still asked of the disk. Read the table of mounts when that shows.
+  const top = MOUNTS[process.platform]?.find((place) => path !== place && within(path, place))
+  if (top === undefined) return parse(path).root.toLowerCase()
+  // Under `media` a folder of each user holds their disks.
+  const below = segments(top).length + (top.endsWith('media') ? 2 : 1)
+  return join(sep, ...segments(path).slice(0, below))
+}
+
 /**
  * Whether a rule on this folder may cover what is inside it: not a whole disk, nor the home,
  * downloads or temporary folders, nor any folder that holds one of them.
  */
 export function mayCoverInside(folder: string, downloadFolders: readonly string[]): boolean {
   if (isRoot(folder)) return false
+  // The folder that holds the disks of one user, whether any is mounted or not.
+  if (process.platform === 'linux' && ['/media', '/run/media'].includes(dirname(folder))) {
+    return false
+  }
   try {
     // Another device than its parent: the top of a volume.
     if (statSync(folder).dev !== statSync(dirname(folder)).dev) return false
@@ -124,13 +140,18 @@ function leadsNowhereElse(path: string): boolean {
       return realpathSync.native(probe) === probe
     } catch (error: unknown) {
       if (codeOf(error) !== 'ENOENT' && codeOf(error) !== 'ENOTDIR') throw error
-      if (isRoot(probe)) return false
+      // Something is there and leads nowhere: a broken link.
+      if (lstatOrNull(probe) !== null || isRoot(probe)) return false
     }
   }
 }
 
-function matchFolder(found: readonly Found[], folder: string, request: RouteRequest): Route {
-  const worktree = linkedWorktree(folder)
+function matchFolder(
+  found: readonly Found[],
+  folder: string,
+  worktree: Worktree | null,
+  request: RouteRequest,
+): Route {
   if (worktree === null) return closest(found, folder, request) ?? ASK
   const { root, main } = worktree
   const own = found.filter((one) => isSetUnder(one, root))
@@ -158,14 +179,21 @@ export function routeAgent(request: RouteRequest): Route {
     if (sharesProcess) return noProjectRoute()
     const real = realFolder(folder)
     if (real === null) return ASK
-    if (isRoot(real)) return noProjectRoute()
-    const found = rules.map((rule) => ({ rule, real: realFolder(rule.folder) }))
-    // Reached through a link from where a rule no longer holds: that rule may have meant it.
+    // The top of a Windows drive or share is a folder like any other.
+    if (real === '/') return noProjectRoute()
+    const worktree = linkedWorktree(real)
     const named = resolve(folder)
+    // A rule on a disk or share that none of these is on is left alone: it may be away, and asking
+    // the disk for it would stall the browser. The system disk is always asked.
+    const near = new Set([homedir(), named, real, worktree?.main ?? real].map(volumeOf))
+    const found = rules
+      .filter((rule) => near.has(volumeOf(rule.folder)))
+      .map((rule) => ({ rule, real: realFolder(rule.folder) }))
+    // Reached through a link from where a rule no longer holds: that rule may have meant it.
     if (named !== real && found.some((one) => isBroken(one) && within(named, one.rule.folder))) {
       return ASK
     }
-    return matchFolder(found, real, request)
+    return matchFolder(found, real, worktree, request)
   } catch {
     return ASK
   }

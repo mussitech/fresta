@@ -12,9 +12,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, parse } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, parse, win32 } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { pointedAt } from '../src/main/git-worktree.ts'
 import { mayCoverInside, routeAgent } from '../src/main/profile-route.ts'
 import {
   readProfileRules,
@@ -72,7 +73,11 @@ const linkFolder = (target: string, path: string): void => {
 
 const git = (cwd: string, ...args: string[]): void => {
   const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-  execFileSync('git', [...identity, ...args], { cwd, stdio: 'ignore' })
+  // A hook sets GIT_DIR and others, which would point these calls at the caller's repository.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+  )
+  execFileSync('git', [...identity, ...args], { cwd, env, stdio: 'ignore' })
 }
 
 function repository(path: string): string {
@@ -120,13 +125,15 @@ void test('the closest rule decides, by whole segments, and never gives way to o
 void test('programs sharing a process and the disk root use only the row without a folder', (t) => {
   const { dir, save, route, root } = workspace(t)
   const app = dir('app')
+  const top = parse(root).root
   save([covering(app, 'app')])
   assert.equal(route(app, true), 'ask', 'an empty row asks')
-  assert.equal(route(parse(root).root), 'ask')
+  assert.equal(route(top), 'ask')
 
   save([covering(app, 'app')], 'loose')
   assert.equal(route(app, true), 'loose')
-  assert.equal(route(parse(root).root), 'loose')
+  // Only `/` is that row by folder, never the top of a Windows drive.
+  assert.equal(route(top), top === '/' ? 'loose' : 'ask')
   assert.equal(route(dir('other')), 'ask', 'a real folder never falls in that row')
 })
 
@@ -167,7 +174,8 @@ void test('covering everything inside is refused for wide folders', (t) => {
   const { dir, save, route, root } = workspace(t)
   const downloads = join(root, 'downloads', 'fresta')
   mkdirSync(downloads, { recursive: true })
-  for (const wide of [parse(root).root, realpathSync.native(tmpdir()), root, downloads]) {
+  const places = [parse(root).root, homedir(), tmpdir(), root, downloads]
+  for (const wide of places.map((place) => realpathSync.native(place))) {
     assert.equal(mayCoverInside(wide, [downloads]), false, wide)
   }
   assert.equal(mayCoverInside(dir('work'), [downloads]), true)
@@ -211,6 +219,11 @@ void test('a worktree takes its own rule, then the main repository, then what is
   assert.equal(route(linked), 'app', 'a covered parent does not come before the main repository')
   save([covering(moved, 'disk')])
   assert.equal(route(linked), 'disk')
+
+  rmSync(join(main, 'packages'), { recursive: true })
+  linkFolder(join(main, 'nowhere'), join(main, 'packages'))
+  save([covering(parent, 'around')])
+  assert.equal(route(deep), 'ask', 'a broken link on the way in the main repository')
 })
 
 void test('what only looks like a worktree is an ordinary folder', (t) => {
@@ -220,6 +233,8 @@ void test('what only looks like a worktree is an ordinary folder', (t) => {
   const tree = addWorktree(main, join(parent, 'wt'))
   save([covering(parent, 'around'), covering(main, 'app')])
   assert.equal(route(tree), 'app')
+  const nested = repository(dir('elsewhere', 'wt', 'vendor'))
+  assert.equal(route(nested), 'ask', 'a repository nested in a worktree')
   const pointer = readFileSync(join(tree, '.git'), 'utf8')
 
   const forged = dir('elsewhere', 'forged')
@@ -241,6 +256,23 @@ void test('what only looks like a worktree is an ordinary folder', (t) => {
   const back = join(main, '.git', 'worktrees', 'wt', 'gitdir')
   writeFileSync(back, `${join(stale, '.git')}\n`)
   assert.equal(route(stale), 'app', 'named back again')
+})
+
+void test('a pointer to a network, device or other disk is refused before it is opened', () => {
+  const at = (folder: string, pointer: string): string => pointedAt(folder, folder, pointer, win32)
+  const refused = [
+    '\\\\host\\share\\x',
+    '//host/share/x',
+    '\\/host/share/x',
+    '\\\\?\\UNC\\host\\share\\x',
+    '//?/C:/x',
+    '\\\\.\\pipe\\x',
+    'D:/x',
+  ]
+  for (const pointer of refused) assert.throws(() => at('C:\\repo', pointer), pointer)
+  assert.throws(() => at('\\\\host\\share\\repo', '\\\\other\\share\\x'))
+  assert.equal(at('C:\\repo', 'c:/main/.git'), 'c:\\main\\.git')
+  assert.equal(at('\\\\host\\share\\repo', '../main'), '\\\\host\\share\\main')
 })
 
 void test('routing stays on once a rule was saved, and anything unreadable asks', (t) => {

@@ -1,14 +1,28 @@
 // The file that says which browser profile an agent's folder belongs to, and its marker.
 // Any doubt about what is on disk reads as "damaged", which the matcher answers with "ask".
-import { lstatSync, readFileSync, renameSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+} from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isRecord } from '../shared/is-record.ts'
 import { codeOf } from './error-code.ts'
-import { writeFileAtomic } from './profiles.ts'
+import { lstatOrNull, writeFileAtomic } from './profiles.ts'
 
 export const RULES_FILE_NAME = 'agent-profiles.json'
 /** Present from the first rule on: without the file, routing still stays on. */
 export const RULES_MARKER_NAME = 'agent-profiles.on'
+
+/** Far above what any number of rules made by hand takes. */
+const LARGEST_RULES = 1024 * 1024
+
+// A link put in its place is not followed, and a pipe does not make this wait. Windows has neither.
+const AS_IT_IS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
 export interface ProfileRule {
   /** The real path of the folder, as `realFolder` answered when the rule was made. */
@@ -72,10 +86,23 @@ function mayExist(path: string): boolean {
   }
 }
 
+/** The text of a small regular file, not reached through a link; null for anything else. */
+export function readSmallFile(path: string, largest: number): string | null {
+  // Looked at first for Windows, where opening follows a link.
+  if (!lstatOrNull(path)?.isFile()) return null
+  const file = openSync(path, AS_IT_IS)
+  try {
+    const status = fstatSync(file)
+    return status.isFile() && status.size <= largest ? readFileSync(file, 'utf8') : null
+  } finally {
+    closeSync(file)
+  }
+}
+
 function parseFile(path: string): ProfileRules | null {
   try {
-    if (!lstatSync(path).isFile()) return null
-    return parseRules(JSON.parse(readFileSync(path, 'utf8')))
+    const text = readSmallFile(path, LARGEST_RULES)
+    return text === null ? null : parseRules(JSON.parse(text))
   } catch {
     return null
   }
