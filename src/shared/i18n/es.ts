@@ -188,6 +188,7 @@ export const es: Texts = {
       `${path} tiene un formato que este navegador no conoce, así que no se modificó`,
   },
   settings: {
+    projects: 'Proyectos',
     library: 'Biblioteca',
     browser: 'Navegador',
     privacy: 'Privacidad',
@@ -294,6 +295,99 @@ export const es: Texts = {
     alertSoundHint: 'Reproduce un aviso suave una vez cuando un agente necesite tu ayuda.',
     alertSoundQuietHint: 'Desactivado mientras el modo Silencioso esté seleccionado.',
   },
+  projects: {
+    intro: 'Qué perfil usan los agentes de cada carpeta.',
+    sameEverywhere: 'La misma lista en todos los perfiles.',
+    add: 'Añadir carpetas',
+    allDefault: 'Todos los agentes usan Default',
+    allDefaultHint: 'Añade una carpeta para dar a un proyecto su propio perfil.',
+    noFolders: 'Ninguna carpeta',
+    noFoldersHint: 'Los agentes preguntan qué perfil usar.',
+    damaged: 'No se puede leer la lista de proyectos.',
+    damagedHint:
+      'Los agentes preguntan qué perfil usar. Tu próximo cambio guarda una copia del archivo antiguo y empieza una lista nueva.',
+    limit:
+      'Las carpetas evitan confusiones, pero no son un candado: un programa de este equipo puede indicar otra carpeta.',
+    covers: 'Qué carpetas',
+    onlyThis: 'Solo esta carpeta',
+    inside: 'Todo lo de dentro',
+    coversFor: (folder: string): string => `Qué carpetas: ${folder}`,
+    profile: 'Perfil',
+    profileFor: (folder: string): string => `Perfil de ${folder}`,
+    choose: 'Elige un perfil',
+    coversInside: (count: number): string =>
+      count === 1
+        ? 'También vale para los proyectos que crees dentro de ella después.'
+        : 'También vale para los proyectos que crees dentro de ellas después.',
+    coversWorktrees: (count: number): string =>
+      count === 1
+        ? 'Los worktrees de este proyecto también entran.'
+        : 'Los worktrees de estos proyectos también entran.',
+    oneAnswer: (count: number): string => `Una respuesta para las ${count}.`,
+    wide: '“Todo lo de dentro” está desactivado aquí: mandaría todos los proyectos, y todo lo que descargas, a un solo perfil. Vale para tu carpeta personal, un disco entero, Descargas, las carpetas temporales y las que las contienen.',
+    problem: {
+      'folder-gone': 'Carpeta no encontrada. Cancela y elige de nuevo.',
+      'folder-refused': 'Fresta no usa este tipo de carpeta. Cancela y elige de nuevo.',
+      'folder-unreadable': 'Fresta no puede leer esta carpeta. Cancela y elige de nuevo.',
+    },
+    addAction: 'Añadir',
+    gone: 'Carpeta no encontrada. Si vuelve, Fresta pregunta.',
+    refused: 'Fresta no usa este tipo de carpeta. Se pregunta a los agentes de aquí.',
+    unreadable: 'Fresta no puede leer esta carpeta. Se pregunta a los agentes de aquí.',
+    profileGone: 'Su perfil se eliminó. Se pregunta a los agentes de aquí.',
+    unavailable: (name: string): string =>
+      `No se puede abrir ${name}. Se pregunta a los agentes de aquí.`,
+    movedFrom: 'Ahora lleva a ',
+    movedTo: '. Desactivada hasta que confirmes.',
+    useNewPlace: 'Usar la nueva ubicación',
+    remove: (folder: string): string => `Quitar ${folder}`,
+    removed: 'Quitada. Se vuelve a preguntar a los agentes de aquí.',
+    removedFollows: (folder: string): string => `Quitada. Ahora sigue ${folder}.`,
+    removedOnly: 'Quitada.',
+    noProject: 'Agentes sin carpeta de proyecto',
+    noProjectHint: 'Cursor, Claude Desktop y otros que no dicen dónde trabajan.',
+    askEach: 'Preguntar siempre',
+    noProjectGone: 'El perfil elegido se eliminó. Se pregunta a estos agentes.',
+    noProjectUnavailable: (name: string): string =>
+      `No se puede abrir ${name}. Se pregunta a estos agentes.`,
+    failed: {
+      list: 'No se pudo leer la lista de proyectos.',
+      pick: 'No se pudo abrir el selector de carpetas. Inténtalo de nuevo.',
+      add: (count: number): string =>
+        count === 1 ? 'No se pudo guardar esta carpeta.' : 'No se pudieron guardar estas carpetas.',
+      change: 'No se pudo cambiar esta regla.',
+      remove: 'No se pudo quitar esta carpeta.',
+      place: 'No se pudo usar la nueva ubicación.',
+      noProject: 'No se pudo cambiar esto.',
+      copy: (name: string): string =>
+        `No se pudo copiar el acceso de Default a ${name}. Nada cambió. Inténtalo de nuevo.`,
+    },
+    reasons: {
+      'too-wide': '“Todo lo de dentro” no está permitido para esta carpeta.',
+      'folder-gone': 'No se encontró la carpeta.',
+      'folder-refused': 'Fresta no usa este tipo de carpeta.',
+      'folder-unreadable': 'Fresta no puede leer esta carpeta.',
+      'unknown-profile': 'Ese perfil ya no existe.',
+      'profile-unavailable': 'No se puede abrir ese perfil.',
+      'unknown-rule': 'Esta carpeta ya no está en la lista.',
+      'already-listed': 'La nueva ubicación ya está en la lista.',
+      'place-changed': 'La carpeta ahora lleva a otro sitio.',
+      'not-saved': 'Nada cambió. Inténtalo de nuevo.',
+    },
+    firstTitle: 'Qué pueden hacer sus agentes',
+    firstAsks: (name: string): string =>
+      `Esta es la primera carpeta de ${name}. Pregunta antes de cada una de estas acciones, así que un agente que trabaja solo se detiene y espera.`,
+    firstDiffers: (name: string): string =>
+      `Esta es la primera regla de ${name}. Puede que sus agentes no puedan hacer lo mismo que los de Default.`,
+    changed: 'Esto cambió mientras lo mirabas. Revísalo y elige de nuevo.',
+    now: (name: string): string => `${name} ahora`,
+    defaultColumn: 'Default',
+    copiedOnce: 'Se copia una vez. “Siempre en este sitio” no se copia.',
+    keep: (name: string): string => `Dejar ${name} como está`,
+    sameAsDefault: 'Usar lo mismo que Default',
+    done: (name: string): string => `${name} ahora tiene el mismo acceso que Default.`,
+    doneHint: (name: string): string => `Cámbialo en Configuración, Agentes de ${name}.`,
+  },
   bookmarks: {
     intro: 'Páginas para volver a encontrar. Las primeras también están en cada nueva pestaña.',
     empty: 'Aún no hay nada aquí',
@@ -363,10 +457,9 @@ export const es: Texts = {
     intro: 'Separa trabajo, personal y clientes, cada uno con sus pestañas, cuentas y cookies.',
     editIntro: 'Nombre, color y foto.',
     defaultBadge: 'Predeterminado',
-    defaultAgentsBadge: 'Predeterminado · Agentes',
     isolatedBadge: 'Aislado',
     currentBadge: 'Actual',
-    agentsNote: 'Los agentes de IA se conectan a este perfil',
+    agentsNote: 'Todos los agentes usan este perfil hasta que añadas carpetas de proyecto',
     isolatedNote: 'Cuentas, cookies, pestañas e historial separados',
     windowCount: (count) =>
       count === 0

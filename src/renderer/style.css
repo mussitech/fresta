@@ -37,6 +37,8 @@
 @import './segments.css';
 @import './secret-input.css';
 @import './settings/agents/choices.css';
+@import './profile-picker.css';
+@import './settings/agents/projects/projects.css';
 @import './settings/accounts/set-aside.css';
 @import './settings/accounts/access.css';
 @import './made-by.css';

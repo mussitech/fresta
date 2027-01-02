@@ -15,7 +15,7 @@ export interface Removal<T> {
 }
 
 /** The removals of a screen: the row stays, the focus moves on and a failure is said on the row. */
-export function useRemovals<T extends { id: string }>() {
+export function useRemovals<T extends { id: string }>(row = 'li.permission') {
   const [removed, setRemoved] = useState<Removal<T>[]>([])
   /** The removal that did not work, and why. */
   const [failure, setFailure] = useState({ id: '', why: '' })
@@ -36,7 +36,7 @@ export function useRemovals<T extends { id: string }>() {
       ...others(known),
       { item, index, seen, isDone: false, answer: undefined },
     ])
-    focusAfterRemoving(button, 'li.permission', 'button.remove')
+    focusAfterRemoving(button, row, 'button.remove')
     run().then(
       (answer) => {
         setRemoved((known) =>

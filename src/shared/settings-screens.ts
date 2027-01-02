@@ -9,6 +9,7 @@ const MENU = [
   {
     group: 'agents',
     screens: [
+      'agents/projects',
       'agents/accounts',
       'agents/files',
       'agents/permissions',

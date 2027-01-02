@@ -2,7 +2,7 @@ interface Props<Value extends string> {
   label: string
   describedBy?: string
   name: string
-  options: readonly { value: Value; text: string }[]
+  options: readonly { value: Value; text: string; disabled?: boolean }[]
   value: Value
   onPick: (value: Value) => void
 }
@@ -24,6 +24,7 @@ export function Segments<Value extends string>({
             type="radio"
             name={name}
             checked={option.value === value}
+            disabled={option.disabled}
             onChange={() => {
               onPick(option.value)
             }}

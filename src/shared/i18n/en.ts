@@ -226,6 +226,7 @@ export const en = {
       `${path} has a format this browser does not know, so it was not changed`,
   },
   settings: {
+    projects: 'Projects',
     library: 'Library',
     browser: 'Browser',
     privacy: 'Privacy',
@@ -328,6 +329,98 @@ export const en = {
     alertSoundHint: 'Plays a gentle sound once when an agent needs your input.',
     alertSoundQuietHint: 'Turned off while Quiet mode is selected.',
   },
+  projects: {
+    intro: 'Which profile the agents of each folder use.',
+    sameEverywhere: 'The same list in every profile.',
+    add: 'Add folders',
+    allDefault: 'All agents use Default',
+    allDefaultHint: 'Add a folder to give a project its own profile.',
+    noFolders: 'No folders',
+    noFoldersHint: 'Agents ask which profile to use.',
+    damaged: 'The project list cannot be read.',
+    damagedHint:
+      'Agents ask which profile to use. Your next change keeps a copy of the old file and starts a new list.',
+    limit:
+      'Folders prevent mix-ups, but they are not a lock: a program on this computer can name another folder.',
+    covers: 'Which folders',
+    onlyThis: 'Only this folder',
+    inside: 'Everything inside',
+    coversFor: (folder: string): string => `Which folders: ${folder}`,
+    profile: 'Profile',
+    profileFor: (folder: string): string => `Profile for ${folder}`,
+    choose: 'Choose a profile',
+    coversInside: (count: number): string =>
+      count === 1
+        ? 'Also covers the projects you create inside it later.'
+        : 'Also covers the projects you create inside them later.',
+    coversWorktrees: (count: number): string =>
+      count === 1
+        ? 'Worktrees of this project are covered too.'
+        : 'Worktrees of these projects are covered too.',
+    oneAnswer: (count: number): string => `One answer for all ${count}.`,
+    wide: '“Everything inside” is off here: it would send every project, and everything you download, to one profile. That goes for your home folder, a whole disk, Downloads, temporary folders and the folders that hold them.',
+    problem: {
+      'folder-gone': 'Folder not found. Cancel and choose again.',
+      'folder-refused': 'Fresta does not use this kind of folder. Cancel and choose again.',
+      'folder-unreadable': 'Fresta may not read this folder. Cancel and choose again.',
+    },
+    addAction: 'Add',
+    gone: 'Folder not found. If it comes back, Fresta asks.',
+    refused: 'Fresta does not use this kind of folder. Agents here are asked.',
+    unreadable: 'Fresta may not read this folder. Agents here are asked.',
+    profileGone: 'Its profile was deleted. Agents here are asked.',
+    unavailable: (name: string): string => `${name} cannot be opened. Agents here are asked.`,
+    movedFrom: 'Now leads to ',
+    movedTo: '. Off until you confirm.',
+    useNewPlace: 'Use the new place',
+    remove: (folder: string): string => `Remove ${folder}`,
+    removed: 'Removed. Agents here are asked again.',
+    removedFollows: (folder: string): string => `Removed. It follows ${folder} now.`,
+    removedOnly: 'Removed.',
+    noProject: 'Agents without a project folder',
+    noProjectHint: 'Cursor, Claude Desktop and others that do not say where they work.',
+    askEach: 'Ask each time',
+    noProjectGone: 'Its profile was deleted. These agents are asked.',
+    noProjectUnavailable: (name: string): string =>
+      `${name} cannot be opened. These agents are asked.`,
+    failed: {
+      list: 'Could not read the project list.',
+      pick: 'Could not open the folder picker. Try again.',
+      add: (count: number): string =>
+        count === 1 ? 'Could not save this folder.' : 'Could not save these folders.',
+      change: 'Could not change this rule.',
+      remove: 'Could not remove this folder.',
+      place: 'Could not use the new place.',
+      noProject: 'Could not change this.',
+      copy: (name: string): string =>
+        `Could not copy Default’s access to ${name}. Nothing changed. Try again.`,
+    },
+    reasons: {
+      'too-wide': '“Everything inside” is not allowed for this folder.',
+      'folder-gone': 'The folder was not found.',
+      'folder-refused': 'Fresta does not use this kind of folder.',
+      'folder-unreadable': 'Fresta may not read this folder.',
+      'unknown-profile': 'That profile no longer exists.',
+      'profile-unavailable': 'That profile cannot be opened.',
+      'unknown-rule': 'This folder is no longer in the list.',
+      'already-listed': 'The new place is already in the list.',
+      'place-changed': 'The folder leads somewhere else now.',
+      'not-saved': 'Nothing changed. Try again.',
+    },
+    firstTitle: 'What its agents may do',
+    firstAsks: (name: string): string =>
+      `This is the first folder for ${name}. It asks before each of these, so an agent working alone stops and waits.`,
+    firstDiffers: (name: string): string =>
+      `This is the first rule for ${name}. Its agents may not do the same as Default’s.`,
+    changed: 'These changed while you were looking. Check them and choose again.',
+    now: (name: string): string => `${name} now`,
+    defaultColumn: 'Default',
+    copiedOnce: 'Copied once. “Always on this site” is not copied.',
+    keep: (name: string): string => `Keep ${name} as it is`,
+    sameAsDefault: 'Use the same as Default',
+    done: (name: string): string => `${name} now has the same access as Default.`,
+    doneHint: (name: string): string => `Change it in ${name}’s Settings, Agents.`,
+  },
   bookmarks: {
     intro: 'Pages to find again. The first ones are also on every new tab.',
     empty: 'Nothing here yet',
@@ -398,10 +491,9 @@ export const en = {
       'Keep work, personal and client browsing apart, each with its own tabs, accounts and cookies.',
     editIntro: 'Its name, color and photo.',
     defaultBadge: 'Default',
-    defaultAgentsBadge: 'Default · Agents',
     isolatedBadge: 'Isolated',
     currentBadge: 'Current',
-    agentsNote: 'AI agents connect to this profile',
+    agentsNote: 'All agents use it until you add project folders',
     isolatedNote: 'Separate accounts, cookies, tabs, and history',
     windowCount: (count: number) =>
       count === 0 ? 'No open windows' : count === 1 ? '1 open window' : `${count} open windows`,

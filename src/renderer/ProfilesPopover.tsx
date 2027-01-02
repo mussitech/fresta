@@ -196,7 +196,7 @@ function ProfilesPanel({
           </h1>
           <div className="profiles-hero-meta">
             <span className={profile.isDefault ? 'profiles-badge default' : 'profiles-badge'}>
-              {profile.isDefault ? words.defaultAgentsBadge : words.isolatedBadge}
+              {profile.isDefault ? words.defaultBadge : words.isolatedBadge}
             </span>
             {profile.openWindows > 1 && (
               <span className="profiles-windows-tag">{words.windowBadge(profile.openWindows)}</span>

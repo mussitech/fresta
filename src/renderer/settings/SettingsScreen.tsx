@@ -17,6 +17,7 @@ import { AlertsScreen } from './agents/AlertsScreen.tsx'
 import { ConnectScreen } from './agents/ConnectScreen.tsx'
 import { FilesScreen } from './agents/FilesScreen.tsx'
 import { PermissionsScreen } from './agents/PermissionsScreen.tsx'
+import { ProjectsScreen } from './agents/projects/ProjectsScreen.tsx'
 import { AppearanceScreen } from './browser/AppearanceScreen.tsx'
 import { ExtensionsSection } from './browser/ExtensionsSection.tsx'
 import { StartScreen } from './browser/StartScreen.tsx'
@@ -56,6 +57,7 @@ interface Props {
   extensionsVersion: number
   profile: ProfileSummary
   profiles: ProfileSummary[]
+  projectRulesVersion: number
   update: UpdateState
 }
 
@@ -69,6 +71,9 @@ export function SettingsScreen(props: Props) {
   const titles = useSettingsTitles()
   const extensions = useExtensions(props.extensionsVersion, EXTENSIONS_ENABLED)
   const screens: Record<SettingsSection, () => ReactNode> = {
+    'agents/projects': () => (
+      <ProjectsScreen profiles={profiles} version={props.projectRulesVersion} isShown={!hidden} />
+    ),
     'agents/accounts': () => <AccountsScreen settings={settings} />,
     'agents/files': () => <FilesScreen settings={settings} />,
     'agents/permissions': () => (

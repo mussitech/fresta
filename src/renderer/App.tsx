@@ -235,6 +235,7 @@ export function App({ state }: { state: BrowserState }) {
           agents={state.agents}
           profile={state.profile}
           profiles={state.profiles}
+          projectRulesVersion={state.projectRulesVersion}
           update={state.update}
         />
       )}

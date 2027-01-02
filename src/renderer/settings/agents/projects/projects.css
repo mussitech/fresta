@@ -1,0 +1,207 @@
+/* Settings, Agents, Projects */
+.settings .add-folders {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.add-folders .glyph {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+/* The card and its button read as one: the button sits inside its foot. */
+.projects-first {
+  display: grid;
+  justify-items: center;
+}
+.projects-first > .card {
+  grid-area: 1 / 1;
+  width: 100%;
+  padding-bottom: 82px;
+}
+.projects-first > .add-folders {
+  grid-area: 1 / 1;
+  align-self: end;
+  margin-bottom: 24px;
+}
+.folder-path {
+  overflow-wrap: anywhere;
+}
+.setting.rule > .rule-path {
+  gap: 3px;
+  min-width: 0;
+}
+.rule-path strong {
+  font-weight: 500;
+}
+.rule.off > .app-icon,
+.rule.off > .rule-path > .folder-path {
+  opacity: 0.52;
+}
+.app-icon.ok {
+  color: var(--accent);
+}
+.settings .rule-note {
+  display: flex;
+  gap: 6px;
+  color: var(--warning);
+}
+.rule-note .glyph {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+.settings .rule-error,
+.settings .form-error,
+.settings .projects-error {
+  color: var(--danger-text);
+}
+.settings select.pick.scope {
+  width: 150px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings select.pick.scope:hover {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.settings select.pick.scope:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.settings .limit {
+  padding: 0 4px;
+  font-size: 12px;
+}
+.add-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.add-card > ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+}
+.add-card li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.add-row > .segments {
+  flex: 0 1 300px;
+}
+.settings .add-row > select.pick {
+  width: 180px;
+  height: 38px;
+}
+.settings .refused {
+  display: flex;
+  gap: 8px;
+  color: var(--warning);
+}
+.refused .glyph {
+  width: 15px;
+  height: 15px;
+}
+.settings .form-note {
+  font-size: 12px;
+}
+.add-card .primary:disabled {
+  opacity: 0.45;
+}
+.first {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+.first h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.first-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.first table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.first th,
+.first td {
+  padding: 8px 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.first thead th,
+.first thead td {
+  border: 0;
+  color: var(--muted);
+}
+.first th span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: normal;
+}
+.first th .glyph {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.first td.usual {
+  color: var(--muted);
+}
+.first .actions {
+  flex-wrap: wrap;
+}
+.settings .first .actions p {
+  flex: 1 1 160px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.first.done {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.first.done > .rule-path {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+ul.card:has(> .rule) {
+  container: rules / inline-size;
+}
+@container rules (width < 560px) {
+  .setting.rule {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .setting.rule > .rule-path {
+    flex: 1 0 calc(100% - 44px);
+  }
+}
+@container (width < 360px) {
+  .first th .glyph {
+    display: none;
+  }
+}

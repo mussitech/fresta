@@ -1,0 +1,94 @@
+/* A native select that draws what it holds: the closed control, its list and each choice. */
+select.pick,
+select.pick::picker(select) {
+  appearance: base-select;
+}
+.settings select.pick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 140px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: box-shadow var(--motion-fast) var(--ease-out);
+}
+.settings select.pick:hover {
+  box-shadow: inset 0 0 0 1px var(--border-overlay);
+}
+.settings select.pick.unset {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent);
+}
+.settings select.pick:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+select.pick::picker-icon {
+  display: none;
+}
+.settings select.pick > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+select.pick > button > .label {
+  flex: 1;
+  min-width: 0;
+}
+select.pick > button > .glyph {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+select.pick .profile-avatar {
+  order: -1;
+}
+select.pick::picker(select) {
+  min-width: anchor-size(width);
+  max-width: min(280px, 100vw - 24px);
+  margin-block: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-overlay);
+  background: var(--surface-overlay-raised);
+  box-shadow:
+    var(--shadow-overlay),
+    inset 0 0 0 1px var(--border-overlay);
+  color: var(--text);
+}
+select.pick option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+select.pick option[hidden] {
+  display: none;
+}
+select.pick option::checkmark {
+  display: none;
+}
+select.pick option:checked {
+  background: #ffffff0f;
+}
+select.pick option:hover,
+select.pick option:focus-visible {
+  outline: none;
+  background: #ffffff1e;
+}
