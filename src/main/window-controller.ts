@@ -86,7 +86,7 @@ import {
   updatePlace,
 } from './cards.ts'
 import { isViewingDownloads as checkViewingDownloads } from './downloads.ts'
-import { erasuresOf, removeLogin } from './legacy-copies.ts'
+import { clearBrowsingData, erasuresOf, removeLogin } from './legacy-copies.ts'
 import { DropList, heightOf } from './drop-list.ts'
 import { ExtensionManager, isEscapeInputEvent } from './extensions.ts'
 import { Finder } from './finder.ts'
@@ -2349,33 +2349,37 @@ export class WindowController {
       case 'clear-data': {
         // First, so that what fails below does not leave them behind.
         this.#erased(command.type)
-        const accountIds = vault.list().map((item) => item.id)
-        const partitions = await savedPartitionsForProfile(
-          this.#appContext.userDataDir,
-          this.profile.id,
-          accountIds,
-        )
-        // Said at the end: the rest is erased all the same.
-        const left: unknown[] = []
-        await Promise.all(
-          partitions.map(async (partition) => {
-            const own = session.fromPartition(partition)
-            this.profile.siteCerts.forgetSession(own)
-            const keep = (error: unknown): void => {
-              left.push(error)
+        const records = [
+          () => {
+            permissions.forgetAll()
+          },
+          () => {
+            for (const win of this.#host.windowsForProfile(this.profile.id)) {
+              win.tabs.forgetPast()
             }
-            await own.clearData().catch(keep)
-            // Also when the data stayed: the exceptions do not.
-            await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(keep)
-          }),
-        )
-        if (this.#extensions) await this.#extensions.restartWorkers()
-        permissions.forgetAll()
-        for (const win of this.#host.windowsForProfile(this.profile.id)) {
-          win.tabs.forgetPast()
-        }
-        history.clear()
-        if (left.length > 0) throw new AggregateError(left, 'Not everything was erased')
+          },
+          () => {
+            history.clear()
+          },
+        ]
+        await clearBrowsingData(records, async (keep) => {
+          const accountIds = vault.list().map((item) => item.id)
+          const partitions = await savedPartitionsForProfile(
+            this.#appContext.userDataDir,
+            this.profile.id,
+            accountIds,
+          )
+          await Promise.all(
+            partitions.map(async (partition) => {
+              const own = session.fromPartition(partition)
+              this.profile.siteCerts.forgetSession(own)
+              await own.clearData().catch(keep)
+              // Also when the data stayed: the exceptions do not.
+              await this.#takeBack(own, this.profile.certificates.originsOf(own)).catch(keep)
+            }),
+          )
+          if (this.#extensions) await this.#extensions.restartWorkers()
+        })
         return
       }
       case 'answer-permission':
