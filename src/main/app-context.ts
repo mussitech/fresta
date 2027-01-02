@@ -8,18 +8,20 @@ import {
   type AgentAttentionMode,
   type AppSettings,
 } from '../shared/settings.ts'
-import { profileClosed, type ToolResult } from '../shared/tools.ts'
 import type { UpdateState } from '../shared/types.ts'
+import { AgentRouter } from './agent-router.ts'
 import { socketPathFor } from './agents/address.ts'
-import { AgentList, type Agent, type Agents } from './agents/agents.ts'
+import { AgentList, type Agents } from './agents/agents.ts'
 import { AgentApps } from './agents/apps.ts'
 import { markAllWaitingNow } from './agents/quarantine.ts'
 import { listenForAgents } from './agents/server.ts'
 import { bindLanguageSource } from './language.ts'
 import type { ProfileContext } from './profile-context.ts'
+import type { AgentSocketHandlers, RoutingHost } from './routing-host.ts'
 import { readAppSettings, writeAppSettings } from './settings-file.ts'
 
 export { DEFAULT_PROFILE_ID }
+export type { AgentSocketHandlers }
 
 const normalizePathCase = (value: string): string =>
   process.platform === 'darwin' || process.platform === 'win32' ? value.toLowerCase() : value
@@ -68,13 +70,6 @@ export interface ManagedProfile {
   dispose(): void
 }
 
-/** What an agent asks for, done by the profile it is of. */
-export interface AgentSocketHandlers<P> {
-  readonly call: (profile: P, agent: Agent, tool: string, input: unknown) => Promise<ToolResult>
-  readonly onArrive: (profile: P, agent: Agent) => void
-  readonly onLeave: (profile: P, agent: Agent) => void
-}
-
 export interface AppContextOptions {
   readonly userDataDir: string
   /** Legacy `settings.json` path used for one-time `language`/`updates` fallback when `app.json` is absent. */
@@ -113,6 +108,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   readonly #unbindLanguage: () => void
   #settings: AppSettings
   #disposeAgentServer: (() => void) | null = null
+  #router: AgentRouter<P> | null = null
   #disposed = false
 
   constructor(options: AppContextOptions) {
@@ -316,51 +312,33 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
   }
 
   /**
-   * Starts listening on the MCP agent socket (`agents.sock`). A new connection is of the `default`
-   * profile, the only one agents reach for now. What it asks then goes to the profile that has the
-   * agent, and to no other: with that one gone, it is an error.
+   * Starts listening on the MCP agent socket (`agents.sock`). Which profile each agent works in is
+   * the router's to say.
    */
-  startAgentSocket(handlers: AgentSocketHandlers<P>): () => void {
+  startAgentSocket(handlers: AgentSocketHandlers<P>, routing: RoutingHost<P>): () => void {
     if (this.#disposed) throw new Error('AppContext is disposed')
     if (!this.#profiles.has(DEFAULT_PROFILE_ID)) {
       throw new Error('The default profile must be registered before the agent socket starts')
     }
     this.#stopAgentSocket()
-    const stop = this.#listenAgents(
-      this.socketPath,
-      {
-        connect: (client, folder) => {
-          const profile = this.#profiles.get(DEFAULT_PROFILE_ID)
-          if (!profile || profile.disposed) return null
-          return profile.agents.connect(client, folder)
-        },
-      },
-      (agent, tool, input) => {
-        const profile = this.#profileOf(agent)
-        if (profile) return handlers.call(profile, agent, tool, input)
-        return Promise.resolve(profileClosed())
-      },
-      (agent) => {
-        const profile = this.#profileOf(agent)
-        if (profile) handlers.onArrive(profile, agent)
-      },
-      (agent) => {
-        const profile = this.#profileOf(agent)
-        if (profile) handlers.onLeave(profile, agent)
-      },
-    )
+    const router = new AgentRouter<P>(routing, handlers)
+    const stop = this.#listenAgents(this.socketPath, (hello, link) => router.connect(hello, link))
+    this.#router = router
     const teardown = (): void => {
-      if (this.#disposeAgentServer === teardown) this.#disposeAgentServer = null
+      if (this.#disposeAgentServer === teardown) {
+        this.#disposeAgentServer = null
+        this.#router = null
+      }
       stop()
+      router.dispose()
     }
     this.#disposeAgentServer = teardown
     return teardown
   }
 
-  #profileOf(agent: Agent): P | undefined {
-    return this.profiles.find(
-      (profile) => !profile.disposed && profile.agents.get(agent.id) === agent,
-    )
+  /** Who has which profile, while the socket listens. */
+  get agentRouter(): AgentRouter<P> | null {
+    return this.#router
   }
 
   /** Idempotently tears down the agent socket, updater, all profiles, and global language binding. */

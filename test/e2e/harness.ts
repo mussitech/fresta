@@ -44,7 +44,14 @@ export async function startBrowser(
     settings,
     args = () => [],
     stdio = 'inherit',
-  }: { settings?: object; args?: (origin: string) => string[]; stdio?: StdioOptions } = {},
+    prepare,
+  }: {
+    settings?: object
+    args?: (origin: string) => string[]
+    stdio?: StdioOptions
+    /** Writes in the data folder before the app starts; the agent's program is in what it gives. */
+    prepare?: (profile: string) => Promise<string>
+  } = {},
 ) {
   const site = createServer(serve).listen(0, '127.0.0.1')
   await once(site, 'listening')
@@ -53,6 +60,7 @@ export async function startBrowser(
 
   const profile = await mkdtemp(join(tmpdir(), 'fresta-'))
   if (settings) await writeFile(join(profile, 'settings.json'), JSON.stringify(settings))
+  const project = await prepare?.(profile)
   // Not in the profile: nothing of the data folder is sent.
   const got = await mkdtemp(join(tmpdir(), 'fresta-got-'))
   const socketPath = socketPathFor(profile)
@@ -68,6 +76,7 @@ export async function startBrowser(
         `--user-data-dir=${profile}`,
       ],
       env: asNode(),
+      ...(project === undefined ? {} : { cwd: project }),
     }),
   )
   // Only now, so that the agent has already looked for a browser that was closed. The feature is

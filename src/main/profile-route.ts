@@ -7,12 +7,14 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { linkedWorktree, type Worktree } from './git-worktree.ts'
 import type { InsideProblem } from '../shared/project-rules.ts'
 import type { ProfileRule, StoredRules } from './profile-rules.ts'
-import { resolvePlace } from './real-path.ts'
+import type { PlatformPath } from 'node:path'
+import { resolvePlace, type Disk } from './real-path.ts'
 
 export type Route =
   /** No rule was ever saved: the caller does what it did before there were rules. */
   | { readonly kind: 'off' }
-  | { readonly kind: 'profile'; readonly profile: string }
+  /** `by`: the saved rule that gave it, as `savedRules` writes each one. */
+  | { readonly kind: 'profile'; readonly profile: string; readonly by: string }
   /** `why` is set when a rule that is there is not followed. */
   | { readonly kind: 'ask'; readonly why?: 'two-rules' | 'too-wide' }
 
@@ -45,11 +47,64 @@ export type RealFolder =
   /** As `resolvePlace` says: not followed, or not readable. */
   | { readonly kind: 'refused' | 'unreadable'; readonly reached: string }
 
+const ruleText = ({ folder, profile, inside }: ProfileRule): string =>
+  JSON.stringify([folder, profile, inside])
+const noProjectText = (key: string | null): string => JSON.stringify([null, key])
+
+/** Each saved rule as one text, to tell later which are new or changed; null when unknown. */
+export const savedRules = (stored: StoredRules): string[] | null => {
+  if (stored.state === 'off') return []
+  return stored.state === 'ok'
+    ? [noProjectText(stored.rules.noProject), ...stored.rules.rules.map(ruleText)]
+    : null
+}
+
 /** `from` as `resolvePlace` takes it: the folder that the agent, or the person, is in. */
-export function realFolder(path: string, from: string): RealFolder {
-  const place = resolvePlace(path, from)
+export function realFolder(
+  path: string,
+  from: string,
+  paths?: PlatformPath,
+  disk?: Disk,
+): RealFolder {
+  const place = resolvePlace(path, from, paths, disk)
   if (place.kind === 'there' && place.directory) return { kind: 'folder', path: place.path }
   return place.kind === 'there' || place.kind === 'gone' ? { kind: 'gone' } : place
+}
+
+/** The folder that counts as the project; null for a program with none. */
+export const reportedProject = (folder: string, sharesProcess: boolean): string | null =>
+  sharesProcess || folder === '/' ? null : folder
+
+export interface Project {
+  /** The real folder; the reported one when it cannot be resolved; null for none. */
+  readonly folder: string | null
+  readonly resolved: boolean
+}
+
+export function projectOf(reported: string, sharesProcess: boolean): Project {
+  const folder = reportedProject(reported, sharesProcess)
+  if (folder === null) return { folder, resolved: true }
+  // Never from the reported folder itself: that would let it name the share that is reached.
+  const place = realFolder(folder, homedir())
+  if (place.kind !== 'folder') return { folder, resolved: false }
+  return { folder: place.path === '/' ? null : place.path, resolved: true }
+}
+
+/**
+ * Whether a rule's folder now leads to one of these, so that both would decide for it. A link
+ * that is not followed leads as far as it is known to.
+ */
+export function leadsTo(
+  folder: string,
+  places: ReadonlySet<string>,
+  /** The folder whose share may be reached; a routing question gives the agent's own. */
+  from = folder,
+  paths?: PlatformPath,
+  disk?: Disk,
+): boolean {
+  const place = realFolder(folder, from, paths, disk)
+  if (place.kind === 'gone') return false
+  return places.has(place.kind === 'folder' ? place.path : place.reached)
 }
 
 const segments = (path: string): string[] => path.split(sep).filter((part) => part !== '')
@@ -145,7 +200,7 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
     }
   }
   const profile = request.profileOf(rule.profile)
-  return profile === null ? ASK : { kind: 'profile', profile }
+  return profile === null ? ASK : { kind: 'profile', profile, by: ruleText(rule) }
 }
 
 /** Whether the path, as far as it is there, is its own real path: no link takes it elsewhere. */
@@ -177,7 +232,7 @@ function matchFolder(
 function noProjectRoute({ stored, profileOf }: RouteRequest): Route {
   const key = stored.state === 'ok' ? stored.rules.noProject : null
   const profile = key === null ? null : profileOf(key)
-  return profile === null ? ASK : { kind: 'profile', profile }
+  return profile === null ? ASK : { kind: 'profile', profile, by: noProjectText(key) }
 }
 
 /** For a real folder; `found` are all the rules as they stand, `named` the folder as reported. */
@@ -198,18 +253,20 @@ function routeReal(
   return matchFolder(rules, real, worktree, request)
 }
 
-export function routeAgent(request: RouteRequest): Route {
-  const { stored, folder, sharesProcess } = request
+/** `project`: as `projectOf`, for a caller that has already asked. */
+export function routeAgent(
+  request: RouteRequest,
+  project = (): Project => projectOf(request.folder, request.sharesProcess),
+): Route {
+  const { stored, folder } = request
   if (stored.state === 'off') return { kind: 'off' }
   if (stored.state !== 'ok') return ASK
   try {
-    if (sharesProcess) return noProjectRoute(request)
-    const place = realFolder(folder, folder)
-    if (place.kind !== 'folder') return ASK
-    const real = place.path
-    // Every rule, on any disk: one whose folder is now a link may lead to this one.
-    // shortcut: a rule on a share that is away can hold this call; move it off the main thread
-    // if that happens.
+    const { folder: real, resolved } = project()
+    if (real === null) return noProjectRoute(request)
+    if (!resolved) return ASK
+    // Every rule, on any disk: one whose folder is now a link may lead to this one. A share that
+    // is away can hold this, so routing asks from a thread of its own.
     const found = (): Found[] => stored.rules.rules.map((rule) => find(rule, real))
     return routeReal(found, real, resolve(folder), request)
   } catch {

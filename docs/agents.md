@@ -67,13 +67,29 @@ SMS, a captcha, or a message it cannot open, it uses `ask_human`.
 The agent can read the message it opened. `fill_code` keeps the code out of what the agent says and types,
 not out of what it can read.
 
+## Which profile an agent works in
+
+With no project rule saved, every agent uses the default profile. With rules, the profile is chosen at the
+agent's first tool call, from the folder it was started in:
+
+- A rule for that folder: the profile opens in the background and the agent works there.
+- No rule, two rules, or folders that disagree: Fresta asks the person, for that session or to remember.
+  The call waits 45 seconds, then answers with an error that says to ask the person. It never falls back
+  to the default profile.
+- Cursor and Claude Desktop run one process for every project, so they count as "no project folder".
+- A folder that could not be checked is asked again at the next call. After **Not now**, it is asked again
+  only from the agents panel, or when a rule that covers it is saved.
+- A changed rule does not move a working agent: the person moves it. A moved agent starts anew in the
+  other profile, without its earlier tabs.
+
 ## How it behaves
 
 - The list of agents shows the name you gave to the session, if any. Today only Claude Code tells it.
 - The agents' button in the toolbar opens a panel with who needs you, what each one is doing and the page
   it is on. You can pause one of them, or all.
-- A tab belongs to the agent that opened it until the person releases it. It is still there when the
-  agent comes back.
+- A tab belongs to the agent that opened it until the person releases it. It is still there when the same
+  agent process connects again. A restarted session is a new agent: it does not get the earlier tabs or
+  temporary sign-ins, and cannot confirm a password change that the earlier one started.
 - If the person uses a page where an agent is working, the agent stops until they give it back.
 - Agents share your sign-ins. For a test with several users, an agent opens each tab with a `session` of
   its own: signing in or out there changes no other tab. It is gone when the browser closes. A release
@@ -123,9 +139,9 @@ not out of what it can read.
   was refused. Do not try another way to get a refused file.
 - What you allow with **Always on this site**, for sending or downloading, covers every agent and project on that
   site, and is listed in Settings, **Agents**, **Permissions given**, where it can be removed.
-- Agents connect over `agents.sock` (`agents.pipe` on Windows) strictly to the `default` profile and drive
-  tabs across all of its open windows via a dynamic `TabHost` (new agent tabs open in the focused or most
-  recent `default` window, and moving a tab between windows preserves agent routing).
+- Agents connect over `agents.sock` (`agents.pipe` on Windows) and drive the tabs of one profile, across
+  all its windows; new agent tabs open in its window used last, and moving a tab between windows changes
+  nothing.
 - `read_page` exposes `spinbutton` and `slider` controls with their values and ranges; `type_text` uses
   rapid keystrokes for segmented controls. With `ref` it replaces all of the field, a signature and quoted
   text too. Without `ref` it types into the currently focused control at the cursor, or over what is

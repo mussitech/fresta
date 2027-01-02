@@ -17,7 +17,7 @@ import {
 import { DEFAULT_PROFILE_ID } from '../shared/profiles.ts'
 import { codeOf } from './error-code.ts'
 import { ProfileOwners, type ProfileFolders } from './profile-owners.ts'
-import { insideProblem, mayCoverInside, realFolder } from './profile-route.ts'
+import { insideProblem, leadsTo, mayCoverInside, realFolder } from './profile-route.ts'
 import {
   readProfileRules,
   writeProfileRules,
@@ -27,7 +27,7 @@ import {
 } from './profile-rules.ts'
 import { folderState, followed, NO_RULES, rulesView } from './project-view.ts'
 import { readSavedProfileSettings } from './settings-file.ts'
-import { shortFolder } from './short-folder.ts'
+import { shownShort } from './shown-text.ts'
 
 export interface ProjectRulesOptions extends ProfileFolders {
   readonly userDataDir: string
@@ -43,6 +43,8 @@ export interface ProjectRulesOptions extends ProfileFolders {
 
 type Failure = Extract<ProjectChange, { ok: false }>
 type Offer = Extract<ProjectChange, { ok: true }>['offer']
+/** A change that is saved, before the list is read again for a screen. */
+type Saved = { readonly ok: true; readonly offer: Offer; readonly rules: ProfileRules } | Failure
 const fail = (error: ProjectError, folder: string | null = null): Failure => ({
   ok: false,
   error,
@@ -54,16 +56,6 @@ interface Opened {
   readonly ok: true
   readonly stored: StoredRules
   readonly rules: ProfileRules
-}
-
-/**
- * Whether a rule's folder now leads to one of these, so that both would decide for it. As in
- * routing, a link that is not followed leads as far as it is known to.
- */
-function leadsTo(folder: string, places: ReadonlySet<string>): boolean {
-  const place = realFolder(folder, folder)
-  if (place.kind === 'gone') return false
-  return places.has(place.kind === 'folder' ? place.path : place.reached)
 }
 
 const sameAccess = (one: AgentAccess, other: AgentAccess): boolean =>
@@ -140,7 +132,7 @@ export class ProjectRules {
       if (place.kind !== 'folder') {
         return {
           folder: path,
-          short: shortFolder(path),
+          short: shownShort(path),
           problem: folderState(place.kind),
           mayCoverInside: false,
           insideProblem: 'unchecked',
@@ -150,7 +142,7 @@ export class ProjectRules {
       const problem = insideProblem(place.path, this.#options.downloadFolders())
       return {
         folder: place.path,
-        short: shortFolder(place.path),
+        short: shownShort(place.path),
         problem: null,
         mayCoverInside: problem === null,
         insideProblem: problem,
@@ -183,15 +175,30 @@ export class ProjectRules {
     const replaced = current.rules.filter(
       (rule) => added.has(rule.folder) || leadsTo(rule.folder, added),
     )
-    const unseen = this.#unseen(replaced, replaces)
-    if (unseen !== null) return unseen
-    const kept = this.#owners.keyFor(profile)
-    if ('error' in kept) return fail(kept.error)
-    const rules = [
-      ...current.rules.filter((rule) => !replaced.includes(rule)),
-      ...[...added].map((folder) => ({ folder, profile: kept.key, inside })),
-    ]
-    return this.#save({ ...current, rules }, opened.stored, this.#offer(current, profile, kept.key))
+    return this.#listed(this.#put(opened, [...added], replaced, replaces, profile, inside))
+  }
+
+  /**
+   * The rule that the card of a waiting agent asks for; `folder` null for the row of programs with
+   * no project folder. `folder` and `leadsHere` are as the matcher just answered off the main
+   * thread, so no folder is looked at here.
+   */
+  remember(
+    folder: string | null,
+    profile: string,
+    replaces: readonly ReplacedRule[],
+    leadsHere: readonly string[],
+    startOver = false,
+  ): Saved {
+    const opened = this.#open(startOver)
+    if (!opened.ok) return opened
+    if (folder === null) return this.#putRow(opened, profile)
+    const replaced = opened.rules.rules.filter(
+      (rule) => rule.folder === folder || leadsHere.includes(rule.folder),
+    )
+    // A rule that is already on the folder keeps what it covers.
+    const inside = replaced.find((rule) => rule.folder === folder)?.inside ?? false
+    return this.#put(opened, [folder], replaced, replaces, profile, inside)
   }
 
   change(folder: string, patch: { profile?: string; inside?: boolean }): ProjectChange {
@@ -216,7 +223,7 @@ export class ProjectRules {
     }
     const next = { folder, profile, inside: patch.inside ?? rule.inside }
     const rules = current.rules.map((one) => (one === rule ? next : one))
-    return this.#save({ ...current, rules }, opened.stored, offer)
+    return this.#listed(this.#save({ ...current, rules }, opened.stored, offer))
   }
 
   remove(folder: string): ProjectChange {
@@ -226,7 +233,7 @@ export class ProjectRules {
     const rules = current.rules.filter((rule) => rule.folder !== folder)
     if (rules.length === current.rules.length) return fail('unknown-rule', folder)
     const next = { ...current, rules }
-    const saved = this.#save(next, opened.stored, null)
+    const saved = this.#listed(this.#save(next, opened.stored, null))
     if (!saved.ok) return saved
     const { ownerOf } = this.#owners.reader()
     const follows = followed(next, folder, ownerOf, this.#options.downloadFolders())
@@ -254,7 +261,7 @@ export class ProjectRules {
       if (one === rule) return [{ ...rule, folder: to }]
       return replaced.includes(one) ? [] : [one]
     })
-    return this.#save({ ...current, rules }, opened.stored, null)
+    return this.#listed(this.#save({ ...current, rules }, opened.stored, null))
   }
 
   setNoProject(profile: string | null, startOver = false): ProjectChange {
@@ -265,11 +272,10 @@ export class ProjectRules {
     if (profile === null && stored.state === 'off') {
       return { ok: true, list: this.list(stored), offer: null, follows: null }
     }
-    if (profile === null) return this.#save({ ...current, noProject: null }, stored, null)
-    const kept = this.#owners.keyFor(profile)
-    if ('error' in kept) return fail(kept.error)
-    const offer = this.#offer(current, profile, kept.key)
-    return this.#save({ ...current, noProject: kept.key }, stored, offer)
+    if (profile === null) {
+      return this.#listed(this.#save({ ...current, noProject: null }, stored, null))
+    }
+    return this.#listed(this.#putRow(opened, profile))
   }
 
   access(profile: string): AccessComparison | AccessUnreadable | null {
@@ -329,12 +335,46 @@ export class ProjectRules {
     return readProfileRules(this.#options.userDataDir)
   }
 
+  /** Saves a rule on each of `added`, in the place of `replaced`, which the person must have seen. */
+  #put(
+    opened: Opened,
+    added: readonly string[],
+    replaced: readonly ProfileRule[],
+    replaces: readonly ReplacedRule[],
+    profile: string,
+    inside: boolean,
+  ): Saved {
+    const current = opened.rules
+    const unseen = this.#unseen(replaced, replaces)
+    if (unseen !== null) return unseen
+    const kept = this.#owners.keyFor(profile)
+    if ('error' in kept) return fail(kept.error)
+    const rules = [
+      ...current.rules.filter((rule) => !replaced.includes(rule)),
+      ...added.map((folder) => ({ folder, profile: kept.key, inside })),
+    ]
+    return this.#save({ ...current, rules }, opened.stored, this.#offer(current, profile, kept.key))
+  }
+
+  #putRow({ rules: current, stored }: Opened, profile: string): Saved {
+    const kept = this.#owners.keyFor(profile)
+    if ('error' in kept) return fail(kept.error)
+    const offer = this.#offer(current, profile, kept.key)
+    return this.#save({ ...current, noProject: kept.key }, stored, offer)
+  }
+
+  #listed(saved: Saved): ProjectChange {
+    if (!saved.ok) return saved
+    const list = this.list({ state: 'ok', rules: saved.rules })
+    return { ok: true, list, offer: saved.offer, follows: null }
+  }
+
   /** Null when the request named exactly the rules it replaces, each with the profile it has. */
   #unseen(replaced: readonly ProfileRule[], named: readonly ReplacedRule[]): Failure | null {
     const { ownerOf } = this.#owners.reader()
     const rules = replaced.map(({ folder, profile }) => ({
       folder,
-      short: shortFolder(folder),
+      short: shownShort(folder),
       profile: ownerOf(profile).profile,
     }))
     const seen =
@@ -367,7 +407,7 @@ export class ProjectRules {
     }
   }
 
-  #save(rules: ProfileRules, stored: StoredRules, offer: Offer): ProjectChange {
+  #save(rules: ProfileRules, stored: StoredRules, offer: Offer): Saved {
     try {
       this.#write(rules, stored)
     } catch (error: unknown) {
@@ -375,7 +415,7 @@ export class ProjectRules {
       return fail('not-saved')
     }
     this.#changed()
-    return { ok: true, list: this.list({ state: 'ok', rules }), offer, follows: null }
+    return { ok: true, offer, rules }
   }
 
   #offer(before: ProfileRules, profile: string, key: string): Offer {

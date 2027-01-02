@@ -16,6 +16,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, parse, posix, win32 } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { mayCoverInside, routeAgent } from '../src/main/profile-route.ts'
+import { rulesLeadingTo } from '../src/main/route-query.ts'
 import {
   readProfileRules,
   RULES_FILE_NAME,
@@ -362,6 +363,18 @@ void test('a target on the network or a device is refused without being asked ab
       )
     }
   }
+
+  // Nor is the share of a saved rule, when the folder asked about is not on it.
+  const leading: string[] = []
+  const saved = ['\\\\host\\share', 'C:\\repo\\link']
+  const rules = saved.map((folder) => ({ folder, profile: 'key', inside: false }))
+  const stored = { state: 'ok', rules: { version: 1, noProject: null, rules } } as const
+  const links = linksOnly({ 'C:\\repo\\link': 'D:\\there' }, leading)
+  assert.deepEqual(rulesLeadingTo(stored, 'D:\\there', win32, links), ['C:\\repo\\link'])
+  assert.deepEqual(
+    leading.filter((path) => path.includes('host')),
+    [],
+  )
 
   // A local link is gone on with.
   const asked: string[] = []

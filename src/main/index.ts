@@ -30,6 +30,7 @@ import {
   type ProfileColor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
+import { parseRoutingRequest } from '../shared/agent-routing.ts'
 import { profileClosed } from '../shared/tools.ts'
 import type { BrowserCommand } from '../shared/types.ts'
 import { decideBeforeRequest } from './ad-block.ts'
@@ -47,6 +48,7 @@ import { ProfileTabHost } from './agents/tab-host.ts'
 import { AppContext } from './app-context.ts'
 import { certOriginOf, toSiteCertificate } from './certificates.ts'
 import { turnOffCoreDumps } from './core-dumps.ts'
+import { codeOf } from './error-code.ts'
 import { HIDDEN, isFromPerson, QUIET } from './hidden.ts'
 import { registerIpc, type IpcHost } from './ipc.ts'
 import { texts } from './language.ts'
@@ -69,6 +71,8 @@ import {
   savedPartitionsForProfile,
 } from './profiles.ts'
 import { ProjectRules } from './project-rules.ts'
+import { readProfileRules } from './profile-rules.ts'
+import { routeOffThread } from './route-thread.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -210,6 +214,14 @@ function createIpcHost(
       if (command.type !== 'tab-strip-layout') return controller.handleCommand(command, sender)
       setTabCenters(controller.id, command.centers)
       return Promise.resolve()
+    },
+    agentRouting: (sender, raw) => {
+      requireWindow(sender)
+      const request = parseRoutingRequest(raw)
+      if (!request) throw new Error('Invalid routing request')
+      return (
+        appContext.agentRouter?.handle(request) ?? Promise.resolve({ ok: false, error: 'gone' })
+      )
     },
     projectRules: (sender, request) => {
       const { controller } = requireWindow(sender)
@@ -395,6 +407,7 @@ function startApp(): void {
     },
     onChange: () => {
       publishAll()
+      void appContext.agentRouter?.rulesChanged()
     },
   })
 
@@ -417,8 +430,11 @@ function startApp(): void {
 
   /** What runs the tools of a profile's agents: made with the profile, and disposed with it. */
   const attachTools = (target: ProfileContext): void => {
+    // Another profile than Default opens with its saved tabs, which a fresh window would write over.
     const tabHost = new ProfileTabHost(target.id, windowManager, () =>
-      openFreshWindow(target, { background: true }),
+      target.id === DEFAULT_PROFILE_ID
+        ? openFreshWindow(target, { background: true })
+        : openProfileWindows(target, { background: true }),
     )
     const tools = new ToolRunner(
       tabHost,
@@ -484,7 +500,9 @@ function startApp(): void {
         item.disposed || deletingProfiles.has(item.id) ? count : count + waitingAgentsOf(item),
       0,
     )
-    const next = waiting === 0 ? '' : String(waiting)
+    const unrouted = appContext.agentRouter?.waiting.filter((card) => card.asking).length ?? 0
+    const total = waiting + unrouted
+    const next = total === 0 ? '' : String(total)
     if (next === lastDockBadge) return
     lastDockBadge = next
     app.dock?.setBadge(next)
@@ -590,7 +608,7 @@ function startApp(): void {
       lastUsedAt: 0,
     }
 
-  /** Lazily creates and registers a non-default `ProfileContext`; no agent reaches it yet. */
+  /** Lazily creates and registers a non-default `ProfileContext`. */
   const ensureProfileContext = (profileId: string): ProfileContext | null => {
     if (quitting || appContext.disposed || windowManager.disposed) return null
     if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return null
@@ -618,7 +636,7 @@ function startApp(): void {
 
   const openProfileWindows = (
     targetProfile: ProfileContext,
-    options?: { userInitiated?: boolean },
+    options?: { userInitiated?: boolean; background?: boolean },
   ): WindowController | null => {
     if (
       quitting ||
@@ -634,6 +652,7 @@ function startApp(): void {
     if (savedWindows.length === 0) {
       return openFreshWindow(targetProfile, {
         ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+        ...(options?.background === true ? { background: true } : {}),
       })
     }
     const hadWindows = windowManager
@@ -645,6 +664,7 @@ function startApp(): void {
         controller: windowManager.openWindow(targetProfile, {
           ...(bounds !== undefined ? { bounds } : {}),
           ...(options?.userInitiated === true ? { userInitiated: true } : {}),
+          ...(options?.background === true ? { background: true } : {}),
         }),
         saved,
       }
@@ -684,8 +704,9 @@ function startApp(): void {
           !win.isDestroyed(),
       )
     if (!hasSurvivingWindow) {
-      const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
-      openProfileWindows(defaultTarget, { userInitiated: true })
+      // Null only on the way out: no other profile ever stands in.
+      const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID)
+      if (defaultTarget) openProfileWindows(defaultTarget, { userInitiated: true })
     }
   }
 
@@ -748,6 +769,7 @@ function startApp(): void {
     projectRules.releaseProfile(profileId)
     deletingProfiles.add(profileId)
     try {
+      appContext.agentRouter?.closeProfile(profileId)
       // 1. Synchronously snapshot accountIds from the dying profile's vault (if loaded).
       const existingContext = appContext.getProfile(profileId)
       const accountIds = existingContext ? existingContext.vault.list().map((item) => item.id) : []
@@ -1084,6 +1106,8 @@ function startApp(): void {
         host: {
           onFocus: (controller) => {
             windowManager.noteFocus(controller.id)
+            // The card of a waiting agent goes to the window used last.
+            if (appContext.agentRouter?.waiting.length) windowManager.publishAll()
             if (controller.profile.id !== lastFocusedProfileId) {
               lastFocusedProfileId = controller.profile.id
               profileManager.touchLastUsed(controller.profile.id)
@@ -1178,6 +1202,8 @@ function startApp(): void {
           updateProfile,
           deleteProfile,
           projectRulesVersion: () => projectRules.version,
+          agentRouting: () => appContext.agentRouter,
+          isLastUsedWindow: (windowId) => windowManager.windowsInZOrder()[0]?.id === windowId,
         },
       }),
     createWindowForTransfer: (targetProfile, source, tab, requestedBounds) => {
@@ -1376,6 +1402,25 @@ function startApp(): void {
       }
     }
 
+    const lastUsed = windowManager.windowsInZOrder()[0]
+    for (const card of appContext.agentRouter?.waiting ?? []) {
+      const [first] = card.agents
+      if (!card.asking || !first || !lastUsed || lastUsed.isDestroyed()) continue
+      liveKeys.add(card.id)
+      pending.push({
+        key: card.id,
+        agentName: first.name,
+        body: card.short ?? first.name,
+        windowId: lastUsed.id,
+        tabId: null,
+        onFocusExtra: () => {
+          if (!quitting && !lastUsed.isDestroyed() && !lastUsed.isClosing()) {
+            lastUsed.showPanel(true)
+          }
+        },
+      })
+    }
+
     attention.reconcile(liveKeys)
     for (const prompt of pending) {
       attention.notify(prompt)
@@ -1419,27 +1464,66 @@ function startApp(): void {
   const mainWindow = firstEntry.controller
 
   attachTools(profile)
-  appContext.startAgentSocket({
-    call: async (target, agent, tool, input) => {
-      const result = await target.tools?.run(agent, tool, input)
-      if (!result) return profileClosed()
-      const note = refusedOf(target).take(agent.id)
-      if (note === undefined) return result
-      return { ...result, content: [...result.content, { type: 'text', text: note }] }
+  appContext.startAgentSocket(
+    {
+      call: async (target, agent, tool, input) => {
+        const result = await target.tools?.run(agent, tool, input)
+        if (!result) return profileClosed()
+        const note = refusedOf(target).take(agent.id)
+        if (note === undefined) return result
+        return { ...result, content: [...result.content, { type: 'text', text: note }] }
+      },
+      onArrive: (target, agent) => {
+        target.tools?.arrive(agent)
+      },
+      onLeave: (target, agent) => {
+        if (windowManager.windowsForProfile(target.id).length > 0) {
+          target.tools?.leave(agent)
+        }
+        target.desk.forget(agent.id)
+        refusedOf(target).take(agent.id)
+        syncAppBadge()
+        syncAttention()
+      },
     },
-    onArrive: (target, agent) => {
-      target.tools?.arrive(agent)
+    {
+      rules: () => readProfileRules(userDataDir),
+      rulesVersion: () => projectRules.version,
+      profileOf: (key) => projectRules.profileOf(key),
+      downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
+      route: (query, turn) => routeOffThread(join(__dirname, 'route-worker.js'), query, turn),
+      open: (id, options) => {
+        try {
+          const target = ensureProfileContext(id)
+          const isShown = windowManager.windowsForProfile(id).some((win) => !win.isClosing())
+          if (target && options.window && !isShown) openProfileWindows(target, { background: true })
+          return target
+        } catch (error: unknown) {
+          console.error('A profile could not be opened for an agent:', codeOf(error))
+          return null
+        }
+      },
+      remember: (folder, id, replaces, leadsHere, startOver) =>
+        projectRules.remember(folder, id, replaces, leadsHere, startOver),
+      // A card that no window shows would leave its agent waiting with no one told.
+      needsPerson: () => {
+        if (quitting || findLiveWindow()) return
+        try {
+          const target = ensureProfileContext(DEFAULT_PROFILE_ID)
+          if (target) openProfileWindows(target, { background: true })
+          syncAttention()
+        } catch (error: unknown) {
+          console.error('No window could be opened for a waiting agent:', codeOf(error))
+        }
+      },
+      canAsk: !HIDDEN,
+      onChange: () => {
+        publishAll()
+        syncAppBadge()
+        syncAttention()
+      },
     },
-    onLeave: (target, agent) => {
-      if (windowManager.windowsForProfile(target.id).length > 0) {
-        target.tools?.leave(agent)
-      }
-      target.desk.forget(agent.id)
-      refusedOf(target).take(agent.id)
-      syncAppBadge()
-      syncAttention()
-    },
-  })
+  )
 
   refreshMenu(mainWindow)
   for (const entry of initialEntries) {
@@ -1495,7 +1579,8 @@ function startApp(): void {
     }
     // An agent's start with no address has nothing to show the person.
     if (url === null && !toFront) return
-    const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID) ?? profile
+    const defaultTarget = ensureProfileContext(DEFAULT_PROFILE_ID)
+    if (!defaultTarget) return
     openFreshWindow(defaultTarget, {
       ...(url !== null ? { url } : {}),
       ...(toFront ? { userInitiated: true } : { background: true }),

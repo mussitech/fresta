@@ -56,6 +56,7 @@ export interface IpcInvokeMap {
   'import-passwords': []
   run: [command: UiCommand]
   'project-rules': [request: unknown]
+  'agent-routing': [request: unknown]
 }
 
 export type IpcInvokeChannel = keyof IpcInvokeMap
@@ -157,6 +158,7 @@ export interface IpcHost<
   importPasswords: (sender: Sender) => Promise<ImportPasswordsResult | null>
   run: (sender: Sender, command: UiCommand) => Promise<unknown>
   projectRules: (sender: Sender, request: unknown) => Promise<unknown>
+  agentRouting: (sender: Sender, request: unknown) => Promise<unknown>
   handlePagePermission: (sender: Sender, origin: string, name: unknown) => PermissionState | null
   handlePageLogin: (
     sender: Sender,
@@ -305,6 +307,10 @@ export function registerIpc<
     handle('project-rules', (event: IpcInvokeEventLike<Sender>, request: unknown) => {
       assertFromUi(host, event)
       return host.projectRules(event.sender, request)
+    })
+    handle('agent-routing', (event: IpcInvokeEventLike<Sender>, request: unknown) => {
+      assertFromUi(host, event)
+      return host.agentRouting(event.sender, request)
     })
 
     on('page-permission', (event: IpcEventLike<Sender>, name: unknown) => {

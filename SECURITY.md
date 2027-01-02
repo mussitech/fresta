@@ -216,8 +216,8 @@ reproduce it. Only the latest release gets fixes.
 - **Profiles stay isolated from one another.** Each profile keeps its own vault, cookies and session
   partitions (`persist:default` and `persist:account-*` for the default profile; `persist:profile-<id>` and
   `persist:p-<id>-account-*` for others), permissions, history, bookmarks, downloads and settings. The
-  agent socket (`agents.sock` / `agents.pipe`) binds strictly to the `default` profile and never crosses
-  into other profiles. Uploaded profile avatars are validated by PNG/WebP magic bytes and dimension caps,
+  agent connection belongs to at most one profile and never crosses into another; with no project rule
+  saved that is the `default` profile. Uploaded profile avatars are validated by PNG/WebP magic bytes and dimension caps,
   re-encoded into sanitized PNG files with symlink checks, and custom profile colors accept only CSS-safe
   presets or 6-digit `#rrggbb` hex values.
 - **Built-in ad and tracker blocker stays local.** Common ad networks and trackers are blocked using a
@@ -255,6 +255,13 @@ reproduce it. Only the latest release gets fixes.
 
 ## What is not
 
+- **The project folder is routing, not proof.** It picks an agent's profile, and any program that runs as
+  you, an agent with a shell included, can name another folder. A repository's own MCP configuration can
+  choose the folder too, and so can a repository planted inside a folder that a rule covers.
+- **A rule is tied to a path, not a disk.** Another volume mounted under the same name, or a deleted folder
+  that is made again, matches it. Linux automounts outside `/net/`, network volumes mounted as local paths
+  and Windows mapped drive letters are read as local. A hand-made junction to a network path is untested on
+  Windows. A network folder, and on Linux and macOS any folder under `/net/`, is always asked about.
 - **Programs that run as you.** They can connect as an agent under any name, and read what your user can.
   The app can also run as Node.js, which is how agents start the connector.
 - **Passwords that are hard to recognise.** One of fewer than six characters is not hidden if a page shows

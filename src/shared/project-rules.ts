@@ -200,7 +200,7 @@ const MOST_FOLDERS = 100
 
 const isFolder = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
-function parseReplaced(value: unknown): ReplacedRule[] | null {
+export function parseReplaced(value: unknown): ReplacedRule[] | null {
   if (!Array.isArray(value)) return null
   const rules: ReplacedRule[] = []
   for (const entry of value) {
