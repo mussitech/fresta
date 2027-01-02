@@ -3,6 +3,7 @@ import type { AgentState } from '../shared/agents.ts'
 import type { TabState } from '../shared/types.ts'
 import { colorOf, placeOf, titleOf } from './agent-status.ts'
 import { ConnectAll } from './ConnectAgents.tsx'
+import { Glyphs } from './Glyphs.tsx'
 import { SEARCH } from './icons.tsx'
 import { MadeBy } from './MadeBy.tsx'
 import { AddressInput } from './AddressInput.tsx'
@@ -146,7 +147,7 @@ export function NewTab({ agents, tabs, panelOpen, bookmarksVersion }: Props) {
               onClick={() => void run({ type: 'select-tab', id: tab.id })}
             >
               <span className={agent.doing === null ? 'face' : 'face live'}>
-                {titleOf(agent).charAt(0)}
+                <Glyphs text={titleOf(agent).charAt(0)} />
               </span>
               <span>
                 <strong className="label">{titleOf(agent)}</strong>

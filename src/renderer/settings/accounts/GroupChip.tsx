@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Glyphs } from '../../Glyphs.tsx'
 
 interface Props {
   children: ReactNode
@@ -18,7 +19,10 @@ export function GroupChip({ children, count, isPressed, isEmpty, onClick }: Prop
       aria-pressed={isPressed}
       onClick={onClick}
     >
-      {children} <span className="group-chip-count">{count}</span>
+      {children}{' '}
+      <span className="group-chip-count">
+        <Glyphs text={String(count)} />
+      </span>
     </button>
   )
 }

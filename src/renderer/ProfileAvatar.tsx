@@ -9,6 +9,7 @@ import {
   type ProfileColor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
+import { Glyphs } from './Glyphs.tsx'
 import { messageOf } from './message-of.ts'
 
 export type ProfileAvatarSize = 'sm' | 'md' | 'lg'
@@ -48,7 +49,7 @@ export function ProfileAvatar({
       {imageSrc !== null ? (
         <img className="profile-avatar-img" src={imageSrc} alt="" draggable={false} />
       ) : (
-        profileInitials(profile.name)
+        <Glyphs text={profileInitials(profile.name)} />
       )}
     </span>
   )

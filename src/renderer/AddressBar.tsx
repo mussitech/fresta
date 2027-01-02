@@ -31,6 +31,7 @@ import {
 } from './icons.tsx'
 import { AddressInput } from './AddressInput.tsx'
 import { AgentPill } from './AgentPill.tsx'
+import { Glyphs } from './Glyphs.tsx'
 import { Initials } from './Monogram.tsx'
 import { ProfileAvatar, profileColorStyle } from './ProfileAvatar.tsx'
 import { useBookmarks } from './useBookmarks.ts'
@@ -374,7 +375,7 @@ export function AddressBar({
                           : undefined
                       }
                     >
-                      {action.badgeText}
+                      <Glyphs text={action.badgeText} />
                     </span>
                   )}
                 </button>
@@ -442,7 +443,7 @@ export function AddressBar({
           </span>
           {hasActiveDownloads && (
             <span className="downloads-badge" aria-hidden="true">
-              {downloadsSummary.active}
+              <Glyphs text={String(downloadsSummary.active)} />
             </span>
           )}
           {hasUnseenDownloads && (
@@ -453,7 +454,7 @@ export function AddressBar({
               data-overflow={downloadsSummary.unseen > 9 ? 'true' : undefined}
               aria-hidden="true"
             >
-              {unseenBadgeLabel}
+              <Glyphs text={unseenBadgeLabel} />
             </span>
           )}
         </button>
