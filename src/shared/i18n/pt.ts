@@ -892,7 +892,7 @@ export const pt: Texts = {
     confirm_password: 'Salvando uma senha nova',
     list_tabs: 'Conferindo as abas',
     close_tab: 'Fechando uma aba',
-    keep_tab: 'Guardando uma aba para você',
+    keep_tab: 'Mantendo uma aba aberta: é do agente até você liberar',
     release_tab: 'Entregando uma aba a você',
     navigate: 'Indo para uma página',
     read_page: 'Lendo a página',

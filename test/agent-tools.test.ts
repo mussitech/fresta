@@ -83,6 +83,7 @@ function fakeTabs(web: Site) {
   const owners = new Map<number, string>()
   const temporary = new Map<number, TabAccount>()
   const openers = new Map<number, number>()
+  const closed = new Set<number>()
   // It can be listened to for anything, as the page of Electron can.
   const page: ToolPage & Pick<EventEmitter, 'on'> = {
     debugger: {
@@ -122,7 +123,10 @@ function fakeTabs(web: Site) {
     ownedBy: (agentId) => [...owners].filter(([, owner]) => owner === agentId).map(([id]) => id),
     accountOf: (id) => temporary.get(id),
     openerOf: (id) => openers.get(id),
-    stateOf: () => ({ url: web.url, title: 'Shop', account: null, error: null, loading: false }),
+    stateOf: (id) =>
+      closed.has(id)
+        ? undefined
+        : { url: web.url, title: 'Shop', account: null, error: null, loading: false },
     contentsOf: () => page,
     isOnScreen: () => false,
     isLastSeen: () => false,
@@ -134,7 +138,10 @@ function fakeTabs(web: Site) {
       if (account?.isTemporary) temporary.set(id, account)
       return Promise.resolve(id)
     },
-    close: (id) => void owners.delete(id),
+    close: (id) => {
+      owners.delete(id)
+      closed.add(id)
+    },
     release: (id) => void owners.delete(id),
     blockAgentCertificate: () => false,
   }
@@ -252,6 +259,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
   return {
+    tabs,
     data,
     vault,
     desk,
@@ -824,18 +832,76 @@ void test('B8: a missing file, a folder or no access is said before any question
   }
 })
 
-void test('a tab given to the person while it is read says nothing of where it is', async (t) => {
-  const { call, done, web, runner, agent } = setup(t)
+/** Each tool, with a step of it during which the person takes the tab. */
+const midStep: [string, object, (t: TestContext, take: () => void) => void][] = [
+  [
+    'read_page',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'read', () => {
+        take()
+        return Promise.resolve('balance 42')
+      })
+    },
+  ],
+  [
+    'page_problems',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'takeProblems', () => {
+        take()
+        return [`no balance at ${site}/private`]
+      })
+    },
+  ],
+  [
+    'list_logins',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'signInSites', () => {
+        take()
+        return Promise.resolve({ secret: [site], other: [] })
+      })
+    },
+  ],
+  [
+    'set_password',
+    creating,
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'viewNewPassword', () => {
+        take()
+        return Promise.resolve({ origin: site, longest: null })
+      })
+    },
+  ],
+]
+
+void test('a tab given to the person during a step says nothing of it, and asks nothing', async (t) => {
+  for (const [tool, input, during] of midStep) {
+    await t.test(tool, async (t) => {
+      const { vault, call, done, runner, agent } = setup(t)
+      await vault.save(own)
+      await done('open_tab', { url: site })
+      during(t, () => runner.release(1, agent))
+      const result = await call(tool, input)
+      assert.deepEqual([result.isError, result.asked], [true, []], result.text)
+      assert.match(result.text, /no longer yours/)
+      assert.doesNotMatch(result.text, /shop\.test|balance|admin/)
+    })
+  }
+})
+
+void test('a tab given to the person and then closed during a step still says nothing', async (t) => {
+  const { call, done, runner, agent, tabs } = setup(t)
   await done('open_tab', { url: site })
   t.mock.method(AgentPage.prototype, 'read', () => {
     runner.release(1, agent)
-    web.url = `${site}/private`
+    tabs.close(1)
     return Promise.resolve('balance 42')
   })
-  const result = await call('read_page', { tab: 1 })
+  const result = await call('read_page', {})
   assert.equal(result.isError, true)
   assert.match(result.text, /no longer yours/)
-  assert.doesNotMatch(result.text, /private|balance/)
 })
 
 void test('C7: a tab is the agent doing until the person uses it, pop-ups included', async (t) => {

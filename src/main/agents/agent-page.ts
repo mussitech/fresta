@@ -327,6 +327,21 @@ function frameChainOf(frame: Frame): Frame[] {
   return chain
 }
 
+/**
+ * A tab of an agent is made without native dialogs, because its agent answers them. Electron looks
+ * at that preference for every dialog, so the person gets the usual ones while the page is theirs.
+ * shortcut: Electron has no box for `prompt()`, which gets "cancelled"; needs one of our own.
+ */
+export function letPersonAnswer(page: object, isWithPerson: () => boolean): void {
+  const read: unknown = Reflect.get(page, 'getLastWebPreferences')
+  if (typeof read !== 'function') return
+  Reflect.set(page, 'getLastWebPreferences', () => {
+    const preferences: unknown = Reflect.apply(read, page, [])
+    if (typeof preferences !== 'object' || preferences === null) return preferences
+    return { ...preferences, disableDialogs: !isWithPerson() }
+  })
+}
+
 /** Drives one tab from inside the browser: no system mouse, no keyboard, no focus. */
 export class AgentPage {
   readonly #page: AgentWebContents
@@ -364,7 +379,7 @@ export class AgentPage {
   ) {
     this.#onAct = onAct
     this.#page = page
-    this.#letPersonAnswer()
+    letPersonAnswer(page, () => this.#isWithPerson)
     this.#driver = driver
     this.#isWatched = isWatched
     this.#frames = new PageFrames(
@@ -2404,21 +2419,6 @@ export class AgentPage {
       clearTimeout(timer)
       if (isInput) this.#acting--
     }
-  }
-
-  /**
-   * The tab was made without native dialogs, because its agent answers them. Electron looks at
-   * that preference for every dialog, so the person gets the usual ones while the page is theirs.
-   * shortcut: Electron has no box for `prompt()`, which gets "cancelled"; needs one of our own.
-   */
-  #letPersonAnswer(): void {
-    const read: unknown = Reflect.get(this.#page, 'getLastWebPreferences')
-    if (typeof read !== 'function') return
-    Reflect.set(this.#page, 'getLastWebPreferences', () => {
-      const preferences: unknown = Reflect.apply(read, this.#page, [])
-      if (typeof preferences !== 'object' || preferences === null) return preferences
-      return { ...preferences, disableDialogs: !this.#isWithPerson }
-    })
   }
 
   get #isWithPerson(): boolean {

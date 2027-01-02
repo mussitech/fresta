@@ -10,7 +10,7 @@ const steps: Record<ToolName, string> = {
   confirm_password: 'Saving a new password',
   list_tabs: 'Checking its tabs',
   close_tab: 'Closing a tab',
-  keep_tab: 'Keeping a tab for you',
+  keep_tab: "Keeping a tab open: the agent's until you release it",
   release_tab: 'Giving you a tab',
   navigate: 'Going to a page',
   read_page: 'Reading the page',

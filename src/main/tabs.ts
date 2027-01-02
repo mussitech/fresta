@@ -11,6 +11,7 @@ import {
   toSiteCertificate,
   type RawCertificate,
 } from './certificates.ts'
+import { letPersonAnswer } from './agents/agent-page.ts'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
 import {
@@ -67,6 +68,9 @@ const PAGE_PREFERENCES = {
 }
 
 /** An agent's tab works at full speed out of sight. */
+/** Agents' pages given to the person: remembered also once closed. */
+const RELEASED = new WeakSet<WebContents>()
+
 const AGENT_PREFERENCES = {
   ...PAGE_PREFERENCES,
   backgroundThrottling: false,
@@ -732,7 +736,10 @@ export class Tabs {
     if (!view || !this.#owners.delete(id)) return
     view.setBorderRadius(0)
     const page = this.contentsOf(id)
-    if (page) page.setBackgroundThrottling(true)
+    if (page) {
+      RELEASED.add(page)
+      page.setBackgroundThrottling(true)
+    }
     this.#normalizeOrder()
     this.#refresh()
   }
@@ -1971,9 +1978,12 @@ export class Tabs {
           createWindow: (options) => {
             // Electron passes the page it already made, though its types leave that out.
             const view = new WebContentsView(options)
-            // Read again: the person may have the tab by now. A closed one was not given to them.
-            const now = tab !== undefined && this.#views.has(tab) ? this.#owners.get(tab) : owner
-            if (now === undefined) view.webContents.setBackgroundThrottling(true)
+            // Asked again: the person may have the tab by now, and may have closed it since.
+            const now = RELEASED.has(page) ? undefined : owner
+            if (now === undefined) {
+              view.webContents.setBackgroundThrottling(true)
+              letPersonAnswer(view.webContents, () => true)
+            }
             const child = this.#add(view, { owner: now, account })
             if (tab !== undefined) {
               this.#openers.set(child, tab)

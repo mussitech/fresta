@@ -901,7 +901,7 @@ export const es: Texts = {
     confirm_password: 'Guardando una contraseña nueva',
     list_tabs: 'Revisando sus pestañas',
     close_tab: 'Cerrando una pestaña',
-    keep_tab: 'Guardando una pestaña para ti',
+    keep_tab: 'Dejando una pestaña abierta: es del agente hasta que la liberes',
     release_tab: 'Entregándote una pestaña',
     navigate: 'Yendo a una página',
     read_page: 'Leyendo la página',
