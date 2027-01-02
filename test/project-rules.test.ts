@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import {
+import fs, {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -10,11 +11,17 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { PROFILE_KEY_FILE_NAME } from '../src/main/profile-key.ts'
-import { RULES_FILE_NAME, RULES_MARKER_NAME } from '../src/main/profile-rules.ts'
+import {
+  RULES_FILE_NAME,
+  RULES_MARKER_NAME,
+  writeProfileRules,
+  type ProfileRules,
+} from '../src/main/profile-rules.ts'
 import { ProjectRules } from '../src/main/project-rules.ts'
 import type { AgentAccess, ProjectChange } from '../src/shared/project-rules.ts'
 
@@ -40,19 +47,20 @@ function workspace(t: TestContext) {
     ['acme', ASKS],
     ['studio', ASKS],
   ])
+  const downloads: string[] = []
   const service = new ProjectRules({
     userDataDir: data,
     profiles: () => profiles,
     dataDirOf: profileDir,
     isDeleting: (id) => closed.has(id),
-    downloadFolders: () => [],
+    downloadFolders: () => downloads,
     accessOf: (id) => access.get(id) ?? null,
     setAccess: (id, next) => void access.set(id, next),
     onChange: () => undefined,
   })
   const states = (): Record<string, string> =>
     Object.fromEntries(service.list().rules.map((rule) => [rule.folder, rule.state]))
-  return { root, data, dir, profiles, profileDir, closed, access, service, states }
+  return { root, data, dir, profiles, profileDir, closed, access, downloads, service, states }
 }
 
 const saved = (change: ProjectChange): Extract<ProjectChange, { ok: true }> => {
@@ -168,7 +176,11 @@ void test('deleting a profile sets its rules to ask first, and stops when that f
   service.releaseProfile('acme')
   assert.equal(states()[one], 'profile-gone')
   assert.deepEqual(service.list().noProject, { profile: null, state: 'ask' })
-  assert.ok(!readFileSync(join(data, RULES_FILE_NAME), 'utf8').includes('-4'))
+  assert.deepEqual(JSON.parse(readFileSync(join(data, RULES_FILE_NAME), 'utf8')), {
+    version: 1,
+    noProject: null,
+    rules: [{ folder: one, profile: null, inside: false }],
+  })
 })
 
 void test("a first rule offers Default's access, which is copied once and on request", (t) => {
@@ -177,7 +189,118 @@ void test("a first rule offers Default's access, which is copied once and on req
   assert.equal(first.offer?.defaults.agentAccounts, 'sign-in')
   assert.deepEqual(access.get('acme'), ASKS)
   assert.equal(saved(service.add([dir('two')], 'acme', false)).offer, null)
-  assert.ok(service.copyAccess('acme'))
+  const seen = first.offer
+  assert.ok(seen)
+  // Default's access grows after the person saw it.
+  access.set('default', { ...ASKS, agentAccounts: 'create' })
+  const changed = service.copyAccess('acme', seen.current, seen.defaults)
+  assert.ok(changed.result === 'changed')
+  assert.deepEqual(access.get('acme'), ASKS)
+  const { current, defaults } = changed.comparison
+  assert.equal(service.copyAccess('acme', current, defaults).result, 'copied')
   assert.deepEqual(access.get('acme'), access.get('default'))
+  assert.equal(service.copyAccess('acme', current, defaults).result, 'same')
   assert.equal(service.access('acme'), null)
+})
+
+/** The disk refuses to open one file, as an antivirus or a lack of handles does for a moment. */
+function holdFile(t: TestContext, name: string): () => void {
+  const open = fs.openSync
+  const held = t.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
+    if (String(args[0]).endsWith(name)) throw Object.assign(new Error('held'), { code: 'EBUSY' })
+    return open(...args)
+  })
+  syncBuiltinESMExports()
+  const release = (): void => {
+    held.mock.restore()
+    syncBuiltinESMExports()
+  }
+  // Also when the test fails: the ones after it must read their files.
+  t.after(release)
+  return release
+}
+
+void test('a list that cannot be read is never replaced, and a damaged one only when asked', (t) => {
+  const { data, dir, service } = workspace(t)
+  const one = dir('one')
+  const two = dir('two')
+  const file = join(data, RULES_FILE_NAME)
+  saved(service.add([one], 'acme', false))
+  const before = readFileSync(file, 'utf8')
+
+  const release = holdFile(t, RULES_FILE_NAME)
+  const refused = service.add([two], 'acme', false, true)
+  assert.equal(refused.ok ? null : refused.error, 'not-saved')
+  assert.equal(service.list().file, 'unreadable')
+  assert.throws(() => {
+    service.releaseProfile('acme')
+  })
+  release()
+  assert.equal(readFileSync(file, 'utf8'), before)
+
+  writeFileSync(file, '{')
+  const damaged = service.add([two], 'acme', false)
+  assert.equal(damaged.ok ? null : damaged.error, 'list-damaged')
+  assert.equal(readFileSync(file, 'utf8'), '{')
+  saved(service.add([two], 'acme', false, true))
+  const aside = readdirSync(data).find((name) => name.startsWith(`${RULES_FILE_NAME}.corrupt.`))
+  assert.ok(aside)
+  assert.equal(readFileSync(join(data, aside), 'utf8'), '{')
+})
+
+void test('a rule shows as fine only when routing follows it, and a double one can be resolved', (t) => {
+  const { root, data, dir, downloads, service, states } = workspace(t)
+  const old = dir('old')
+  const next = join(root, 'next')
+  const wide = dir('wide')
+  saved(service.add([old], 'acme', false))
+  renameSync(old, next)
+  symlinkSync(next, old, 'junction')
+  const rules = [
+    { folder: old, profile: 'gone', inside: false },
+    { folder: next, profile: 'gone', inside: false },
+  ]
+  // Two rules on one folder: one was set, then the other moved onto it.
+  const stored = JSON.parse(readFileSync(join(data, RULES_FILE_NAME), 'utf8')) as ProfileRules
+  const [first] = stored.rules
+  assert.ok(first)
+  const doubled = { ...stored, rules: rules.map((rule) => ({ ...rule, profile: first.profile })) }
+  writeProfileRules(data, doubled)
+  assert.deepEqual(states(), { [old]: 'moved', [next]: 'doubled' })
+  saved(service.useNewPlace(old, next))
+  assert.deepEqual(states(), { [next]: 'ok' })
+  writeProfileRules(data, doubled)
+  saved(service.add([next], 'acme', false))
+  assert.deepEqual(states(), { [next]: 'ok' })
+
+  saved(service.add([wide], 'acme', true))
+  downloads.push(join(wide, 'downloads'))
+  assert.equal(states()[wide], 'too-wide')
+  // On Windows the top of a drive is a folder like any other.
+  if (process.platform !== 'win32') {
+    writeProfileRules(data, { ...doubled, rules: [{ ...first, folder: '/' }] })
+    assert.deepEqual(states(), { '/': 'no-project' })
+  }
+})
+
+void test('an unread key leaves no key a profile, and a copy keeps the rules of the other', (t) => {
+  const { dir, profileDir, service, states } = workspace(t)
+  const one = dir('one')
+  saved(service.add([one], 'acme', false))
+  const key = readFileSync(join(profileDir('acme'), PROFILE_KEY_FILE_NAME), 'utf8')
+  writeFileSync(join(profileDir('studio'), PROFILE_KEY_FILE_NAME), key)
+  // The copy goes: the rule is still there for the profile it was made for.
+  service.releaseProfile('studio')
+  rmSync(profileDir('studio'), { recursive: true })
+  mkdirSync(profileDir('studio'))
+  assert.equal(states()[one], 'ok')
+
+  writeFileSync(join(profileDir('studio'), PROFILE_KEY_FILE_NAME), key)
+  const release = holdFile(t, join('studio', PROFILE_KEY_FILE_NAME))
+  assert.equal(service.profileOf(key), null)
+  assert.equal(states()[one], 'profile-unavailable')
+  assert.throws(() => {
+    service.releaseProfile('studio')
+  })
+  release()
 })

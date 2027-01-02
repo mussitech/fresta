@@ -5,6 +5,7 @@ import { statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { linkedWorktree, type Worktree } from './git-worktree.ts'
+import type { InsideProblem } from '../shared/project-rules.ts'
 import type { ProfileRule, StoredRules } from './profile-rules.ts'
 import { resolvePlace } from './real-path.ts'
 
@@ -12,7 +13,8 @@ export type Route =
   /** No rule was ever saved: the caller does what it did before there were rules. */
   | { readonly kind: 'off' }
   | { readonly kind: 'profile'; readonly profile: string }
-  | { readonly kind: 'ask' }
+  /** `why` is set when a rule that is there is not followed. */
+  | { readonly kind: 'ask'; readonly why?: 'two-rules' | 'too-wide' }
 
 export interface RouteRequest {
   readonly stored: StoredRules
@@ -60,34 +62,39 @@ function within(path: string, parent: string): boolean {
 const isRoot = (folder: string): boolean => dirname(folder) === folder
 
 /**
- * Whether a rule on this folder may cover what is inside it: not a whole disk, nor the home,
- * downloads or temporary folders, nor any folder that holds one of them.
+ * Why a rule on this folder may not cover what is inside it: not a whole disk, nor the home,
+ * downloads or temporary folders, nor any folder that holds one of them. Null when it may.
  */
-export function mayCoverInside(folder: string, downloadFolders: readonly string[]): boolean {
-  if (isRoot(folder)) return false
+export function insideProblem(
+  folder: string,
+  downloadFolders: readonly string[],
+): InsideProblem | null {
+  if (isRoot(folder)) return 'disk'
   // The folder that holds the disks of one user, whether any is mounted or not.
   if (process.platform === 'linux' && ['/media', '/run/media'].includes(dirname(folder))) {
-    return false
+    return 'disk'
   }
   try {
     // Another device than its parent: the top of a volume.
-    if (statSync(folder).dev !== statSync(dirname(folder)).dev) return false
+    if (statSync(folder).dev !== statSync(dirname(folder)).dev) return 'disk'
   } catch {
-    return false
+    return 'unchecked'
   }
-  const wide = [
-    homedir(),
-    join(homedir(), 'Downloads'),
-    tmpdir(),
-    '/tmp',
-    ...(MOUNTS[process.platform] ?? []),
-    ...downloadFolders,
+  const wide: readonly (readonly [InsideProblem, readonly string[]])[] = [
+    ['home', [homedir()]],
+    ['downloads', [join(homedir(), 'Downloads'), ...downloadFolders]],
+    ['temporary', [tmpdir(), '/tmp']],
+    ['disk', MOUNTS[process.platform] ?? []],
   ]
-  return wide.every((place) => {
+  const holds = (place: string): boolean => {
     const real = realFolder(place, folder)
-    return !within(real.kind === 'folder' ? real.path : resolve(place), folder)
-  })
+    return within(real.kind === 'folder' ? real.path : resolve(place), folder)
+  }
+  return wide.find(([, places]) => places.some(holds))?.[0] ?? null
 }
+
+export const mayCoverInside = (folder: string, downloadFolders: readonly string[]): boolean =>
+  insideProblem(folder, downloadFolders) === null
 
 interface Found {
   readonly rule: ProfileRule
@@ -129,9 +136,13 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
   const [entry, other] = nearest
   if (entry === undefined) return null
   const { rule } = entry
-  if (other !== undefined || entry.broken || rule.profile === null) return ASK
+  if (other !== undefined) return { kind: 'ask', why: 'two-rules' }
+  if (entry.broken || rule.profile === null) return ASK
   if (segments(folder).length > depth) {
-    if (!rule.inside || !mayCoverInside(rule.folder, request.downloadFolders)) return ASK
+    if (!rule.inside) return ASK
+    if (!mayCoverInside(rule.folder, request.downloadFolders)) {
+      return { kind: 'ask', why: 'too-wide' }
+    }
   }
   const profile = request.profileOf(rule.profile)
   return profile === null ? ASK : { kind: 'profile', profile }
@@ -163,34 +174,93 @@ function matchFolder(
   return closest(found, folder, request) ?? ASK
 }
 
-export function routeAgent(request: RouteRequest): Route {
-  const { stored, folder, sharesProcess, profileOf } = request
-  if (stored.state === 'off') return { kind: 'off' }
-  if (stored.state === 'damaged') return ASK
-  const { rules, noProject } = stored.rules
-  const noProjectRoute = (): Route => {
-    const profile = noProject === null ? null : profileOf(noProject)
-    return profile === null ? ASK : { kind: 'profile', profile }
+function noProjectRoute({ stored, profileOf }: RouteRequest): Route {
+  const key = stored.state === 'ok' ? stored.rules.noProject : null
+  const profile = key === null ? null : profileOf(key)
+  return profile === null ? ASK : { kind: 'profile', profile }
+}
+
+/** For a real folder; `found` are all the rules as they stand, `named` the folder as reported. */
+function routeReal(
+  found: () => readonly Found[],
+  real: string,
+  named: string,
+  request: RouteRequest,
+): Route {
+  // The top of a Windows drive or share is a folder like any other.
+  if (real === '/') return noProjectRoute(request)
+  const worktree = linkedWorktree(real)
+  const rules = found()
+  // Reached through a link from where a rule no longer holds: that rule may have meant it.
+  if (named !== real && rules.some((one) => one.broken && within(named, one.rule.folder))) {
+    return ASK
   }
+  return matchFolder(rules, real, worktree, request)
+}
+
+export function routeAgent(request: RouteRequest): Route {
+  const { stored, folder, sharesProcess } = request
+  if (stored.state === 'off') return { kind: 'off' }
+  if (stored.state !== 'ok') return ASK
   try {
-    if (sharesProcess) return noProjectRoute()
+    if (sharesProcess) return noProjectRoute(request)
     const place = realFolder(folder, folder)
     if (place.kind !== 'folder') return ASK
     const real = place.path
-    // The top of a Windows drive or share is a folder like any other.
-    if (real === '/') return noProjectRoute()
-    const worktree = linkedWorktree(real)
-    const named = resolve(folder)
     // Every rule, on any disk: one whose folder is now a link may lead to this one.
     // shortcut: a rule on a share that is away can hold this call; move it off the main thread
     // if that happens.
-    const found = rules.map((rule) => find(rule, real))
-    // Reached through a link from where a rule no longer holds: that rule may have meant it.
-    if (named !== real && found.some((one) => one.broken && within(named, one.rule.folder))) {
-      return ASK
-    }
-    return matchFolder(found, real, worktree, request)
+    const found = (): Found[] => stored.rules.rules.map((rule) => find(rule, real))
+    return routeReal(found, real, resolve(folder), request)
   } catch {
     return ASK
+  }
+}
+
+/** What routing does with a rule, whatever its profile. */
+export type Standing =
+  | 'followed'
+  /** Followed in the folder itself, and asks inside although the rule covers it. */
+  | 'too-wide'
+  /** Another rule is, or now leads, on the same folder. */
+  | 'two-rules'
+  /** The folder counts as no project at all. */
+  | 'no-project'
+  /** Routing could not prove what the folder is. */
+  | 'unproven'
+
+const NO_PROJECT = 'no-project'
+/** A name that no folder can have, so that no rule is set on it. */
+const ANY_CHILD = '\0'
+
+/**
+ * Asks the matcher about each rule's own folder, with every rule answering with its folder. Only
+ * for a rule whose folder is still where it was.
+ */
+export function standings(
+  rules: readonly ProfileRule[],
+  downloadFolders: readonly string[],
+): (rule: ProfileRule) => Standing {
+  const answering = rules.map((rule) => ({ ...rule, profile: rule.folder }))
+  const request: RouteRequest = {
+    stored: { state: 'ok', rules: { version: 1, noProject: NO_PROJECT, rules: answering } },
+    folder: '',
+    sharesProcess: false,
+    profileOf: (of) => of,
+    downloadFolders,
+  }
+  let all: Found[] | null = null
+  const found = (): Found[] => (all ??= answering.map((rule) => find(rule, rule.folder)))
+  return ({ folder, inside }) => {
+    try {
+      const own = routeReal(found, folder, folder, request)
+      if (own.kind === 'profile' && own.profile === NO_PROJECT) return 'no-project'
+      if (own.kind === 'ask') return own.why === 'two-rules' ? 'two-rules' : 'unproven'
+      if (own.kind !== 'profile' || own.profile !== folder) return 'unproven'
+      const below = inside ? closest(found(), join(folder, ANY_CHILD), request) : null
+      return below?.kind === 'ask' && below.why === 'too-wide' ? 'too-wide' : 'followed'
+    } catch {
+      return 'unproven'
+    }
   }
 }

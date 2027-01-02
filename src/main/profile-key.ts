@@ -13,6 +13,8 @@ export type ProfileKey =
   | { readonly kind: 'key'; readonly key: string }
   | { readonly kind: 'none' }
   /** Something is there and it is no key: never written over. */
+  | { readonly kind: 'invalid' }
+  /** The disk would not say: it may be any key, also another profile's. */
   | { readonly kind: 'unreadable' }
 
 export function readProfileKey(dataDir: string): ProfileKey {
@@ -20,7 +22,7 @@ export function readProfileKey(dataDir: string): ProfileKey {
   try {
     if (lstatOrNull(path) === null) return { kind: 'none' }
     const key = readSmallFile(path, 64)
-    return key !== null && KEY.test(key) ? { kind: 'key', key } : { kind: 'unreadable' }
+    return key !== null && KEY.test(key) ? { kind: 'key', key } : { kind: 'invalid' }
   } catch {
     return { kind: 'unreadable' }
   }

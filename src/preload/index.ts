@@ -35,13 +35,16 @@ const api: BrowserApi = {
   projects: {
     list: () => projects({ type: 'list' }),
     pick: () => projects({ type: 'pick' }),
-    add: (folders, profile, inside) => projects({ type: 'add', folders, profile, inside }),
+    add: (folders, profile, inside, startOver = false) =>
+      projects({ type: 'add', folders, profile, inside, startOver }),
     change: (folder, patch) => projects({ type: 'change', folder, ...patch }),
     remove: (folder) => projects({ type: 'remove', folder }),
     useNewPlace: (folder, to) => projects({ type: 'use-new-place', folder, to }),
-    setNoProject: (profile) => projects({ type: 'no-project', profile }),
+    setNoProject: (profile, startOver = false) =>
+      projects({ type: 'no-project', profile, startOver }),
     access: (profile) => projects({ type: 'access', profile }),
-    copyAccess: (profile) => projects({ type: 'copy-access', profile }),
+    copyAccess: (profile, current, defaults) =>
+      projects({ type: 'copy-access', profile, current, defaults }),
   },
   getState: () => ipcRenderer.invoke('get-state') as Promise<BrowserState>,
   run: (command) => ipcRenderer.invoke('run', command) as Promise<unknown>,

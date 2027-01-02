@@ -1482,6 +1482,22 @@ export class WindowController {
     }
   }
 
+  /** The page that asked goes with its own profile, so a dialog says that it stayed. */
+  #tellNotDeleted(): void {
+    if (HIDDEN || QUIET || this.window.isDestroyed()) return
+    const words = texts()
+    dialog
+      .showMessageBox(this.window, {
+        type: 'warning',
+        message: words.profiles.errorDeleteFailed,
+        buttons: [words.common.close],
+        noLink: true,
+      })
+      .catch((error: unknown) => {
+        console.error('Could not tell that the profile was not deleted:', error)
+      })
+  }
+
   /** What the person erased also goes from the old files. They are told of what is still there. */
   #erased(command: BrowserCommand['type'], url?: string): void {
     const { oldCopies } = this.profile
@@ -2663,6 +2679,7 @@ export class WindowController {
           setImmediate(() => {
             this.#host.deleteProfile(command.profileId).catch((error: unknown) => {
               console.error(`Could not delete profile "${command.profileId}":`, error)
+              this.#tellNotDeleted()
             })
           })
           return
