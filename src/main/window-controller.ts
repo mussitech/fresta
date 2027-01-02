@@ -2469,7 +2469,7 @@ export class WindowController {
       case 'release-tabs':
         for (const win of this.#host.windowsForProfile(this.profile.id)) {
           for (const id of win.tabs.ownedBy(command.agentId)) {
-            this.profile.tools?.release(id)
+            this.profile.tools?.release(id, agents.get(command.agentId))
           }
         }
         agents.get(command.agentId)?.setPaused(false)

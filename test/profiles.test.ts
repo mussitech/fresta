@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { AgentList } from '../src/main/agents/agents.ts'
 import { AppContext } from '../src/main/app-context.ts'
 import type { DownloadSession } from '../src/main/downloads.ts'
 import type { PermissionPageLike, PermissionSessionLike } from '../src/main/permissions.ts'
@@ -514,6 +515,7 @@ void test('AppContext + ProfileContext isolate default and work profiles, vault,
     pages: FakePage[],
   ): ProfileContext<string, FakePage, { dispose(): void }> =>
     new ProfileContext<string, FakePage, { dispose(): void }>({
+      agentList: new AgentList(),
       id,
       dataDir: manager.dataDirOf(id),
       cipher,
@@ -560,15 +562,6 @@ void test('AppContext + ProfileContext isolate default and work profiles, vault,
     true,
   )
   assert.deepEqual(retriedPartitions, [null])
-
-  // Agent socket strictly rejects non-default profile and accepts default.
-  const handlers = {
-    call: () => Promise.resolve({ content: [] }),
-    onArrive: () => undefined,
-    onLeave: () => undefined,
-  }
-  assert.throws(() => appCtx.bindAgentSocket(workCtx, handlers), /default profile/)
-  appCtx.bindAgentSocket(defaultCtx, handlers)
 
   // Vault (`accounts`) files are completely separate on disk and in memory.
   const loginDefault = await defaultCtx.vault.save({
@@ -837,6 +830,7 @@ void test('AppContext retains failed clipboard clear in #drainingProfiles after 
   }
 
   const workCtx = new ProfileContext<string, FakePage, { dispose(): void }>({
+    agentList: new AgentList(),
     id: work.id,
     dataDir: manager.dataDirOf(work.id),
     cipher,
@@ -928,6 +922,7 @@ void test('AppContext app.json legacy settings.json fallback still works after P
   assert.equal(existsSync(join(root, 'app.json')), true)
 
   const defaultCtx = new ProfileContext({
+    agentList: new AgentList(),
     id: DEFAULT_PROFILE_ID,
     dataDir: manager.dataDirOf(DEFAULT_PROFILE_ID),
     cipher,

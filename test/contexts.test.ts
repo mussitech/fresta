@@ -11,7 +11,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { AppContext, DEFAULT_PROFILE_ID, type UpdatesLike } from '../src/main/app-context.ts'
+import { AgentList, type Agent } from '../src/main/agents/agents.ts'
+import {
+  AppContext,
+  DEFAULT_PROFILE_ID,
+  type AgentSocketHandlers,
+  type UpdatesLike,
+} from '../src/main/app-context.ts'
 import { Downloads, type DownloadSession, type LiveDownload } from '../src/main/downloads.ts'
 import { History } from '../src/main/history.ts'
 import { language, texts } from '../src/main/language.ts'
@@ -116,6 +122,7 @@ function makeProfile(
   pages: FakePage[] = [],
   systemAllows: (permission: Permission) => Promise<boolean> = () => Promise.resolve(true),
   oldCopies?: LegacyCopies,
+  agentList = new AgentList(),
 ): TestProfile {
   return new ProfileContext<string, FakePage, { dispose(): void }, FakeSession>({
     id,
@@ -123,6 +130,7 @@ function makeProfile(
     cipher,
     clipboard,
     isOwner,
+    agentList,
     ...(oldCopies && { oldCopies }),
     downloadDeps: {
       agentFolder: () => join(dataDir, 'downloads-agent'),
@@ -304,12 +312,10 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   )
 
   let socketStopped = 0
-  let boundAgents: unknown = null
   const appCtx = new AppContext<TestProfile>({
     userDataDir: dirA,
     getLocale: () => 'en-US',
-    listenAgents: (_path, agents) => {
-      boundAgents = agents
+    listenAgents: () => {
       return () => {
         socketStopped++
       }
@@ -321,18 +327,11 @@ void test('ProfileContext isolates vault, unlock grace window, permissions, allo
   appCtx.registerProfile(profileA)
   appCtx.registerProfile(profileB)
 
-  // MCP agent socket may ONLY bind to the default profile.
-  const socketHandlers = {
+  appCtx.startAgentSocket({
     call: () => Promise.resolve({ content: [] }),
     onArrive: () => undefined,
     onLeave: () => undefined,
-  }
-  assert.throws(
-    () => appCtx.bindAgentSocket(profileB, socketHandlers),
-    /only be bound to the default profile/,
-  )
-  appCtx.bindAgentSocket(profileA, socketHandlers)
-  assert.equal(boundAgents, profileA.agents)
+  })
 
   // Vault and PasswordViewer 30s grace window are strictly isolated per profile.
   const loginA = await profileA.vault.save({
@@ -824,6 +823,76 @@ void test('AppContext rejects duplicate/root dataDir, disconnects agents on defa
   mkdirSync(join(workDir, 'settings.json'))
   assert.equal(workA.setBookmarksBar(true), false)
   assert.equal(workA.settings.showBookmarksBar, false)
+})
+
+void test('an agent reaches only the profile that has it, and none once that one is gone', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fresta-ctx-agents-'))
+  const workDir = mkdtempSync(join(tmpdir(), 'fresta-ctx-agents-work-'))
+  const socket: {
+    connect?: (client: string, folder: string) => Agent | null
+    call?: (agent: Agent) => Promise<unknown>
+  } = {}
+  const appCtx = new AppContext<TestProfile>({
+    userDataDir: root,
+    getLocale: () => 'en-US',
+    listenAgents: (_path, agents, call) => {
+      socket.connect = agents.connect
+      socket.call = (agent) => call(agent, 'list_tabs', {})
+      return () => undefined
+    },
+  })
+  const clip = { readText: () => Promise.resolve(''), writeText: () => Promise.resolve() }
+  const profileOf = (id: string, dir: string): TestProfile =>
+    makeProfile(
+      id,
+      dir,
+      clip,
+      () => Promise.resolve(true),
+      [],
+      undefined,
+      undefined,
+      appCtx.agentList,
+    )
+  const own = profileOf(DEFAULT_PROFILE_ID, root)
+  const work = profileOf('work', workDir)
+  t.after(() => {
+    appCtx.dispose()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(workDir, { recursive: true, force: true })
+  })
+  appCtx.registerProfile(own)
+  appCtx.registerProfile(work)
+  const reached: string[] = []
+  const handlers: AgentSocketHandlers<TestProfile> = {
+    call: (profile) => {
+      reached.push(profile.id)
+      return Promise.resolve({ content: [] })
+    },
+    onArrive: () => undefined,
+    onLeave: () => undefined,
+  }
+  appCtx.startAgentSocket(handlers)
+
+  const mine = socket.connect?.('claude-code', '/shop')
+  assert.ok(mine)
+  const theirs = work.agents.connect('claude-code', '/shop')
+  assert.notEqual(theirs.id, mine.id)
+  assert.deepEqual([own.agents.all(), work.agents.all()], [[mine], [theirs]])
+  assert.equal(work.agents.get(mine.id), undefined)
+  await socket.call?.(mine)
+  await socket.call?.(theirs)
+  assert.deepEqual(reached, [DEFAULT_PROFILE_ID, 'work'])
+
+  // A closed profile takes its agents with it, and what they still ask goes nowhere.
+  work.dispose()
+  assert.deepEqual([...appCtx.agentList.byId.keys()], [mine.id])
+  assert.deepEqual(await socket.call?.(theirs), {
+    content: [{ type: 'text', text: 'Browser profile is closed.' }],
+    isError: true,
+  })
+  assert.deepEqual(reached, [DEFAULT_PROFILE_ID, 'work'])
+  own.dispose()
+  assert.equal(socket.connect?.('codex', '/shop'), null)
 })
 
 void test('PasswordViewer retains secrets on failed clear/abort-wipe and serializes concurrent copy()', async (t) => {

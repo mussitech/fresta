@@ -381,9 +381,11 @@ export class ToolRunner {
   }
 
   /** The tab stops being the agent's, for good. */
-  release(id: number): void {
+  release(id: number, agent: Agent | undefined): void {
     if (this.#disposed) return
     this.#rest(id)
+    const account = this.#tabs.accountOf(id)
+    if (account?.isTemporary) agent?.forgetApart(account.id)
     // It stays the agent's doing until the person uses it, also where the agent only read it.
     const driver = this.driverOf(id)
     if (driver !== undefined) this.#drive(id, driver)
@@ -1329,7 +1331,7 @@ export class ToolRunner {
     },
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
-      this.release(id)
+      this.release(id, agent)
       agent.log('action', texts().log.gaveTab)
       return Promise.resolve(`Tab ${id} is now the person's: you cannot use it any more.`)
     },

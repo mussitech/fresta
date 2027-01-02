@@ -331,6 +331,7 @@ function startApp(): void {
       dataDir: profileManager.dataDirOf(profileId),
       cipher: systemCipher,
       clipboard,
+      agentList: appContext.agentList,
       ...(profileId === DEFAULT_PROFILE_ID && { oldCopies: legacyCopies }),
       isOwner: (account, targetWindow) => {
         if (!targetWindow || targetWindow.isDestroyed()) return Promise.resolve(false)
@@ -367,6 +368,42 @@ function startApp(): void {
       watchedSessions.set(target, seen)
     }
     return seen
+  }
+
+  const refusedReaches = new WeakMap<ProfileContext, RefusedReaches>()
+  const refusedOf = (target: ProfileContext): RefusedReaches => {
+    const refused = refusedReaches.get(target) ?? new RefusedReaches()
+    refusedReaches.set(target, refused)
+    return refused
+  }
+
+  /** What runs the tools of a profile's agents: made with the profile, and disposed with it. */
+  const attachTools = (target: ProfileContext): void => {
+    const tabHost = new ProfileTabHost(target.id, windowManager, () =>
+      openFreshWindow(target, { background: true }),
+    )
+    const tools = new ToolRunner(
+      tabHost,
+      {
+        vault: target.vault,
+        desk: target.desk,
+        approvedFolder: join(target.dataDir, 'approved-files'),
+        dataFolder: userDataDir,
+        showFile: (path) => {
+          shell.showItemInFolder(path)
+        },
+        onClockSkew: (warning) => {
+          for (const win of windowManager.windowsForProfile(target.id)) {
+            win.setClockWarning(warning)
+          }
+        },
+        isAdBlockEnabled: () => target.settings.adBlock,
+      },
+      () => {
+        syncAttention()
+      },
+    )
+    target.attachTools(tools)
   }
 
   /** The requests of the agents of a profile that wait for the person. */
@@ -515,7 +552,7 @@ function startApp(): void {
       lastUsedAt: 0,
     }
 
-  /** Lazily creates and registers a non-default `ProfileContext`; never binds `agents.sock`. */
+  /** Lazily creates and registers a non-default `ProfileContext`; no agent reaches it yet. */
   const ensureProfileContext = (profileId: string): ProfileContext | null => {
     if (quitting || appContext.disposed || windowManager.disposed) return null
     if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return null
@@ -537,6 +574,7 @@ function startApp(): void {
         sessionsOf(created).delete(own)
       },
     })
+    attachTools(created)
     return created
   }
 
@@ -826,8 +864,6 @@ function startApp(): void {
     )
   }
 
-  const refused = new RefusedReaches()
-
   /**
    * What a request into this computer or its network does: go, be refused, or wait for the person.
    * Only such requests come here, so that the others cost nothing more.
@@ -858,7 +894,7 @@ function startApp(): void {
     if (verdict.action === 'refuse' && agent !== undefined) {
       const { site, isDenied } = verdict
       const isOwnSession = !own.isPersistent()
-      refused.add(agent, { site, url: details.url, isDenied, isOwnSession })
+      refusedOf(target).add(agent, { site, url: details.url, isDenied, isOwnSession })
     }
     return false
   }
@@ -1340,47 +1376,26 @@ function startApp(): void {
   if (!firstEntry) throw new Error('Could not open initial browser window')
   const mainWindow = firstEntry.controller
 
-  const tabHost = new ProfileTabHost(profile.id, windowManager, () =>
-    openFreshWindow(profile, { background: true }),
-  )
-  const tools = new ToolRunner(
-    tabHost,
-    {
-      vault: profile.vault,
-      desk: profile.desk,
-      approvedFolder: join(profile.dataDir, 'approved-files'),
-      dataFolder: userDataDir,
-      showFile: (path) => {
-        shell.showItemInFolder(path)
-      },
-      onClockSkew: (warning) => {
-        for (const win of windowManager.windowsForProfile(profile.id)) {
-          win.setClockWarning(warning)
-        }
-      },
-      isAdBlockEnabled: () => profile.settings.adBlock,
-    },
-    () => {
-      syncAttention()
-    },
-  )
-  profile.attachTools(tools)
-  appContext.bindAgentSocket(profile, {
-    call: async (agent, tool, input) => {
-      const result = await tools.run(agent, tool, input)
-      const note = refused.take(agent.id)
+  attachTools(profile)
+  appContext.startAgentSocket({
+    call: async (target, agent, tool, input) => {
+      const result = await target.tools?.run(agent, tool, input)
+      if (!result) {
+        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+      }
+      const note = refusedOf(target).take(agent.id)
       if (note === undefined) return result
       return { ...result, content: [...result.content, { type: 'text', text: note }] }
     },
-    onArrive: (agent) => {
-      tools.arrive(agent)
+    onArrive: (target, agent) => {
+      target.tools?.arrive(agent)
     },
-    onLeave: (agent) => {
-      if (windowManager.windowsForProfile(profile.id).length > 0) {
-        tools.leave(agent)
+    onLeave: (target, agent) => {
+      if (windowManager.windowsForProfile(target.id).length > 0) {
+        target.tools?.leave(agent)
       }
-      profile.desk.forget(agent.id)
-      refused.take(agent.id)
+      target.desk.forget(agent.id)
+      refusedOf(target).take(agent.id)
       syncAppBadge()
       syncAttention()
     },
