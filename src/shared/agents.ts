@@ -1,3 +1,4 @@
+import type { AgentRouteState } from './agent-routing.ts'
 import { cleanName } from './profiles.ts'
 import type { TabState } from './types.ts'
 
@@ -30,6 +31,8 @@ export interface AgentState {
   question?: string
   /** The tab its request came from, maybe in another window; absent when that is not known. */
   asked?: TabState
+  /** Its folder and profile, and how that was decided. */
+  route?: AgentRouteState
   entries: AgentEntry[]
 }
 

@@ -1,3 +1,4 @@
+import type { ProfileWaiting, RoutingRequest, RoutingResult } from './agent-routing.ts'
 import type { ProjectsApi } from './project-rules.ts'
 import type { PageSecurity } from './address.ts'
 import type {
@@ -218,6 +219,10 @@ export interface BrowserState extends TabsState {
   bookmarksVersion: number
   /** Goes up when the list of project folders changes. */
   projectRulesVersion: number
+  /** Agents with no profile yet, of the whole browser: the same in every window. */
+  waitingForProfile: ProfileWaiting[]
+  /** Whether this window shows their card: the one used last, of any profile. */
+  profileCardHere: boolean
   bookmarkItems: BookmarkItem[]
   /** The bookmark folder currently open in its dropdown overlay, or null when closed. */
   openBookmarkFolder: BookmarkFolder | null
@@ -476,6 +481,8 @@ export type UiCommand =
 export interface BrowserApi {
   /** Which profile each project folder uses. */
   projects: ProjectsApi
+  /** Answers a waiting agent, or moves one. */
+  routing: (request: RoutingRequest) => Promise<RoutingResult>
   getState: () => Promise<BrowserState>
   /** Resolves with what a command says back: a `StillAllowed` for `remove-agent-permission`. */
   run: (command: UiCommand) => Promise<unknown>

@@ -69,6 +69,7 @@ import {
   nextRequest,
   requestsOf,
 } from './agent-attention.ts'
+import type { AgentRouter } from './agent-router.ts'
 import type { Agent } from './agents/agents.ts'
 import type { AppContext, UpdatesLike } from './app-context.ts'
 import {
@@ -312,6 +313,8 @@ export interface WindowControllerHost {
   ) => void
   readonly deleteProfile: (profileId: string) => Promise<void>
   readonly projectRulesVersion: () => number
+  readonly agentRouting: () => Pick<AgentRouter<ProfileContext>, 'waiting' | 'routeOf'> | null
+  readonly isLastUsedWindow: (windowId: number) => boolean
 }
 
 export interface WindowControllerOptions {
@@ -1055,7 +1058,9 @@ export class WindowController {
       accountsExposed: vault.isExposed,
       loginPrompt: this.#loginPrompt(),
       loginDraft: this.#loginDraft(),
-      agents: agents.state.map((agent) => {
+      agents: agents.state.map((state) => {
+        const route = this.#host.agentRouting()?.routeOf(state.id)
+        const agent = route ? { ...state, route } : state
         const request = requests.get(agent.id)
         const tabId = request?.askedTabId ?? null
         const asked = tabId === null ? undefined : request?.window.tabs.stateOf(tabId)
@@ -1070,6 +1075,8 @@ export class WindowController {
       historyVersion: history.version,
       bookmarksVersion: bookmarks.version,
       projectRulesVersion: this.#host.projectRulesVersion(),
+      waitingForProfile: this.#host.agentRouting()?.waiting ?? [],
+      profileCardHere: this.#host.isLastUsedWindow(this.id),
       bookmarkItems: [...bookmarks.items],
       openBookmarkFolder: this.#bookmarkFolderOpen
         ? bookmarks.findFolder(this.#bookmarkFolderOpen.id)

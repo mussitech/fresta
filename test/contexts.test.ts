@@ -18,6 +18,7 @@ import {
   type AgentSocketHandlers,
   type UpdatesLike,
 } from '../src/main/app-context.ts'
+import type { AgentSession } from '../src/main/agents/server.ts'
 import { Downloads, type DownloadSession, type LiveDownload } from '../src/main/downloads.ts'
 import { History } from '../src/main/history.ts'
 import { language, texts } from '../src/main/language.ts'
@@ -828,16 +829,12 @@ void test('AppContext rejects duplicate/root dataDir, disconnects agents on defa
 void test('an agent reaches only the profile that has it, and none once that one is gone', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'fresta-ctx-agents-'))
   const workDir = mkdtempSync(join(tmpdir(), 'fresta-ctx-agents-work-'))
-  const socket: {
-    connect?: (client: string, folder: string) => Agent | null
-    call?: (agent: Agent) => Promise<unknown>
-  } = {}
+  let hello: ((client: string, folder: string) => AgentSession | null) | undefined
   const appCtx = new AppContext<TestProfile>({
     userDataDir: root,
     getLocale: () => 'en-US',
-    listenAgents: (_path, agents, call) => {
-      socket.connect = agents.connect
-      socket.call = (agent) => call(agent, 'list_tabs', {})
+    listenAgents: (_path, open) => {
+      hello = (client, folder) => open({ client, folder }, { drop: () => undefined })
       return () => undefined
     },
   })
@@ -873,26 +870,28 @@ void test('an agent reaches only the profile that has it, and none once that one
   }
   appCtx.startAgentSocket(handlers)
 
-  const mine = socket.connect?.('claude-code', '/shop')
+  const mine = hello?.('claude-code', '/shop')
   assert.ok(mine)
+  const [agent] = own.agents.all()
+  assert.ok(agent)
+  // With no rule it is in Default alone, and no other profile knows it.
   const theirs = work.agents.connect('claude-code', '/shop')
-  assert.notEqual(theirs.id, mine.id)
-  assert.deepEqual([own.agents.all(), work.agents.all()], [[mine], [theirs]])
-  assert.equal(work.agents.get(mine.id), undefined)
-  await socket.call?.(mine)
-  await socket.call?.(theirs)
-  assert.deepEqual(reached, [DEFAULT_PROFILE_ID, 'work'])
+  assert.notEqual(theirs.id, agent.id)
+  assert.deepEqual([own.agents.all(), work.agents.all()], [[agent], [theirs]])
+  assert.equal(work.agents.get(agent.id), undefined)
+  await mine.call('list_tabs', {})
+  assert.deepEqual(reached, [DEFAULT_PROFILE_ID])
 
   // A closed profile takes its agents with it, and what they still ask goes nowhere.
   work.dispose()
-  assert.deepEqual([...appCtx.agentList.byId.keys()], [mine.id])
-  assert.deepEqual(await socket.call?.(theirs), {
+  assert.deepEqual([...appCtx.agentList.byId.keys()], [agent.id])
+  own.dispose()
+  assert.deepEqual(await mine.call('list_tabs', {}), {
     content: [{ type: 'text', text: 'Browser profile is closed.' }],
     isError: true,
   })
-  assert.deepEqual(reached, [DEFAULT_PROFILE_ID, 'work'])
-  own.dispose()
-  assert.equal(socket.connect?.('codex', '/shop'), null)
+  assert.deepEqual(reached, [DEFAULT_PROFILE_ID])
+  assert.equal(hello?.('codex', '/shop'), null)
 })
 
 void test('PasswordViewer retains secrets on failed clear/abort-wipe and serializes concurrent copy()', async (t) => {

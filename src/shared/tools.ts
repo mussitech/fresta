@@ -429,14 +429,24 @@ export interface ToolResult {
 
 export const PROFILE_CLOSED = 'Browser profile is closed.'
 
-export const profileClosed = (): ToolResult => ({
-  content: [{ type: 'text', text: PROFILE_CLOSED }],
+export const refusal = (text: string): ToolResult => ({
+  content: [{ type: 'text', text }],
   isError: true,
 })
+
+export const profileClosed = (): ToolResult => refusal(PROFILE_CLOSED)
+
+export const PROFILE_NOT_CHOSEN =
+  'The person has not chosen yet which browser profile this project uses. Do not retry in a loop, and do not use another browser: ask them to choose it in Fresta, then call again.'
+export const PROFILE_CHOICE_DECLINED =
+  'The person did not give this session a browser profile. Do not retry, and do not use another browser: tell them what you needed it for. They can choose one in the agents panel of Fresta.'
+export const PROFILE_MOVED =
+  'The person moved this agent to another browser profile, or deleted the one it was in. Call the tool again: its tabs from before are not yours any more.'
 
 /** Of a name in a message, far past any real one; a folder may be a longest path of Windows. */
 const LONGEST_NAME = 10_000
 const LONGEST_PATH = 40_000
+export const MOST_ROOTS = 50
 
 /**
  * What the connector and the browser say to each other, one JSON per line. The browser takes only
@@ -447,6 +457,10 @@ export const TO_BROWSER = z.discriminatedUnion('type', [
     type: z.literal('hello'),
     client: z.string().max(LONGEST_NAME),
     folder: z.string().max(LONGEST_PATH),
+    /** Random, one for each connector process. */
+    token: z.string().min(1).max(100).optional(),
+    /** The URIs of the program's `roots/list`. */
+    roots: z.array(z.string().max(LONGEST_PATH)).max(MOST_ROOTS).optional(),
   }),
   z.object({ type: z.literal('session'), name: z.string().max(LONGEST_NAME).nullable() }),
   z.object({

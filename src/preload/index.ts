@@ -32,6 +32,7 @@ const projects = <T>(request: ProjectRequest): Promise<T> =>
   ipcRenderer.invoke('project-rules', request) as Promise<T>
 
 const api: BrowserApi = {
+  routing: (request) => ipcRenderer.invoke('agent-routing', request),
   projects: {
     list: () => projects({ type: 'list' }),
     pick: () => projects({ type: 'pick' }),

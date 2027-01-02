@@ -204,7 +204,8 @@ export function routeAgent(request: RouteRequest): Route {
   if (stored.state !== 'ok') return ASK
   try {
     if (sharesProcess) return noProjectRoute(request)
-    const place = realFolder(folder, folder)
+    // Never from the reported folder itself: that would let it name the share that is reached.
+    const place = realFolder(folder, homedir())
     if (place.kind !== 'folder') return ASK
     const real = place.path
     // Every rule, on any disk: one whose folder is now a link may lead to this one.

@@ -1,0 +1,95 @@
+// What the screens and the browser say to each other about the profile of each connected agent.
+// A `profile` here is always the id of a profile, as in `BrowserState.profiles`. No agent tool
+// reads or answers any of this.
+import { isRecord } from './is-record.ts'
+import { isValidProfileId } from './profiles.ts'
+import type { AccessComparison, ProjectError } from './project-rules.ts'
+
+/** How an agent got its profile. `default`: no rule was ever saved. */
+export type RouteDecision = 'rule' | 'session' | 'default'
+
+/** Of an agent that has a profile; `AgentState.route`. */
+export interface AgentRouteState {
+  folder: string
+  short: string
+  profile: string
+  decided: RouteDecision
+  /** The rules say something else now than when it got its profile. It stays where it is. */
+  ruleChanged: boolean
+  /** The profile that its folder uses now, to offer "Move now"; null when there is none to offer. */
+  offer: string | null
+}
+
+export interface WaitingAgent {
+  /** Names the connection in a `session` answer; not an `AgentState.id`: it has no profile. */
+  id: string
+  name: string
+  /** The name the person gave to its session, if any. */
+  session: string | null
+}
+
+export type WaitingWhy =
+  | 'no-rule'
+  | 'two-rules'
+  | 'too-wide'
+  /** The program also says it works elsewhere: see `also`. */
+  | 'folders-differ'
+
+/** One card: a folder, or "no project folder", with every connection that waits on it. */
+export interface ProfileWaiting {
+  id: string
+  /** Null: the program says no project folder, and "remember" sets the row for those. */
+  folder: string | null
+  short: string | null
+  agents: WaitingAgent[]
+  /** Other folders the program says it works in. */
+  also: string[]
+  why: WaitingWhy
+  /** False after "Not now": no card, and `choose` asks again. */
+  asking: boolean
+  /** False for a folder that cannot be resolved: only `session` answers it. */
+  canRemember: boolean
+}
+
+export type RoutingRequest =
+  | { type: 'remember'; id: string; profile: string; startOver?: boolean }
+  /** This session only, and only the connection that was picked. */
+  | { type: 'session'; id: string; agent: string; profile: string }
+  | { type: 'not-now'; id: string }
+  | { type: 'choose'; id: string }
+  /** "Move now" and "Wrong profile?"; `agent` is an `AgentState.id`. */
+  | { type: 'move'; agent: string; profile: string; remember: boolean }
+
+export type RoutingResult =
+  /** `offer`: as in `ProjectChange`, for "use the same access as Default". */
+  | { ok: true; offer: AccessComparison | null }
+  /** `gone`: what was answered is not there any more. */
+  | { ok: false; error: ProjectError | 'gone' }
+
+const isId = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '' && value.length <= 100
+
+/** Reads what a screen sent; null for anything else. */
+export function parseRoutingRequest(value: unknown): RoutingRequest | null {
+  if (!isRecord(value)) return null
+  const { type, id, agent, profile, remember, startOver = false } = value
+  switch (type) {
+    case 'remember':
+      return isId(id) && isValidProfileId(profile) && typeof startOver === 'boolean'
+        ? { type, id, profile, startOver }
+        : null
+    case 'session':
+      return isId(id) && isId(agent) && isValidProfileId(profile)
+        ? { type, id, agent, profile }
+        : null
+    case 'not-now':
+    case 'choose':
+      return isId(id) ? { type, id } : null
+    case 'move':
+      return isId(agent) && isValidProfileId(profile) && typeof remember === 'boolean'
+        ? { type, agent, profile, remember }
+        : null
+    default:
+      return null
+  }
+}

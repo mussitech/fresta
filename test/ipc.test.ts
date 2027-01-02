@@ -48,6 +48,7 @@ function wrapHandler(args: IpcHandleArgs<FakeSender>): Invoker {
       return (ev) => args[1](ev, 'x')
     case 'retry-download':
     case 'project-rules':
+    case 'agent-routing':
     case 'install-extension':
     case 'load-unpacked-extension':
       return (ev, arg) => args[1](ev, arg)
@@ -160,6 +161,7 @@ function makeHost(
     importPasswords: asyncNull,
     run: (s) => t(s, Promise.resolve()),
     projectRules: asyncNull,
+    agentRouting: asyncNull,
     handlePagePermission: () => null,
     handlePageLogin: noop,
     handlePageLoginPassed: noop,
