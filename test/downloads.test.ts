@@ -56,6 +56,7 @@ const person: Author = { by: 'person' }
 const driven = (now: PageAuthors['now']): PageAuthors => ({
   ofMove: () => undefined,
   now,
+  isGiven: () => false,
 })
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 

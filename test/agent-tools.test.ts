@@ -27,13 +27,14 @@ import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import type { TabAccount } from '../src/main/profile-context.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import { PersonHasControl } from '../src/main/agents/agent-error.ts'
 import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
-import type { DownloadPage } from '../src/main/downloads.ts'
+import { Downloads, type DownloadPage, type LiveDownload } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
 import { Vault, type Cipher } from '../src/main/vault/vault.ts'
 import type { LoginAnswer, LoginPrompt } from '../src/shared/logins.ts'
 import type { AgentAccounts } from '../src/shared/settings.ts'
-import { MARKED, markOf } from './mark.ts'
+import { MARKED, marked, markOf } from './mark.ts'
 import { trySymlinkFile } from './symlink.ts'
 
 // The tools ask Electron whether the browser is hidden: here it is not, and there is no Electron.
@@ -916,6 +917,105 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(99), undefined)
 })
 
+void test('a file of a tab given to the person is asked about, and not handed to the agent', async (t) => {
+  const { done, popUp, runner, agent } = setup(t)
+  await done('open_tab', { url: site })
+  await done('open_tab', { url: site })
+  await done('release_tab', { tab: 1 })
+  const child = popUp(1)
+  runner.opened(child, 1)
+  const dir = folder(t)
+  const asked: string[] = []
+  const downloads = new Downloads(join(dir, 'downloads.json'), () => undefined, {
+    agentFolder: () => dir,
+    userDownloadsFolder: () => dir,
+    heldFolder: join(dir, 'held'),
+    askWhereToSave: () => false,
+    mayDownload: ({ name }) => {
+      asked.push(name)
+      return true
+    },
+    openPath: () => Promise.resolve(''),
+    showItemInFolder: () => undefined,
+    writeClipboard: () => Promise.resolve(),
+  })
+  let emit: (item: LiveDownload, page: DownloadPage) => void = () => undefined
+  downloads.watch(
+    {
+      on: (_event, listener) => {
+        emit = (item, page) => {
+          listener({}, item, page)
+        }
+      },
+      isPersistent: () => true,
+      downloadURL: () => undefined,
+    },
+    {
+      ofMove: () => undefined,
+      now: (id) => authorOf(runner.driverOf(id), () => agent),
+      isGiven: (id) => runner.isGiven(id),
+    },
+  )
+  const arrive = async (tab: number): Promise<void> => {
+    const url = `${site}/${tab}.csv`
+    let path = ''
+    let finish: () => void = () => undefined
+    emit(
+      {
+        on: () => undefined,
+        once: (_event, listener) => {
+          finish = () => {
+            listener({}, 'completed')
+          }
+        },
+        getFilename: () => `${tab}.csv`,
+        getURL: () => url,
+        getSavePath: () => path,
+        setSavePath: (to) => {
+          path = to
+        },
+        getReceivedBytes: () => 1,
+        getTotalBytes: () => 1,
+        getMimeType: () => 'text/csv',
+        getInitiatorOrigin: () => site,
+        hasUserGesture: () => false,
+        isPaused: () => false,
+        canResume: () => false,
+        pause: () => undefined,
+        resume: () => undefined,
+        cancel: () => undefined,
+      },
+      { id: tab, isDestroyed: () => false, getURL: () => site },
+    )
+    writeFileSync(path, 'x')
+    finish()
+    await marked()
+  }
+  await arrive(1)
+  await arrive(child)
+  assert.deepEqual([asked, agent.hasDownload], [['1.csv', `${child}.csv`], false])
+  await arrive(2)
+  assert.equal(agent.takeDownload(), realpathSync(join(dir, '2.csv')))
+})
+
+void test('a new password refused because the person has the tab is not saved as used', async (t) => {
+  const { vault, call, done, web } = setup(t)
+  await done('open_tab', { url: site })
+  const taken = (): Promise<never> => Promise.reject(new PersonHasControl())
+  web.fill = taken
+  assert.equal((await call('set_password', creating, 'now')).isError, true)
+  assert.deepEqual(vault.list(), [])
+  // One already tried may be in the site: it stays.
+  web.fill = () => Promise.resolve(true)
+  await call('set_password', creating, 'now')
+  const [made] = vault.list()
+  assert.ok(made)
+  const { password } = vault.reveal(made.id)
+  web.fill = taken
+  await call('set_password', creating, 'now')
+  assert.equal(vault.reveal(made.id).password, password)
+})
+
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
   const { done, popUp, runner } = setup(t)
   await done('open_tab', { url: site })
@@ -1221,7 +1321,10 @@ void test('what a tab does as its agent closes it is the agent doing', async (t)
 })
 
 /** A watched page whose person presses in it, and so takes it, when `isPress` says. */
-function takenAt(isPress: (method: string, params: string) => boolean) {
+function takenAt(
+  isPress: (method: string, params: string) => boolean,
+  answerOf: (script: string) => unknown = () => undefined,
+) {
   const did: string[] = []
   const driver = { title: 'Claude', color: '#5aa9ff', paused: false, doing: null }
   let emit: (method: string, params: object) => void = () => undefined
@@ -1282,7 +1385,7 @@ function takenAt(isPress: (method: string, params: string) => boolean) {
                     toggle: null,
                   }
                 : 0
-          return Promise.resolve({ result: { value } })
+          return Promise.resolve({ result: { value: answerOf(script) ?? value } })
         },
       },
       loadURL: () => {
@@ -1364,6 +1467,30 @@ void test("the person's press as a form is looked for writes nothing into it", a
   assert.deepEqual(after(), [])
 })
 
+void test('a sign-in under way stops once its tab is given to the person', async () => {
+  let isSent = false
+  const answer = (script: string): unknown => {
+    if (script.includes('.viewLogin(')) {
+      const asks = { username: false, password: !isSent, code: false, usePassword: false }
+      return { origin: site, path: '/', alert: '', codePending: false, ...asks }
+    }
+    if (script.includes('.fillLogin(')) return true
+    return script.includes('.loginButton(') ? { x: 1, y: 1 } : undefined
+  }
+  const { page } = takenAt((_method, script) => {
+    if (script.includes('mouseReleased')) {
+      isSent = true
+      void page.rest()
+    }
+    return false
+  }, answer)
+  // Reading on, it would find no form and take the password as accepted.
+  await assert.rejects(
+    page.signIn({ origins: [site], username: '', password: 'correct horse' }),
+    /took control/,
+  )
+})
+
 void test('a dialog that comes while the agent does nothing is not its doing', async () => {
   const { page, did, dialog } = takenAt(() => false)
   await page.do(() => page.read())
@@ -1401,6 +1528,7 @@ async function browser(t: TestContext) {
       return by === undefined ? undefined : authorOf(by, find)
     },
     now: authorNow,
+    isGiven: (id) => runner.isGiven(id),
   }
   return {
     agent,
@@ -1488,6 +1616,7 @@ async function movedTab(t: TestContext) {
         return by === undefined ? undefined : authorOf(by, find)
       },
       now: (id) => authorOf(runner.driverOf(id), find),
+      isGiven: (id) => runner.isGiven(id),
     }).by
   /** A new document begins to load: by the browser itself, or by a page. */
   const loads = (url: string, by: 'browser' | 'page' = 'browser', isMainFrame = true): void => {

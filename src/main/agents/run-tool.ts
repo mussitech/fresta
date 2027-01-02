@@ -173,7 +173,7 @@ export class ToolRunner {
   readonly #listedFrom = new Map<string, string>()
   /** How many times each tab was read: a read gives the fields new [ref] numbers. */
   readonly #reads = new Map<number, number>()
-  /** Tabs given to the person, for good: kept also once they closed. */
+  /** Tabs given to the person, and their pop-ups, for good: kept also once they closed. */
   readonly #released = new Set<number>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
@@ -301,7 +301,15 @@ export class ToolRunner {
 
   /** A tab opened by another: what it does comes from who drove that one when it opened. */
   opened(tab: number, opener: number): void {
-    if (!this.#disposed) this.#drive(tab, this.driverOf(opener) ?? null)
+    if (this.#disposed) return
+    // A pop-up of a tab the person has is theirs too.
+    if (this.#released.has(opener)) this.#released.add(tab)
+    this.#drive(tab, this.driverOf(opener) ?? null)
+  }
+
+  /** Whether the tab, closed since or not, was given to the person or opened from one that was. */
+  isGiven(tab: number): boolean {
+    return this.#released.has(tab)
   }
 
   /** A pop-up window is gone: it is no tab, so nothing else says so. */
@@ -785,6 +793,13 @@ export class ToolRunner {
       if (this.#asked.get(key) !== made) return
       this.#asked.delete(key)
       void this.#approved.discard(copies)
+    }
+    // The tab may have been given to the person while the copies were made.
+    try {
+      if (tabId !== undefined) this.#mustKeep(agent, tabId)
+    } catch (error) {
+      discard()
+      throw error
     }
     const outcome = await this.#desk.allowFiles(
       agent,

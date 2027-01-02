@@ -149,9 +149,11 @@ export class NewPasswords {
     if (current !== '') this.#given.add(current, origins)
     const password: NewPassword = { isChange: change, origins, current, fresh }
     // Null is the only proof that the page got nothing: an error is none.
-    const isTaken = await page.fillNewPassword(password).catch((error: unknown) => {
-      if (error instanceof PersonHasControl) throw error
-      return false
+    const isTaken = await page.fillNewPassword(password).catch(async (error: unknown) => {
+      if (!(error instanceof PersonHasControl)) return false
+      // It refuses before anything is sent to the page, which so has nothing of a new one.
+      if (!tried) await this.#desk.withdraw(claim)
+      throw error
     })
     if (isTaken === null) {
       if (!tried) await this.#desk.withdraw(claim)

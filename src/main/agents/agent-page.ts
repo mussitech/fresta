@@ -408,6 +408,8 @@ export class AgentPage {
     return this.#enqueue(async () => {
       this.#mustDrive()
       await this.#showCursor()
+      // The person may have taken the page meanwhile.
+      this.#mustDrive()
       return step()
     })
   }
@@ -2041,7 +2043,7 @@ export class AgentPage {
     return {
       frames: this.#frames,
       isWatched: this.#isWatched,
-      isPaused: () => this.#driver.paused,
+      isPaused: () => this.#isWithPerson,
       isClosed: () => page.isDestroyed(),
       isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
       pointAt: async (place) => {
