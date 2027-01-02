@@ -63,6 +63,16 @@
   box-shadow: 0 0 0 1.5px var(--surface);
   pointer-events: none;
 }
+/*
+ * As wide as the badge, padding included, so that it is drawn centred; or as the text when that is
+ * longer, which then keeps its start and is cut at its end.
+ */
+.ext-badge > .glyphs {
+  position: relative;
+  place-self: stretch;
+  margin: 0 -3px;
+  padding: 0 3px;
+}
 @media (max-width: 760px) {
   .ext-actions {
     max-width: 88px;

@@ -19,6 +19,7 @@ import { hostOf } from '../shared/address.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { BrowserState, TabState } from '../shared/types.ts'
 import { colorOf, goToAsked, statusOf, titleOf } from './agent-status.ts'
+import { Glyphs } from './Glyphs.tsx'
 import { MINUS } from './icons.tsx'
 import { Initials } from './Monogram.tsx'
 import { SiteIcon } from './SiteIcon.tsx'
@@ -465,7 +466,7 @@ function CompactPill({ lead, tab, count, agentAttention, dragging, dragProps }: 
       <span className={isLive ? 'beacon live' : 'beacon'} aria-hidden="true" />
       {count > 1 && (
         <span className="hud-count" aria-hidden="true">
-          {count}
+          <Glyphs text={String(count)} />
         </span>
       )}
     </button>

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { brandInitialOf, brandNameOf } from '../shared/address.ts'
 import { replaceUnseen } from '../shared/unseen.ts'
+import { Glyphs } from './Glyphs.tsx'
 
 /** Always the same color for the same name. */
 const colorFor = (name: string): CSSProperties =>
@@ -16,7 +17,7 @@ export function Monogram({ host }: { host: string }) {
   const brand = brandNameOf(host)
   return (
     <span className="monogram" style={colorFor(brand || host)}>
-      {brandInitialOf(host)}
+      <Glyphs text={brandInitialOf(host)} />
     </span>
   )
 }
@@ -32,7 +33,12 @@ export function Initials({ account, live = false }: { account: string; live?: bo
       style={colorFor(account)}
       aria-hidden="true"
     >
-      {words.slice(0, 2).map((word) => word.charAt(0))}
+      <Glyphs
+        text={words
+          .slice(0, 2)
+          .map((word) => word.charAt(0))
+          .join('')}
+      />
     </span>
   )
 }

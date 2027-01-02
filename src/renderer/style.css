@@ -1,6 +1,7 @@
 /* The order is the cascade: a rule of one file wins over an equal one of a file above it. */
 @import './tokens.css';
 @import './base.css';
+@import './glyphs.css';
 @import './toolbar.css';
 @import './tab-strip.css';
 @import './controls.css';

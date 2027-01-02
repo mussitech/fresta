@@ -1,0 +1,25 @@
+/*
+ * The drawing covers the whole circle, so that both are snapped to the screen's pixels together.
+ * The hidden copy of the text gives a badge its width.
+ */
+:where(:has(> .glyphs)) {
+  position: relative;
+}
+.glyphs {
+  line-height: 1;
+  white-space: nowrap;
+}
+.glyphs::before {
+  content: attr(data-text);
+  visibility: hidden;
+}
+.glyphs > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: currentColor;
+  text-anchor: middle;
+  pointer-events: none;
+}

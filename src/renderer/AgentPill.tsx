@@ -2,6 +2,7 @@ import type { AgentState } from '../shared/agents.ts'
 import type { AgentAttentionMode } from '../shared/settings.ts'
 import type { TabState } from '../shared/types.ts'
 import { colorOf, placeOf, statusOf, titleOf } from './agent-status.ts'
+import { Glyphs } from './Glyphs.tsx'
 import { useText } from './text.ts'
 
 const SHOWN = 4
@@ -90,7 +91,7 @@ export function AgentPill({ agents, tabs, agentAttention, open }: Props) {
               className={isWorking(agent) ? 'face live' : 'face'}
               style={colorOf(agent)}
             >
-              {titleOf(agent).charAt(0)}
+              <Glyphs text={titleOf(agent).charAt(0)} />
             </span>
           ))}
         </span>
