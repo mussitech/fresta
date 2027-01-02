@@ -169,6 +169,8 @@ export interface PageAuthors {
   ofMove: (pageId: number, url: string, asking: Asking) => Author | undefined
   /** Who drives the page. */
   now: (pageId: number) => Author
+  /** Whether the person was given the page: what it downloads is not handed to an agent. */
+  isGiven: (pageId: number) => boolean
 }
 
 export type Start =

@@ -361,6 +361,8 @@ export class AgentPage {
   /** Steps under way: a dialog answered during one is answered by the agent. */
   #stepping = 0
   #resting = false
+  /** The tab is the person's for good. */
+  #given = false
   #fileChooser: PendingFileChooser | null = null
   readonly #enablingSessions = new Set<Promise<void>>()
   #pendingCursor: Promise<void> | null = null
@@ -408,6 +410,8 @@ export class AgentPage {
     return this.#enqueue(async () => {
       this.#mustDrive()
       await this.#showCursor()
+      // The person may have taken the page meanwhile.
+      this.#mustDrive()
       return step()
     })
   }
@@ -488,8 +492,9 @@ export class AgentPage {
   }
 
   /** While its agent is away the page is an ordinary one for the person. */
-  rest(): Promise<void> {
+  rest({ isGiven = false } = {}): Promise<void> {
     this.#resting = true
+    this.#given ||= isGiven
     this.#ready = null
     const run = this.#queue.then(async () => {
       while (this.#enablingSessions.size > 0) {
@@ -2041,7 +2046,8 @@ export class AgentPage {
     return {
       frames: this.#frames,
       isWatched: this.#isWatched,
-      isPaused: () => this.#driver.paused,
+      isPaused: () => this.#isWithPerson,
+      isGiven: () => this.#given,
       isClosed: () => page.isDestroyed(),
       isLoading: (withFrames) => (withFrames ? page.isLoading() : page.isLoadingMainFrame()),
       pointAt: async (place) => {

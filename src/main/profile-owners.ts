@@ -16,8 +16,16 @@ export interface ProfileFolders {
 interface Keys {
   /** Which profile keeps each key; null for a key that more than one keeps. */
   readonly byKey: ReadonlyMap<string, string | null>
-  /** A key could not be read, so any key may be kept twice: none of them is a profile's. */
-  readonly unsure: boolean
+  /**
+   * The profiles whose key could not be read. While there is one, any key may be kept twice: none
+   * of them is a profile's.
+   */
+  readonly unreadable: readonly string[]
+}
+
+export interface Owners {
+  readonly ownerOf: OwnerOf
+  readonly unreadable: readonly string[]
 }
 
 export class ProfileOwners {
@@ -36,9 +44,10 @@ export class ProfileOwners {
   }
 
   /** Reads every key once, and answers for as many of them as are asked. */
-  reader(): OwnerOf {
-    const { byKey, unsure } = this.#keys()
-    return (key) => {
+  reader(): Owners {
+    const { byKey, unreadable } = this.#keys()
+    const unsure = unreadable.length > 0
+    const ownerOf: OwnerOf = (key) => {
       const profile = key === null ? null : (byKey.get(key) ?? null)
       if (profile === null) {
         return unsure && key !== null
@@ -48,14 +57,12 @@ export class ProfileOwners {
       const state = !unsure && this.#usable(profile) ? 'ok' : 'profile-unavailable'
       return { state, profile }
     }
+    return { ownerOf, unreadable }
   }
 
-  /** Whether another profile, such as a copy of this one, keeps the key too. */
-  isShared(id: string, key: string): boolean {
-    return this.#folders.profiles().some((other) => {
-      const kept = other === id ? null : this.keyOf(other)
-      return kept?.kind === 'key' && kept.key === key
-    })
+  /** Every key that could be read from a profile. */
+  readableKeys(): ReadonlySet<string> {
+    return new Set(this.#keys().byKey.keys())
   }
 
   isUsable(id: string): boolean {
@@ -67,8 +74,8 @@ export class ProfileOwners {
     if (!this.#folders.profiles().includes(id)) return { error: 'unknown-profile' }
     if (!this.#usable(id)) return { error: 'profile-unavailable' }
     const read = this.keyOf(id)
-    const { byKey, unsure } = this.#keys()
-    if (unsure || read.kind === 'invalid' || read.kind === 'unreadable') {
+    const { byKey, unreadable } = this.#keys()
+    if (unreadable.length > 0 || read.kind === 'invalid' || read.kind === 'unreadable') {
       return { error: 'profile-unavailable' }
     }
     if (read.kind === 'key') {
@@ -84,13 +91,13 @@ export class ProfileOwners {
 
   #keys(): Keys {
     const byKey = new Map<string, string | null>()
-    let unsure = false
+    const unreadable: string[] = []
     for (const id of this.#folders.profiles()) {
       const read = this.keyOf(id)
-      if (read.kind === 'unreadable') unsure = true
+      if (read.kind === 'unreadable') unreadable.push(id)
       if (read.kind === 'key') byKey.set(read.key, byKey.has(read.key) ? null : id)
     }
-    return { byKey, unsure }
+    return { byKey, unreadable }
   }
 
   #usable(id: string): boolean {

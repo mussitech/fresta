@@ -653,7 +653,7 @@ export class Downloads {
       askingOf(item),
       page !== null && page !== undefined && !page.isDestroyed() ? page : undefined,
       // Who drives a page, and where an agent sent it, went with the profile.
-      { ofMove: () => undefined, now: () => ({ by: 'unknown' }) },
+      { ofMove: () => undefined, now: () => ({ by: 'unknown' }), isGiven: () => false },
     )
     if (start.by !== 'person') {
       item.cancel()
@@ -850,6 +850,9 @@ export class Downloads {
         this.#notifyImmediate()
       }
       if (agent) {
+        // Read now: the person may have been given the tab while the file arrived.
+        const from = start.by === 'agent' ? start.page : undefined
+        const isGiven = from !== undefined && authors.isGiven(from.id)
         if (state === 'completed' && finalPath !== '' && existsSync(finalPath)) {
           agent.log('action', texts().log.downloaded(parse(finalPath).base))
           let resolved = finalPath
@@ -858,10 +861,10 @@ export class Downloads {
           } catch {
             // The file may have moved or vanished after existsSync; fall back to finalPath.
           }
-          agent.addDownload(resolved, isFromWeb)
+          if (!isGiven) agent.addDownload(resolved, isFromWeb)
         } else {
           agent.log('action', texts().log.downloadFailed(item.getFilename()))
-          agent.refuseDownload(item.getFilename(), why)
+          if (!isGiven) agent.refuseDownload(item.getFilename(), why)
         }
       }
       notifyHumanStart()

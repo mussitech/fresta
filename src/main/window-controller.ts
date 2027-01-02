@@ -1482,12 +1482,23 @@ export class WindowController {
     }
   }
 
-  /** The page that asked goes with its own profile, so a dialog says that it stayed. */
+  /**
+   * The page that asked goes with its own profile, so a dialog says that it stayed: on the window
+   * that asked, or on another one when that is gone.
+   */
   #tellNotDeleted(): void {
-    if (HIDDEN || QUIET || this.window.isDestroyed()) return
+    if (HIDDEN || QUIET) return
+    const others = this.#host
+      .listProfiles()
+      .flatMap((profile) => this.#host.windowsForProfile(profile.id))
+    const open = [this, ...others].find((win) => !win.isDestroyed() && !win.isClosing())
+    if (open === undefined) {
+      console.error('No window is open to tell that the profile was not deleted')
+      return
+    }
     const words = texts()
     dialog
-      .showMessageBox(this.window, {
+      .showMessageBox(open.window, {
         type: 'warning',
         message: words.profiles.errorDeleteFailed,
         buttons: [words.common.close],

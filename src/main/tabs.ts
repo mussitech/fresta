@@ -67,10 +67,10 @@ const PAGE_PREFERENCES = {
   focusOnNavigation: false,
 }
 
-/** An agent's tab works at full speed out of sight. */
 /** Agents' pages given to the person: remembered also once closed. */
 const RELEASED = new WeakSet<WebContents>()
 
+/** An agent's tab works at full speed out of sight. */
 const AGENT_PREFERENCES = {
   ...PAGE_PREFERENCES,
   backgroundThrottling: false,
@@ -739,6 +739,8 @@ export class Tabs {
     if (page) {
       RELEASED.add(page)
       page.setBackgroundThrottling(true)
+      // Also one the agent never drove, as a pop-up, which would show no dialog at all.
+      letPersonAnswer(page, () => true)
     }
     this.#normalizeOrder()
     this.#refresh()
