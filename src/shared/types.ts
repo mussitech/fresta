@@ -1,3 +1,4 @@
+import type { ProjectsApi } from './project-rules.ts'
 import type { PageSecurity } from './address.ts'
 import type {
   PermissionAnswer,
@@ -215,6 +216,8 @@ export interface BrowserState extends TabsState {
   menuOpen: boolean
   historyVersion: number
   bookmarksVersion: number
+  /** Goes up when the list of project folders changes. */
+  projectRulesVersion: number
   bookmarkItems: BookmarkItem[]
   /** The bookmark folder currently open in its dropdown overlay, or null when closed. */
   openBookmarkFolder: BookmarkFolder | null
@@ -471,6 +474,8 @@ export type UiCommand =
   | { type: 'tab-strip-layout'; centers: [id: number, x: number][] }
 
 export interface BrowserApi {
+  /** Which profile each project folder uses. */
+  projects: ProjectsApi
   getState: () => Promise<BrowserState>
   /** Resolves with what a command says back: a `StillAllowed` for `remove-agent-permission`. */
   run: (command: UiCommand) => Promise<unknown>

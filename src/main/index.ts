@@ -5,6 +5,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   nativeImage,
   Notification,
@@ -67,6 +68,7 @@ import {
   ProfileManager,
   savedPartitionsForProfile,
 } from './profiles.ts'
+import { ProjectRules } from './project-rules.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -158,6 +160,7 @@ function bindProfileHost(
 function createIpcHost(
   appContext: AppContext,
   windowManager: BrowserWindowManager,
+  projectRules: ProjectRules,
   setTabCenters: (windowId: number, centers: unknown) => void,
 ): IpcHost {
   const requireWindow = (sender: WebContents) => {
@@ -208,6 +211,10 @@ function createIpcHost(
       setTabCenters(controller.id, command.centers)
       return Promise.resolve()
     },
+    projectRules: (sender, request) => {
+      const { controller } = requireWindow(sender)
+      return projectRules.handle(request, () => pickProjectFolders(controller.window))
+    },
     handlePagePermission: (sender, origin, name) =>
       windowManager
         .resolvePageSender(sender)
@@ -250,6 +257,15 @@ function createIpcHost(
     hasCopiedPasswords: () => appContext.hasCopiedPasswords(),
     clearCopiedPasswords: () => appContext.clearCopiedPasswords(),
   }
+}
+
+/** The system's own picker; a quiet Fresta opens none. */
+async function pickProjectFolders(window: BrowserWindow): Promise<string[]> {
+  if (QUIET) return []
+  const chosen = await dialog.showOpenDialog(window, {
+    properties: ['openDirectory', 'multiSelections', 'createDirectory'],
+  })
+  return chosen.canceled ? [] : chosen.filePaths
 }
 
 function sanitizeProfileAvatar(bytes: Buffer, format: 'png' | 'webp'): Buffer {
@@ -360,6 +376,30 @@ function startApp(): void {
   const profile = createProfileContext(DEFAULT_PROFILE_ID)
   appContext.registerProfile(profile)
   profileManager.touchLastUsed(DEFAULT_PROFILE_ID)
+
+  // One list for every profile; the profile functions it calls are made further down.
+  const projectRules = new ProjectRules({
+    userDataDir,
+    profiles: () => profileManager.list().map((each) => each.id),
+    dataDirOf: (id) => profileManager.dataDirOf(id),
+    isDeleting: (id) => deletingProfiles.has(id),
+    downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
+    accessOf: (id) => {
+      const found = ensureProfileContext(id)
+      if (found === null) return null
+      const { agentAccounts, agentUploads, agentDownloads } = found.settings
+      return { agentAccounts, agentUploads, agentDownloads }
+    },
+    setAccess: (id, access) => {
+      const found = ensureProfileContext(id)
+      if (found === null) throw new Error('The profile cannot be opened')
+      found.savePreferences({ ...found.settings, ...access })
+      publishAll()
+    },
+    onChange: () => {
+      publishAll()
+    },
+  })
 
   const watchedSessions = new WeakMap<ProfileContext, WeakSet<Session>>()
   const sessionsOf = (target: ProfileContext): WeakSet<Session> => {
@@ -707,6 +747,8 @@ function startApp(): void {
     if (quitting || appContext.disposed || windowManager.disposed) return
     if (!isValidProfileId(profileId) || !profileManager.has(profileId)) return
     if (deletingProfiles.has(profileId)) return
+    // Its folder rules ask from here on; when that cannot be saved, the profile stays.
+    projectRules.releaseProfile(profileId)
     deletingProfiles.add(profileId)
     try {
       // 1. Synchronously snapshot accountIds from the dying profile's vault (if loaded).
@@ -1137,6 +1179,7 @@ function startApp(): void {
           createProfile,
           updateProfile,
           deleteProfile,
+          projectRulesVersion: () => projectRules.version,
         },
       }),
     createWindowForTransfer: (targetProfile, source, tab, requestedBounds) => {
@@ -1352,7 +1395,7 @@ function startApp(): void {
     },
   })
   const disposeIpc = registerIpc(
-    createIpcHost(appContext, windowManager, (windowId, centers) => {
+    createIpcHost(appContext, windowManager, projectRules, (windowId, centers) => {
       tabDrag.setTabCenters(windowId, centers)
     }),
     { ipcMain, app },

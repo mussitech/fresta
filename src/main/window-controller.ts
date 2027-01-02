@@ -311,6 +311,7 @@ export interface WindowControllerHost {
     patch: { name?: string; color?: ProfileColor; avatar?: string | null },
   ) => void
   readonly deleteProfile: (profileId: string) => Promise<void>
+  readonly projectRulesVersion: () => number
 }
 
 export interface WindowControllerOptions {
@@ -1068,6 +1069,7 @@ export class WindowController {
       menuOpen: this.#menuOpen !== null,
       historyVersion: history.version,
       bookmarksVersion: bookmarks.version,
+      projectRulesVersion: this.#host.projectRulesVersion(),
       bookmarkItems: [...bookmarks.items],
       openBookmarkFolder: this.#bookmarkFolderOpen
         ? bookmarks.findFolder(this.#bookmarkFolderOpen.id)
