@@ -52,8 +52,11 @@ interface Connection {
   ruled: string
   answer: Answer | null
   declined: boolean
-  /** The rules saved at "Not now": only a rule that is not one of them lets it in by itself. */
-  declinedRules: ReadonlySet<string>
+  /**
+   * The rules saved at "Not now": only a rule that is not one of them lets it in by itself. Null
+   * while they could not be read.
+   */
+  declinedRules: ReadonlySet<string> | null
   /** What a rule saved since then asked for could not be done: tried at the next call. */
   owed: boolean
   /** The person pressed "Choose": the rules are followed again. */
@@ -111,7 +114,7 @@ export class AgentRouter<P extends RoutedProfile> {
       ruled: 'off',
       answer: null,
       declined: false,
-      declinedRules: new Set(),
+      declinedRules: null,
       owed: false,
       chosen: false,
       move: this.#takeMove(hello.token),
@@ -168,7 +171,7 @@ export class AgentRouter<P extends RoutedProfile> {
     if (members.length === 0) return gone
     switch (request.type) {
       case 'not-now': {
-        const saved = new Set(savedRules(this.#host.rules()))
+        const saved = this.#savedRules()
         for (const one of members) {
           one.declined = true
           one.declinedRules = saved
@@ -291,7 +294,8 @@ export class AgentRouter<P extends RoutedProfile> {
 
   async #decide(one: Connection): Promise<void> {
     if (isRouted(one)) return
-    const isNew = !this.#cards.has(one) || one.chosen
+    // Never asked about: one that was asks again while there is no rule, also after "Choose".
+    const isNew = one.answer === null
     if (!one.move && isNew && this.#host.rules().state === 'off') {
       // No rule yet: this call counts as routed to Default, and stays there.
       if (one.provisional) one.provisional = false
@@ -310,8 +314,13 @@ export class AgentRouter<P extends RoutedProfile> {
     if (move !== null && this.#enter(one, move, 'session', answer.ruled)) return
     const { route } = answer
     // After "Not now", only "Choose" or a rule saved since then, for this folder, decides.
+    const before = one.declinedRules
     const follows =
-      !one.declined || one.chosen || (route.kind === 'profile' && !one.declinedRules.has(route.by))
+      !one.declined ||
+      one.chosen ||
+      (before !== null && route.kind === 'profile' && !before.has(route.by))
+    // Unknown at "Not now": taken from the first answer that can read them, and not followed.
+    if (one.declined) one.declinedRules ??= this.#savedRules()
     if (move === null && follows && route.kind === 'profile') {
       if (this.#enter(one, route.profile, 'rule', answer.ruled)) return
     }
@@ -325,18 +334,30 @@ export class AgentRouter<P extends RoutedProfile> {
     this.#host.onChange()
   }
 
-  /** One question at a time for each connection, answered as the rules stand when it comes. */
-  async #match(one: Connection): Promise<Answer> {
+  #savedRules(): ReadonlySet<string> | null {
+    const saved = savedRules(this.#host.rules())
+    return saved && new Set(saved)
+  }
+
+  /**
+   * One question at a time for each connection, answered as the rules stand when it comes. One
+   * that the person waits for is asked on its own, never behind a queued re-check.
+   */
+  async #match(one: Connection, awaited = false): Promise<Answer> {
     for (;;) {
-      one.matching ??= this.#ask(one).finally(() => {
-        one.matching = null
-      })
-      const answer = await one.matching
+      const answer = await (awaited ? this.#ask(one, true) : this.#sharedAsk(one))
       if (answer.version === this.#host.rulesVersion() || one.closed) return answer
     }
   }
 
-  async #ask(one: Connection): Promise<Answer> {
+  #sharedAsk(one: Connection): Promise<Answer> {
+    one.matching ??= this.#ask(one, !isRouted(one)).finally(() => {
+      one.matching = null
+    })
+    return one.matching
+  }
+
+  async #ask(one: Connection, first: boolean): Promise<Answer> {
     const version = this.#host.rulesVersion()
     const stored = this.#host.rules()
     const keys =
@@ -353,7 +374,7 @@ export class AgentRouter<P extends RoutedProfile> {
       ),
       downloadFolders: this.#host.downloadFolders(),
     }
-    const turn = { first: !isRouted(one), isWanted: () => !one.closed }
+    const turn = { first, isWanted: () => !one.closed }
     try {
       return { ...(await this.#host.route(query, turn)), version }
     } catch (error: unknown) {
@@ -448,7 +469,7 @@ export class AgentRouter<P extends RoutedProfile> {
     let offer: Extract<RoutingResult, { ok: true }>['offer'] = null
     let answer: Answer | null = null
     if (remember) {
-      answer = await this.#match(one)
+      answer = await this.#match(one, true)
       if (one.closed) return gone
       if (!settleable(answer)) return unsettled(answer)
       const saved = this.#host.remember(answer.folder, profile, replaces, answer.leadsHere, false)

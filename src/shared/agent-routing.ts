@@ -54,6 +54,8 @@ export interface ProfileWaiting {
   short: string | null
   /** Ten at most, those that still ask first. */
   agents: WaitingAgent[]
+  /** How many more agents wait than `agents` shows. */
+  agentsHidden: number
   /** Other folders the programs say they work in; a few at most. */
   also: string[]
   /** How many more of those folders there are than `also` shows. */

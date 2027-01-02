@@ -43,24 +43,24 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
   const refused: ProjectChange[] = []
   const clock = { now: 0, version: 0 }
   /** A disk that does not answer in time, and the row of programs with no project folder. */
-  const disk: { asleep: boolean; noProject: string | null; slow?: Promise<void> } = {
+  const disk: {
+    asleep: boolean
+    unreadable?: boolean
+    noProject: string | null
+    slow?: Promise<void>
+  } = {
     asleep: false,
     noProject: null,
   }
   const reached: string[] = []
   const router = new AgentRouter<RoutedProfile>(
     {
-      rules: (): StoredRules =>
-        rules.size === 0
-          ? { state: 'off' }
-          : {
-              state: 'ok',
-              rules: {
-                version: 1,
-                noProject: disk.noProject,
-                rules: [...rules].map(([at, profile]) => ({ folder: at, profile, inside: false })),
-              },
-            },
+      rules: (): StoredRules => {
+        if (disk.unreadable) return { state: 'unreadable' }
+        if (rules.size === 0) return { state: 'off' }
+        const saved = [...rules].map(([at, profile]) => ({ folder: at, profile, inside: false }))
+        return { state: 'ok', rules: { version: 1, noProject: disk.noProject, rules: saved } }
+      },
       rulesVersion: () => clock.version,
       profileOf: (key) => (profiles.has(key) ? key : null),
       downloadFolders: () => [],
@@ -175,6 +175,39 @@ void test('a doubt that passes does not keep a rule blocked, and "Not now" holds
   // The check that the save asked for is made at the next call.
   disk.asleep = false
   assert.deepEqual(await other.call(), DONE)
+  // With the rules unreadable at "Not now", none of those read first after it counts as new.
+  rules.set(folder('app'), 'work')
+  disk.unreadable = true
+  clock.version += 1
+  const app = connect(folder('app'))
+  await app.call()
+  await router.handle({ type: 'not-now', id: router.waiting[0]?.id ?? '' })
+  disk.unreadable = false
+  clock.version += 1
+  await router.rulesChanged()
+  assert.deepEqual(await app.call(), refusal(PROFILE_CHOICE_DECLINED))
+  rules.set(folder('app'), 'other')
+  clock.version += 1
+  await router.rulesChanged()
+  assert.deepEqual(await app.call(), DONE)
+  assert.equal(reached.at(-1), 'other')
+})
+
+void test('"Choose" asks again for a moved agent, also with no rule saved', async (t) => {
+  const { router, connect, agentsIn, folder, reached, profiles } = world(t, { answerWithin: 1 })
+  const shop = folder('shop')
+  await connect(shop, 'one').call()
+  const agent = agentsIn('default')[0]?.id ?? ''
+  await router.handle({ type: 'move', agent, profile: 'work', remember: false, replaces: [] })
+  // The profile it was moved to does not open, so it gets a card.
+  profiles.delete('work')
+  const moved = connect(shop, 'one')
+  await moved.call()
+  const id = router.waiting[0]?.id ?? ''
+  await router.handle({ type: 'not-now', id })
+  await router.handle({ type: 'choose', id })
+  assert.equal(router.waiting[0]?.asking, true)
+  assert.deepEqual([await moved.call(), reached], [refusal(PROFILE_NOT_CHOSEN), ['default']])
 })
 
 void test('"this session" places one waiting agent, and "remember" all of them', async (t) => {

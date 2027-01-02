@@ -109,6 +109,7 @@ export class WaitingCards<W extends Waiter> {
           name: nameAgent(one.hello.client, []),
           session: one.session,
         })),
+        agentsHidden: Math.max(0, agents.length - MOST_AGENTS),
         also: also.slice(0, MOST_ALSO).map(shownPath),
         alsoHidden: Math.max(0, also.length - MOST_ALSO),
         why: WHYS.find((why) => answers.some((answer) => whyOf(answer) === why)) ?? 'no-rule',
