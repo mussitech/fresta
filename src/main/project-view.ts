@@ -68,6 +68,7 @@ function ruleView(
 export function rulesView(
   stored: StoredRules,
   ownerOf: OwnerOf,
+  unreadableProfiles: readonly string[],
   downloadFolders: readonly string[],
 ): ProjectRulesView {
   const { rules, noProject } = stored.state === 'ok' ? stored.rules : NO_RULES
@@ -80,6 +81,7 @@ export function rulesView(
       profile: fallback.profile,
       state: noProject === null ? 'ask' : fallback.state,
     },
+    unreadableProfiles: [...unreadableProfiles],
   }
 }
 

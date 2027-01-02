@@ -8,7 +8,8 @@ import {
   type ProfileSettings,
   type Settings,
 } from '../shared/settings.ts'
-import { readJson, writeJson } from './json-file.ts'
+import { isRecord } from '../shared/is-record.ts'
+import { readJson, readJsonIfThere, writeJson } from './json-file.ts'
 
 export const readSettings = (path: string): Settings => parseSettings(readJson(path))
 
@@ -18,6 +19,16 @@ export const writeSettings = (path: string, settings: Settings): void => {
 
 export const readProfileSettings = (path: string): ProfileSettings =>
   parseProfileSettings(readJson(path))
+
+/**
+ * For what must not be decided on the built-in levels in place of the saved ones: throws when the
+ * file is there and cannot be read, or holds no settings.
+ */
+export function readSavedProfileSettings(path: string): ProfileSettings {
+  const saved = readJsonIfThere(path)
+  if (saved !== undefined && !isRecord(saved)) throw new Error('The file holds no settings')
+  return parseProfileSettings(saved)
+}
 
 export const writeProfileSettings = (path: string, settings: ProfileSettings): void => {
   writeJson(path, settings)

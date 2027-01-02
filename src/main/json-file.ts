@@ -23,10 +23,22 @@ export function renameWhenFree(from: string, to: string): void {
   renameSync(from, to)
 }
 
+/** What is in the file; undefined when there is none. Throws when it cannot be read or parsed. */
+export function readJsonIfThere(path: string): unknown {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error: unknown) {
+    if (codeOf(error) === 'ENOENT') return undefined
+    throw error
+  }
+  return JSON.parse(text)
+}
+
 /** What is in the file; null on the first run, or when it is damaged. */
 export function readJson(path: string): unknown {
   try {
-    return JSON.parse(readFileSync(path, 'utf8'))
+    return readJsonIfThere(path) ?? null
   } catch {
     return null
   }
