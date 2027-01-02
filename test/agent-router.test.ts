@@ -10,6 +10,7 @@ import { AgentList, Agents } from '../src/main/agents/agents.ts'
 import type { AgentSession } from '../src/main/agents/server.ts'
 import type { StoredRules } from '../src/main/profile-rules.ts'
 import { answerRoute } from '../src/main/route-query.ts'
+import type { ProjectChange, ProjectRulesView } from '../src/shared/project-rules.ts'
 import {
   PROFILE_CHOICE_DECLINED,
   PROFILE_MOVED,
@@ -37,6 +38,8 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
     ]),
   )
   const rules = new Map<string, string>()
+  /** What the next save is refused with. */
+  const refused: ProjectChange[] = []
   const clock = { now: 0, version: 0 }
   const reached: string[] = []
   const router = new AgentRouter<RoutedProfile>(
@@ -58,9 +61,17 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
       route: (query) => Promise.resolve(answerRoute(query)),
       open: (id) => profiles.get(id) ?? null,
       remember: (at, profile) => {
+        const no = refused.shift()
+        if (no) return no
         if (at !== null) rules.set(at, profile)
         clock.version += 1
-        return { ok: false, error: 'not-saved', folder: null }
+        const list: ProjectRulesView = {
+          file: 'ok',
+          rules: [],
+          noProject: { profile: null, state: 'ask' },
+          unreadableProfiles: [],
+        }
+        return { ok: true, list, offer: null, follows: null }
       },
       canAsk: true,
       onChange: () => undefined,
@@ -89,7 +100,7 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
     return { session, dropped, call: () => session.call('list_tabs', {}) }
   }
   const agentsIn = (id: string) => profiles.get(id)?.agents.all() ?? []
-  return { router, rules, folder, connect, agentsIn, reached, clock, profiles }
+  return { router, rules, refused, folder, connect, agentsIn, reached, clock, profiles }
 }
 
 void test('with no rule, an agent is in Default from its hello, as before rules', async (t) => {
@@ -116,7 +127,7 @@ void test('an agent that no rule places waits for the person, and never takes De
 })
 
 void test('"this session" places one waiting agent, and "remember" all of them', async (t) => {
-  const { router, rules, connect, agentsIn, folder, reached } = world(t)
+  const { router, rules, refused, connect, agentsIn, folder, reached } = world(t)
   rules.set(folder('blog'), 'work')
   const shop = folder('shop')
   const calls = [connect(shop), connect(shop), connect(shop)].map((one) => one.call())
@@ -127,14 +138,18 @@ void test('"this session" places one waiting agent, and "remember" all of them',
   await router.handle({ type: 'session', id: card.id, agent: picked, profile: 'other' })
   assert.deepEqual(await calls[1], DONE)
   assert.deepEqual([reached, router.waiting[0]?.agents.length], [['other'], 2])
-  // The fake service saves and refuses, so the real answer is read from the rules it kept.
-  await router.handle({
-    type: 'remember',
-    id: card.id,
-    profile: 'work',
-    replaces: [],
-  })
-  await router.rulesChanged()
+  const remember = { type: 'remember', id: card.id, profile: 'work', replaces: [] } as const
+  // A rule that the person did not see is shown to them, and nothing happens.
+  const differ: ProjectChange = {
+    ok: false,
+    error: 'replaces-differ',
+    folder: null,
+    replaces: [{ folder: shop, short: shop, profile: 'other' }],
+  }
+  refused.push(differ)
+  assert.deepEqual(await router.handle({ ...remember, replaces: [] }), differ)
+  assert.equal(router.waiting[0]?.agents.length, 2)
+  await router.handle({ ...remember, replaces: [] })
   assert.deepEqual(await Promise.all(calls), [DONE, DONE, DONE])
   assert.deepEqual([agentsIn('work').length, agentsIn('other').length], [2, 1])
 })

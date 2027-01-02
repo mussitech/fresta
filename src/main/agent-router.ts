@@ -10,7 +10,7 @@ import type {
   WaitingWhy,
 } from '../shared/agent-routing.ts'
 import { nameAgent } from '../shared/agents.ts'
-import type { ProjectChange } from '../shared/project-rules.ts'
+import type { ProjectChange, ReplacedRule } from '../shared/project-rules.ts'
 import { DEFAULT_PROFILE_ID } from '../shared/profiles.ts'
 import {
   PROFILE_CHOICE_DECLINED,
@@ -58,7 +58,12 @@ export interface RoutingHost<P> {
   /** Null when it cannot be opened. `window`: show it in the background if it has none. */
   readonly open: (id: string, options: { window: boolean }) => P | null
   /** Saves the answer in the project rules; null: the row of agents without a project folder. */
-  readonly remember: (folder: string | null, profile: string, startOver: boolean) => ProjectChange
+  readonly remember: (
+    folder: string | null,
+    profile: string,
+    replaces: ReplacedRule[],
+    startOver: boolean,
+  ) => ProjectChange
   /** False where no one can answer. */
   readonly canAsk: boolean
   readonly onChange: () => void
@@ -105,6 +110,10 @@ interface Card {
 const done: RoutingResult = { ok: true, offer: null }
 const gone: RoutingResult = { ok: false, error: 'gone' }
 const unavailable: RoutingResult = { ok: false, error: 'profile-unavailable' }
+
+/** What the screens get of a rule that was not saved. */
+const notSaved = (change: Extract<ProjectChange, { ok: false }>): RoutingResult =>
+  change.error === 'replaces-differ' ? change : { ok: false, error: change.error }
 
 const isRouted = (one: Connection): boolean => one.agent !== null && !one.provisional
 
@@ -203,7 +212,7 @@ export class AgentRouter<P extends RoutedProfile> {
 
   async handle(request: RoutingRequest): Promise<RoutingResult> {
     if (request.type === 'move') {
-      return this.#move(request.agent, request.profile, request.remember)
+      return this.#move(request)
     }
     const found = [...this.#cards].find(([, card]) => card.id === request.id)
     if (!found) return gone
@@ -226,8 +235,9 @@ export class AgentRouter<P extends RoutedProfile> {
       case 'remember': {
         if (!card.resolved) return { ok: false, error: 'folder-unreadable' }
         if (!this.#host.open(request.profile, { window: false })) return unavailable
-        const saved = this.#host.remember(card.folder, request.profile, request.startOver ?? false)
-        if (!saved.ok) return { ok: false, error: saved.error }
+        const { profile, replaces, startOver = false } = request
+        const saved = this.#host.remember(card.folder, profile, replaces, startOver)
+        if (!saved.ok) return notSaved(saved)
         for (const one of here) {
           this.#enter(one, request.profile, 'rule', `profile:${request.profile}`)
         }
@@ -426,17 +436,22 @@ export class AgentRouter<P extends RoutedProfile> {
     return [...this.#connections].find((one) => one.agent?.id === agentId)
   }
 
-  async #move(agentId: string, profile: string, remember: boolean): Promise<RoutingResult> {
+  async #move({
+    agent: agentId,
+    profile,
+    remember,
+    replaces,
+  }: Extract<RoutingRequest, { type: 'move' }>): Promise<RoutingResult> {
     const one = this.#byAgent(agentId)
     if (!one?.agent || one.hello.token === undefined) return gone
     if (!this.#host.open(profile, { window: false })) return unavailable
-    let offer = null
+    let offer: Extract<RoutingResult, { ok: true }>['offer'] = null
     if (remember) {
       const answer = await this.#ask(one)
       if (one.closed) return gone
       if (!answer.resolved) return { ok: false, error: 'folder-unreadable' }
-      const saved = this.#host.remember(answer.folder, profile, false)
-      if (!saved.ok) return { ok: false, error: saved.error }
+      const saved = this.#host.remember(answer.folder, profile, replaces, false)
+      if (!saved.ok) return notSaved(saved)
       offer = saved.offer
     } else if (profile === one.profile) return done
     this.#moves.set(one.hello.token, {

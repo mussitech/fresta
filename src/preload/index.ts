@@ -29,18 +29,19 @@ ipcRenderer.on('tab-ghost', (_event: unknown, ghost: TabGhostState | null): void
 })
 
 const projects = <T>(request: ProjectRequest): Promise<T> =>
-  ipcRenderer.invoke('project-rules', request) as Promise<T>
+  ipcRenderer.invoke('project-rules', request)
 
 const api: BrowserApi = {
   routing: (request) => ipcRenderer.invoke('agent-routing', request),
   projects: {
     list: () => projects({ type: 'list' }),
     pick: () => projects({ type: 'pick' }),
-    add: (folders, profile, inside, startOver = false) =>
-      projects({ type: 'add', folders, profile, inside, startOver }),
+    add: (folders, profile, inside, replaces, startOver = false) =>
+      projects({ type: 'add', folders, profile, inside, replaces, startOver }),
     change: (folder, patch) => projects({ type: 'change', folder, ...patch }),
     remove: (folder) => projects({ type: 'remove', folder }),
-    useNewPlace: (folder, to) => projects({ type: 'use-new-place', folder, to }),
+    useNewPlace: (folder, to, replaces) =>
+      projects({ type: 'use-new-place', folder, to, replaces }),
     setNoProject: (profile, startOver = false) =>
       projects({ type: 'no-project', profile, startOver }),
     access: (profile) => projects({ type: 'access', profile }),

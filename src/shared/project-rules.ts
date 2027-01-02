@@ -60,6 +60,11 @@ export interface ProjectRulesView {
     profile: string | null
     state: 'ask' | 'ok' | 'profile-gone' | 'profile-unavailable'
   }
+  /**
+   * The profiles whose key cannot be read. While there is one, every rule asks, and no folder can
+   * be given a profile.
+   */
+  unreadableProfiles: string[]
 }
 
 /** One folder the person chose in the system's picker. */
@@ -79,6 +84,18 @@ export interface AccessComparison {
   profile: string
   current: AgentAccess
   defaults: AgentAccess
+}
+
+/**
+ * The settings of one of the two profiles are there and cannot be read: nothing is compared. Not
+ * the same as nothing to offer.
+ */
+export type AccessUnreadable = 'unreadable'
+
+/** A rule that a request replaces, as the list shows it. */
+export interface ReplacedRule {
+  folder: string
+  profile: string | null
 }
 
 export type ProjectError =
@@ -102,11 +119,21 @@ export type ProjectChange =
       ok: true
       list: ProjectRulesView
       /** Set when a profile got its first rule and its agents have other access than Default's. */
-      offer: AccessComparison | null
+      offer: AccessComparison | AccessUnreadable | null
       /** After `remove`: the rule folder that this one follows now; null: its agents are asked. */
       follows: string | null
     }
   | { ok: false; error: ProjectError; folder: string | null }
+  /**
+   * Nothing was written: the request did not name exactly the rules it replaces. `replaces` are
+   * those, to be shown and asked about.
+   */
+  | {
+      ok: false
+      error: 'replaces-differ'
+      folder: null
+      replaces: (ReplacedRule & { short: string })[]
+    }
 
 /** What became of a request to copy Default's access. Only `copied` wrote anything. */
 export type AccessCopy =
@@ -115,6 +142,7 @@ export type AccessCopy =
   | { result: 'same' }
   /** Not what the person saw any more: show this and ask again. */
   | { result: 'changed'; comparison: AccessComparison }
+  | { result: AccessUnreadable }
   | { result: 'failed' }
 
 export interface ProjectsApi {
@@ -123,21 +151,26 @@ export interface ProjectsApi {
   pick: () => Promise<PickedFolder[]>
   /**
    * All or none. A folder that is already listed, or that a moved rule leads to, takes the new
-   * answer. `startOver`: replace a damaged list, whose file is kept aside.
+   * answer: `replaces` names every such rule that the person saw. `startOver`: replace a damaged
+   * list, whose file is kept aside.
    */
   add: (
     folders: string[],
     profile: string,
     inside: boolean,
+    replaces: ReplacedRule[],
     startOver?: boolean,
   ) => Promise<ProjectChange>
   change: (folder: string, patch: { profile?: string; inside?: boolean }) => Promise<ProjectChange>
   remove: (folder: string) => Promise<ProjectChange>
-  /** `to` is the `leads` that the person saw. Any other rule on that place is replaced. */
-  useNewPlace: (folder: string, to: string) => Promise<ProjectChange>
+  /**
+   * `to` is the `leads` that the person saw. Any other rule on that place is replaced, and
+   * `replaces` names every one.
+   */
+  useNewPlace: (folder: string, to: string, replaces: ReplacedRule[]) => Promise<ProjectChange>
   setNoProject: (profile: string | null, startOver?: boolean) => Promise<ProjectChange>
   /** Null when there is nothing to offer: Default, no such profile, or the same access. */
-  access: (profile: string) => Promise<AccessComparison | null>
+  access: (profile: string) => Promise<AccessComparison | AccessUnreadable | null>
   /**
    * Copies Default's three levels, once, if both are still as the person saw them. "Always on
    * this site" is never copied.
@@ -148,10 +181,17 @@ export interface ProjectsApi {
 export type ProjectRequest =
   | { type: 'list' }
   | { type: 'pick' }
-  | { type: 'add'; folders: string[]; profile: string; inside: boolean; startOver: boolean }
+  | {
+      type: 'add'
+      folders: string[]
+      profile: string
+      inside: boolean
+      replaces: ReplacedRule[]
+      startOver: boolean
+    }
   | { type: 'change'; folder: string; profile?: string; inside?: boolean }
   | { type: 'remove'; folder: string }
-  | { type: 'use-new-place'; folder: string; to: string }
+  | { type: 'use-new-place'; folder: string; to: string; replaces: ReplacedRule[] }
   | { type: 'no-project'; profile: string | null; startOver: boolean }
   | { type: 'access'; profile: string }
   | { type: 'copy-access'; profile: string; current: AgentAccess; defaults: AgentAccess }
@@ -159,6 +199,18 @@ export type ProjectRequest =
 const MOST_FOLDERS = 100
 
 const isFolder = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
+export function parseReplaced(value: unknown): ReplacedRule[] | null {
+  if (!Array.isArray(value)) return null
+  const rules: ReplacedRule[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) return null
+    const { folder, profile } = entry
+    if (!isFolder(folder) || (profile !== null && !isValidProfileId(profile))) return null
+    rules.push({ folder, profile })
+  }
+  return rules
+}
 
 function parseAccess(value: unknown): AgentAccess | null {
   if (!isRecord(value)) return null
@@ -174,6 +226,7 @@ function parseAccess(value: unknown): AgentAccess | null {
 export function parseProjectRequest(value: unknown): ProjectRequest | null {
   if (!isRecord(value)) return null
   const { type, folder, folders, profile, inside, to, startOver = false } = value
+  const replaces = parseReplaced(value['replaces'])
   switch (type) {
     case 'list':
     case 'pick':
@@ -185,8 +238,9 @@ export function parseProjectRequest(value: unknown): ProjectRequest | null {
         folders.every(isFolder) &&
         isValidProfileId(profile) &&
         typeof inside === 'boolean' &&
+        replaces !== null &&
         typeof startOver === 'boolean'
-        ? { type, folders, profile, inside, startOver }
+        ? { type, folders, profile, inside, replaces, startOver }
         : null
     case 'change':
       if (!isFolder(folder)) return null
@@ -201,7 +255,9 @@ export function parseProjectRequest(value: unknown): ProjectRequest | null {
     case 'remove':
       return isFolder(folder) ? { type, folder } : null
     case 'use-new-place':
-      return isFolder(folder) && isFolder(to) ? { type, folder, to } : null
+      return isFolder(folder) && isFolder(to) && replaces !== null
+        ? { type, folder, to, replaces }
+        : null
     case 'no-project':
       return (profile === null || isValidProfileId(profile)) && typeof startOver === 'boolean'
         ? { type, profile, startOver }

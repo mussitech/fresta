@@ -3,7 +3,12 @@
 // reads or answers any of this.
 import { isRecord } from './is-record.ts'
 import { isValidProfileId } from './profiles.ts'
-import type { AccessComparison, ProjectError } from './project-rules.ts'
+import {
+  parseReplaced,
+  type ProjectChange,
+  type ProjectError,
+  type ReplacedRule,
+} from './project-rules.ts'
 
 /** How an agent got its profile. `default`: no rule was ever saved. */
 export type RouteDecision = 'rule' | 'session' | 'default'
@@ -52,19 +57,28 @@ export interface ProfileWaiting {
 }
 
 export type RoutingRequest =
-  | { type: 'remember'; id: string; profile: string; startOver?: boolean }
+  /** `replaces`: the rules that the person saw being replaced, as in `ProjectsApi.add`. */
+  | {
+      type: 'remember'
+      id: string
+      profile: string
+      replaces: ReplacedRule[]
+      startOver?: boolean
+    }
   /** This session only, and only the connection that was picked. */
   | { type: 'session'; id: string; agent: string; profile: string }
   | { type: 'not-now'; id: string }
   | { type: 'choose'; id: string }
   /** "Move now" and "Wrong profile?"; `agent` is an `AgentState.id`. */
-  | { type: 'move'; agent: string; profile: string; remember: boolean }
+  | { type: 'move'; agent: string; profile: string; remember: boolean; replaces: ReplacedRule[] }
 
 export type RoutingResult =
   /** `offer`: as in `ProjectChange`, for "use the same access as Default". */
-  | { ok: true; offer: AccessComparison | null }
+  | { ok: true; offer: Extract<ProjectChange, { ok: true }>['offer'] }
   /** `gone`: what was answered is not there any more. */
   | { ok: false; error: ProjectError | 'gone' }
+  /** Nothing was written: show `replaces`, and send the answer again with them. */
+  | Extract<ProjectChange, { error: 'replaces-differ' }>
 
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= 100
@@ -73,10 +87,14 @@ const isId = (value: unknown): value is string =>
 export function parseRoutingRequest(value: unknown): RoutingRequest | null {
   if (!isRecord(value)) return null
   const { type, id, agent, profile, remember, startOver = false } = value
+  const replaces = parseReplaced(value['replaces'])
   switch (type) {
     case 'remember':
-      return isId(id) && isValidProfileId(profile) && typeof startOver === 'boolean'
-        ? { type, id, profile, startOver }
+      return isId(id) &&
+        isValidProfileId(profile) &&
+        replaces !== null &&
+        typeof startOver === 'boolean'
+        ? { type, id, profile, replaces, startOver }
         : null
     case 'session':
       return isId(id) && isId(agent) && isValidProfileId(profile)
@@ -86,8 +104,11 @@ export function parseRoutingRequest(value: unknown): RoutingRequest | null {
     case 'choose':
       return isId(id) ? { type, id } : null
     case 'move':
-      return isId(agent) && isValidProfileId(profile) && typeof remember === 'boolean'
-        ? { type, agent, profile, remember }
+      return isId(agent) &&
+        isValidProfileId(profile) &&
+        typeof remember === 'boolean' &&
+        replaces !== null
+        ? { type, agent, profile, remember, replaces }
         : null
     default:
       return null

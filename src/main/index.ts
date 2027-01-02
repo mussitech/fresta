@@ -73,7 +73,6 @@ import {
 import { ProjectRules } from './project-rules.ts'
 import { readProfileRules } from './profile-rules.ts'
 import { routeOffThread } from './route-thread.ts'
-import { readProfileSettings } from './settings-file.ts'
 import {
   cascadeWindowBounds,
   clampWindowBounds,
@@ -407,20 +406,14 @@ function startApp(): void {
     dataDirOf: (id) => profileManager.dataDirOf(id),
     isDeleting: (id) => deletingProfiles.has(id),
     downloadFolders,
-    // Reading three settings opens no profile.
-    accessOf: (id) => {
+    openAccessOf: (id) => {
       const open = appContext.getProfile(id)
-      const { agentAccounts, agentUploads, agentDownloads } =
-        open && !open.disposed
-          ? open.settings
-          : readProfileSettings(join(profileManager.dataDirOf(id), 'settings.json'))
-      return { agentAccounts, agentUploads, agentDownloads }
+      return open && !open.disposed ? open.settings : null
     },
     setAccess: (id, access) => {
       const found = ensureProfileContext(id)
       if (found === null) throw new Error('The profile cannot be opened')
       found.savePreferences({ ...found.settings, ...access })
-      publishAll()
     },
     onChange: () => {
       publishAll()
@@ -1521,12 +1514,11 @@ function startApp(): void {
         if (target && options.window && !isShown) openProfileWindows(target, { background: true })
         return target
       },
-      remember: (folder, id, startOver) => {
+      remember: (folder, id, replaces, startOver) => {
         if (folder === null) return projectRules.setNoProject(id, startOver)
-        // A rule that is there changes its profile only, and keeps what it covers.
-        return projectRules.list().rules.some((rule) => rule.folder === folder)
-          ? projectRules.change(folder, { profile: id })
-          : projectRules.add([folder], id, false, startOver)
+        // A rule that is already on the folder keeps what it covers.
+        const kept = projectRules.list().rules.find((rule) => rule.folder === folder)
+        return projectRules.add([folder], id, kept?.inside ?? false, replaces, startOver)
       },
       canAsk: !HIDDEN,
       onChange: () => {

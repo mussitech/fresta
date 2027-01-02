@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { AgentList, type Agent } from '../src/main/agents/agents.ts'
+import { AgentList } from '../src/main/agents/agents.ts'
 import {
   AppContext,
   DEFAULT_PROFILE_ID,
