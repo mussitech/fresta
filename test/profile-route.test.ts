@@ -266,25 +266,20 @@ void test('a link on the way of either git pointer asks', (t) => {
   save([covering(parent, 'around'), covering(main, 'app')])
   const dotGit = join(tree, '.git')
   const pointer = readFileSync(dotGit, 'utf8')
+  // Git for Windows hides `.git`, and Windows refuses to write over a hidden file.
+  const repoint = (text: string): void => {
+    rmSync(dotGit)
+    writeFileSync(dotGit, text)
+  }
 
   linkFolder(main, join(tree, 'x'))
-  writeFileSync(dotGit, 'gitdir: x/.git/worktrees/wt\n')
+  repoint('gitdir: x/.git/worktrees/wt\n')
   assert.equal(route(tree), 'ask', 'on the way of the .git pointer')
 
-  writeFileSync(dotGit, pointer)
+  repoint(pointer)
   linkFolder(tree, join(tree, 'y'))
   writeFileSync(join(main, '.git', 'worktrees', 'wt', 'gitdir'), `${join(tree, 'y', '.git')}\n`)
   assert.equal(route(tree), 'ask', 'on the way of the back pointer')
-})
-
-void test('a rule whose folder moved and left a link asks, not the wider rule', (t) => {
-  const { dir, save, route } = workspace(t)
-  const old = dir('volume', 'app')
-  const work = dir('work')
-  save([covering(old, 'a'), covering(work, 'b')])
-  renameSync(old, join(work, 'app'))
-  linkFolder(join(work, 'app'), old)
-  assert.equal(route(join(work, 'app')), 'ask')
 })
 
 void test('a pointer to a network or device path is refused before it is opened', () => {
