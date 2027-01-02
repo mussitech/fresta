@@ -1,4 +1,4 @@
-import { plainAddress } from '../shared/visits.ts'
+import { readableAddress } from '../shared/visits.ts'
 import { Monogram } from './Monogram.tsx'
 import type { BrowserState } from '../shared/types.ts'
 import { useText } from './text.ts'
@@ -19,8 +19,8 @@ export function Suggestions({ state: { suggestions: list } }: { state: BrowserSt
           }}
         >
           <Monogram host={new URL(url).host} />
-          <strong className="label">{title || plainAddress(url)}</strong>
-          <span className="label">{plainAddress(url)}</span>
+          <strong className="label">{title || readableAddress(url)}</strong>
+          <span className="label">{readableAddress(url)}</span>
         </li>
       ))}
     </ul>
