@@ -39,7 +39,7 @@
   flex: 1;
   min-width: 0;
 }
-.visit-page :is(time, span > span) {
+.visit-page :is(time, .visit-address) {
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;

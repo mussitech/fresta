@@ -75,7 +75,7 @@ function LinkRow({ link, folderId }: { link: BookmarkLink; folderId?: string }) 
         <BookmarkIcon bookmark={link} />
         <span>
           <strong className="label">{title}</strong>
-          <span className="label">{address}</span>
+          <span className="label visit-address">{address}</span>
         </span>
       </button>
       {folderId !== undefined && (

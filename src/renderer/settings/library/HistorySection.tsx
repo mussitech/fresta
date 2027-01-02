@@ -40,7 +40,7 @@ function Row({ visit }: { visit: Visit }) {
         <Monogram host={new URL(url).host} />
         <span>
           <strong className="label">{title || address}</strong>
-          <span className="label">{address}</span>
+          <span className="label visit-address">{address}</span>
         </span>
         {agent !== null && <span className="chip">{agent}</span>}
       </button>

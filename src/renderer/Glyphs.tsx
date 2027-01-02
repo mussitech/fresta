@@ -5,7 +5,8 @@
 export function Glyphs({ text }: { text: string }) {
   return (
     <span className="glyphs" data-text={text}>
-      <svg>
+      {/* Only its text is for a screen reader: the drawing would be one unnamed picture more. */}
+      <svg role="none">
         <text x="50%" y="50%" dy="0.355em">
           {text}
         </text>

@@ -7,6 +7,7 @@ import {
   type SettingsGroup,
   type SettingsSection,
 } from '../../shared/settings-screens.ts'
+import { Glyphs } from '../Glyphs.tsx'
 import { BOOKMARK, DOWN, FORWARD, GLOBE, INFO, KEY, ORBIT, SHIELD, USERS } from '../icons.tsx'
 import { useText } from '../text.ts'
 import { focusTitle } from './focus.ts'
@@ -25,7 +26,11 @@ const ICONS: Record<SettingsGroup, ReactNode> = {
 export type SettingsCounts = Partial<Record<SettingsGroup | SettingsSection, number>>
 
 function Count({ value }: { value: number | undefined }) {
-  return value ? <span className="count">{value}</span> : null
+  return value ? (
+    <span className="count">
+      <Glyphs text={String(value)} />
+    </span>
+  ) : null
 }
 
 interface ItemProps {
