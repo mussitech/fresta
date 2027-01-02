@@ -4,6 +4,7 @@ import type { ToolResult } from '../shared/tools.ts'
 import type { Agent, Agents } from './agents/agents.ts'
 import type { StoredRules } from './profile-rules.ts'
 import type { RouteAnswer, RouteQuery } from './route-query.ts'
+import type { Turn } from './route-thread.ts'
 
 export interface RoutedProfile {
   readonly id: string
@@ -29,7 +30,7 @@ export interface RoutingHost<P> {
   readonly rulesVersion: () => number
   readonly profileOf: (key: string) => string | null
   readonly downloadFolders: () => readonly string[]
-  readonly route: (query: RouteQuery) => Promise<RouteAnswer>
+  readonly route: (query: RouteQuery, turn: Turn) => Promise<RouteAnswer>
   /** Null when it cannot be opened. `window`: show it in the background if it has none. */
   readonly open: (id: string, options: { window: boolean }) => P | null
   /** Saves the answer in the project rules; null: the row of agents without a project folder. */

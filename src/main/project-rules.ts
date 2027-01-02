@@ -27,7 +27,7 @@ import {
 } from './profile-rules.ts'
 import { folderState, followed, NO_RULES, rulesView } from './project-view.ts'
 import { readSavedProfileSettings } from './settings-file.ts'
-import { shortFolder } from './short-folder.ts'
+import { shownShort } from './shown-text.ts'
 
 export interface ProjectRulesOptions extends ProfileFolders {
   readonly userDataDir: string
@@ -132,7 +132,7 @@ export class ProjectRules {
       if (place.kind !== 'folder') {
         return {
           folder: path,
-          short: shortFolder(path),
+          short: shownShort(path),
           problem: folderState(place.kind),
           mayCoverInside: false,
           insideProblem: 'unchecked',
@@ -142,7 +142,7 @@ export class ProjectRules {
       const problem = insideProblem(place.path, this.#options.downloadFolders())
       return {
         folder: place.path,
-        short: shortFolder(place.path),
+        short: shownShort(place.path),
         problem: null,
         mayCoverInside: problem === null,
         insideProblem: problem,
@@ -374,7 +374,7 @@ export class ProjectRules {
     const { ownerOf } = this.#owners.reader()
     const rules = replaced.map(({ folder, profile }) => ({
       folder,
-      short: shortFolder(folder),
+      short: shownShort(folder),
       profile: ownerOf(profile).profile,
     }))
     const seen =

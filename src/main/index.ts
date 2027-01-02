@@ -1491,7 +1491,7 @@ function startApp(): void {
       rulesVersion: () => projectRules.version,
       profileOf: (key) => projectRules.profileOf(key),
       downloadFolders: () => [downloadsRoot(), join(downloadsRoot(), 'Fresta')],
-      route: (query) => routeOffThread(join(__dirname, 'route-worker.js'), query),
+      route: (query, turn) => routeOffThread(join(__dirname, 'route-worker.js'), query, turn),
       open: (id, options) => {
         try {
           const target = ensureProfileContext(id)

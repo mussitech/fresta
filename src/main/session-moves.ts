@@ -1,10 +1,10 @@
 // What "Move now" and "Wrong profile?" leave for the next connection of one connector, when the
 // person did not ask to remember it: a move by rule keeps nothing, the rule decides.
 
-/** How long the connection of a moved agent has to come back, and to make its first call. */
+/** How long the connection of a moved agent has to come back; the move then stays with it. */
 const MOVE_WITHIN = 30_000
 
-export interface Move {
+interface Move {
   readonly profile: string
   readonly until: number
 }
@@ -22,11 +22,11 @@ export class SessionMoves {
     this.#moves.set(token, { profile, until: this.#now() + MOVE_WITHIN })
   }
 
-  /** Used once, and only soon. */
-  take(token: string): Move | null {
+  /** The profile to move to: taken once, and only soon. */
+  take(token: string): string | null {
     const move = this.#moves.get(token)
     this.#moves.delete(token)
-    return move && this.#now() <= move.until ? move : null
+    return move && this.#now() <= move.until ? move.profile : null
   }
 
   delete(token: string): void {

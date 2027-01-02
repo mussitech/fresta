@@ -2,6 +2,7 @@
 // disk that does not answer then holds no window. The matcher decides; here only the folders that
 // a program says it works in add doubt, and never choose.
 import { homedir } from 'node:os'
+import type { PlatformPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   leadsTo,
@@ -11,6 +12,7 @@ import {
   routeAgent,
   type Route,
 } from './profile-route.ts'
+import type { Disk } from './real-path.ts'
 import type { StoredRules } from './profile-rules.ts'
 
 export interface RouteQuery {
@@ -67,12 +69,18 @@ function otherFolders(roots: readonly string[], folder: string): string[] {
   })
 }
 
-function rulesLeadingTo(stored: StoredRules, folder: string): string[] {
+/** Looked at from the agent's folder, so that no rule's share is reached unless that is on it. */
+export function rulesLeadingTo(
+  stored: StoredRules,
+  folder: string,
+  paths?: PlatformPath,
+  disk?: Disk,
+): string[] {
   if (stored.state !== 'ok') return []
   const here = new Set([folder])
   return stored.rules.rules
     .map((rule) => rule.folder)
-    .filter((other) => other !== folder && leadsTo(other, here))
+    .filter((other) => other !== folder && leadsTo(other, here, folder, paths, disk))
 }
 
 export function answerRoute(query: RouteQuery): RouteAnswer {

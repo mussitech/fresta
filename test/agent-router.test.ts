@@ -43,7 +43,10 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
   const refused: ProjectChange[] = []
   const clock = { now: 0, version: 0 }
   /** A disk that does not answer in time, and the row of programs with no project folder. */
-  const disk: { asleep: boolean; noProject: string | null } = { asleep: false, noProject: null }
+  const disk: { asleep: boolean; noProject: string | null; slow?: Promise<void> } = {
+    asleep: false,
+    noProject: null,
+  }
   const reached: string[] = []
   const router = new AgentRouter<RoutedProfile>(
     {
@@ -61,7 +64,11 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
       rulesVersion: () => clock.version,
       profileOf: (key) => (profiles.has(key) ? key : null),
       downloadFolders: () => [],
-      route: (query) => Promise.resolve(disk.asleep ? unchecked(query) : answerRoute(query)),
+      route: async (query) => {
+        const answer = disk.asleep ? unchecked(query) : answerRoute(query)
+        await disk.slow
+        return answer
+      },
       open: (id) => profiles.get(id) ?? null,
       needsPerson: () => undefined,
       remember: (at, profile) => {
@@ -104,7 +111,7 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
     return { session, dropped, call: () => session.call('list_tabs', {}) }
   }
   const agentsIn = (id: string) => profiles.get(id)?.agents.all() ?? []
-  return { router, rules, refused, folder, connect, agentsIn, reached, clock, disk }
+  return { router, rules, refused, folder, connect, agentsIn, reached, clock, disk, profiles }
 }
 
 void test('with no rule, an agent is in Default from its hello, as before rules', async (t) => {
@@ -143,6 +150,11 @@ void test('a doubt that passes does not keep a rule blocked, and "Not now" holds
   await router.handle({ type: 'not-now', id: card.id })
   disk.asleep = false
   assert.deepEqual(await first.call(), refusal(PROFILE_CHOICE_DECLINED))
+  // Nor does a rule for another folder, though the first that could be checked is the old one.
+  rules.set(folder('notes'), 'other')
+  clock.version += 1
+  await router.rulesChanged()
+  assert.deepEqual(await first.call(), refusal(PROFILE_CHOICE_DECLINED))
   // "Choose" asks the matcher before it asks the person.
   await router.handle({ type: 'choose', id: card.id })
   assert.deepEqual([router.waiting, await first.call()], [[], DONE])
@@ -156,14 +168,17 @@ void test('a doubt that passes does not keep a rule blocked, and "Not now" holds
   const other = connect(folder('blog'))
   await other.call()
   await router.handle({ type: 'not-now', id: router.waiting[0]?.id ?? '' })
+  disk.asleep = true
   rules.set(folder('blog'), 'other')
   clock.version += 1
   await router.rulesChanged()
+  // The check that the save asked for is made at the next call.
+  disk.asleep = false
   assert.deepEqual(await other.call(), DONE)
 })
 
 void test('"this session" places one waiting agent, and "remember" all of them', async (t) => {
-  const { router, rules, refused, connect, agentsIn, folder, reached } = world(t)
+  const { router, rules, refused, connect, agentsIn, folder, reached, disk } = world(t)
   rules.set(folder('blog'), 'work')
   const shop = folder('shop')
   // The last one also works elsewhere: no rule on this folder can settle that.
@@ -200,6 +215,20 @@ void test('"this session" places one waiting agent, and "remember" all of them',
   })
   await router.handle({ type: 'session', id: left.id, agent: doubted, profile: 'default' })
   assert.deepEqual(await Promise.all(calls), [DONE, DONE, DONE, DONE])
+  // "Remember" while the agent's own question is on the way: both get the answer from before it.
+  const app = connect(folder('app'))
+  const early = app.call()
+  await turn()
+  const slow = Promise.withResolvers<undefined>()
+  disk.slow = slow.promise
+  const again = app.call()
+  const [asked] = router.waiting
+  assert.ok(asked)
+  const saved = router.handle({ ...remember, id: asked.id, replaces: [] })
+  slow.resolve(undefined)
+  await saved
+  assert.deepEqual(router.waiting, [])
+  assert.deepEqual(await Promise.all([early, again]), [DONE, DONE])
 })
 
 void test('a token gives back only the agent that left with it, of the same profile', (t) => {
@@ -217,7 +246,9 @@ void test('a token gives back only the agent that left with it, of the same prof
 })
 
 void test('a move voids the old agent, and leaves its token one connection, soon', async (t) => {
-  const { router, rules, connect, agentsIn, folder, reached, clock } = world(t)
+  const { router, rules, connect, agentsIn, folder, reached, clock, profiles } = world(t, {
+    answerWithin: 1,
+  })
   const shop = folder('shop')
   const first = connect(shop, 'one')
   await first.call()
@@ -240,12 +271,20 @@ void test('a move voids the old agent, and leaves its token one connection, soon
   clock.now += 30_001
   await connect(shop, 'one').call()
   assert.equal(reached.at(-1), 'default')
-  // The 30 seconds are for the first call too.
+  // The 30 seconds are only to come back in: the move then waits for the call, however late, and
+  // outlives a profile that did not open.
   await move('work')
   const late = connect(shop, 'one')
   clock.now += 30_001
+  const work = profiles.get('work')
+  assert.ok(work)
+  profiles.delete('work')
   await late.call()
-  assert.equal(reached.at(-1), 'default')
+  profiles.set('work', work)
+  await late.call()
+  assert.equal(reached.at(-1), 'work')
+  late.session.close(true)
+  await connect(shop, 'one').call()
   // A move by rule keeps nothing: the first call follows the rule as it is then.
   const ofRule = async (profile: string) => {
     const agent = ['default', 'work', 'other'].flatMap(agentsIn).find((each) => each.connected)

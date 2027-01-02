@@ -7,8 +7,17 @@ import { unchecked, type RouteAnswer, type RouteQuery } from './route-query.ts'
 const LIMIT = 5_000
 const AT_ONCE = 4
 
+/** When a question gets its turn. */
+export interface Turn {
+  /** Of an agent with no profile yet: ahead of the re-checks of those that have one. */
+  readonly first: boolean
+  /** False once no one waits for the answer, and the question is then dropped. */
+  readonly isWanted: () => boolean
+}
+
 let running = 0
-const queue: (() => void)[] = []
+const firstCalls: (() => void)[] = []
+const reChecks: (() => void)[] = []
 
 function ask(script: string, query: RouteQuery): Promise<RouteAnswer> {
   const worker = new Worker(script, { workerData: query })
@@ -35,18 +44,22 @@ function ask(script: string, query: RouteQuery): Promise<RouteAnswer> {
 }
 
 /** At most a few threads at once; the rest wait their turn. Every question gets an answer. */
-export async function routeOffThread(script: string, query: RouteQuery): Promise<RouteAnswer> {
+export async function routeOffThread(
+  script: string,
+  query: RouteQuery,
+  { first, isWanted }: Turn,
+): Promise<RouteAnswer> {
   if (running < AT_ONCE) running += 1
-  else await new Promise<void>((resolve) => queue.push(resolve))
+  else await new Promise<void>((resolve) => (first ? firstCalls : reChecks).push(resolve))
   try {
-    return await ask(script, query)
+    return isWanted() ? await ask(script, query) : unchecked(query)
   } catch (error: unknown) {
     console.error('The project folder could not be matched:', codeOf(error))
     return unchecked(query)
   } finally {
     // shortcut: the turn passes on once there is an answer, though a thread stuck in a disk call
     // may live on; count the stuck ones if that ever piles up.
-    const next = queue.shift()
+    const next = firstCalls.shift() ?? reChecks.shift()
     if (next) next()
     else running -= 1
   }

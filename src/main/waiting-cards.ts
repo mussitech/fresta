@@ -4,8 +4,7 @@
 import type { ProfileWaiting, WaitingWhy } from '../shared/agent-routing.ts'
 import { nameAgent } from '../shared/agents.ts'
 import type { RouteAnswer } from './route-query.ts'
-import { shortFolder } from './short-folder.ts'
-import { shownPath } from './shown-text.ts'
+import { shownPath, shownShort } from './shown-text.ts'
 
 const MOST_CARDS = 20
 const MOST_AGENTS = 10
@@ -22,8 +21,14 @@ export interface Waiter {
 
 interface Card<W> {
   readonly id: string
+  /** The folder that every agent on it is asked about; null for "no project folder". */
+  readonly folder: string | null
   readonly members: Set<W>
 }
+
+/** After "Not now" an agent takes no place under a limit. */
+const asks = (one: Waiter): boolean => !one.declined
+const hasAsking = (card: Card<Waiter>): boolean => [...card.members].some(asks)
 
 /** The first of these that any agent on the card has is what the card says. */
 const WHYS: readonly WaitingWhy[] = ['unchecked', 'two-rules', 'too-wide', 'folders-differ']
@@ -58,25 +63,26 @@ export class WaitingCards<W extends Waiter> {
   }
 
   /**
-   * On the card of the folder of its answer. With no room there, it stays where it is, and one
-   * that had no card gets none.
+   * On the card of the folder of its answer, and off any other. With no room there it gets none,
+   * and is asked again at its next call.
    */
   put(one: W): void {
     if (one.answer === null) return
-    const key = keyOf(one.answer.folder)
-    const current = this.#keys.get(one)
-    if (current === key) return
-    let card = this.#cards.get(key)
-    const frees = current !== undefined && this.#cards.get(current)?.members.size === 1
-    const isFull = card
-      ? card.members.size >= MOST_AGENTS
-      : this.#cards.size - (frees ? 1 : 0) >= MOST_CARDS
-    if (isFull) return
+    const { folder } = one.answer
+    const key = keyOf(folder)
+    if (this.#keys.get(one) === key) return
     this.remove(one)
-    card ??= { id: `waiting-${this.#nextId++}`, members: new Set() }
+    let card = this.#cards.get(key)
+    if (asks(one) && this.#isFull(card)) return
+    card ??= { id: `waiting-${this.#nextId++}`, folder, members: new Set() }
     card.members.add(one)
     this.#cards.set(key, card)
     this.#keys.set(one, key)
+  }
+
+  #isFull(card: Card<W> | undefined): boolean {
+    if (card && hasAsking(card)) return [...card.members].filter(asks).length >= MOST_AGENTS
+    return [...this.#cards.values()].filter(hasAsking).length >= MOST_CARDS
   }
 
   remove(one: W): void {
@@ -89,23 +95,24 @@ export class WaitingCards<W extends Waiter> {
   }
 
   get shown(): ProfileWaiting[] {
-    return [...this.#cards.values()].map(({ id, members }) => {
-      const agents = [...members]
+    return [...this.#cards.values()].map(({ id, folder, members }) => {
+      const all = [...members]
+      const agents = [...all.filter(asks), ...all.filter((one) => one.declined)]
       const answers = agents.flatMap((one) => (one.answer === null ? [] : [one.answer]))
-      const folder = answers[0]?.folder ?? null
       const also = [...new Set(answers.flatMap((answer) => answer.also))]
       return {
         id,
         folder: folder === null ? null : shownPath(folder),
-        short: folder === null ? null : shownPath(shortFolder(folder)),
-        agents: agents.map((one) => ({
+        short: folder === null ? null : shownShort(folder),
+        agents: agents.slice(0, MOST_AGENTS).map((one) => ({
           id: one.id,
           name: nameAgent(one.hello.client, []),
           session: one.session,
         })),
         also: also.slice(0, MOST_ALSO).map(shownPath),
+        alsoHidden: Math.max(0, also.length - MOST_ALSO),
         why: WHYS.find((why) => answers.some((answer) => whyOf(answer) === why)) ?? 'no-rule',
-        asking: agents.some((one) => !one.declined),
+        asking: agents.some(asks),
         canRemember: answers.some(settleable),
       }
     })
