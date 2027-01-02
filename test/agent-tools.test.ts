@@ -824,6 +824,20 @@ void test('B8: a missing file, a folder or no access is said before any question
   }
 })
 
+void test('a tab given to the person while it is read says nothing of where it is', async (t) => {
+  const { call, done, web, runner, agent } = setup(t)
+  await done('open_tab', { url: site })
+  t.mock.method(AgentPage.prototype, 'read', () => {
+    runner.release(1, agent)
+    web.url = `${site}/private`
+    return Promise.resolve('balance 42')
+  })
+  const result = await call('read_page', { tab: 1 })
+  assert.equal(result.isError, true)
+  assert.match(result.text, /no longer yours/)
+  assert.doesNotMatch(result.text, /private|balance/)
+})
+
 void test('C7: a tab is the agent doing until the person uses it, pop-ups included', async (t) => {
   const { done, popUp, runner } = setup(t)
   await done('open_tab', { url: site })

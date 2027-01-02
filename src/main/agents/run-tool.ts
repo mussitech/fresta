@@ -22,7 +22,7 @@ import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import { CannotSaveError, type Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, NOT_YOURS } from './agent-error.ts'
 import { AgentPage, TYPE_IT, type AgentWebContents } from './agent-page.ts'
 import { ApprovedFiles, contentStamp, fileToSend, saveAs, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
@@ -849,6 +849,16 @@ export class ToolRunner {
     return page.act(() => this.#tabs.blockAgentCertificate(id, url))
   }
 
+  /**
+   * Before an answer about a tab: once the person has it, nothing of it is the agent's to know. A
+   * closed one says no more than that it closed.
+   */
+  #mustKeep(agent: Agent, id: number): void {
+    if (this.#tabs.ownerOf(id) !== agent.id && this.#tabs.stateOf(id)) {
+      throw new AgentError(NOT_YOURS)
+    }
+  }
+
   /** Runs one step on a tab and answers with what it did and where the page is now. */
   async #act(
     agent: Agent,
@@ -859,7 +869,11 @@ export class ToolRunner {
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
     const page = this.#pageOf(agent, id)
-    const { told, shown } = await page.do(() => step(page, id))
+    const { told, shown } = await page
+      .do(() => step(page, id))
+      .finally(() => {
+        this.#mustKeep(agent, id)
+      })
     // It may name a thing of the page.
     agent.log('action', this.#asShown(agent, shown))
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
@@ -934,8 +948,10 @@ export class ToolRunner {
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
       })
-      if (others.length === 0) return opened
-      const list = others.map((other) => this.#describe(other)).join('\n')
+      const own = new Set(this.#tabs.ownedBy(agent.id))
+      const left = others.filter((other) => own.has(other))
+      if (left.length === 0) return opened
+      const list = left.map((other) => this.#describe(other)).join('\n')
       return `${opened}\nYou also have these tabs. Close or reuse the ones you do not need:\n${list}`
     },
     list_logins: async (agent, { url }) => {
@@ -1110,13 +1126,17 @@ export class ToolRunner {
       // The [ref] numbers change: a list of codes made before no longer says which field it is for.
       this.#watch(id)
       this.#reads.set(id, (this.#reads.get(id) ?? 0) + 1)
-      const text = await page.do(() =>
-        page.read({
-          scope,
-          includeUrls,
-          hideSecrets: (raw) => this.#asShown(agent, raw),
-        }),
-      )
+      const text = await page
+        .do(() =>
+          page.read({
+            scope,
+            includeUrls,
+            hideSecrets: (raw) => this.#asShown(agent, raw),
+          }),
+        )
+        .finally(() => {
+          this.#mustKeep(agent, id)
+        })
       agent.log('action', texts().log.read)
       return [...page.takeNotes(), this.#describe(id), '', text || '(empty page)'].join('\n')
     },
@@ -1176,7 +1196,11 @@ export class ToolRunner {
       const reads = this.#reads.get(id) ?? 0
       const shape = await field.do(() => field.codeField(into))
       const mail = this.#pageOf(agent, source)
-      const found = await mail.do(() => mail.codes(shape, (raw) => this.#asShown(agent, raw)))
+      const found = await mail
+        .do(() => mail.codes(shape, (raw) => this.#asShown(agent, raw)))
+        .finally(() => {
+          this.#mustKeep(agent, source)
+        })
       const unread = found.partial
         ? [
             'Not all of that page was read (a frame, or the end of a long page): the code may be in the rest.',
@@ -1282,12 +1306,17 @@ export class ToolRunner {
       const file = path === undefined ? undefined : await saveAs(path, this.#dataFolder)
       const id = this.#tabOf(agent, tab)
       const page = this.#pageOf(agent, id)
-      const shot = await page.screenshot(fullPage, () => {
-        // Loads what the vault has for the sites of this tab.
-        this.#secretsIn(id)
-        return this.#given.any ? this.#given : null
-      })
-      if (file !== undefined) await savePicture(file, shot.png)
+      const keep = (): void => {
+        this.#mustKeep(agent, id)
+      }
+      const shot = await page
+        .screenshot(fullPage, () => {
+          // Loads what the vault has for the sites of this tab.
+          this.#secretsIn(id)
+          return this.#given.any ? this.#given : null
+        })
+        .finally(keep)
+      if (file !== undefined) await savePicture(file, shot.png).finally(keep)
       agent.log('action', texts().log.screenshot)
       const lines = [
         this.#describe(id),
@@ -1354,7 +1383,7 @@ export class ToolRunner {
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
       const given = this.release(id, agent)
-      agent.log('action', texts().log.gaveTab)
+      agent.log('action', texts().log.gaveTab(given.length))
       return Promise.resolve(
         given.length > 1
           ? `Tabs ${given.join(', ')} are now the person's: you cannot use them any more. They shared the sign-ins of one session, so they went together.`

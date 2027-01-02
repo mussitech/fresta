@@ -79,7 +79,9 @@ not out of what it can read.
   its own: signing in or out there changes no other tab. It is gone when the browser closes. A release
   of one of these tabs, by the agent or by you, gives you every tab of that session, and the next tab
   opened with that `session` starts signed out. **Duplicate** and **Open link in new tab** on an agent's
-  session tab open with your own sign-ins, not with the session's.
+  session tab open with your own sign-ins, not with the session's. Only **Release** ends the agent's access
+  to a session: closing the tab does not. A link you open from an agent's tab with Cmd/Ctrl-click or the
+  middle button stays the agent's.
 - An agent asks before it signs in with a saved account. **This time** is one sign-in, two-step and
   2FA included, by the agent that asked; one that does not finish can be tried again for five minutes.
   With `open_tab` and `as` it covers one tab and the sign-in in it.

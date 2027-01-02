@@ -777,7 +777,10 @@ export class Tabs {
     this.#refresh()
   }
 
-  /** Opens a new normal tab at the same address and session next to the source tab. */
+  /**
+   * Opens a new normal tab at the same address next to the source tab, with its sign-in where the
+   * person may have it (`#accountFromTab`).
+   */
   duplicateTab(id: number): boolean {
     const page = this.contentsOf(id)
     if (!page || page.isDestroyed()) return false
@@ -1412,7 +1415,8 @@ export class Tabs {
       installContextMenu(
         page,
         (link) => {
-          this.open(link, this.#accountFromTab(id))
+          // The tab may have closed while the menu was open: its sign-in is then no longer known.
+          if (this.#views.has(id)) this.open(link, this.#accountFromTab(id))
         },
         () => {
           this.onTabMoved(id)
@@ -1656,7 +1660,7 @@ export class Tabs {
       pinned = false,
       afterId,
     }: {
-      owner?: string
+      owner?: string | undefined
       account?: TabAccount | undefined
       pinned?: boolean
       afterId?: number
@@ -1967,7 +1971,10 @@ export class Tabs {
           createWindow: (options) => {
             // Electron passes the page it already made, though its types leave that out.
             const view = new WebContentsView(options)
-            const child = this.#add(view, { owner, account })
+            // Read again: the person may have the tab by now. A closed one was not given to them.
+            const now = tab !== undefined && this.#views.has(tab) ? this.#owners.get(tab) : owner
+            if (now === undefined) view.webContents.setBackgroundThrottling(true)
+            const child = this.#add(view, { owner: now, account })
             if (tab !== undefined) {
               this.#openers.set(child, tab)
               this.onOpened(child, tab)

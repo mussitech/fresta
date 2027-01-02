@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises'
 import { isWebOrigin } from '../../shared/address.ts'
 import { findCodes, type Codes } from '../../shared/find-codes.ts'
 import { sleep } from '../sleep.ts'
-import { AgentError, PersonHasControl } from './agent-error.ts'
+import { AgentError, NOT_YOURS, PersonHasControl } from './agent-error.ts'
 import {
   dropPointFor,
   formatActionFeedback,
@@ -419,6 +419,8 @@ export class AgentPage {
 
   /** The person may take the page while steps wait for their turn, or in the middle of one. */
   #mustDrive(): void {
+    // At rest in the middle of a call: the tab was given away, and there is nothing to wait for.
+    if (this.#resting) throw new PersonHasControl(NOT_YOURS)
     if (this.#isWithPerson) {
       throw new PersonHasControl()
     }
