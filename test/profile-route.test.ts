@@ -15,7 +15,6 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, parse, posix, win32 } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { pointedAt } from '../src/main/git-worktree.ts'
 import { mayCoverInside, routeAgent } from '../src/main/profile-route.ts'
 import {
   readProfileRules,
@@ -24,6 +23,7 @@ import {
   writeProfileRules,
   type ProfileRule,
 } from '../src/main/profile-rules.ts'
+import { pointedAt, resolvePlace, type Disk } from '../src/main/real-path.ts'
 import { trySymlinkFile } from './symlink.ts'
 
 function workspace(t: TestContext) {
@@ -298,6 +298,89 @@ void test('a pointer to a network or device path is refused before it is opened'
   assert.equal(at('C:\\repo', 'D:/main/.git'), 'D:\\main\\.git', 'another local drive')
   assert.throws(() => pointedAt('/repo', '/repo', '/net/host/share', posix))
   assert.equal(at('\\\\host\\share\\repo', '../main'), '\\\\host\\share\\main')
+})
+
+void test('a rule whose folder became a link asks only the agents it could decide', (t) => {
+  const { dir, save, route } = workspace(t)
+  const app = dir('work', 'app')
+  const moved = dir('around', 'moved')
+  const other = dir('other')
+  save([covering(app, 'app'), covering(other, 'other'), covering(dirname(moved), 'around')])
+  rmSync(app, { recursive: true })
+
+  linkFolder(moved, app)
+  assert.equal(route(other), 'other', 'an ordinary link says nothing of an unrelated folder')
+  assert.equal(route(moved), 'ask', 'where the link leads, the broken rule is the closest')
+  assert.equal(route(app), 'ask')
+
+  // A link to itself is never resolved: refused, as a target on the network is.
+  rmSync(app, { recursive: true })
+  linkFolder(app, app)
+  assert.equal(route(other), 'other')
+  assert.equal(route(app), 'ask')
+})
+
+/** A disk of links only, which notes every path it is asked about. */
+function linksOnly(links: Readonly<Record<string, string>>, asked: string[]): Disk {
+  const note = (path: string): string => {
+    asked.push(path)
+    return path
+  }
+  return {
+    lstat: (path) => {
+      const link = note(path) in links
+      return { isSymbolicLink: () => link, isDirectory: () => !link }
+    },
+    readlink: (path) => links[note(path)] ?? '',
+    realpath: note,
+  }
+}
+
+void test('a target on the network or a device is refused without being asked about', () => {
+  const cases = [
+    { paths: win32, local: 'C:\\repo', target: '\\\\host\\share' },
+    { paths: win32, local: 'C:\\repo', target: '//host/share' },
+    { paths: win32, local: 'C:\\repo', target: '\\\\?\\UNC\\host\\share' },
+    { paths: win32, local: 'C:\\repo', target: '//./pipe/host' },
+    { paths: win32, local: 'C:\\repo', target: '\\??\\UNC\\host\\share' },
+    { paths: posix, local: '/repo', target: '/net/host/share' },
+    { paths: posix, local: '/repo', target: '../net/host/share' },
+    { paths: posix, local: '/repo', target: '/System/Volumes/Data/net/host' },
+  ]
+  for (const { paths, local, target } of cases) {
+    const link = paths.join(local, 'link')
+    for (const named of [paths.join(link, 'x'), target]) {
+      // A relative or `\??\` form is only ever what a link says.
+      if (named === target && !/^(\/|\\\\)/.test(target)) continue
+      const asked: string[] = []
+      const place = resolvePlace(named, local, paths, linksOnly({ [link]: target }, asked))
+      assert.equal(place.kind, 'refused', target)
+      assert.deepEqual(
+        asked.filter((path) => path.includes('host')),
+        [],
+        target,
+      )
+    }
+  }
+
+  // A local link is gone on with.
+  const asked: string[] = []
+  const disk = linksOnly({ 'C:\\repo\\link': 'D:\\there' }, asked)
+  const place = resolvePlace('C:\\repo\\link\\x', 'C:\\repo', win32, disk)
+  assert.equal(place.kind === 'there' && place.path, 'D:\\there\\x')
+})
+
+void test('only a missing name means gone; a disk that will not answer is its own answer', () => {
+  const kind = (code: string): string => {
+    const fail = (): never => {
+      throw Object.assign(new Error(code), { code })
+    }
+    return resolvePlace('/a/b', '/a', posix, { lstat: fail, readlink: fail, realpath: fail }).kind
+  }
+  assert.equal(kind('ENOENT'), 'gone')
+  assert.equal(kind('ENOTDIR'), 'gone')
+  assert.equal(kind('EACCES'), 'unreadable')
+  assert.equal(kind('EPERM'), 'unreadable')
 })
 
 void test('routing stays on once a rule was saved, and anything unreadable asks', (t) => {
