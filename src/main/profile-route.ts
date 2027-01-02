@@ -1,11 +1,12 @@
 // Which profile an agent's folder belongs to. A wrong answer puts an agent in front of another
 // profile's passwords, so every doubt is "ask". Nothing here writes, and paths are compared by
 // whole segments, on their real form.
-import { realpathSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { linkedWorktree, thereWithoutLinks, type Worktree } from './git-worktree.ts'
+import { dirname, join, resolve, sep } from 'node:path'
+import { linkedWorktree, type Worktree } from './git-worktree.ts'
 import type { ProfileRule, StoredRules } from './profile-rules.ts'
+import { resolvePlace } from './real-path.ts'
 
 export type Route =
   /** No rule was ever saved: the caller does what it did before there were rules. */
@@ -34,15 +35,19 @@ const MOUNTS: Partial<Record<NodeJS.Platform, readonly string[]>> = {
   linux: ['/mnt', '/media', '/run/media'],
 }
 
-/** The one form a folder is stored and matched in; null when it is not a folder that is there. */
-export function realFolder(path: string): string | null {
-  if (!isAbsolute(path)) return null
-  try {
-    const real = realpathSync.native(path)
-    return statSync(real).isDirectory() ? real : null
-  } catch {
-    return null
-  }
+export type RealFolder =
+  /** `path` is the one form a folder is stored and matched in. */
+  | { readonly kind: 'folder'; readonly path: string }
+  /** Certainly no folder there. */
+  | { readonly kind: 'gone' }
+  /** As `resolvePlace` says: not followed, or not readable. */
+  | { readonly kind: 'refused' | 'unreadable'; readonly reached: string }
+
+/** `from` as `resolvePlace` takes it: the folder that the agent, or the person, is in. */
+export function realFolder(path: string, from: string): RealFolder {
+  const place = resolvePlace(path, from)
+  if (place.kind === 'there' && place.directory) return { kind: 'folder', path: place.path }
+  return place.kind === 'there' || place.kind === 'gone' ? { kind: 'gone' } : place
 }
 
 const segments = (path: string): string[] => path.split(sep).filter((part) => part !== '')
@@ -78,20 +83,32 @@ export function mayCoverInside(folder: string, downloadFolders: readonly string[
     ...(MOUNTS[process.platform] ?? []),
     ...downloadFolders,
   ]
-  return wide.every((place) => !within(realFolder(place) ?? resolve(place), folder))
+  return wide.every((place) => {
+    const real = realFolder(place, folder)
+    return !within(real.kind === 'folder' ? real.path : resolve(place), folder)
+  })
 }
 
 interface Found {
   readonly rule: ProfileRule
-  /** Where its folder leads today; null when it is gone. */
-  readonly real: string | null
+  /**
+   * Where its folder leads today, as far as is known when it is refused or unreadable; null when
+   * it is gone.
+   */
+  readonly leads: string | null
+  /** Whether its folder is no longer the folder the rule was made on. */
+  readonly broken: boolean
 }
 
-const isBroken = ({ rule, real }: Found): boolean => real !== rule.folder
+function find(rule: ProfileRule, from: string): Found {
+  const real = realFolder(rule.folder, from)
+  if (real.kind === 'folder') return { rule, leads: real.path, broken: real.path !== rule.folder }
+  return { rule, leads: real.kind === 'gone' ? null : real.reached, broken: true }
+}
 
 /** Whether the rule was set on this folder or below it, or leads there today. */
-const isSetUnder = ({ rule, real }: Found, folder: string): boolean =>
-  within(rule.folder, folder) || (real !== null && within(real, folder))
+const isSetUnder = ({ rule, leads }: Found, folder: string): boolean =>
+  within(rule.folder, folder) || (leads !== null && within(leads, folder))
 
 /** What the closest rule over a folder says, whatever its state; null when none covers it. */
 function closest(found: readonly Found[], folder: string, request: RouteRequest): Route | null {
@@ -99,7 +116,7 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
   let nearest: Found[] = []
   for (const entry of found) {
     // A rule that now leads elsewhere still counts where it was and where it leads.
-    const places = [entry.rule.folder, entry.real].filter(
+    const places = [entry.rule.folder, entry.leads].filter(
       (place): place is string => place !== null && within(folder, place),
     )
     if (places.length === 0) continue
@@ -112,7 +129,7 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
   const [entry, other] = nearest
   if (entry === undefined) return null
   const { rule } = entry
-  if (other !== undefined || isBroken(entry) || rule.profile === null) return ASK
+  if (other !== undefined || entry.broken || rule.profile === null) return ASK
   if (segments(folder).length > depth) {
     if (!rule.inside || !mayCoverInside(rule.folder, request.downloadFolders)) return ASK
   }
@@ -121,9 +138,9 @@ function closest(found: readonly Found[], folder: string, request: RouteRequest)
 }
 
 /** Whether the path, as far as it is there, is its own real path: no link takes it elsewhere. */
-function leadsNowhereElse(path: string): boolean {
-  const there = thereWithoutLinks(path)
-  return there !== null && realpathSync.native(there) === there
+function leadsNowhereElse(path: string, from: string): boolean {
+  const place = resolvePlace(path, from)
+  return 'linked' in place && !place.linked && place.path === place.walked
 }
 
 function matchFolder(
@@ -138,7 +155,7 @@ function matchFolder(
   const ownRoute = closest(own, folder, request)
   if (ownRoute !== null) return ownRoute
   const twin = join(main, ...segments(folder).slice(segments(root).length))
-  if (!leadsNowhereElse(twin)) return ASK
+  if (!leadsNowhereElse(twin, main)) return ASK
   const mainRoute = closest(found, twin, request)
   if (mainRoute !== null) return mainRoute
   // A repository with rules of its own never borrows those around its worktree.
@@ -157,8 +174,9 @@ export function routeAgent(request: RouteRequest): Route {
   }
   try {
     if (sharesProcess) return noProjectRoute()
-    const real = realFolder(folder)
-    if (real === null) return ASK
+    const place = realFolder(folder, folder)
+    if (place.kind !== 'folder') return ASK
+    const real = place.path
     // The top of a Windows drive or share is a folder like any other.
     if (real === '/') return noProjectRoute()
     const worktree = linkedWorktree(real)
@@ -166,9 +184,9 @@ export function routeAgent(request: RouteRequest): Route {
     // Every rule, on any disk: one whose folder is now a link may lead to this one.
     // shortcut: a rule on a share that is away can hold this call; move it off the main thread
     // if that happens.
-    const found = rules.map((rule) => ({ rule, real: realFolder(rule.folder) }))
+    const found = rules.map((rule) => find(rule, real))
     // Reached through a link from where a rule no longer holds: that rule may have meant it.
-    if (named !== real && found.some((one) => isBroken(one) && within(named, one.rule.folder))) {
+    if (named !== real && found.some((one) => one.broken && within(named, one.rule.folder))) {
       return ASK
     }
     return matchFolder(found, real, worktree, request)
