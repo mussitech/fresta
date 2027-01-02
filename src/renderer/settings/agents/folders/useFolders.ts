@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProjectRulesView } from '../../../../shared/project-rules.ts'
 
 /** The list of project folders, read again when it may have changed. */
-export function useProjects(version: number, profiles: string, isShown: boolean) {
+export function useFolders(version: number, profiles: string, isShown: boolean) {
   const [list, setList] = useState<ProjectRulesView | null>(null)
   const [isUnread, setUnread] = useState(false)
   /** Only the answer to the last read is kept. */

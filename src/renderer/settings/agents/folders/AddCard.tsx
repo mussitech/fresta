@@ -35,7 +35,7 @@ export function AddCard({
   onKeep,
   onCancel,
 }: Props) {
-  const { common, projects: words } = useText()
+  const { common, folders: words } = useText()
   const [covers, setCovers] = useState<Covers>('folder')
   const [profile, setProfile] = useState<string | null>(null)
   const card = useRef<HTMLElement>(null)

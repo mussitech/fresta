@@ -19,7 +19,7 @@ interface Props {
 
 /** Asks before a change takes the place of another rule. */
 export function ReplaceQuestion({ replaces, profiles, onReplace, onKeep }: Props) {
-  const { projects: words } = useText()
+  const { folders: words } = useText()
   const keep = useRef<HTMLButtonElement>(null)
   // The safe answer gets the focus, again for each new question.
   useEffect(() => {
@@ -54,10 +54,8 @@ export function ReplaceQuestion({ replaces, profiles, onReplace, onKeep }: Props
           type="button"
           className="primary compact"
           onClick={(event) => {
-            onReplace(
-              event.currentTarget,
-              replaces.map(({ folder, profile }) => ({ folder, profile })),
-            )
+            // Exactly what the service answered: it compares every field of each rule.
+            onReplace(event.currentTarget, [...replaces])
           }}
         >
           {words.replace}

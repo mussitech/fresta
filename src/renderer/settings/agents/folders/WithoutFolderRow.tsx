@@ -15,23 +15,23 @@ interface Props {
 }
 
 /** Where the agents go that do not say which folder they work in. */
-export function NoProjectRow({ row, profiles, error, isUnsure, onPick }: Props) {
-  const { projects: words } = useText()
+export function WithoutFolderRow({ row, profiles, error, isUnsure, onPick }: Props) {
+  const { folders: words } = useText()
   const name = profiles.find((one) => one.id === row.profile)?.name ?? ''
   return (
     <ul className="card">
       <li className="setting rule">
         <span className="app-icon">{ORBIT}</span>
         <span className="rule-path">
-          <strong>{words.noProject}</strong>
-          <small>{words.noProjectHint}</small>
+          <strong>{words.withoutFolder}</strong>
+          <small>{words.withoutFolderHint}</small>
           {(row.state === 'profile-gone' || (row.state === 'profile-unavailable' && !isUnsure)) && (
             <small className="rule-note">
               {WARN}
               <span>
                 {row.state === 'profile-gone'
-                  ? words.noProjectGone
-                  : isolated(words.noProjectUnavailable(name), [name])}
+                  ? words.withoutFolderGone
+                  : isolated(words.withoutFolderUnavailable(name), [name])}
               </span>
             </small>
           )}
@@ -42,7 +42,7 @@ export function NoProjectRow({ row, profiles, error, isUnsure, onPick }: Props) 
           )}
         </span>
         <ProfilePicker
-          label={words.noProject}
+          label={words.withoutFolder}
           profiles={profiles}
           value={row.profile}
           none={{ text: words.askEach, canPick: true }}

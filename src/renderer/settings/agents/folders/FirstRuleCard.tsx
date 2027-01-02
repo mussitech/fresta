@@ -25,7 +25,7 @@ const asksAll = (access: AgentAccess): boolean =>
 
 /** In place of the offer when the access of the two profiles cannot be compared. */
 export function UncomparedCard({ profile, onDismiss }: Pick<Props, 'profile' | 'onDismiss'>) {
-  const { common, projects: words } = useText()
+  const { common, folders: words } = useText()
   const { name } = profile
   return (
     <section className="card first" aria-labelledby="first-rule-title">
@@ -48,7 +48,7 @@ export function UncomparedCard({ profile, onDismiss }: Pick<Props, 'profile' | '
 }
 
 function FirstTitle({ profile }: { profile: ProfileSummary }) {
-  const { projects: words } = useText()
+  const { folders: words } = useText()
   return (
     <h2 id="first-rule-title">
       <span className="first-profile">
@@ -62,7 +62,7 @@ function FirstTitle({ profile }: { profile: ProfileSummary }) {
 
 /** What the agents of a profile may do, shown on its first rule, with Default's beside it. */
 export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
-  const { agents, projects: words } = useText()
+  const { agents, folders: words } = useText()
   const { may } = agents
   const [shown, setShown] = useState(offer)
   const [outcome, setOutcome] = useState<

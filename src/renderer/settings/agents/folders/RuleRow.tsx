@@ -24,7 +24,7 @@ interface Props {
 
 /** Why the rule does not hold today, and what is done about it; nothing when it holds. */
 function RuleNote({ rule, profiles, isUnsure }: Pick<Props, 'rule' | 'profiles' | 'isUnsure'>) {
-  const { projects: words } = useText()
+  const { folders: words } = useText()
   if (rule.state === 'ok' || (isUnsure && rule.state === 'profile-unavailable')) return null
   const name = profiles.find((one) => one.id === rule.profile)?.name ?? ''
   const notes = {
@@ -64,7 +64,7 @@ export function RuleRow({
   onKeep,
   onRemove,
 }: Props) {
-  const { projects: words } = useText()
+  const { folders: words } = useText()
   const folder = visible(rule.short)
   const isOff =
     rule.state === 'folder-gone' || rule.state === 'moved' || rule.state === 'no-project'

@@ -39,14 +39,6 @@ const steps: Record<ToolName, string> = {
  *
  * A text with something to emphasize in it is a list of its parts, in the order of the language.
  */
-/** The approved names of the screen and of what it lists: a change of wording is made here. */
-const PROJECT_WORDS = {
-  title: 'Projects',
-  folder: 'project folder',
-  folders: 'project folders',
-  list: 'project list',
-}
-
 export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
@@ -234,7 +226,7 @@ export const en = {
       `${path} has a format this browser does not know, so it was not changed`,
   },
   settings: {
-    projects: PROJECT_WORDS.title,
+    folders: 'Folders',
     library: 'Library',
     browser: 'Browser',
     privacy: 'Privacy',
@@ -337,18 +329,18 @@ export const en = {
     alertSoundHint: 'Plays a gentle sound once when an agent needs your input.',
     alertSoundQuietHint: 'Turned off while Quiet mode is selected.',
   },
-  projects: {
+  folders: {
     intro: 'Which profile the agents of each folder use.',
     sameEverywhere: 'The same list in every profile.',
     add: 'Add folders',
     allDefault: 'All agents use Default',
-    allDefaultHint: 'Add a folder to give a project its own profile.',
+    allDefaultHint: 'Add a folder to give it its own profile.',
     noFolders: 'No folders',
     noFoldersHint: 'Agents ask which profile to use.',
-    damaged: `The ${PROJECT_WORDS.list} cannot be read.`,
+    damaged: 'The folder list cannot be read.',
     damagedHint:
       'Agents ask which profile to use. Adding folders starts a new list and keeps a copy of the old file.',
-    unread: `The ${PROJECT_WORDS.list} could not be read.`,
+    unread: 'The folder list could not be read.',
     unreadHint: 'Nothing changed. Try again.',
     startOver: 'Start a new list',
     limit:
@@ -362,16 +354,14 @@ export const en = {
     choose: 'Choose a profile',
     coversInside: (count: number): string =>
       count === 1
-        ? 'Also covers the projects you create inside it later.'
-        : 'Also covers the projects you create inside them later.',
+        ? 'Also covers the folders you create inside it later.'
+        : 'Also covers the folders you create inside them later.',
     coversWorktrees: (count: number): string =>
-      count === 1
-        ? 'Worktrees of this project are covered too.'
-        : 'Worktrees of these projects are covered too.',
+      count === 1 ? 'Its worktrees are covered too.' : 'Their worktrees are covered too.',
     oneAnswer: (count: number): string => `One answer for all ${count}.`,
     wide: {
-      home: '“Everything inside” is off for your home folder and the folders that hold it: it would send every project, and everything you download, to one profile.',
-      disk: '“Everything inside” is off for a whole disk: it would send every project, and everything you download, to one profile.',
+      home: '“Everything inside” is off for your home folder and the folders that hold it: it would send every folder there, and everything you download, to one profile.',
+      disk: '“Everything inside” is off for a whole disk: it would send every folder on it, and everything you download, to one profile.',
       downloads:
         '“Everything inside” is off for Downloads and the folders that hold it: it would send everything you download to one profile.',
       temporary:
@@ -394,27 +384,27 @@ export const en = {
     wideNow:
       '“Everything inside” no longer applies here. This folder still works; agents in folders inside it are asked.',
     doubled: 'Another rule is on this same folder. Agents here are asked. Remove one of them.',
-    countsAsNone: `This counts as no ${PROJECT_WORDS.folder}, so the row below decides. This rule does nothing.`,
+    countsAsNone: 'This counts as no folder, so the row below decides. This rule does nothing.',
     useNewPlace: 'Use the new place',
     remove: (folder: string): string => `Remove ${folder}`,
     removed: 'Removed. Agents here are asked again.',
     removedFollows: (folder: string): string => `Removed. It follows ${folder} now.`,
     removedOnly: 'Removed.',
-    noProject: `Agents without a ${PROJECT_WORDS.folder}`,
-    noProjectHint: 'Cursor, Claude Desktop and others that do not say where they work.',
+    withoutFolder: 'Agents without a folder',
+    withoutFolderHint: 'Cursor, Claude Desktop and others that do not say where they work.',
     askEach: 'Ask each time',
-    noProjectGone: 'Its profile was deleted. These agents are asked.',
-    noProjectUnavailable: (name: string): string =>
+    withoutFolderGone: 'Its profile was deleted. These agents are asked.',
+    withoutFolderUnavailable: (name: string): string =>
       `${name} cannot be opened. These agents are asked.`,
     failed: {
-      list: `Could not read the ${PROJECT_WORDS.list}.`,
+      list: 'Could not read the folder list.',
       pick: 'Could not open the folder picker. Try again.',
       add: (count: number): string =>
         count === 1 ? 'Could not save this folder.' : 'Could not save these folders.',
       change: 'Could not change this rule.',
       remove: 'Could not remove this folder.',
       place: 'Could not use the new place.',
-      noProject: 'Could not change this.',
+      withoutFolder: 'Could not change this.',
       copy: (name: string): string =>
         `Could not copy Default’s access to ${name}. Nothing changed. Try again.`,
     },
@@ -426,7 +416,7 @@ export const en = {
       'unknown-profile': 'That profile no longer exists.',
       'profile-unavailable': 'That profile cannot be opened.',
       'unknown-rule': 'This folder is no longer in the list.',
-      'list-damaged': `The ${PROJECT_WORDS.list} is damaged. Nothing changed.`,
+      'list-damaged': 'The folder list is damaged. Nothing changed.',
       'place-changed': 'The folder leads somewhere else now.',
       'not-saved': 'Nothing changed. Try again.',
     },
@@ -530,7 +520,7 @@ export const en = {
     defaultBadge: 'Default',
     isolatedBadge: 'Isolated',
     currentBadge: 'Current',
-    agentsNote: `All agents use it until you add ${PROJECT_WORDS.folders}`,
+    agentsNote: 'All agents use it until you add folders',
     isolatedNote: 'Separate accounts, cookies, tabs, and history',
     windowCount: (count: number) =>
       count === 0 ? 'No open windows' : count === 1 ? '1 open window' : `${count} open windows`,

@@ -1,4 +1,4 @@
-/* Settings, Agents, Projects */
+/* Settings, Agents, Folders */
 .settings .add-folders {
   display: inline-flex;
   align-items: center;
@@ -10,16 +10,16 @@
   stroke-width: 1.8;
 }
 /* The card and its button read as one: the button sits inside its foot. */
-.projects-first {
+.folders-first {
   display: grid;
   justify-items: center;
 }
-.projects-first > .card {
+.folders-first > .card {
   grid-area: 1 / 1;
   width: 100%;
   padding-bottom: 82px;
 }
-.projects-first > .add-folders {
+.folders-first > .add-folders {
   grid-area: 1 / 1;
   align-self: end;
   margin-bottom: 24px;
@@ -88,7 +88,7 @@
 }
 .settings .rule-error,
 .settings .form-error,
-.settings .projects-error {
+.settings .folders-error {
   color: var(--danger-text);
 }
 .settings select.pick.scope {

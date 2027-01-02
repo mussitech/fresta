@@ -17,10 +17,10 @@ import { focusAfter, onScreen } from '../../focus.ts'
 import { useRemovals, type Removal } from '../../useRemovals.ts'
 import { AddCard } from './AddCard.tsx'
 import { FirstRuleCard, UncomparedCard } from './FirstRuleCard.tsx'
-import { NoProjectRow } from './NoProjectRow.tsx'
+import { WithoutFolderRow } from './WithoutFolderRow.tsx'
 import type { Replaced } from './ReplaceQuestion.tsx'
 import { RemovedRow, RuleRow } from './RuleRow.tsx'
-import { useProjects } from './useProjects.ts'
+import { useFolders } from './useFolders.ts'
 import { isolated } from '../../../isolated.tsx'
 
 type Rule = ProjectRuleView & { id: string }
@@ -50,10 +50,10 @@ interface Props {
 }
 
 /** Which profile the agents of each project folder use: one list for every profile. */
-export function ProjectsScreen({ profiles, version, isShown }: Props) {
-  const { page, projects: words, settings: titles } = useText()
+export function FoldersScreen({ profiles, version, isShown }: Props) {
+  const { page, folders: words, settings: titles } = useText()
   const ids = profiles.map((profile) => profile.id).join()
-  const { list, isUnread, apply, reload } = useProjects(version, ids, isShown)
+  const { list, isUnread, apply, reload } = useFolders(version, ids, isShown)
   const { saidOf, remove, rowsOf, failed, why } = useRemovals<Rule>('li.rule')
   const [picked, setPicked] = useState<PickedFolder[] | null>(null)
   const [offer, setOffer] = useState<{
@@ -176,7 +176,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
   return (
     <>
       <header>
-        <h1>{titles.projects}</h1>
+        <h1>{titles.folders}</h1>
         <p>
           {words.intro}
           {!isUntouched && ` ${words.sameEverywhere}`}
@@ -187,12 +187,12 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
         {lastRemoved && removedText(lastRemoved)}
       </span>
       {errorAt(PICK) !== '' && (
-        <p className="projects-error" role="alert">
+        <p className="folders-error" role="alert">
           {errorAt(PICK)}
         </p>
       )}
       {isUnread && (
-        <p className="projects-error" role="alert">
+        <p className="folders-error" role="alert">
           {words.failed.list}
         </p>
       )}
@@ -297,7 +297,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           />
         ))}
       {isFirstUse && (
-        <div className="projects-first">
+        <div className="folders-first">
           <Empty icon={FOLDER} title={words.allDefault} hint={words.allDefaultHint} />
           {addButton}
         </div>
@@ -358,7 +358,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
       )}
       {list?.file === 'ok' && (
         <>
-          <NoProjectRow
+          <WithoutFolderRow
             row={list.noProject}
             profiles={profiles}
             error={errorAt(NO_PROJECT)}
@@ -366,7 +366,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
             onPick={(profile) => {
               void settle(
                 NO_PROJECT,
-                words.failed.noProject,
+                words.failed.withoutFolder,
                 () => window.browser.projects.setNoProject(profile),
                 profile,
               )

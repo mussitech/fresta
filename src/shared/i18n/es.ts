@@ -1,14 +1,6 @@
 import type { ImportPasswordsError } from '../types.ts'
 import type { Texts } from './en.ts'
 
-/** The approved names of the screen and of what it lists: a change of wording is made here. */
-const PROJECT_WORDS = {
-  title: 'Proyectos',
-  folder: 'carpeta de proyecto',
-  folders: 'carpetas de proyecto',
-  list: 'lista de proyectos',
-}
-
 export const es: Texts = {
   locale: 'es',
   common: {
@@ -196,7 +188,7 @@ export const es: Texts = {
       `${path} tiene un formato que este navegador no conoce, así que no se modificó`,
   },
   settings: {
-    projects: PROJECT_WORDS.title,
+    folders: 'Carpetas',
     library: 'Biblioteca',
     browser: 'Navegador',
     privacy: 'Privacidad',
@@ -303,18 +295,18 @@ export const es: Texts = {
     alertSoundHint: 'Reproduce un aviso suave una vez cuando un agente necesite tu ayuda.',
     alertSoundQuietHint: 'Desactivado mientras el modo Silencioso esté seleccionado.',
   },
-  projects: {
+  folders: {
     intro: 'Qué perfil usan los agentes de cada carpeta.',
     sameEverywhere: 'La misma lista en todos los perfiles.',
     add: 'Añadir carpetas',
     allDefault: 'Todos los agentes usan Default',
-    allDefaultHint: 'Añade una carpeta para dar a un proyecto su propio perfil.',
+    allDefaultHint: 'Añade una carpeta para darle su propio perfil.',
     noFolders: 'Ninguna carpeta',
     noFoldersHint: 'Los agentes preguntan qué perfil usar.',
-    damaged: `No se puede leer la ${PROJECT_WORDS.list}.`,
+    damaged: 'No se puede leer la lista de carpetas.',
     damagedHint:
       'Los agentes preguntan qué perfil usar. Añadir carpetas empieza una lista nueva y guarda una copia del archivo antiguo.',
-    unread: `No se pudo leer la ${PROJECT_WORDS.list}.`,
+    unread: 'No se pudo leer la lista de carpetas.',
     unreadHint: 'No cambió nada. Inténtalo de nuevo.',
     startOver: 'Empezar lista nueva',
     limit:
@@ -328,16 +320,14 @@ export const es: Texts = {
     choose: 'Elige un perfil',
     coversInside: (count: number): string =>
       count === 1
-        ? 'También vale para los proyectos que crees dentro de ella después.'
-        : 'También vale para los proyectos que crees dentro de ellas después.',
+        ? 'También vale para las carpetas que crees dentro de ella después.'
+        : 'También vale para las carpetas que crees dentro de ellas después.',
     coversWorktrees: (count: number): string =>
-      count === 1
-        ? 'Los worktrees de este proyecto también entran.'
-        : 'Los worktrees de estos proyectos también entran.',
+      count === 1 ? 'Sus worktrees también entran.' : 'Sus worktrees también entran.',
     oneAnswer: (count: number): string => `Una respuesta para las ${count}.`,
     wide: {
-      home: '“Todo lo de dentro” está desactivado en tu carpeta personal y en las que la contienen: enviaría todos los proyectos, y todo lo que descargas, a un solo perfil.',
-      disk: '“Todo lo de dentro” está desactivado en un disco entero: enviaría todos los proyectos, y todo lo que descargas, a un solo perfil.',
+      home: '“Todo lo de dentro” está desactivado en tu carpeta personal y en las que la contienen: enviaría todas las carpetas de ahí, y todo lo que descargas, a un solo perfil.',
+      disk: '“Todo lo de dentro” está desactivado en un disco entero: enviaría todas las carpetas que tiene, y todo lo que descargas, a un solo perfil.',
       downloads:
         '“Todo lo de dentro” está desactivado en Descargas y en las carpetas que la contienen: enviaría todo lo que descargas a un solo perfil.',
       temporary:
@@ -363,27 +353,27 @@ export const es: Texts = {
       '“Todo lo de dentro” ya no vale aquí. Esta carpeta sigue valiendo; en las carpetas de dentro, el agente pregunta.',
     doubled:
       'Hay otra regla para esta misma carpeta. Aquí el agente pregunta. Quita una de las dos.',
-    countsAsNone: `Esto cuenta como sin ${PROJECT_WORDS.folder}: decide la fila de abajo. Esta regla no hace nada.`,
+    countsAsNone: 'Esto cuenta como sin carpeta: decide la fila de abajo. Esta regla no hace nada.',
     useNewPlace: 'Usar la nueva ubicación',
     remove: (folder: string): string => `Quitar ${folder}`,
     removed: 'Quitada. Se vuelve a preguntar a los agentes de aquí.',
     removedFollows: (folder: string): string => `Quitada. Ahora sigue ${folder}.`,
     removedOnly: 'Quitada.',
-    noProject: `Agentes sin ${PROJECT_WORDS.folder}`,
-    noProjectHint: 'Cursor, Claude Desktop y otros que no dicen dónde trabajan.',
+    withoutFolder: 'Agentes sin carpeta',
+    withoutFolderHint: 'Cursor, Claude Desktop y otros que no dicen dónde trabajan.',
     askEach: 'Preguntar',
-    noProjectGone: 'El perfil elegido se eliminó. Se pregunta a estos agentes.',
-    noProjectUnavailable: (name: string): string =>
+    withoutFolderGone: 'El perfil elegido se eliminó. Se pregunta a estos agentes.',
+    withoutFolderUnavailable: (name: string): string =>
       `No se puede abrir ${name}. Se pregunta a estos agentes.`,
     failed: {
-      list: `No se pudo leer la ${PROJECT_WORDS.list}.`,
+      list: 'No se pudo leer la lista de carpetas.',
       pick: 'No se pudo abrir el selector de carpetas. Inténtalo de nuevo.',
       add: (count: number): string =>
         count === 1 ? 'No se pudo guardar esta carpeta.' : 'No se pudieron guardar estas carpetas.',
       change: 'No se pudo cambiar esta regla.',
       remove: 'No se pudo quitar esta carpeta.',
       place: 'No se pudo usar la nueva ubicación.',
-      noProject: 'No se pudo cambiar esto.',
+      withoutFolder: 'No se pudo cambiar esto.',
       copy: (name: string): string =>
         `No se pudo copiar el acceso de Default a ${name}. Nada cambió. Inténtalo de nuevo.`,
     },
@@ -395,7 +385,7 @@ export const es: Texts = {
       'unknown-profile': 'Ese perfil ya no existe.',
       'profile-unavailable': 'No se puede abrir ese perfil.',
       'unknown-rule': 'Esta carpeta ya no está en la lista.',
-      'list-damaged': `La ${PROJECT_WORDS.list} está dañada. No cambió nada.`,
+      'list-damaged': 'La lista de carpetas está dañada. No cambió nada.',
       'place-changed': 'La carpeta ahora lleva a otro sitio.',
       'not-saved': 'Nada cambió. Inténtalo de nuevo.',
     },
@@ -500,7 +490,7 @@ export const es: Texts = {
     defaultBadge: 'Predeterminado',
     isolatedBadge: 'Aislado',
     currentBadge: 'Actual',
-    agentsNote: `Todos los agentes usan este perfil hasta que añadas ${PROJECT_WORDS.folders}`,
+    agentsNote: 'Todos los agentes usan este perfil hasta que añadas carpetas',
     isolatedNote: 'Cuentas, cookies, pestañas e historial separados',
     windowCount: (count) =>
       count === 0
