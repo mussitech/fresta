@@ -1,6 +1,14 @@
 import type { ImportPasswordsError } from '../types.ts'
 import type { Texts } from './en.ts'
 
+/** The approved names of the screen and of what it lists: a change of wording is made here. */
+const PROJECT_WORDS = {
+  title: 'Projetos',
+  folder: 'pasta de projeto',
+  folders: 'pastas de projeto',
+  list: 'lista de projetos',
+}
+
 export const pt: Texts = {
   locale: 'pt-BR',
   common: {
@@ -187,7 +195,7 @@ export const pt: Texts = {
       `${path} tem um formato que este navegador não conhece, por isso não foi alterado`,
   },
   settings: {
-    projects: 'Projetos',
+    projects: PROJECT_WORDS.title,
     library: 'Biblioteca',
     browser: 'Navegador',
     privacy: 'Privacidade',
@@ -301,10 +309,10 @@ export const pt: Texts = {
     allDefaultHint: 'Adicione uma pasta para dar a um projeto o perfil dele.',
     noFolders: 'Nenhuma pasta',
     noFoldersHint: 'Os agentes perguntam qual perfil usar.',
-    damaged: 'Não é possível ler a lista de projetos.',
+    damaged: `Não é possível ler a ${PROJECT_WORDS.list}.`,
     damagedHint:
       'Os agentes perguntam qual perfil usar. Adicionar pastas começa uma lista nova e guarda uma cópia do arquivo antigo.',
-    unread: 'Não foi possível ler a lista de projetos.',
+    unread: `Não foi possível ler a ${PROJECT_WORDS.list}.`,
     unreadHint: 'Nada mudou. Tente novamente.',
     startOver: 'Começar lista nova',
     limit:
@@ -352,25 +360,20 @@ export const pt: Texts = {
     wideNow:
       '“Tudo dentro dela” não vale mais aqui. Esta pasta continua valendo; nas pastas dentro dela, o agente pergunta.',
     doubled: 'Há outra regra para esta mesma pasta. Aqui o agente pergunta. Remova uma delas.',
-    countsAsNone:
-      'Isto conta como sem pasta de projeto: quem decide é a linha abaixo. Esta regra não faz nada.',
-    replaces: (name: string): string =>
-      name === ''
-        ? 'Substitui a outra regra desse lugar.'
-        : `Substitui a outra regra desse lugar, que usa ${name}.`,
+    countsAsNone: `Isto conta como sem ${PROJECT_WORDS.folder}: quem decide é a linha abaixo. Esta regra não faz nada.`,
     useNewPlace: 'Usar o novo local',
     remove: (folder: string): string => `Remover ${folder}`,
     removed: 'Removida. Os agentes daqui voltam a ser perguntados.',
     removedFollows: (folder: string): string => `Removida. Agora segue ${folder}.`,
     removedOnly: 'Removida.',
-    noProject: 'Agentes sem pasta de projeto',
+    noProject: `Agentes sem ${PROJECT_WORDS.folder}`,
     noProjectHint: 'Cursor, Claude Desktop e outros que não dizem onde trabalham.',
     askEach: 'Perguntar sempre',
     noProjectGone: 'O perfil escolhido foi excluído. Esses agentes são perguntados.',
     noProjectUnavailable: (name: string): string =>
       `Não é possível abrir ${name}. Esses agentes são perguntados.`,
     failed: {
-      list: 'Não foi possível ler a lista de projetos.',
+      list: `Não foi possível ler a ${PROJECT_WORDS.list}.`,
       pick: 'Não foi possível abrir o seletor de pastas. Tente de novo.',
       add: (count: number): string =>
         count === 1
@@ -391,10 +394,26 @@ export const pt: Texts = {
       'unknown-profile': 'Esse perfil não existe mais.',
       'profile-unavailable': 'Não é possível abrir esse perfil.',
       'unknown-rule': 'Esta pasta não está mais na lista.',
-      'list-damaged': 'A lista de projetos está danificada. Nada mudou.',
+      'list-damaged': `A ${PROJECT_WORDS.list} está danificada. Nada mudou.`,
       'place-changed': 'A pasta agora leva a outro lugar.',
       'not-saved': 'Nada mudou. Tente de novo.',
     },
+    openProfiles: 'Abrir Perfis',
+    unreadProfiles: (names: string, count: number): string =>
+      count === 1
+        ? `Não é possível ler o perfil ${names}.`
+        : `Não é possível ler os perfis ${names}.`,
+    unreadProfilesHint: 'Enquanto isso, os agentes perguntam qual perfil usar.',
+    noProfileMeanwhile: 'Enquanto um perfil não puder ser lido, nenhuma pasta pode receber um.',
+    wouldReplace: (folder: string, name: string): string =>
+      name === ''
+        ? `Isto substitui a regra de ${folder}, que está sem perfil.`
+        : `Isto substitui a regra de ${folder}, que usa ${name}.`,
+    replace: 'Substituir',
+    keepAsIs: 'Deixar como está',
+    offerUnread: (name: string): string =>
+      `Não foi possível comparar o acesso de ${name} com o do Default: uma configuração não pode ser lida. Confira em Configurações, Agentes em ${name}.`,
+    copyUnread: 'Não é possível ler essas configurações agora. Nada mudou.',
     firstTitle: 'O que os agentes dele podem fazer',
     firstAsks: (name: string): string =>
       `Esta é a primeira pasta de ${name}. Ele pergunta antes de cada uma destas ações, e um agente trabalhando sozinho para e espera.`,
@@ -480,7 +499,7 @@ export const pt: Texts = {
     defaultBadge: 'Padrão',
     isolatedBadge: 'Isolado',
     currentBadge: 'Atual',
-    agentsNote: 'Todos os agentes usam este perfil até você adicionar pastas de projeto',
+    agentsNote: `Todos os agentes usam este perfil até você adicionar ${PROJECT_WORDS.folders}`,
     isolatedNote: 'Contas, cookies, abas e histórico separados',
     windowCount: (count) =>
       count === 0

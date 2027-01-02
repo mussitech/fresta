@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
 import type {
   AccessComparison,
+  AccessUnreadable,
   PickedFolder,
   ProjectChange,
   ProjectError,
   ProjectRuleView,
+  ReplacedRule,
 } from '../../../../shared/project-rules.ts'
 import type { ProfileSummary } from '../../../../shared/profiles.ts'
 import { visible } from '../../../../shared/unseen.ts'
@@ -14,10 +16,12 @@ import { Empty } from '../../Empty.tsx'
 import { focusAfter, onScreen } from '../../focus.ts'
 import { useRemovals, type Removal } from '../../useRemovals.ts'
 import { AddCard } from './AddCard.tsx'
-import { FirstRuleCard } from './FirstRuleCard.tsx'
+import { FirstRuleCard, UncomparedCard } from './FirstRuleCard.tsx'
 import { NoProjectRow } from './NoProjectRow.tsx'
+import type { Replaced } from './ReplaceQuestion.tsx'
 import { RemovedRow, RuleRow } from './RuleRow.tsx'
 import { useProjects } from './useProjects.ts'
+import { isolated } from '../../../isolated.tsx'
 
 type Rule = ProjectRuleView & { id: string }
 
@@ -25,6 +29,17 @@ type Rule = ProjectRuleView & { id: string }
 const NO_PROJECT = 'no-project'
 const ADD = 'add'
 const PICK = 'pick'
+
+/** Sends a change with the rules the person agreed to replace. */
+async function replacing(
+  send: (replaces: ReplacedRule[]) => Promise<ProjectChange>,
+  replaces: ReplacedRule[],
+): Promise<ProjectChange> {
+  const result = await send(replaces)
+  // They are gone meanwhile: there is nothing left to ask about.
+  const isNothing = !result.ok && result.error === 'replaces-differ' && result.replaces.length === 0
+  return isNothing ? send([]) : result
+}
 
 interface Props {
   profiles: ProfileSummary[]
@@ -42,27 +57,49 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
   const { saidOf, remove, rowsOf, failed, why } = useRemovals<Rule>('li.rule')
   const [picked, setPicked] = useState<PickedFolder[] | null>(null)
   const [offer, setOffer] = useState<{
-    access: AccessComparison
+    access: AccessComparison | AccessUnreadable
+    profile: string
     isFolder: boolean
     turn: number
   } | null>(null)
+  /** The change that waits for a yes, by what was tried. */
+  const [asked, setAsked] = useState<{ at: string; replaces: Replaced[] } | null>(null)
   const [error, setError] = useState({ at: '', text: '' })
   const isBusy = useRef(false)
   const offers = useRef(0)
 
   const errorAt = (at: string): string => (error.at === at ? error.text : '')
 
-  /** Makes one change and shows what it answered; true when it was saved. */
+  const questionAt = (at: string): Replaced[] | null => (asked?.at === at ? asked.replaces : null)
+
+  /** Nothing was written: the focus goes back to the button that asked for the change. */
+  const keep = (button: HTMLElement, around: string, opener: string): void => {
+    const place = button.closest(around)
+    focusAfter(button, () => place?.querySelector<HTMLElement>(opener))
+    setAsked(null)
+  }
+
+  /**
+   * Makes one change and shows what it answered; true when it was saved. `profile` is the one it
+   * gives, which an offer may be about.
+   */
   const settle = async (
     at: string,
     operation: string,
     run: () => Promise<ProjectChange>,
+    profile: string | null = null,
   ): Promise<boolean> => {
     if (isBusy.current) return false
     isBusy.current = true
     setError({ at: '', text: '' })
     const refused = (reason: ProjectError): void => {
-      setError({ at, text: `${operation} ${words.reasons[reason]}` })
+      setAsked(null)
+      // With a profile that cannot be read, the one picked is not what is wrong.
+      const why =
+        reason === 'profile-unavailable' && list && list.unreadableProfiles.length > 0
+          ? words.noProfileMeanwhile
+          : words.reasons[reason]
+      setError({ at, text: `${operation} ${why}` })
       // The list on the screen is behind what is on disk.
       const isBehind =
         reason === 'unknown-rule' || reason === 'place-changed' || reason === 'list-damaged'
@@ -71,13 +108,16 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
     try {
       const result = await run()
       if (!result.ok) {
-        refused(result.error)
+        if (result.error === 'replaces-differ') setAsked({ at, replaces: result.replaces })
+        else refused(result.error)
         return false
       }
+      setAsked(null)
       apply(result.list)
-      if (result.offer) {
+      if (result.offer && profile !== null) {
         offers.current += 1
-        setOffer({ access: result.offer, isFolder: at !== NO_PROJECT, turn: offers.current })
+        const isFolder = at !== NO_PROJECT
+        setOffer({ access: result.offer, profile, isFolder, turn: offers.current })
       }
       return true
     } catch {
@@ -90,6 +130,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
 
   const pick = (): void => {
     setError({ at: '', text: '' })
+    setAsked(null)
     window.browser.projects.pick().then(
       (folders) => {
         if (folders.length > 0) setPicked(folders)
@@ -104,6 +145,7 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
   const closeAdding = (button: Element): void => {
     focusAfter(button, () => onScreen('button.add-folders'))
     setPicked(null)
+    setAsked(null)
     setError({ at: '', text: '' })
   }
 
@@ -117,7 +159,10 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
   const rows = list ? rowsOf(list.rules.map((rule) => ({ ...rule, id: rule.folder }))) : []
   const isUntouched = list?.file === 'none' && rows.length === 0
   const isFirstUse = isUntouched && picked === null
-  const offered = offer && profiles.find((profile) => profile.id === offer.access.profile)
+  const offered = offer && profiles.find((profile) => profile.id === offer.profile)
+  const unreadable = list?.unreadableProfiles ?? []
+  const unreadNames = unreadable.map((id) => profiles.find((one) => one.id === id)?.name ?? id)
+  const isUnsure = unreadable.length > 0
 
   const removedText = ({ isDone, answer }: Removal<Rule>): string => {
     if (!isDone) return ''
@@ -174,6 +219,30 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           </button>
         </div>
       )}
+      {isUnsure && (
+        <div className="record-note" role="alert">
+          {WARN}
+          <span>
+            <strong>
+              {isolated(
+                words.unreadProfiles(unreadNames.join(', '), unreadNames.length),
+                unreadNames,
+              )}
+            </strong>
+            <br />
+            {words.unreadProfilesHint}
+          </span>
+          <button
+            type="button"
+            className="secondary compact"
+            onClick={() => {
+              void window.browser.run({ type: 'open-settings', section: 'profiles' })
+            }}
+          >
+            {words.openProfiles}
+          </button>
+        </div>
+      )}
       {picked && (
         <AddCard
           key={picked.map((one) => one.folder).join('\n')}
@@ -182,29 +251,51 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
           error={errorAt(ADD)}
           startsOver={list?.file === 'damaged'}
           onCancel={closeAdding}
-          onAdd={(profile, inside) => {
+          question={questionAt(ADD)}
+          onKeep={(button) => {
+            keep(button, '.add-card', '.actions .primary')
+          }}
+          onAdd={(profile, inside, replaces) => {
             const folders = picked.map((one) => one.folder)
             const button = document.activeElement
             const startOver = list?.file === 'damaged'
-            void settle(ADD, words.failed.add(folders.length), () =>
-              window.browser.projects.add(folders, profile, inside, startOver),
+            void settle(
+              ADD,
+              words.failed.add(folders.length),
+              () =>
+                replacing(
+                  (named) =>
+                    window.browser.projects.add(folders, profile, inside, named, startOver),
+                  replaces,
+                ),
+              profile,
             ).then((isSaved) => {
               if (isSaved && button) closeAdding(button)
             })
           }}
         />
       )}
-      {offer && offered && (
-        <FirstRuleCard
-          key={offer.turn}
-          offer={offer.access}
-          isFolder={offer.isFolder}
-          profile={offered}
-          onDismiss={() => {
-            setOffer(null)
-          }}
-        />
-      )}
+      {offer &&
+        offered &&
+        (offer.access === 'unreadable' ? (
+          <UncomparedCard
+            key={offer.turn}
+            profile={offered}
+            onDismiss={() => {
+              setOffer(null)
+            }}
+          />
+        ) : (
+          <FirstRuleCard
+            key={offer.turn}
+            offer={offer.access}
+            isFolder={offer.isFolder}
+            profile={offered}
+            onDismiss={() => {
+              setOffer(null)
+            }}
+          />
+        ))}
       {isFirstUse && (
         <div className="projects-first">
           <Empty icon={FOLDER} title={words.allDefault} hint={words.allDefaultHint} />
@@ -223,29 +314,39 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
               <RuleRow
                 key={rule.id}
                 rule={rule}
-                replaced={list.rules.find(
-                  (other) =>
-                    rule.leads !== undefined &&
-                    other.folder !== rule.folder &&
-                    (other.folder === rule.leads || other.leads === rule.leads),
-                )}
+                question={questionAt(rule.id)}
+                isUnsure={isUnsure}
+                onKeep={(button) => {
+                  keep(button, 'li.rule', '.new-place button')
+                }}
                 profiles={profiles}
                 error={failed === rule.id ? `${words.failed.remove} ${why}` : errorAt(rule.id)}
                 onChange={(patch) => {
-                  void settle(rule.id, words.failed.change, () =>
-                    window.browser.projects.change(rule.folder, patch),
+                  void settle(
+                    rule.id,
+                    words.failed.change,
+                    () => window.browser.projects.change(rule.folder, patch),
+                    patch.profile ?? null,
                   )
                 }}
-                onUseNewPlace={(button, to) => {
+                onUseNewPlace={(button, to, replaces) => {
                   focusAfter(button)
                   void settle(rule.id, words.failed.place, () =>
-                    window.browser.projects.useNewPlace(rule.folder, to),
+                    replacing(
+                      (named) => window.browser.projects.useNewPlace(rule.folder, to, named),
+                      replaces,
+                    ),
                   )
                 }}
                 onRemove={(button) => {
                   remove(button, rule, index, async () => {
                     const result = await window.browser.projects.remove(rule.folder)
-                    if (!result.ok) throw new Error(words.reasons[result.error])
+                    if (!result.ok) {
+                      // Removing replaces nothing, so that answer never comes.
+                      const { error } = result
+                      const reason = error === 'replaces-differ' ? 'not-saved' : error
+                      throw new Error(words.reasons[reason])
+                    }
                     apply(result.list)
                     return result.follows
                   })
@@ -261,9 +362,13 @@ export function ProjectsScreen({ profiles, version, isShown }: Props) {
             row={list.noProject}
             profiles={profiles}
             error={errorAt(NO_PROJECT)}
+            isUnsure={isUnsure}
             onPick={(profile) => {
-              void settle(NO_PROJECT, words.failed.noProject, () =>
-                window.browser.projects.setNoProject(profile),
+              void settle(
+                NO_PROJECT,
+                words.failed.noProject,
+                () => window.browser.projects.setNoProject(profile),
+                profile,
               )
             }}
           />

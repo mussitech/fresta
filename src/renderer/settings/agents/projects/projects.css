@@ -33,6 +33,35 @@
 .folder-path {
   overflow-wrap: anywhere;
 }
+.replace-question {
+  display: grid;
+  gap: 8px;
+}
+.replace-question > [role='alert'] {
+  display: grid;
+  gap: 4px;
+}
+.settings .replace-question p {
+  display: flex;
+  gap: 6px;
+  color: var(--warning);
+  font-size: 12px;
+}
+.replace-question p > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.replace-question .glyph {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+.replace-question .actions {
+  flex-wrap: wrap;
+}
+.rule-path > .replace-question .actions {
+  justify-content: flex-start;
+}
 .setting.rule > .rule-path {
   gap: 3px;
   min-width: 0;
@@ -106,7 +135,6 @@
   flex: 0 1 300px;
 }
 .settings .add-row > select.pick {
-  width: 180px;
   height: 38px;
 }
 .settings .refused {
@@ -204,6 +232,16 @@ ul.card:has(> .rule) {
   }
   .setting.rule > .rule-path {
     flex: 1 0 calc(100% - 44px);
+  }
+  /* Narrow, the two lists and the button still share a line. */
+  .setting.rule {
+    column-gap: 8px;
+  }
+  .settings .setting.rule > select.profile-picker {
+    width: 152px;
+  }
+  .settings .setting.rule > select.scope {
+    width: 146px;
   }
 }
 @container (width < 360px) {

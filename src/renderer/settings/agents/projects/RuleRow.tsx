@@ -1,4 +1,4 @@
-import type { ProjectRuleView } from '../../../../shared/project-rules.ts'
+import type { ProjectRuleView, ReplacedRule } from '../../../../shared/project-rules.ts'
 import type { ProfileSummary } from '../../../../shared/profiles.ts'
 import { visible } from '../../../../shared/unseen.ts'
 import { CHECK, DOWN, FOLDER, TRASH, WARN } from '../../../icons.tsx'
@@ -6,22 +6,26 @@ import { isolated } from '../../../isolated.tsx'
 import { ProfilePicker } from '../../../ProfilePicker.tsx'
 import { useText } from '../../../text.ts'
 import { FolderPath } from './FolderPath.tsx'
+import { ReplaceQuestion, type Replaced } from './ReplaceQuestion.tsx'
 
 interface Props {
   rule: ProjectRuleView
-  /** The other rule already on the place this one moved to: using that place replaces it. */
-  replaced?: ProjectRuleView | undefined
+  /** Rules that using the new place would replace; null: nothing is asked. */
+  question: readonly Replaced[] | null
+  /** A profile cannot be read: every rule asks, and the screen says so once, above the list. */
+  isUnsure: boolean
   profiles: readonly ProfileSummary[]
   error: string
   onChange: (patch: { profile?: string; inside?: boolean }) => void
-  onUseNewPlace: (button: HTMLElement, to: string) => void
+  onUseNewPlace: (button: HTMLElement, to: string, replaces: ReplacedRule[]) => void
+  onKeep: (button: HTMLElement) => void
   onRemove: (button: HTMLElement) => void
 }
 
 /** Why the rule does not hold today, and what is done about it; nothing when it holds. */
-function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
+function RuleNote({ rule, profiles, isUnsure }: Pick<Props, 'rule' | 'profiles' | 'isUnsure'>) {
   const { projects: words } = useText()
-  if (rule.state === 'ok') return null
+  if (rule.state === 'ok' || (isUnsure && rule.state === 'profile-unavailable')) return null
   const name = profiles.find((one) => one.id === rule.profile)?.name ?? ''
   const notes = {
     'too-wide': words.wideNow,
@@ -35,7 +39,7 @@ function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
     moved: (
       <>
         {words.movedFrom}
-        <FolderPath folder={rule.leads ?? ''} short={rule.leadsShort ?? ''} />
+        <FolderPath short={rule.leadsShort ?? ''} />
         {words.movedTo}
       </>
     ),
@@ -51,39 +55,49 @@ function RuleNote({ rule, profiles }: Pick<Props, 'rule' | 'profiles'>) {
 /** One folder and the profile its agents use. */
 export function RuleRow({
   rule,
-  replaced,
+  question,
+  isUnsure,
   profiles,
   error,
   onChange,
   onUseNewPlace,
+  onKeep,
   onRemove,
 }: Props) {
   const { projects: words } = useText()
   const folder = visible(rule.short)
   const isOff =
     rule.state === 'folder-gone' || rule.state === 'moved' || rule.state === 'no-project'
-  const taken = profiles.find((one) => one.id === replaced?.profile)?.name ?? ''
   const { leads } = rule
   return (
     <li className={isOff ? 'setting rule off' : 'setting rule'}>
       <span className="app-icon">{FOLDER}</span>
       <span className="rule-path">
-        <FolderPath folder={rule.folder} short={rule.short} />
-        <RuleNote rule={rule} profiles={profiles} />
-        {leads !== undefined && (
-          <span className="new-place">
-            <button
-              type="button"
-              className="secondary compact"
-              onClick={(event) => {
-                onUseNewPlace(event.currentTarget, leads)
+        <FolderPath short={rule.short} />
+        <RuleNote rule={rule} profiles={profiles} isUnsure={isUnsure} />
+        {leads !== undefined &&
+          (question ? (
+            <ReplaceQuestion
+              replaces={question}
+              profiles={profiles}
+              onKeep={onKeep}
+              onReplace={(button, replaces) => {
+                onUseNewPlace(button, leads, replaces)
               }}
-            >
-              {words.useNewPlace}
-            </button>
-            {replaced && <small>{isolated(words.replaces(taken), [taken])}</small>}
-          </span>
-        )}
+            />
+          ) : (
+            <span className="new-place">
+              <button
+                type="button"
+                className="secondary compact"
+                onClick={(event) => {
+                  onUseNewPlace(event.currentTarget, leads, [])
+                }}
+              >
+                {words.useNewPlace}
+              </button>
+            </span>
+          ))}
         {error !== '' && (
           <small className="rule-error" role="alert">
             {error}
@@ -139,7 +153,7 @@ export function RemovedRow({ rule, says }: { rule: ProjectRuleView; says: string
       <span className="rule-path">
         <strong>{says}</strong>
         <small>
-          <FolderPath folder={rule.folder} short={rule.short} />
+          <FolderPath short={rule.short} />
         </small>
       </span>
     </li>

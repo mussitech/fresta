@@ -1,4 +1,5 @@
 import type { ProfileSummary } from '../shared/profiles.ts'
+import { visible } from '../shared/unseen.ts'
 import { DOWN } from './icons.tsx'
 import { ProfileAvatar } from './ProfileAvatar.tsx'
 
@@ -30,6 +31,8 @@ export function ProfilePicker({ label, profiles, value, none, onPick }: Props) {
     <select
       className={taken || none.canPick ? 'pick profile-picker' : 'pick profile-picker unset'}
       aria-label={label}
+      // A long name is cut here: this says it whole.
+      title={taken && visible(taken.name)}
       value={taken?.id ?? ''}
       onChange={(event) => {
         onPick(event.target.value === '' ? null : event.target.value)

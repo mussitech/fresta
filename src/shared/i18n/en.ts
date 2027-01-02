@@ -39,6 +39,14 @@ const steps: Record<ToolName, string> = {
  *
  * A text with something to emphasize in it is a list of its parts, in the order of the language.
  */
+/** The approved names of the screen and of what it lists: a change of wording is made here. */
+const PROJECT_WORDS = {
+  title: 'Projects',
+  folder: 'project folder',
+  folders: 'project folders',
+  list: 'project list',
+}
+
 export const en = {
   /** For dates, lists and screen readers. */
   locale: 'en',
@@ -226,7 +234,7 @@ export const en = {
       `${path} has a format this browser does not know, so it was not changed`,
   },
   settings: {
-    projects: 'Projects',
+    projects: PROJECT_WORDS.title,
     library: 'Library',
     browser: 'Browser',
     privacy: 'Privacy',
@@ -337,10 +345,10 @@ export const en = {
     allDefaultHint: 'Add a folder to give a project its own profile.',
     noFolders: 'No folders',
     noFoldersHint: 'Agents ask which profile to use.',
-    damaged: 'The project list cannot be read.',
+    damaged: `The ${PROJECT_WORDS.list} cannot be read.`,
     damagedHint:
       'Agents ask which profile to use. Adding folders starts a new list and keeps a copy of the old file.',
-    unread: 'The project list could not be read.',
+    unread: `The ${PROJECT_WORDS.list} could not be read.`,
     unreadHint: 'Nothing changed. Try again.',
     startOver: 'Start a new list',
     limit:
@@ -386,25 +394,20 @@ export const en = {
     wideNow:
       '“Everything inside” no longer applies here. This folder still works; agents in folders inside it are asked.',
     doubled: 'Another rule is on this same folder. Agents here are asked. Remove one of them.',
-    countsAsNone:
-      'This counts as no project folder, so the row below decides. This rule does nothing.',
-    replaces: (name: string): string =>
-      name === ''
-        ? 'Replaces the other rule for that place.'
-        : `Replaces the other rule for that place, which uses ${name}.`,
+    countsAsNone: `This counts as no ${PROJECT_WORDS.folder}, so the row below decides. This rule does nothing.`,
     useNewPlace: 'Use the new place',
     remove: (folder: string): string => `Remove ${folder}`,
     removed: 'Removed. Agents here are asked again.',
     removedFollows: (folder: string): string => `Removed. It follows ${folder} now.`,
     removedOnly: 'Removed.',
-    noProject: 'Agents without a project folder',
+    noProject: `Agents without a ${PROJECT_WORDS.folder}`,
     noProjectHint: 'Cursor, Claude Desktop and others that do not say where they work.',
     askEach: 'Ask each time',
     noProjectGone: 'Its profile was deleted. These agents are asked.',
     noProjectUnavailable: (name: string): string =>
       `${name} cannot be opened. These agents are asked.`,
     failed: {
-      list: 'Could not read the project list.',
+      list: `Could not read the ${PROJECT_WORDS.list}.`,
       pick: 'Could not open the folder picker. Try again.',
       add: (count: number): string =>
         count === 1 ? 'Could not save this folder.' : 'Could not save these folders.',
@@ -423,10 +426,24 @@ export const en = {
       'unknown-profile': 'That profile no longer exists.',
       'profile-unavailable': 'That profile cannot be opened.',
       'unknown-rule': 'This folder is no longer in the list.',
-      'list-damaged': 'The project list is damaged. Nothing changed.',
+      'list-damaged': `The ${PROJECT_WORDS.list} is damaged. Nothing changed.`,
       'place-changed': 'The folder leads somewhere else now.',
       'not-saved': 'Nothing changed. Try again.',
     },
+    openProfiles: 'Open Profiles',
+    unreadProfiles: (names: string, count: number): string =>
+      count === 1 ? `Cannot read the profile ${names}.` : `Cannot read the profiles ${names}.`,
+    unreadProfilesHint: 'Meanwhile agents ask which profile to use.',
+    noProfileMeanwhile: 'While a profile cannot be read, no folder can be given one.',
+    wouldReplace: (folder: string, name: string): string =>
+      name === ''
+        ? `This replaces the rule for ${folder}, which has no profile.`
+        : `This replaces the rule for ${folder}, which uses ${name}.`,
+    replace: 'Replace',
+    keepAsIs: 'Keep as it is',
+    offerUnread: (name: string): string =>
+      `${name}’s access could not be compared with Default’s: a setting cannot be read. Check it in ${name}’s Settings, Agents.`,
+    copyUnread: 'These settings cannot be read now. Nothing changed.',
     firstTitle: 'What its agents may do',
     firstAsks: (name: string): string =>
       `This is the first folder for ${name}. It asks before each of these, so an agent working alone stops and waits.`,
@@ -513,7 +530,7 @@ export const en = {
     defaultBadge: 'Default',
     isolatedBadge: 'Isolated',
     currentBadge: 'Current',
-    agentsNote: 'All agents use it until you add project folders',
+    agentsNote: `All agents use it until you add ${PROJECT_WORDS.folders}`,
     isolatedNote: 'Separate accounts, cookies, tabs, and history',
     windowCount: (count: number) =>
       count === 0 ? 'No open windows' : count === 1 ? '1 open window' : `${count} open windows`,

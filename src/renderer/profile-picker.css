@@ -47,6 +47,19 @@ select.pick::picker-icon {
 select.pick > button > .label {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* One width for the lists of profiles: the fixed choices fit in each language. */
+.settings select.pick.profile-picker {
+  width: 184px;
+}
+/* In the open list a long name is whole. */
+select.pick option > .label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 select.pick > button > .glyph {
   width: 14px;

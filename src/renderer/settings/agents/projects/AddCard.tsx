@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PickedFolder } from '../../../../shared/project-rules.ts'
+import type { PickedFolder, ReplacedRule } from '../../../../shared/project-rules.ts'
 import type { ProfileSummary } from '../../../../shared/profiles.ts'
 import { FOLDER, WARN } from '../../../icons.tsx'
 import { ProfilePicker } from '../../../ProfilePicker.tsx'
 import { Segments } from '../../../Segments.tsx'
 import { useText } from '../../../text.ts'
 import { FolderPath } from './FolderPath.tsx'
+import { ReplaceQuestion, type Replaced } from './ReplaceQuestion.tsx'
 
 type Covers = 'folder' | 'inside'
 
@@ -16,12 +17,24 @@ interface Props {
   error: string
   /** The list on disk is damaged: adding replaces it, and the button says so. */
   startsOver: boolean
-  onAdd: (profile: string, inside: boolean) => void
+  /** Rules that adding these would replace; null: nothing is asked. */
+  question: readonly Replaced[] | null
+  onAdd: (profile: string, inside: boolean, replaces: ReplacedRule[]) => void
+  onKeep: (button: HTMLElement) => void
   onCancel: (button: HTMLElement) => void
 }
 
 /** The folders just picked, and the one answer for all of them. */
-export function AddCard({ folders, profiles, error, startsOver, onAdd, onCancel }: Props) {
+export function AddCard({
+  folders,
+  profiles,
+  error,
+  startsOver,
+  question,
+  onAdd,
+  onKeep,
+  onCancel,
+}: Props) {
   const { common, projects: words } = useText()
   const [covers, setCovers] = useState<Covers>('folder')
   const [profile, setProfile] = useState<string | null>(null)
@@ -44,7 +57,7 @@ export function AddCard({ folders, profiles, error, startsOver, onAdd, onCancel 
         {folders.map(({ folder, short }) => (
           <li key={folder}>
             {FOLDER}
-            <FolderPath folder={folder} short={short} />
+            <FolderPath short={short} />
           </li>
         ))}
       </ul>
@@ -83,27 +96,38 @@ export function AddCard({ folders, profiles, error, startsOver, onAdd, onCancel 
           {error}
         </p>
       )}
-      <div className="actions">
-        <button
-          type="button"
-          className="secondary"
-          onClick={(event) => {
-            onCancel(event.currentTarget)
+      {question ? (
+        <ReplaceQuestion
+          replaces={question}
+          profiles={profiles}
+          onKeep={onKeep}
+          onReplace={(_, replaces) => {
+            if (taken !== null) onAdd(taken, inside, replaces)
           }}
-        >
-          {common.cancel}
-        </button>
-        <button
-          type="button"
-          className="primary"
-          disabled={taken === null || problem !== null}
-          onClick={() => {
-            if (taken !== null) onAdd(taken, inside)
-          }}
-        >
-          {startsOver ? words.startOver : words.addAction}
-        </button>
-      </div>
+        />
+      ) : (
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={(event) => {
+              onCancel(event.currentTarget)
+            }}
+          >
+            {common.cancel}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={taken === null || problem !== null}
+            onClick={() => {
+              if (taken !== null) onAdd(taken, inside, [])
+            }}
+          >
+            {startsOver ? words.startOver : words.addAction}
+          </button>
+        </div>
+      )}
     </section>
   )
 }

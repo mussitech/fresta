@@ -1,5 +1,9 @@
 import { useRef, useState } from 'react'
-import type { AccessComparison, AgentAccess } from '../../../../shared/project-rules.ts'
+import type {
+  AccessComparison,
+  AccessUnreadable,
+  AgentAccess,
+} from '../../../../shared/project-rules.ts'
 import type { ProfileSummary } from '../../../../shared/profiles.ts'
 import { CHECK, DOWNLOAD, KEY, UPLOAD } from '../../../icons.tsx'
 import { isolated } from '../../../isolated.tsx'
@@ -19,12 +23,51 @@ interface Props {
 const asksAll = (access: AgentAccess): boolean =>
   access.agentAccounts === 'ask' && access.agentUploads === 'ask' && access.agentDownloads === 'ask'
 
+/** In place of the offer when the access of the two profiles cannot be compared. */
+export function UncomparedCard({ profile, onDismiss }: Pick<Props, 'profile' | 'onDismiss'>) {
+  const { common, projects: words } = useText()
+  const { name } = profile
+  return (
+    <section className="card first" aria-labelledby="first-rule-title">
+      <FirstTitle profile={profile} />
+      <p>{isolated(words.offerUnread(name), [name])}</p>
+      <div className="actions">
+        <button
+          type="button"
+          className="secondary"
+          onClick={(event) => {
+            focusAfter(event.currentTarget)
+            onDismiss()
+          }}
+        >
+          {common.close}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function FirstTitle({ profile }: { profile: ProfileSummary }) {
+  const { projects: words } = useText()
+  return (
+    <h2 id="first-rule-title">
+      <span className="first-profile">
+        <ProfileAvatar profile={profile} size="sm" />
+        <bdi>{profile.name}</bdi>
+      </span>{' '}
+      {words.firstTitle}
+    </h2>
+  )
+}
+
 /** What the agents of a profile may do, shown on its first rule, with Default's beside it. */
 export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
   const { agents, projects: words } = useText()
   const { may } = agents
   const [shown, setShown] = useState(offer)
-  const [outcome, setOutcome] = useState<'offered' | 'changed' | 'failed' | 'copied'>('offered')
+  const [outcome, setOutcome] = useState<
+    'offered' | 'changed' | 'failed' | 'copied' | AccessUnreadable
+  >('offered')
   const isCopying = useRef(false)
   const isMounted = useMounted()
   const { name } = profile
@@ -55,8 +98,8 @@ export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
           } else if (answer.result === 'copied') {
             focusAfter(button)
             setOutcome('copied')
-          } else if (answer.result === 'failed') {
-            setOutcome('failed')
+          } else if (answer.result === 'failed' || answer.result === 'unreadable') {
+            setOutcome(answer.result)
           } else {
             setShown(answer.comparison)
             setOutcome('changed')
@@ -94,13 +137,7 @@ export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
   ]
   return (
     <section className="card first" aria-labelledby="first-rule-title">
-      <h2 id="first-rule-title">
-        <span className="first-profile">
-          <ProfileAvatar profile={profile} size="sm" />
-          <bdi>{name}</bdi>
-        </span>{' '}
-        {words.firstTitle}
-      </h2>
+      <FirstTitle profile={profile} />
       <p>
         {isolated(isFolder && asksAll(current) ? words.firstAsks(name) : words.firstDiffers(name), [
           name,
@@ -137,6 +174,11 @@ export function FirstRuleCard({ offer, isFolder, profile, onDismiss }: Props) {
       {outcome === 'failed' && (
         <p className="form-error" role="alert">
           {isolated(words.failed.copy(name), [name])}
+        </p>
+      )}
+      {outcome === 'unreadable' && (
+        <p className="form-error" role="alert">
+          {words.copyUnread}
         </p>
       )}
       <div className="actions">
