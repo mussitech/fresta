@@ -10,10 +10,11 @@
  * saved or right after. Files are read in pieces, so that a big one freezes no window.
  */
 import { createHash } from 'node:crypto'
-import { constants, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp, open, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { codeOf } from '../error-code.ts'
+import { AS_IT_IS } from '../open-as-it-is.ts'
 import { AgentError } from './agent-error.ts'
 import { markAsFromOutside } from './quarantine.ts'
 
@@ -23,8 +24,6 @@ export interface SentFile {
   readonly stamp: string
 }
 
-// A link put in its place is not followed, and a pipe does not make this wait. Windows has neither.
-const AS_IT_IS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 const PIECE = 1 << 20
 
 const changed = (path: string): AgentError =>
