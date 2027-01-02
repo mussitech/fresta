@@ -151,11 +151,12 @@ sleep 5
 main=$(mains)
 [ "$(echo "$main" | wc -w)" = 1 ] || die "mains: $main"
 check "link opened by the hand start" same "$(link_requests)" 1
-# The tab of the link is closed, so that only a second opening of the link would ask for it again.
+# The tabs of the start are closed: the link, so that only a second opening of it would ask for it again,
+# and the blank one, which the app never saves.
 ui 'window.browser.getState().then(async s => {
   await window.browser.run({type:"new-tab",url:"http://127.0.0.1:8000/a.html"})
   await window.browser.run({type:"new-tab",url:"http://127.0.0.1:8000/b.html"})
-  for (const t of s.tabs) if (t.url.includes("start.html")) await window.browser.run({type:"close-tab",id:t.id})
+  for (const t of s.tabs) await window.browser.run({type:"close-tab",id:t.id})
   return 1 })' >/dev/null
 sleep 4
 hand_label=$(label "$main")
