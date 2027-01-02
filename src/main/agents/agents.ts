@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, sep } from 'node:path'
@@ -43,6 +44,8 @@ export class Agent {
   #refused: { name: string; why: NotDownloaded }[] = []
   /** What each download held when it arrived; nothing when it could not be read. */
   readonly #downloaded = new Map<string, Promise<string | undefined>>()
+  /** By the name of the session: kept in memory only, and gone with the agent. */
+  readonly #apart = new Map<string, string>()
   #waiters: (() => void)[] = []
   #nextEntry = 1
   #paused = false
@@ -159,6 +162,17 @@ export class Agent {
     } finally {
       if (this.connected) this.#show(texts().status.thinking, QUIET_AFTER)
     }
+  }
+
+  /**
+   * What the partition of its temporary sign-in called `name` is made of. Random, so that no other
+   * agent, of this profile or another, before or after a restart, gets the same cookies; and the
+   * name it gave is no part of it.
+   */
+  apartId(name: string): string {
+    const id = this.#apart.get(name) ?? randomUUID()
+    this.#apart.set(name, id)
+    return id
   }
 
   setSession(name: string | null): void {

@@ -73,6 +73,8 @@ interface Site {
   /** What Electron says of the tab. */
   events: EventEmitter
   openFails: boolean
+  /** The sign-in of its own that each opened tab was given. */
+  apart: (string | undefined)[]
 }
 
 /** Tabs with no page in them. A pop-up is a tab that another one opened. */
@@ -122,8 +124,11 @@ function fakeTabs(web: Site) {
     isOnScreen: () => false,
     isLastSeen: () => false,
     isAdBlockHostAllowed: () => false,
-    openFor: (agentId) =>
-      web.openFails ? Promise.reject(new Error('no window')) : Promise.resolve(add(agentId)),
+    openFor: (agentId, account) => {
+      if (web.openFails) return Promise.reject(new Error('no window'))
+      web.apart.push(account?.id)
+      return Promise.resolve(add(agentId))
+    },
     close: (id) => void owners.delete(id),
     release: (id) => void owners.delete(id),
     blockAgentCertificate: () => false,
@@ -152,6 +157,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     fill: () => Promise.resolve(true),
     events: new EventEmitter(),
     openFails: false,
+    apart: [],
   }
   let asked: ((prompt: LoginPrompt) => void) | null = null
   const desk: LoginDesk = new LoginDesk(
@@ -272,6 +278,19 @@ void test('what the person saved over an account an agent created is out of its 
   const again = await call('set_password', creating)
   assert.equal(again.isError, true, again.text)
   assert.equal(vault.reveal(made.id).password, 'mine')
+})
+
+void test('a session name gives each agent cookies of its own, and the same ones back', async (t) => {
+  const { call, web, other } = setup(t)
+  for (const by of [undefined, other, undefined]) {
+    await call('open_tab', { session: 'buyer' }, 'no', by)
+  }
+  const [mine, theirs, again] = web.apart
+  assert.ok(mine !== undefined && theirs !== undefined)
+  assert.notEqual(theirs, mine)
+  assert.equal(again, mine)
+  // Nothing of it comes from what another run or another profile would repeat.
+  assert.doesNotMatch(mine, /agent|buyer/)
 })
 
 void test('one "just this time" is one tab opened as the account, and the sign-in in it', async (t) => {
