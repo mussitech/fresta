@@ -1193,6 +1193,23 @@ void test('a site is not told of Fresta or Electron', async (context) => {
   assert.doesNotMatch(`${page}\n${headers.join('\n')}`, /Fresta\/|Electron/)
 })
 
+void test("a duplicate of an agent's session tab does not take its cookies", async (context) => {
+  const sent: string[] = []
+  const { call, profile, origin } = await drive(context, (request, response) => {
+    if (request.url === '/in') response.setHeader('set-cookie', 'who=buyer; Path=/')
+    if (request.url === '/who') sent.push(request.headers.cookie ?? '')
+    response.writeHead(200, { 'content-type': 'text/html' }).end(PAGE)
+  })
+  const opened = await call('open_tab', { url: `${origin}/in`, session: 'buyer' })
+  const id = Number(/Tab (\d+)/.exec(opened)?.[1])
+  await call('navigate', { to: `${origin}/who`, tab: id })
+  await run(profile, { type: 'duplicate-tab', id })
+  await waitFor(context.signal, 'the page of the duplicate', () =>
+    Promise.resolve(sent.length === 2),
+  )
+  assert.deepEqual(sent, ['who=buyer', ''])
+})
+
 // A desktop gives a link to a closed browser as an argument of its start.
 void test('a browser started with an address opens it in front', async (context) => {
   const { profile, origin } = await startBrowser(

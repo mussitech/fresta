@@ -1,10 +1,11 @@
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import {
   isToolName,
+  PROFILE_CLOSED,
   profileClosed,
   TOOLS,
   type ToolName,
@@ -21,7 +22,7 @@ import type { LoginPromptTarget } from '../vault/prompt-targets.ts'
 import { freshCode, type FetchLike } from '../vault/server-time.ts'
 import { CannotSaveError, type Vault } from '../vault/vault.ts'
 import type { Agent } from './agents.ts'
-import { AgentError } from './agent-error.ts'
+import { AgentError, NOT_YOURS } from './agent-error.ts'
 import { AgentPage, TYPE_IT, type AgentWebContents } from './agent-page.ts'
 import { ApprovedFiles, contentStamp, fileToSend, saveAs, type SentFile } from './approved-files.ts'
 import type { TabHost } from './tab-host.ts'
@@ -172,6 +173,8 @@ export class ToolRunner {
   readonly #listedFrom = new Map<string, string>()
   /** How many times each tab was read: a read gives the fields new [ref] numbers. */
   readonly #reads = new Map<number, number>()
+  /** Tabs given to the person, for good: kept also once they closed. */
+  readonly #released = new Set<number>()
   /** Tabs the agent wants to leave open for the person. */
   readonly #kept = new Set<number>()
   readonly #leaving = new Map<string, NodeJS.Timeout>()
@@ -386,16 +389,32 @@ export class ToolRunner {
     this.#moves.byAgent(tab, agent, isHistory)
   }
 
-  /** The tab stops being the agent's, for good. */
-  release(id: number, agent: Agent | undefined): void {
-    if (this.#disposed) return
-    this.#rest(id)
+  /**
+   * The tab stops being the agent's, for good. One of a temporary session takes along every tab of
+   * the agent on the same cookies: what the person signs in to there would be the agent's too.
+   * Answers with the tabs that were given.
+   */
+  release(id: number, agent: Agent | undefined): number[] {
+    if (this.#disposed) return []
+    const owner = this.#tabs.ownerOf(id)
+    if (owner === undefined) return []
     const account = this.#tabs.accountOf(id)
-    if (account?.isTemporary) agent?.forgetApart(account.id)
-    // It stays the agent's doing until the person uses it, also where the agent only read it.
-    const driver = this.driverOf(id)
-    if (driver !== undefined) this.#drive(id, driver)
-    this.#tabs.release(id)
+    let given = [id]
+    if (account?.isTemporary) {
+      agent?.forgetApart(account.id)
+      given = this.#tabs
+        .ownedBy(owner)
+        .filter((tab) => this.#tabs.accountOf(tab)?.id === account.id)
+    }
+    for (const tab of given) {
+      this.#released.add(tab)
+      this.#rest(tab)
+      // It stays the agent's doing until the person uses it, also where the agent only read it.
+      const driver = this.driverOf(tab)
+      if (driver !== undefined) this.#drive(tab, driver)
+      this.#tabs.release(tab)
+    }
+    return given
   }
 
   dispose(): void {
@@ -406,6 +425,7 @@ export class ToolRunner {
     this.#pages.clear()
     this.#lastTab.clear()
     this.#listedFrom.clear()
+    this.#released.clear()
     this.#kept.clear()
     this.#taken.clear()
     this.#drivers.clear()
@@ -527,8 +547,9 @@ export class ToolRunner {
   async #sitesFor(agent: Agent, url?: string, tabId?: number): Promise<[string, ...string[]]> {
     const site = this.#siteFor(agent, url, tabId)
     if (url !== undefined) return [site]
-    const page = this.#pageOf(agent, this.#tabOf(agent, tabId))
-    const { secret, other } = await page.do(() => page.signInSites())
+    const { secret, other } = await this.#step(agent, this.#tabOf(agent, tabId), (page) =>
+      page.signInSites(),
+    )
     const [first = site, ...rest] = new Set([...secret, site, ...other])
     return [first, ...rest]
   }
@@ -802,7 +823,7 @@ export class ToolRunner {
   }
 
   #pageOf(agent: Agent, id: number): AgentPage {
-    if (this.#disposed) throw new AgentError('Browser profile is closed.')
+    if (this.#disposed) throw new AgentError(PROFILE_CLOSED)
     const known = this.#pages.get(id)
     if (known) return known
     const contents = this.#tabs.contentsOf(id)
@@ -833,6 +854,49 @@ export class ToolRunner {
     return page.act(() => this.#tabs.blockAgentCertificate(id, url))
   }
 
+  /**
+   * Once the person has a tab, nothing of it is the agent's to know, closed since or not. One that
+   * closed without being given says no more than that it closed.
+   */
+  #mustKeep(agent: Agent, id: number): void {
+    const isTaken = this.#tabs.ownerOf(id) !== agent.id && this.#tabs.stateOf(id) !== undefined
+    if (this.#released.has(id) || isTaken) throw new AgentError(NOT_YOURS)
+  }
+
+  /**
+   * For all that is waited for on behalf of a tab: the owner is checked before and after, whether it
+   * worked or not. With no tab there is nothing to check.
+   */
+  async #keeping<Result>(
+    agent: Agent,
+    id: number | undefined,
+    wait: () => Promise<Result>,
+  ): Promise<Result> {
+    const check = (): void => {
+      if (id !== undefined) this.#mustKeep(agent, id)
+    }
+    check()
+    try {
+      return await wait()
+    } finally {
+      check()
+    }
+  }
+
+  /** The one way a tool gets to the page of a tab. */
+  #onPage<Result>(
+    agent: Agent,
+    id: number,
+    use: (page: AgentPage) => Promise<Result>,
+  ): Promise<Result> {
+    return this.#keeping(agent, id, () => use(this.#pageOf(agent, id)))
+  }
+
+  /** One step on the page of a tab, in its turn. */
+  #step<Result>(agent: Agent, id: number, step: (page: AgentPage) => Promise<Result>) {
+    return this.#onPage(agent, id, (page) => page.do(() => step(page)))
+  }
+
   /** Runs one step on a tab and answers with what it did and where the page is now. */
   async #act(
     agent: Agent,
@@ -842,8 +906,10 @@ export class ToolRunner {
     const isReminded = this.#newPasswords.isWaiting(agent)
     const id = this.#tabOf(agent, wanted)
     const before = new Set(this.#tabs.ownedBy(agent.id))
-    const page = this.#pageOf(agent, id)
-    const { told, shown } = await page.do(() => step(page, id))
+    const { told, shown, page } = await this.#step(agent, id, async (page) => ({
+      ...(await step(page, id)),
+      page,
+    }))
     // It may name a thing of the page.
     agent.log('action', this.#asShown(agent, shown))
     const opened = this.#tabs.ownedBy(agent.id).filter((tab) => !before.has(tab))
@@ -918,13 +984,16 @@ export class ToolRunner {
         }
         return { told: `Opened ${host}`, shown: texts().log.opened(host) }
       })
-      if (others.length === 0) return opened
-      const list = others.map((other) => this.#describe(other)).join('\n')
+      const own = new Set(this.#tabs.ownedBy(agent.id))
+      const left = others.filter((other) => own.has(other))
+      if (left.length === 0) return opened
+      const list = left.map((other) => this.#describe(other)).join('\n')
       return `${opened}\nYou also have these tabs. Close or reuse the ones you do not need:\n${list}`
     },
     list_logins: async (agent, { url }) => {
-      const sites = await this.#sitesFor(agent, url)
+      // Unlocked first: nothing is waited for between the check of the tab and naming its sites.
       await this.#unlock()
+      const sites = await this.#sitesFor(agent, url)
       const lists = sites.flatMap((origin) => this.#listLogins(origin))
       if (lists.length > 0) return lists.join('\n')
       return `No account is saved for ${sites.join(' or ')}. To ask the person for one, call request_login.`
@@ -939,7 +1008,7 @@ export class ToolRunner {
           `This tab belongs to "${own.name}": open another with open_tab and as.`,
         )
       }
-      await this.#mayUse(agent, login, id)
+      await this.#keeping(agent, id, () => this.#mayUse(agent, login, id))
       return this.#act(agent, id, async (page) => {
         const result = await this.#signInAs(agent, id, page, login)
         const text = describeSignIn(result, login)
@@ -950,13 +1019,15 @@ export class ToolRunner {
     },
     request_login: async (agent, { account, username = '', url }) => {
       const tabId = url === undefined ? this.#tabOf(agent) : undefined
-      const [origin] = await this.#sitesFor(agent, url, tabId)
       await this.#unlock()
-      const outcome = await this.#desk.request(
-        agent,
-        { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },
-        HUMAN_WAIT,
-        this.#targetOf(tabId),
+      const [origin] = await this.#sitesFor(agent, url, tabId)
+      const outcome = await this.#keeping(agent, tabId, () =>
+        this.#desk.request(
+          agent,
+          { origin, name: account.trim(), username, kind: 'password', password: '', code: '' },
+          HUMAN_WAIT,
+          this.#targetOf(tabId),
+        ),
       )
       if (outcome === 'yes') return `"${account}" is saved for ${origin}: call login.`
       if (typeof outcome === 'object') {
@@ -979,8 +1050,7 @@ export class ToolRunner {
       const id = this.#tabOf(agent, tab)
       await this.#unlock()
       this.#vault.checkKnown()
-      const page = this.#pageOf(agent, id)
-      const view = await page.do(() => page.viewNewPassword(change))
+      const view = await this.#step(agent, id, (page) => page.viewNewPassword(change))
       if (!view) {
         throw new AgentError(
           `There is no form here to ${change ? 'change a password' : 'create an account'} with a field for a new password. Open it, or go on to the step that asks for the password.`,
@@ -1005,8 +1075,10 @@ export class ToolRunner {
       }
       const known = change ? this.#findLogin([origin], input.account) : null
       const wanted = { ...input, origin, longest }
-      const login = await this.#newPasswords.allow(agent, wanted, known, this.#targetOf(id))
-      return this.#act(agent, id, async () => {
+      const login = await this.#keeping(agent, id, () =>
+        this.#newPasswords.allow(agent, wanted, known, this.#targetOf(id)),
+      )
+      return this.#act(agent, id, async (page) => {
         const name = await this.#newPasswords.fill(agent, page, wanted, login)
         const saved = change
           ? 'The old one stays saved until you confirm.'
@@ -1090,17 +1162,17 @@ export class ToolRunner {
       }),
     read_page: async (agent, { scope, include_urls: includeUrls, tab }) => {
       const id = this.#tabOf(agent, tab)
-      const page = this.#pageOf(agent, id)
       // The [ref] numbers change: a list of codes made before no longer says which field it is for.
       this.#watch(id)
       this.#reads.set(id, (this.#reads.get(id) ?? 0) + 1)
-      const text = await page.do(() =>
-        page.read({
+      const { text, page } = await this.#step(agent, id, async (page) => ({
+        text: await page.read({
           scope,
           includeUrls,
           hideSecrets: (raw) => this.#asShown(agent, raw),
         }),
-      )
+        page,
+      }))
       agent.log('action', texts().log.read)
       return [...page.takeNotes(), this.#describe(id), '', text || '(empty page)'].join('\n')
     },
@@ -1155,12 +1227,12 @@ export class ToolRunner {
           `Tab ${id} is the tab of the message. Give \`tab\`: your tab with the code field.`,
         )
       }
-      const field = this.#pageOf(agent, id)
       // Counted before the field is looked at, so a read that comes meanwhile voids the list.
       const reads = this.#reads.get(id) ?? 0
-      const shape = await field.do(() => field.codeField(into))
-      const mail = this.#pageOf(agent, source)
-      const found = await mail.do(() => mail.codes(shape, (raw) => this.#asShown(agent, raw)))
+      const shape = await this.#step(agent, id, (page) => page.codeField(into))
+      const found = await this.#step(agent, source, (page) =>
+        page.codes(shape, (raw) => this.#asShown(agent, raw)),
+      )
       const unread = found.partial
         ? [
             'Not all of that page was read (a frame, or the end of a long page): the code may be in the rest.',
@@ -1265,13 +1337,23 @@ export class ToolRunner {
       }
       const file = path === undefined ? undefined : await saveAs(path, this.#dataFolder)
       const id = this.#tabOf(agent, tab)
-      const page = this.#pageOf(agent, id)
-      const shot = await page.screenshot(fullPage, () => {
-        // Loads what the vault has for the sites of this tab.
-        this.#secretsIn(id)
-        return this.#given.any ? this.#given : null
-      })
-      if (file !== undefined) await savePicture(file, shot.png)
+      const shot = await this.#onPage(agent, id, (page) =>
+        page.screenshot(fullPage, () => {
+          // Loads what the vault has for the sites of this tab.
+          this.#secretsIn(id)
+          return this.#given.any ? this.#given : null
+        }),
+      )
+      if (file !== undefined) {
+        await savePicture(file, shot.png)
+        try {
+          this.#mustKeep(agent, id)
+        } catch (error) {
+          // Made just now: `savePicture` never writes over a file.
+          await rm(file, { force: true })
+          throw error
+        }
+      }
       agent.log('action', texts().log.screenshot)
       const lines = [
         this.#describe(id),
@@ -1329,17 +1411,22 @@ export class ToolRunner {
       return `Downloaded to ${path}`
     },
     page_problems: async (agent, { tab }) => {
-      const page = this.#pageOf(agent, this.#tabOf(agent, tab))
-      const problems = await page.do(() => Promise.resolve(page.takeProblems()))
+      const problems = await this.#step(agent, this.#tabOf(agent, tab), (page) =>
+        Promise.resolve(page.takeProblems()),
+      )
       // Cut only once hidden: a part of a password would not be recognised.
       const shown = problems.map((problem) => this.#asShown(agent, problem).slice(0, LONGEST))
       return shown.join('\n') || 'No problems since the last call.'
     },
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
-      this.release(id, agent)
-      agent.log('action', texts().log.gaveTab)
-      return Promise.resolve(`Tab ${id} is now the person's: you cannot use it any more.`)
+      const given = this.release(id, agent)
+      agent.log('action', texts().log.gaveTab(given.length))
+      return Promise.resolve(
+        given.length > 1
+          ? `Tabs ${given.join(', ')} are now the person's: you cannot use them any more. They shared the sign-ins of one session, so they went together.`
+          : `Tab ${id} is now the person's: you cannot use it any more.`,
+      )
     },
     say: (agent, { message }) => {
       agent.log('message', message)

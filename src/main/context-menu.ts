@@ -18,6 +18,10 @@ export function installContextMenu(
     const { menu, toolbar } = texts()
     const separator: MenuItemConstructorOptions = { type: 'separator' }
     const items: MenuItemConstructorOptions[] = []
+    /** The tab may close while the menu is open: there is then no page to act on. */
+    const onLivePage = (act: () => void) => (): void => {
+      if (!page.isDestroyed()) act()
+    }
     if (/^https?:/i.test(params.linkURL)) {
       items.push(
         {
@@ -47,24 +51,24 @@ export function installContextMenu(
       {
         label: toolbar.back,
         enabled: page.navigationHistory.canGoBack(),
-        click: () => {
+        click: onLivePage(() => {
           moving()
           page.navigationHistory.goBack()
-        },
+        }),
       },
       {
         label: toolbar.reload,
-        click: () => {
+        click: onLivePage(() => {
           moving()
           page.reload()
-        },
+        }),
       },
       separator,
       {
         label: menu.inspect,
-        click: () => {
+        click: onLivePage(() => {
           page.inspectElement(params.x, params.y)
-        },
+        }),
       },
     )
     Menu.buildFromTemplate(items).popup()

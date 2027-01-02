@@ -54,7 +54,7 @@ export const TOOLS = {
         .max(40)
         .optional()
         .describe(
-          'A name you choose, such as "buyer", for a tab with cookies and sign-ins of its own, empty at first (cannot be combined with as). Use it to test several users at once without a saved account. Tabs with the same name share them; they are gone when the browser closes. Once a tab of the name is released to the person, the next open_tab with it starts signed out, apart from tabs still open with it.',
+          'A name you choose, such as "buyer", for a tab with cookies and sign-ins of its own, empty at first (cannot be combined with as). Use it to test several users at once without a saved account. Tabs with the same name share them; they are gone when the browser closes. When one of them is released to the person, by you or by them, all your tabs of the name go with it, and the next open_tab with the name starts signed out.',
         ),
     }),
   },
@@ -157,7 +157,7 @@ export const TOOLS = {
     title: 'Give a tab to the person',
     openWorld: false,
     description:
-      'Give one of your tabs to the person for good. Only when they ask for it: you cannot use it afterwards. A tab opened with a session also takes the name with it: the next open_tab with that name starts signed out, apart from tabs still open with it.',
+      'Give one of your tabs to the person for good. Only when they ask for it: you cannot use it afterwards. A tab opened with a session takes the whole session: every tab of yours that shares its sign-ins goes to the person too, and the answer names them. The next open_tab with that name starts signed out.',
     input: z.object({ tab }),
   },
   navigate: {
@@ -427,16 +427,36 @@ export interface ToolResult {
   isError?: boolean
 }
 
+export const PROFILE_CLOSED = 'Browser profile is closed.'
+
 export const profileClosed = (): ToolResult => ({
-  content: [{ type: 'text', text: 'Browser profile is closed.' }],
+  content: [{ type: 'text', text: PROFILE_CLOSED }],
   isError: true,
 })
 
-/** What the connector and the browser say to each other, one JSON per line. */
-export type ToBrowser =
-  | { type: 'hello'; client: string; folder: string }
-  | { type: 'session'; name: string | null }
-  | { type: 'call'; id: number; tool: string; input: unknown }
+/** Of a name in a message, far past any real one; a folder may be a longest path of Windows. */
+const LONGEST_NAME = 10_000
+const LONGEST_PATH = 40_000
+
+/**
+ * What the connector and the browser say to each other, one JSON per line. The browser takes only
+ * this; a field it does not know is dropped.
+ */
+export const TO_BROWSER = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('hello'),
+    client: z.string().max(LONGEST_NAME),
+    folder: z.string().max(LONGEST_PATH),
+  }),
+  z.object({ type: z.literal('session'), name: z.string().max(LONGEST_NAME).nullable() }),
+  z.object({
+    type: z.literal('call'),
+    id: z.number().int(),
+    tool: z.string().max(LONGEST_NAME),
+    input: z.unknown().optional(),
+  }),
+])
+export type ToBrowser = z.input<typeof TO_BROWSER>
 export interface FromBrowser {
   id: number
   result: ToolResult

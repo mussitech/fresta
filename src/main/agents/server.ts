@@ -2,7 +2,7 @@ import { chmodSync, rmSync, statSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { dirname } from 'node:path'
 import { onMessages } from '../../shared/lines.ts'
-import type { FromBrowser, ToBrowser, ToolResult } from '../../shared/tools.ts'
+import { TO_BROWSER, type FromBrowser, type ToolResult } from '../../shared/tools.ts'
 import { newAddress } from './address.ts'
 import type { Agent } from './agents.ts'
 
@@ -67,7 +67,8 @@ export function listenForAgents(
     })
     onMessages(socket, (raw) => {
       if (disposed) return
-      const message = raw as ToBrowser
+      // Any program of this user can write here. What does not parse ends this socket alone.
+      const message = TO_BROWSER.parse(raw)
       if (message.type === 'hello') {
         if (agent) return
         agent = agents.connect(message.client, message.folder)

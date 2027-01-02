@@ -11,6 +11,7 @@ import {
   toSiteCertificate,
   type RawCertificate,
 } from './certificates.ts'
+import { letPersonAnswer } from './agents/agent-page.ts'
 import { installContextMenu } from './context-menu.ts'
 import { HIDDEN } from './hidden.ts'
 import {
@@ -67,6 +68,9 @@ const PAGE_PREFERENCES = {
 }
 
 /** An agent's tab works at full speed out of sight. */
+/** Agents' pages given to the person: remembered also once closed. */
+const RELEASED = new WeakSet<WebContents>()
+
 const AGENT_PREFERENCES = {
   ...PAGE_PREFERENCES,
   backgroundThrottling: false,
@@ -732,7 +736,10 @@ export class Tabs {
     if (!view || !this.#owners.delete(id)) return
     view.setBorderRadius(0)
     const page = this.contentsOf(id)
-    if (page) page.setBackgroundThrottling(true)
+    if (page) {
+      RELEASED.add(page)
+      page.setBackgroundThrottling(true)
+    }
     this.#normalizeOrder()
     this.#refresh()
   }
@@ -777,7 +784,10 @@ export class Tabs {
     this.#refresh()
   }
 
-  /** Opens a new normal tab at the same address and session next to the source tab. */
+  /**
+   * Opens a new normal tab at the same address next to the source tab, with its sign-in where the
+   * person may have it (`#accountFromTab`).
+   */
   duplicateTab(id: number): boolean {
     const page = this.contentsOf(id)
     if (!page || page.isDestroyed()) return false
@@ -785,7 +795,7 @@ export class Tabs {
     const certError = this.#certErrors.get(id)
     const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
     const url = isWebUrl(rawUrl) ? rawUrl : 'about:blank'
-    const account = this.#accounts.get(id)
+    const account = this.#accountFromTab(id)
     const newId = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account, afterId: id })
     if (!this.#views.has(newId)) return false
     const newPage = this.contentsOf(newId)
@@ -793,6 +803,15 @@ export class Tabs {
     else this.#head(newId, url)
     this.#select(newId)
     return true
+  }
+
+  /**
+   * The sign-in of a tab the person makes from another. Never that of an agent's temporary session:
+   * what the person signed in to there would be the agent's too.
+   */
+  #accountFromTab(id: number): TabAccount | undefined {
+    const account = this.#accounts.get(id)
+    return account?.isTemporary && this.#owners.has(id) ? undefined : account
   }
 
   /** Other tabs that "Close other tabs" may close: unpinned human tabs, never pinned or agent tabs. */
@@ -1403,7 +1422,8 @@ export class Tabs {
       installContextMenu(
         page,
         (link) => {
-          this.open(link, account)
+          // The tab may have closed while the menu was open: its sign-in is then no longer known.
+          if (this.#views.has(id)) this.open(link, this.#accountFromTab(id))
         },
         () => {
           this.onTabMoved(id)
@@ -1647,7 +1667,7 @@ export class Tabs {
       pinned = false,
       afterId,
     }: {
-      owner?: string
+      owner?: string | undefined
       account?: TabAccount | undefined
       pinned?: boolean
       afterId?: number
@@ -1958,7 +1978,13 @@ export class Tabs {
           createWindow: (options) => {
             // Electron passes the page it already made, though its types leave that out.
             const view = new WebContentsView(options)
-            const child = this.#add(view, { owner, account })
+            // Asked again: the person may have the tab by now, and may have closed it since.
+            const now = RELEASED.has(page) ? undefined : owner
+            if (now === undefined) {
+              view.webContents.setBackgroundThrottling(true)
+              letPersonAnswer(view.webContents, () => true)
+            }
+            const child = this.#add(view, { owner: now, account })
             if (tab !== undefined) {
               this.#openers.set(child, tab)
               this.onOpened(child, tab)

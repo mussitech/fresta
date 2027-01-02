@@ -83,6 +83,7 @@ function fakeTabs(web: Site) {
   const owners = new Map<number, string>()
   const temporary = new Map<number, TabAccount>()
   const openers = new Map<number, number>()
+  const closed = new Set<number>()
   // It can be listened to for anything, as the page of Electron can.
   const page: ToolPage & Pick<EventEmitter, 'on'> = {
     debugger: {
@@ -122,7 +123,10 @@ function fakeTabs(web: Site) {
     ownedBy: (agentId) => [...owners].filter(([, owner]) => owner === agentId).map(([id]) => id),
     accountOf: (id) => temporary.get(id),
     openerOf: (id) => openers.get(id),
-    stateOf: () => ({ url: web.url, title: 'Shop', account: null, error: null, loading: false }),
+    stateOf: (id) =>
+      closed.has(id)
+        ? undefined
+        : { url: web.url, title: 'Shop', account: null, error: null, loading: false },
     contentsOf: () => page,
     isOnScreen: () => false,
     isLastSeen: () => false,
@@ -134,7 +138,10 @@ function fakeTabs(web: Site) {
       if (account?.isTemporary) temporary.set(id, account)
       return Promise.resolve(id)
     },
-    close: (id) => void owners.delete(id),
+    close: (id) => {
+      owners.delete(id)
+      closed.add(id)
+    },
     release: (id) => void owners.delete(id),
     blockAgentCertificate: () => false,
   }
@@ -252,6 +259,7 @@ function setup(t: TestContext, { damaged = false } = {}) {
     assert.deepEqual([result.isError, result.asked], [false, []], result.text)
   }
   return {
+    tabs,
     data,
     vault,
     desk,
@@ -287,7 +295,7 @@ void test('what the person saved over an account an agent created is out of its 
 })
 
 void test('a session name gives each agent cookies of its own, and the same ones back', async (t) => {
-  const { call, done, web, newAgent } = setup(t)
+  const { call, web, newAgent } = setup(t)
   // As one of another profile could be: the same id, and still not the same cookies.
   const twin = newAgent('agent-1', 'claude-code')
   for (const by of [undefined, twin, undefined]) {
@@ -300,14 +308,11 @@ void test('a session name gives each agent cookies of its own, and the same ones
   // Nothing of it comes from what another run or another profile would repeat.
   assert.doesNotMatch(mine, /agent|buyer/)
 
-  // Released, the tab is the person's with its cookies: the name starts empty.
-  await done('release_tab', { tab: 1 })
+  // Released, a tab takes every tab of the agent on its cookies with it: the name starts empty.
+  assert.match((await call('release_tab', { tab: 1 })).text, /Tabs 1, 3 are now the person's/)
+  assert.equal((await call('read_page', { tab: 3 })).isError, true)
   await call('open_tab', { session: 'buyer' })
   assert.notEqual(web.apart[3], mine)
-  // The other tab of the old one does not take the new one with it.
-  await done('release_tab', { tab: 3 })
-  await call('open_tab', { session: 'buyer' })
-  assert.equal(web.apart[4], web.apart[3])
 })
 
 void test('one "just this time" is one tab opened as the account, and the sign-in in it', async (t) => {
@@ -825,6 +830,78 @@ void test('B8: a missing file, a folder or no access is said before any question
     assert.deepEqual([result.isError, result.asked], [true, []], name)
     assert.match(result.text, why)
   }
+})
+
+/** Each tool, with a step of it during which the person takes the tab. */
+const midStep: [string, object, (t: TestContext, take: () => void) => void][] = [
+  [
+    'read_page',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'read', () => {
+        take()
+        return Promise.resolve('balance 42')
+      })
+    },
+  ],
+  [
+    'page_problems',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'takeProblems', () => {
+        take()
+        return [`no balance at ${site}/private`]
+      })
+    },
+  ],
+  [
+    'list_logins',
+    {},
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'signInSites', () => {
+        take()
+        return Promise.resolve({ secret: [site], other: [] })
+      })
+    },
+  ],
+  [
+    'set_password',
+    creating,
+    (t, take) => {
+      t.mock.method(AgentPage.prototype, 'viewNewPassword', () => {
+        take()
+        return Promise.resolve({ origin: site, longest: null })
+      })
+    },
+  ],
+]
+
+void test('a tab given to the person during a step says nothing of it, and asks nothing', async (t) => {
+  for (const [tool, input, during] of midStep) {
+    await t.test(tool, async (t) => {
+      const { vault, call, done, runner, agent } = setup(t)
+      await vault.save(own)
+      await done('open_tab', { url: site })
+      during(t, () => runner.release(1, agent))
+      const result = await call(tool, input)
+      assert.deepEqual([result.isError, result.asked], [true, []], result.text)
+      assert.match(result.text, /no longer yours/)
+      assert.doesNotMatch(result.text, /shop\.test|balance|admin/)
+    })
+  }
+})
+
+void test('a tab given to the person and then closed during a step still says nothing', async (t) => {
+  const { call, done, runner, agent, tabs } = setup(t)
+  await done('open_tab', { url: site })
+  t.mock.method(AgentPage.prototype, 'read', () => {
+    runner.release(1, agent)
+    tabs.close(1)
+    return Promise.resolve('balance 42')
+  })
+  const result = await call('read_page', {})
+  assert.equal(result.isError, true)
+  assert.match(result.text, /no longer yours/)
 })
 
 void test('C7: a tab is the agent doing until the person uses it, pop-ups included', async (t) => {
