@@ -118,6 +118,35 @@ const parsedOf = (text: string): unknown => {
 /** The history takes addresses that differ only after `#` for the same visit. */
 const pageOf = (url: string): string | undefined => url.split('#')[0]
 
+/**
+ * Clearing data, apart from the window so that a test can run it. What the browser keeps itself
+ * goes first: clearing the site data can take a minute, and the person may quit meanwhile. It goes
+ * again after that, with what was added in between.
+ */
+export async function clearBrowsingData(
+  records: readonly (() => void)[],
+  siteData: (keep: (error: unknown) => void) => Promise<void>,
+): Promise<void> {
+  // Said at the end: the rest is erased all the same.
+  const left: unknown[] = []
+  const keep = (error: unknown): void => {
+    left.push(error)
+  }
+  const forget = (): void => {
+    for (const erase of records) {
+      try {
+        erase()
+      } catch (error) {
+        keep(error)
+      }
+    }
+  }
+  forget()
+  await siteData(keep).catch(keep)
+  forget()
+  if (left.length > 0) throw new AggregateError(left, 'Not everything was erased')
+}
+
 /** Removing an account, apart from the window so that a test can run it. */
 export async function removeLogin(
   vault: { remove(id: string): Promise<void> },

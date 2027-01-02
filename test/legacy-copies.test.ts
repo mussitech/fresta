@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { History } from '../src/main/history.ts'
 import {
+  clearBrowsingData,
   erasuresOf,
   KEPT_COPIES_NAME,
   LegacyCopies,
@@ -283,6 +284,35 @@ void test('removing an account removes it from the vault, then names its old cop
     done.push(...erase(copies, command))
   })
   assert.deepEqual(done, ['removed id', 'accounts'])
+})
+
+void test('cleared data is gone before the site data is, and so is what came meanwhile', async (t) => {
+  const path = join(oldInstall(t), 'history.json')
+  const history = new History(path, () => undefined)
+  const visit = (): void => {
+    history.add('https://seen.example/', 'Seen', null)
+    history.save()
+  }
+  const onDisk = (): unknown => JSON.parse(readFileSync(path, 'utf8'))
+  let finish = (): void => undefined
+  visit()
+  const clearing = clearBrowsingData(
+    [
+      () => {
+        history.clear()
+      },
+    ],
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  // A quit now leaves this.
+  assert.deepEqual(onDisk(), [])
+  visit()
+  finish()
+  await clearing
+  assert.deepEqual(onDisk(), [])
 })
 
 void test('tabs that cannot be read stay, and a visit is found whatever follows its #', (t) => {
