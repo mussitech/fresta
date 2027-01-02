@@ -287,7 +287,7 @@ void test('what the person saved over an account an agent created is out of its 
 })
 
 void test('a session name gives each agent cookies of its own, and the same ones back', async (t) => {
-  const { call, done, web, newAgent } = setup(t)
+  const { call, web, newAgent } = setup(t)
   // As one of another profile could be: the same id, and still not the same cookies.
   const twin = newAgent('agent-1', 'claude-code')
   for (const by of [undefined, twin, undefined]) {
@@ -300,14 +300,11 @@ void test('a session name gives each agent cookies of its own, and the same ones
   // Nothing of it comes from what another run or another profile would repeat.
   assert.doesNotMatch(mine, /agent|buyer/)
 
-  // Released, the tab is the person's with its cookies: the name starts empty.
-  await done('release_tab', { tab: 1 })
+  // Released, a tab takes every tab of the agent on its cookies with it: the name starts empty.
+  assert.match((await call('release_tab', { tab: 1 })).text, /Tabs 1, 3 are now the person's/)
+  assert.equal((await call('read_page', { tab: 3 })).isError, true)
   await call('open_tab', { session: 'buyer' })
   assert.notEqual(web.apart[3], mine)
-  // The other tab of the old one does not take the new one with it.
-  await done('release_tab', { tab: 3 })
-  await call('open_tab', { session: 'buyer' })
-  assert.equal(web.apart[4], web.apart[3])
 })
 
 void test('one "just this time" is one tab opened as the account, and the sign-in in it', async (t) => {

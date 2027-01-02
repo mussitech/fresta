@@ -1,9 +1,12 @@
 /** One test for each side way by which a password could reach an agent, and was closed. */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { addressIn } from '../src/main/agents/address.ts'
 import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.ts'
 import { Agent, AgentList, Agents } from '../src/main/agents/agents.ts'
 import { GivenPasswords } from '../src/main/agents/given.ts'
@@ -212,3 +215,34 @@ void test(
     assert.equal(statSync(path).mode & 0o777, 0o600)
   },
 )
+
+void test('a message that cannot be read closes only the socket that sent it', async (t) => {
+  const path = join(temporary(t), 'agents.sock')
+  const stop = listenForAgents(
+    path,
+    new Agents(() => undefined, new AgentList()),
+    () => Promise.resolve({ content: [] }),
+    () => undefined,
+    () => undefined,
+  )
+  t.after(stop)
+  const open = async (): Promise<Socket> => {
+    const socket = connect(addressIn(path))
+    t.after(() => socket.destroy())
+    await once(socket, 'connect')
+    return socket
+  }
+  const line = (message: unknown): string => `${JSON.stringify(message)}\n`
+  const hello = line({ type: 'hello', client: 'claude-code', folder: '/shop', added: 'later' })
+  const call = line({ type: 'call', id: 1, tool: 'list_tabs' })
+  const good = await open()
+  const bad = await open()
+  good.write(hello)
+  bad.write(hello)
+  bad.resume()
+  bad.write(line({ type: 'session', name: 7 }))
+  await once(bad, 'close')
+  good.write(call)
+  const answer = String(await once(good, 'data'))
+  assert.equal(answer, line({ id: 1, result: { content: [] } }))
+})

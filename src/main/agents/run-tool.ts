@@ -5,6 +5,7 @@ import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
 import {
   isToolName,
+  PROFILE_CLOSED,
   profileClosed,
   TOOLS,
   type ToolName,
@@ -386,16 +387,31 @@ export class ToolRunner {
     this.#moves.byAgent(tab, agent, isHistory)
   }
 
-  /** The tab stops being the agent's, for good. */
-  release(id: number, agent: Agent | undefined): void {
-    if (this.#disposed) return
-    this.#rest(id)
+  /**
+   * The tab stops being the agent's, for good. One of a temporary session takes along every tab of
+   * the agent on the same cookies: what the person signs in to there would be the agent's too.
+   * Answers with the tabs that were given.
+   */
+  release(id: number, agent: Agent | undefined): number[] {
+    if (this.#disposed) return []
+    const owner = this.#tabs.ownerOf(id)
+    if (owner === undefined) return []
     const account = this.#tabs.accountOf(id)
-    if (account?.isTemporary) agent?.forgetApart(account.id)
-    // It stays the agent's doing until the person uses it, also where the agent only read it.
-    const driver = this.driverOf(id)
-    if (driver !== undefined) this.#drive(id, driver)
-    this.#tabs.release(id)
+    let given = [id]
+    if (account?.isTemporary) {
+      agent?.forgetApart(account.id)
+      given = this.#tabs
+        .ownedBy(owner)
+        .filter((tab) => this.#tabs.accountOf(tab)?.id === account.id)
+    }
+    for (const tab of given) {
+      this.#rest(tab)
+      // It stays the agent's doing until the person uses it, also where the agent only read it.
+      const driver = this.driverOf(tab)
+      if (driver !== undefined) this.#drive(tab, driver)
+      this.#tabs.release(tab)
+    }
+    return given
   }
 
   dispose(): void {
@@ -802,7 +818,7 @@ export class ToolRunner {
   }
 
   #pageOf(agent: Agent, id: number): AgentPage {
-    if (this.#disposed) throw new AgentError('Browser profile is closed.')
+    if (this.#disposed) throw new AgentError(PROFILE_CLOSED)
     const known = this.#pages.get(id)
     if (known) return known
     const contents = this.#tabs.contentsOf(id)
@@ -1337,9 +1353,13 @@ export class ToolRunner {
     },
     release_tab: (agent, { tab }) => {
       const id = this.#tabOf(agent, tab)
-      this.release(id, agent)
+      const given = this.release(id, agent)
       agent.log('action', texts().log.gaveTab)
-      return Promise.resolve(`Tab ${id} is now the person's: you cannot use it any more.`)
+      return Promise.resolve(
+        given.length > 1
+          ? `Tabs ${given.join(', ')} are now the person's: you cannot use them any more. They shared the sign-ins of one session, so they went together.`
+          : `Tab ${id} is now the person's: you cannot use it any more.`,
+      )
     },
     say: (agent, { message }) => {
       agent.log('message', message)

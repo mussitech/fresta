@@ -785,7 +785,7 @@ export class Tabs {
     const certError = this.#certErrors.get(id)
     const rawUrl = certError?.url ?? asleep?.url ?? page.getURL()
     const url = isWebUrl(rawUrl) ? rawUrl : 'about:blank'
-    const account = this.#accounts.get(id)
+    const account = this.#accountFromTab(id)
     const newId = this.#add(this.#viewFor(PAGE_PREFERENCES, account), { account, afterId: id })
     if (!this.#views.has(newId)) return false
     const newPage = this.contentsOf(newId)
@@ -793,6 +793,15 @@ export class Tabs {
     else this.#head(newId, url)
     this.#select(newId)
     return true
+  }
+
+  /**
+   * The sign-in of a tab the person makes from another. Never that of an agent's temporary session:
+   * what the person signed in to there would be the agent's too.
+   */
+  #accountFromTab(id: number): TabAccount | undefined {
+    const account = this.#accounts.get(id)
+    return account?.isTemporary && this.#owners.has(id) ? undefined : account
   }
 
   /** Other tabs that "Close other tabs" may close: unpinned human tabs, never pinned or agent tabs. */
@@ -1403,7 +1412,7 @@ export class Tabs {
       installContextMenu(
         page,
         (link) => {
-          this.open(link, account)
+          this.open(link, this.#accountFromTab(id))
         },
         () => {
           this.onTabMoved(id)
