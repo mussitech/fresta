@@ -46,6 +46,7 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
   const disk: {
     asleep: boolean
     unreadable?: boolean
+    damaged?: boolean
     noProject: string | null
     slow?: Promise<void>
   } = {
@@ -53,14 +54,16 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
     noProject: null,
   }
   const reached: string[] = []
+  const stored = (): StoredRules => {
+    if (disk.unreadable) return { state: 'unreadable' }
+    if (disk.damaged) return { state: 'damaged' }
+    if (rules.size === 0) return { state: 'off' }
+    const saved = [...rules].map(([at, profile]) => ({ folder: at, profile, inside: false }))
+    return { state: 'ok', rules: { version: 1, noProject: disk.noProject, rules: saved } }
+  }
   const router = new AgentRouter<RoutedProfile>(
     {
-      rules: (): StoredRules => {
-        if (disk.unreadable) return { state: 'unreadable' }
-        if (rules.size === 0) return { state: 'off' }
-        const saved = [...rules].map(([at, profile]) => ({ folder: at, profile, inside: false }))
-        return { state: 'ok', rules: { version: 1, noProject: disk.noProject, rules: saved } }
-      },
+      rules: stored,
       rulesVersion: () => clock.version,
       profileOf: (key) => (profiles.has(key) ? key : null),
       downloadFolders: () => [],
@@ -111,7 +114,28 @@ function world(t: TestContext, options: { answerWithin?: number } = {}) {
     return { session, dropped, call: () => session.call('list_tabs', {}) }
   }
   const agentsIn = (id: string) => profiles.get(id)?.agents.all() ?? []
-  return { router, rules, refused, folder, connect, agentsIn, reached, clock, disk, profiles }
+  /** A save of the list, as `ProjectRules` tells it: one that finds a damaged file starts anew. */
+  const save = async (at: string, profile: string): Promise<void> => {
+    const before = stored()
+    disk.damaged = false
+    rules.set(at, profile)
+    clock.version += 1
+    router.rulesSaved(before)
+    await router.rulesChanged()
+  }
+  return {
+    save,
+    router,
+    rules,
+    refused,
+    folder,
+    connect,
+    agentsIn,
+    reached,
+    clock,
+    disk,
+    profiles,
+  }
 }
 
 void test('with no rule, an agent is in Default from its hello, as before rules', async (t) => {
@@ -175,22 +199,51 @@ void test('a doubt that passes does not keep a rule blocked, and "Not now" holds
   // The check that the save asked for is made at the next call.
   disk.asleep = false
   assert.deepEqual(await other.call(), DONE)
-  // With the rules unreadable at "Not now", none of those read first after it counts as new.
+})
+
+void test('after "Not now" with rules that cannot be used, the next rule saved is followed', async (t) => {
+  const { router, rules, connect, folder, reached, disk, save, profiles } = world(t, {
+    answerWithin: 1,
+  })
+  rules.set(folder('blog'), 'work')
+  const declined = async (name: string) => {
+    const one = connect(folder(name))
+    await one.call()
+    const card = router.waiting.find((each) => each.folder?.endsWith(name))
+    assert.ok(card)
+    await router.handle({ type: 'not-now', id: card.id })
+    return { ...one, card: card.id }
+  }
+  // Unreadable: what was there before the next save is not new, and that save is, also when no
+  // call was made between the disk coming back and the save.
   rules.set(folder('app'), 'work')
   disk.unreadable = true
-  clock.version += 1
-  const app = connect(folder('app'))
-  await app.call()
-  await router.handle({ type: 'not-now', id: router.waiting[0]?.id ?? '' })
+  const app = await declined('app')
   disk.unreadable = false
-  clock.version += 1
-  await router.rulesChanged()
+  await save(folder('notes'), 'work')
   assert.deepEqual(await app.call(), refusal(PROFILE_CHOICE_DECLINED))
-  rules.set(folder('app'), 'other')
-  clock.version += 1
-  await router.rulesChanged()
+  await save(folder('app'), 'other')
   assert.deepEqual(await app.call(), DONE)
-  assert.equal(reached.at(-1), 'other')
+  disk.unreadable = true
+  const site = await declined('site')
+  disk.unreadable = false
+  await save(folder('site'), 'other')
+  assert.deepEqual(await site.call(), DONE)
+  // Damaged: it holds no rule, so the one saved on the new list is new.
+  disk.damaged = true
+  const docs = await declined('docs')
+  await save(folder('docs'), 'other')
+  assert.deepEqual(await docs.call(), DONE)
+  // "Remember" on the card of a declined agent lets it in, also with the rule that was there.
+  rules.set(folder('lab'), 'other')
+  const other = profiles.get('other')
+  assert.ok(other)
+  profiles.delete('other')
+  const lab = await declined('lab')
+  profiles.set('other', other)
+  await router.handle({ type: 'remember', id: lab.card, profile: 'other', replaces: [] })
+  assert.deepEqual(await lab.call(), DONE)
+  assert.deepEqual(reached, ['other', 'other', 'other', 'other'])
 })
 
 void test('"Choose" asks again for a moved agent, also with no rule saved', async (t) => {
@@ -232,7 +285,7 @@ void test('"this session" places one waiting agent, and "remember" all of them',
     ok: false,
     error: 'replaces-differ',
     folder: null,
-    replaces: [{ folder: shop, short: shop, profile: 'other' }],
+    replaces: [{ folder: shop, short: shop, profile: 'other', inside: false }],
   }
   refused.push(differ)
   assert.deepEqual(await router.handle({ ...remember, replaces: [] }), differ)
@@ -300,8 +353,39 @@ void test('a move voids the old agent, and leaves its token one connection, soon
   await connect(shop, 'one').call()
   assert.deepEqual(reached, ['default', 'work', 'default'])
   assert.equal(agentsIn('default').filter((agent) => agent.connected).length, 1)
+  // Lost, with no rule saved: too late, closed before its first call, or a second connection with
+  // the same token. The person is asked, and it takes no Default by itself.
+  const asks = async (one: ReturnType<typeof connect>) => {
+    assert.deepEqual(await one.call(), refusal(PROFILE_NOT_CHOSEN))
+    one.session.close(true)
+  }
   await move('work')
   clock.now += 30_001
+  await asks(connect(shop, 'one'))
+  await asks(connect(shop, 'one'))
+  const lost = connect(shop, 'one')
+  await lost.call()
+  const [card] = router.waiting
+  assert.ok(card)
+  const picked = card.agents[0]?.id ?? ''
+  await router.handle({ type: 'session', id: card.id, agent: picked, profile: 'default' })
+  await lost.call()
+  await move('work')
+  connect(shop, 'one').session.close(true)
+  await asks(connect(shop, 'one'))
+  const back = connect(shop, 'one')
+  await back.call()
+  const [again] = router.waiting
+  assert.ok(again)
+  const waiter = again.agents[0]?.id ?? ''
+  await router.handle({ type: 'session', id: again.id, agent: waiter, profile: 'default' })
+  await back.call()
+  await move('work')
+  const holder = connect(shop, 'one')
+  await asks(connect(shop, 'one'))
+  await holder.call()
+  assert.equal(reached.at(-1), 'work')
+  holder.session.close(true)
   await connect(shop, 'one').call()
   assert.equal(reached.at(-1), 'default')
   // The 30 seconds are only to come back in: the move then waits for the call, however late, and
@@ -357,6 +441,22 @@ void test('deleting a profile drops its agents and the moves that lead to it', a
   router.closeProfile('other')
   await connect(folder('shop'), 'one').call()
   assert.deepEqual(reached, ['work', 'work'])
+  // With no rule, the agent whose move lost its profile is asked about, and no one else.
+  rules.clear()
+  const third = connect(folder('shop'), 'three')
+  await third.call()
+  const moving = agentsIn('default').find((each) => each.connected)?.id ?? ''
+  await router.handle({
+    type: 'move',
+    agent: moving,
+    profile: 'other',
+    remember: false,
+    replaces: [],
+  })
+  router.closeProfile('other')
+  assert.deepEqual(await connect(folder('shop'), 'three').call(), refusal(PROFILE_NOT_CHOSEN))
+  assert.deepEqual(await connect(folder('shop'), 'four').call(), DONE)
+  rules.set(folder('shop'), 'work')
   const two = connect(folder('shop'), 'two')
   await two.call()
   router.closeProfile('work')

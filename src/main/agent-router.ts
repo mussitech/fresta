@@ -22,6 +22,7 @@ import {
 import type { Agent } from './agents/agents.ts'
 import type { AgentHello, AgentLink, AgentSession } from './agents/server.ts'
 import { codeOf } from './error-code.ts'
+import type { StoredRules } from './profile-rules.ts'
 import { savedRules } from './profile-route.ts'
 import { unchecked, type RouteAnswer, type RouteQuery } from './route-query.ts'
 import type { AgentSocketHandlers, RoutedProfile, RoutingHost } from './routing-host.ts'
@@ -54,7 +55,7 @@ interface Connection {
   declined: boolean
   /**
    * The rules saved at "Not now": only a rule that is not one of them lets it in by itself. Null
-   * while they could not be read.
+   * while they could not be read, until a save says what it wrote over.
    */
   declinedRules: ReadonlySet<string> | null
   /** What a rule saved since then asked for could not be done: tried at the next call. */
@@ -63,6 +64,8 @@ interface Connection {
   chosen: boolean
   /** The profile the person moved it to, for this session only: until used or answered. */
   move: string | null
+  /** Made after a move that no agent has worked since: as `SessionMoves.isOwed`. */
+  moved: boolean
   matching: Promise<Answer> | null
   deciding: Promise<void> | null
   readonly wake: Set<() => void>
@@ -82,6 +85,11 @@ const unsettled = ({ also }: RouteAnswer): RoutingResult => ({
   ok: false,
   error: also.length > 0 ? 'folder-in-doubt' : 'folder-unreadable',
 })
+
+function ruleSet(stored: StoredRules): ReadonlySet<string> | null {
+  const saved = savedRules(stored)
+  return saved && new Set(saved)
+}
 
 const isRouted = (one: Connection): boolean => one.agent !== null && !one.provisional
 const isUnchecked = ({ route }: RouteAnswer): boolean =>
@@ -118,13 +126,14 @@ export class AgentRouter<P extends RoutedProfile> {
       owed: false,
       chosen: false,
       move: this.#takeMove(hello.token),
+      moved: this.#moves.isOwed(hello.token),
       matching: null,
       deciding: null,
       wake: new Set(),
       closed: false,
     }
     // With no rule, it shows at once, as before there were rules.
-    if (!one.move && this.#host.rules().state === 'off') {
+    if (!one.moved && this.#host.rules().state === 'off') {
       if (!this.#enter(one, DEFAULT_PROFILE_ID, 'default', 'off', false)) return null
       one.provisional = one.agent?.hasWorked === false
     }
@@ -171,7 +180,7 @@ export class AgentRouter<P extends RoutedProfile> {
     if (members.length === 0) return gone
     switch (request.type) {
       case 'not-now': {
-        const saved = this.#savedRules()
+        const saved = ruleSet(this.#host.rules())
         for (const one of members) {
           one.declined = true
           one.declinedRules = saved
@@ -199,6 +208,16 @@ export class AgentRouter<P extends RoutedProfile> {
       }
       case 'remember':
         return this.#remember(request, members)
+    }
+  }
+
+  /**
+   * Called by each save, before `rulesChanged`, with what it wrote over: that is what a "Not now"
+   * which could not read the rules is compared with.
+   */
+  rulesSaved(before: StoredRules): void {
+    for (const one of this.#connections) {
+      if (one.declined) one.declinedRules ??= ruleSet(before)
     }
   }
 
@@ -242,6 +261,11 @@ export class AgentRouter<P extends RoutedProfile> {
     const profile = this.#host.open(id, { window: false })
     if (!profile || profile.agents.get(agent.id) !== agent) return profileClosed()
     agent.hasWorked = true
+    if (one.moved) {
+      // Where the person sent it is settled: nothing is owed to the connections after it.
+      one.moved = false
+      this.#moves.end(one.hello.token)
+    }
     return this.#handlers.call(profile, agent, tool, input)
   }
 
@@ -296,7 +320,7 @@ export class AgentRouter<P extends RoutedProfile> {
     if (isRouted(one)) return
     // Never asked about: one that was asks again while there is no rule, also after "Choose".
     const isNew = one.answer === null
-    if (!one.move && isNew && this.#host.rules().state === 'off') {
+    if (!one.moved && isNew && this.#host.rules().state === 'off') {
       // No rule yet: this call counts as routed to Default, and stays there.
       if (one.provisional) one.provisional = false
       else this.#enter(one, DEFAULT_PROFILE_ID, 'default', 'off', false)
@@ -319,8 +343,6 @@ export class AgentRouter<P extends RoutedProfile> {
       !one.declined ||
       one.chosen ||
       (before !== null && route.kind === 'profile' && !before.has(route.by))
-    // Unknown at "Not now": taken from the first answer that can read them, and not followed.
-    if (one.declined) one.declinedRules ??= this.#savedRules()
     if (move === null && follows && route.kind === 'profile') {
       if (this.#enter(one, route.profile, 'rule', answer.ruled)) return
     }
@@ -332,11 +354,6 @@ export class AgentRouter<P extends RoutedProfile> {
     if (one.chosen) one.declined = false
     this.#cards.put(one)
     this.#host.onChange()
-  }
-
-  #savedRules(): ReadonlySet<string> | null {
-    const saved = savedRules(this.#host.rules())
-    return saved && new Set(saved)
   }
 
   /**
@@ -400,8 +417,11 @@ export class AgentRouter<P extends RoutedProfile> {
     if (!this.#cards.isFor(id, answer.folder)) return gone
     const saved = this.#host.remember(answer.folder, profile, replaces, answer.leadsHere, startOver)
     if (!saved.ok) return notSaved(saved)
-    // The card is answered: no earlier move stands against the rule.
-    for (const each of members) each.move = null
+    // The card is answered: no earlier move or "Not now" stands against the rule.
+    for (const each of members) {
+      each.move = null
+      each.declinedRules = new Set()
+    }
     // Each is matched again: the rule lets in only those whose doubt it settles.
     await Promise.all(members.map((each) => this.#settle(each)))
     return { ok: true, offer: saved.offer }
@@ -482,7 +502,7 @@ export class AgentRouter<P extends RoutedProfile> {
       return { ok: true, offer }
     }
     // A rule saved now is followed as it stands at the next first call, so nothing is kept of it.
-    if (remember) this.#moves.delete(token)
+    if (remember) this.#moves.end(token)
     else this.#moves.keep(token, profile)
     one.agent.returnKey = undefined
     this.#drop(one, PROFILE_MOVED)

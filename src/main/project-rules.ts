@@ -37,6 +37,8 @@ export interface ProjectRulesOptions extends ProfileFolders {
   readonly openAccessOf: (id: string) => AgentAccess | null
   /** Throws when it cannot be saved. */
   readonly setAccess: (id: string, access: AgentAccess) => void
+  /** Each save of the list, with what it wrote over; before `onChange`. */
+  readonly onSave: (before: StoredRules) => void
   /** Every window is to read the list again. */
   readonly onChange: () => void
 }
@@ -304,8 +306,8 @@ export class ProjectRules {
 
   /**
    * Sets every rule of a profile to ask, before it is deleted, also when a copy keeps the same
-   * key. When its key cannot be read, every rule that no readable profile keeps is taken as its
-   * own. Throws when that cannot be saved, and then the profile must stay. A damaged list is left
+   * key. When its key cannot be read it may be any key, also one that a readable profile keeps a
+   * copy of: every rule asks. Throws when that cannot be saved, and then the profile must stay. A damaged list is left
    * as it is: all of it asks already.
    */
   releaseProfile(id: string): void {
@@ -316,9 +318,8 @@ export class ProjectRules {
     if (noProject === null && rules.every((rule) => rule.profile === null)) return
     const read = this.#owners.keyOf(id)
     if (read.kind !== 'key' && read.kind !== 'unreadable') return
-    const readable = this.#owners.readableKeys()
     const goes = (key: string | null): boolean =>
-      key !== null && (read.kind === 'key' ? key === read.key : !readable.has(key))
+      key !== null && (read.kind !== 'key' || key === read.key)
     if (!goes(noProject) && !rules.some((rule) => goes(rule.profile))) return
     this.#write(
       {
@@ -372,15 +373,21 @@ export class ProjectRules {
   /** Null when the request named exactly the rules it replaces, each with the profile it has. */
   #unseen(replaced: readonly ProfileRule[], named: readonly ReplacedRule[]): Failure | null {
     const { ownerOf } = this.#owners.reader()
-    const rules = replaced.map(({ folder, profile }) => ({
+    const rules = replaced.map(({ folder, profile, inside }) => ({
       folder,
       short: shownShort(folder),
       profile: ownerOf(profile).profile,
+      inside,
     }))
     const seen =
       rules.length === named.length &&
       rules.every((rule) =>
-        named.some((one) => one.folder === rule.folder && one.profile === rule.profile),
+        named.some(
+          (one) =>
+            one.folder === rule.folder &&
+            one.profile === rule.profile &&
+            one.inside === rule.inside,
+        ),
       )
     return seen ? null : { ok: false, error: 'replaces-differ', folder: null, replaces: rules }
   }
@@ -396,6 +403,7 @@ export class ProjectRules {
   #write(rules: ProfileRules, stored: StoredRules): void {
     writeProfileRules(this.#options.userDataDir, rules, stored)
     this.#version += 1
+    this.#options.onSave(stored)
   }
 
   /** After a save, which has happened whatever this does. */
@@ -435,10 +443,17 @@ export class ProjectRules {
     }
   }
 
-  /** Throws when the saved settings cannot be read, also for an open profile. */
+  /**
+   * Throws when the saved settings cannot be read, also for an open profile. One that is open with
+   * other levels than it saved could not read them as it opened: neither is taken.
+   */
   #accessOf(id: string): AgentAccess {
     const saved = readSavedProfileSettings(join(this.#options.dataDirOf(id), 'settings.json'))
-    const { agentAccounts, agentUploads, agentDownloads } = this.#options.openAccessOf(id) ?? saved
+    const open = this.#options.openAccessOf(id)
+    if (open !== null && !sameAccess(open, saved)) {
+      throw new Error('The open levels are not the saved ones')
+    }
+    const { agentAccounts, agentUploads, agentDownloads } = saved
     return { agentAccounts, agentUploads, agentDownloads }
   }
 

@@ -96,6 +96,7 @@ export type AccessUnreadable = 'unreadable'
 export interface ReplacedRule {
   folder: string
   profile: string | null
+  inside: boolean
 }
 
 export type ProjectError =
@@ -205,9 +206,10 @@ export function parseReplaced(value: unknown): ReplacedRule[] | null {
   const rules: ReplacedRule[] = []
   for (const entry of value) {
     if (!isRecord(entry)) return null
-    const { folder, profile } = entry
+    const { folder, profile, inside } = entry
     if (!isFolder(folder) || (profile !== null && !isValidProfileId(profile))) return null
-    rules.push({ folder, profile })
+    if (typeof inside !== 'boolean') return null
+    rules.push({ folder, profile, inside })
   }
   return rules
 }
