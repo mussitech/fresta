@@ -311,6 +311,7 @@ export interface WindowControllerHost {
     patch: { name?: string; color?: ProfileColor; avatar?: string | null },
   ) => void
   readonly deleteProfile: (profileId: string) => Promise<void>
+  readonly projectRulesVersion: () => number
 }
 
 export interface WindowControllerOptions {
@@ -1068,6 +1069,7 @@ export class WindowController {
       menuOpen: this.#menuOpen !== null,
       historyVersion: history.version,
       bookmarksVersion: bookmarks.version,
+      projectRulesVersion: this.#host.projectRulesVersion(),
       bookmarkItems: [...bookmarks.items],
       openBookmarkFolder: this.#bookmarkFolderOpen
         ? bookmarks.findFolder(this.#bookmarkFolderOpen.id)
@@ -1478,6 +1480,33 @@ export class WindowController {
     } finally {
       this.#importingPasswords = false
     }
+  }
+
+  /**
+   * The page that asked goes with its own profile, so a dialog says that it stayed: on the window
+   * that asked, or on another one when that is gone.
+   */
+  #tellNotDeleted(): void {
+    if (HIDDEN || QUIET) return
+    const others = this.#host
+      .listProfiles()
+      .flatMap((profile) => this.#host.windowsForProfile(profile.id))
+    const open = [this, ...others].find((win) => !win.isDestroyed() && !win.isClosing())
+    if (open === undefined) {
+      console.error('No window is open to tell that the profile was not deleted')
+      return
+    }
+    const words = texts()
+    dialog
+      .showMessageBox(open.window, {
+        type: 'warning',
+        message: words.profiles.errorDeleteFailed,
+        buttons: [words.common.close],
+        noLink: true,
+      })
+      .catch((error: unknown) => {
+        console.error('Could not tell that the profile was not deleted:', error)
+      })
   }
 
   /** What the person erased also goes from the old files. They are told of what is still there. */
@@ -2661,6 +2690,7 @@ export class WindowController {
           setImmediate(() => {
             this.#host.deleteProfile(command.profileId).catch((error: unknown) => {
               console.error(`Could not delete profile "${command.profileId}":`, error)
+              this.#tellNotDeleted()
             })
           })
           return

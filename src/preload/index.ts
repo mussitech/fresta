@@ -9,6 +9,7 @@ import type {
   InstallExtensionResult,
   TabGhostState,
 } from '../shared/types.ts'
+import type { ProjectRequest } from '../shared/project-rules.ts'
 import type { SeenPassword } from '../shared/logins.ts'
 import type { ShareSource } from '../shared/permissions.ts'
 import type { Bookmark } from '../shared/bookmarks.ts'
@@ -27,7 +28,25 @@ ipcRenderer.on('tab-ghost', (_event: unknown, ghost: TabGhostState | null): void
   }
 })
 
+const projects = <T>(request: ProjectRequest): Promise<T> =>
+  ipcRenderer.invoke('project-rules', request)
+
 const api: BrowserApi = {
+  projects: {
+    list: () => projects({ type: 'list' }),
+    pick: () => projects({ type: 'pick' }),
+    add: (folders, profile, inside, replaces, startOver = false) =>
+      projects({ type: 'add', folders, profile, inside, replaces, startOver }),
+    change: (folder, patch) => projects({ type: 'change', folder, ...patch }),
+    remove: (folder) => projects({ type: 'remove', folder }),
+    useNewPlace: (folder, to, replaces) =>
+      projects({ type: 'use-new-place', folder, to, replaces }),
+    setNoProject: (profile, startOver = false) =>
+      projects({ type: 'no-project', profile, startOver }),
+    access: (profile) => projects({ type: 'access', profile }),
+    copyAccess: (profile, current, defaults) =>
+      projects({ type: 'copy-access', profile, current, defaults }),
+  },
   getState: () => ipcRenderer.invoke('get-state') as Promise<BrowserState>,
   run: (command) => ipcRenderer.invoke('run', command) as Promise<unknown>,
   preview: (tabId) => ipcRenderer.invoke('preview', tabId) as Promise<string>,

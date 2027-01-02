@@ -47,6 +47,7 @@ function wrapHandler(args: IpcHandleArgs<FakeSender>): Invoker {
     case 'copy-password':
       return (ev) => args[1](ev, 'x')
     case 'retry-download':
+    case 'project-rules':
     case 'install-extension':
     case 'load-unpacked-extension':
       return (ev, arg) => args[1](ev, arg)
@@ -158,6 +159,7 @@ function makeHost(
     copyPassword: (s) => t(s, Promise.resolve(false)),
     importPasswords: asyncNull,
     run: (s) => t(s, Promise.resolve()),
+    projectRules: asyncNull,
     handlePagePermission: () => null,
     handlePageLogin: noop,
     handlePageLoginPassed: noop,
@@ -172,7 +174,7 @@ function makeHost(
   }
 }
 
-void test('all 18 UI invoke channels enforce main-frame UI sender auth and forward sender', () => {
+void test('all 19 UI invoke channels enforce main-frame UI sender auth and forward sender', () => {
   const ipc = new FakeIpcMain()
   const app = new FakeApp()
   const ui = makeSender(1)
@@ -197,7 +199,7 @@ void test('all 18 UI invoke channels enforce main-frame UI sender auth and forwa
   }
   assert.equal(seen.length, 0)
   for (const ch of ipc.handlers.keys()) ipc.invoke(ch, uiEv, ch === 'retry-download' ? 7 : 'x')
-  assert.equal(seen.length, 18)
+  assert.equal(seen.length, 19)
   assert.ok(seen.every((sender) => sender === ui))
   dispose()
 })
@@ -332,12 +334,12 @@ void test('dispose is idempotent and mid-registration failure rolls back all reg
     app.willQuitListeners.size,
   ]
   const first = registerIpc(host, { ipcMain: ipc, app })
-  assert.deepEqual(counts(), [18, 7, 1, 1])
+  assert.deepEqual(counts(), [19, 7, 1, 1])
   first()
   assert.deepEqual(counts(), [0, 0, 0, 0])
   const second = registerIpc(host, { ipcMain: ipc, app })
   first()
-  assert.deepEqual(counts(), [18, 7, 1, 1])
+  assert.deepEqual(counts(), [19, 7, 1, 1])
   second()
   app.failOnQuit = true
   assert.throws(() => registerIpc(host, { ipcMain: ipc, app }), /fail will-quit/)

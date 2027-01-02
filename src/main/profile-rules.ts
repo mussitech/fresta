@@ -1,6 +1,15 @@
 // The file that says which browser profile an agent's folder belongs to, and its marker.
-// Any doubt about what is on disk reads as "damaged", which the matcher answers with "ask".
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync, renameSync } from 'node:fs'
+// Any doubt about what is on disk reads as "damaged" or "unreadable", which the matcher answers
+// with "ask".
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isRecord } from '../shared/is-record.ts'
 import { codeOf } from './error-code.ts'
@@ -33,7 +42,10 @@ export interface ProfileRules {
 export type StoredRules =
   /** No rule was ever saved: agents go where they went before there were rules. */
   | { readonly state: 'off' }
+  /** It was read, and what is there is no list. */
   | { readonly state: 'damaged' }
+  /** The disk would not give it, which may pass: never taken for damaged, nor written over. */
+  | { readonly state: 'unreadable' }
   | { readonly state: 'ok'; readonly rules: ProfileRules }
 
 const hasOnly = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
@@ -89,27 +101,49 @@ export function readSmallFile(path: string, largest: number): string | null {
   }
 }
 
-function parseFile(path: string): ProfileRules | null {
+function parseFile(path: string): Exclude<StoredRules, { state: 'off' }> {
+  let text: string | null
   try {
-    const text = readSmallFile(path, LARGEST_RULES)
-    return text === null ? null : parseRules(JSON.parse(text))
+    text = readSmallFile(path, LARGEST_RULES)
   } catch {
-    return null
+    return { state: 'unreadable' }
+  }
+  try {
+    const rules = text === null ? null : parseRules(JSON.parse(text))
+    return rules === null ? { state: 'damaged' } : { state: 'ok', rules }
+  } catch {
+    return { state: 'damaged' }
   }
 }
 
 export function readProfileRules(userDataDir: string): StoredRules {
   const path = join(userDataDir, RULES_FILE_NAME)
   if (!mayExist(join(userDataDir, RULES_MARKER_NAME)) && !mayExist(path)) return { state: 'off' }
-  const rules = parseFile(path)
-  return rules === null ? { state: 'damaged' } : { state: 'ok', rules }
+  return parseFile(path)
 }
 
-/** Saves the rules, turning routing on for good. A damaged file is set aside, not written over. */
-export function writeProfileRules(userDataDir: string, rules: ProfileRules): void {
+/**
+ * Saves the rules, turning routing on for good. `stored` is what the caller read for this change:
+ * a damaged file is set aside, not written over, and one that could not be read is left alone.
+ * Throws when it cannot, and routing stays off if it was.
+ */
+export function writeProfileRules(
+  userDataDir: string,
+  rules: ProfileRules,
+  stored: StoredRules = readProfileRules(userDataDir),
+): void {
   if (parseRules(rules) === null) throw new Error('Invalid profile rules')
+  if (stored.state === 'unreadable') throw new Error('The profile rules cannot be read')
   const path = join(userDataDir, RULES_FILE_NAME)
-  writeFileAtomic(join(userDataDir, RULES_MARKER_NAME), '')
-  if (mayExist(path) && parseFile(path) === null) renameSync(path, `${path}.corrupt.${Date.now()}`)
-  writeFileAtomic(path, JSON.stringify(rules))
+  const marker = join(userDataDir, RULES_MARKER_NAME)
+  writeFileAtomic(marker, '')
+  try {
+    if (stored.state === 'damaged' && mayExist(path)) {
+      renameSync(path, `${path}.corrupt.${Date.now()}`)
+    }
+    writeFileAtomic(path, JSON.stringify(rules))
+  } catch (error: unknown) {
+    if (stored.state === 'off') rmSync(marker, { force: true })
+    throw error
+  }
 }

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, sep } from 'node:path'
+import { basename } from 'node:path'
 import type { NotDownloaded } from '../downloads.ts'
 import { texts } from '../language.ts'
 import { readingLeft } from '../../shared/hud.ts'
 import { nameAgent, titleOf, type AgentEntry, type AgentState } from '../../shared/agents.ts'
 import { cleanName } from '../../shared/profiles.ts'
+import { shortFolder } from '../short-folder.ts'
 import { contentStamp } from './approved-files.ts'
 
 const COLORS = ['#5aa9ff', '#a48cff', '#ff7eb6', '#35d6c0', '#ffc145', '#ff7d6e'] as const
@@ -404,9 +404,7 @@ export class Agents {
 
   /** An agent that comes back to the same project gets its name, colour and tabs again. */
   connect(client: string, path: string): Agent {
-    const home = homedir()
-    const isHome = path === home || path.startsWith(home + sep)
-    const folder = isHome ? `~${path.slice(home.length)}` : path
+    const folder = shortFolder(path)
     const known = this.all().findLast(
       (agent) => !agent.connected && agent.client === client && agent.folder === folder,
     )
