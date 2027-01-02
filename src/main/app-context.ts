@@ -8,7 +8,7 @@ import {
   type AgentAttentionMode,
   type AppSettings,
 } from '../shared/settings.ts'
-import type { ToolResult } from '../shared/tools.ts'
+import { profileClosed, type ToolResult } from '../shared/tools.ts'
 import type { UpdateState } from '../shared/types.ts'
 import { socketPathFor } from './agents/address.ts'
 import { AgentList, type Agent, type Agents } from './agents/agents.ts'
@@ -338,10 +338,7 @@ export class AppContext<P extends ManagedProfile = ProfileContext> {
       (agent, tool, input) => {
         const profile = this.#profileOf(agent)
         if (profile) return handlers.call(profile, agent, tool, input)
-        return Promise.resolve({
-          content: [{ type: 'text', text: 'Browser profile is closed.' }],
-          isError: true,
-        })
+        return Promise.resolve(profileClosed())
       },
       (agent) => {
         const profile = this.#profileOf(agent)

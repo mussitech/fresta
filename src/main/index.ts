@@ -29,6 +29,7 @@ import {
   type ProfileColor,
   type ProfileSummary,
 } from '../shared/profiles.ts'
+import { profileClosed } from '../shared/tools.ts'
 import type { BrowserCommand } from '../shared/types.ts'
 import { decideBeforeRequest } from './ad-block.ts'
 import {
@@ -1380,9 +1381,7 @@ function startApp(): void {
   appContext.startAgentSocket({
     call: async (target, agent, tool, input) => {
       const result = await target.tools?.run(agent, tool, input)
-      if (!result) {
-        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
-      }
+      if (!result) return profileClosed()
       const note = refusedOf(target).take(agent.id)
       if (note === undefined) return result
       return { ...result, content: [...result.content, { type: 'text', text: note }] }

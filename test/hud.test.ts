@@ -9,7 +9,7 @@ import {
   requestsOf,
   type WaitingWindowLike,
 } from '../src/main/agent-attention.ts'
-import { Agent, Agents } from '../src/main/agents/agents.ts'
+import { Agent, AgentList, Agents } from '../src/main/agents/agents.ts'
 import {
   Permissions,
   type PermissionPageLike,
@@ -358,7 +358,7 @@ const CASES: [string, Step[], boolean][] = [
 /** An agent of the real registry, on a clock of the test's own. */
 function connectAgent(t: TestContext): Agent {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
-  const agents = new Agents(() => undefined)
+  const agents = new Agents(() => undefined, new AgentList())
   t.after(() => {
     agents.dispose()
   })
@@ -433,7 +433,7 @@ test('a question names the site that asked and leads to its tab, in any window',
     rmSync(root, { recursive: true, force: true })
   })
   permissions.watch(session)
-  const agents = new Agents(() => undefined)
+  const agents = new Agents(() => undefined, new AgentList())
   t.after(() => {
     agents.dispose()
   })
@@ -559,7 +559,7 @@ test('an agent that leaves while quiet is still there to say goodbye', (t) => {
   const agents: Agents = new Agents(() => {
     // As the window does on each change, for an agent with no tab left.
     agents.prune(() => false)
-  })
+  }, new AgentList())
   const agent = agents.connect('claude-code', '/work/one')
   agent.setPaused(true)
   t.mock.timers.tick(60_000)

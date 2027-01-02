@@ -3,7 +3,13 @@ import { isAbsolute } from 'node:path'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { z } from 'zod'
 import { isLocalHost, isWebOrigin } from '../../shared/address.ts'
-import { isToolName, TOOLS, type ToolName, type ToolResult } from '../../shared/tools.ts'
+import {
+  isToolName,
+  profileClosed,
+  TOOLS,
+  type ToolName,
+  type ToolResult,
+} from '../../shared/tools.ts'
 import { AgentMoves, type Asking } from '../download-starts.ts'
 import { HIDDEN } from '../hidden.ts'
 import { texts } from '../language.ts'
@@ -426,13 +432,13 @@ export class ToolRunner {
 
   async run(agent: Agent, tool: string, input: unknown): Promise<ToolResult> {
     if (this.#isDisposed()) {
-      return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+      return profileClosed()
     }
     try {
       if (!isToolName(tool)) throw new AgentError(`Unknown tool "${tool}".`)
       const result = await this.#dispatch(agent, tool, input)
       if (this.#isDisposed()) {
-        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+        return profileClosed()
       }
       const { content } =
         typeof result === 'string' ? { content: [{ type: 'text' as const, text: result }] } : result
@@ -443,7 +449,7 @@ export class ToolRunner {
       }
     } catch (error) {
       if (this.#isDisposed()) {
-        return { content: [{ type: 'text', text: 'Browser profile is closed.' }], isError: true }
+        return profileClosed()
       }
       // Its words are the person's: agents are answered in English.
       const said =

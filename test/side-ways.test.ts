@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { AgentPage, type AgentWebContents } from '../src/main/agents/agent-page.ts'
-import { Agent, Agents } from '../src/main/agents/agents.ts'
+import { Agent, AgentList, Agents } from '../src/main/agents/agents.ts'
 import { GivenPasswords } from '../src/main/agents/given.ts'
 import { parseKey } from '../src/main/agents/keys.ts'
 import { listenForAgents } from '../src/main/agents/server.ts'
@@ -202,7 +202,7 @@ void test(
     const path = join(temporary(t), 'agents.sock')
     const stop = listenForAgents(
       path,
-      new Agents(() => undefined),
+      new Agents(() => undefined, new AgentList()),
       () => Promise.resolve({ content: [] }),
       () => undefined,
       () => undefined,

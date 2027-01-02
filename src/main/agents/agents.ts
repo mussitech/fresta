@@ -368,8 +368,9 @@ export class Agent {
 }
 
 /**
- * Every agent of the browser, owned by the app: no two of them, of any profile, get the same id, name
- * or colour. A profile reaches only its own, through its `Agents`.
+ * Every agent of the browser, owned by the app: no two of them, of any profile, get the same id or
+ * name, and colours repeat only when none is free. A profile reaches only its own, through its
+ * `Agents`.
  */
 export class AgentList {
   readonly byId = new Map<string, { agent: Agent; of: Agents }>()
@@ -383,7 +384,7 @@ export class Agents {
   /** Whose request the person was taken to last: the next click goes on from there. */
   shownRequest: string | null = null
 
-  constructor(onChange: () => void, list = new AgentList()) {
+  constructor(onChange: () => void, list: AgentList) {
     this.#onChange = onChange
     this.#list = list
   }
