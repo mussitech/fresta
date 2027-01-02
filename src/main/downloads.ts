@@ -1,13 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import {
-  constants,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-} from 'node:fs'
+import { constants, existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { copyFile, rm } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { join, parse } from 'node:path'
@@ -30,7 +22,7 @@ import {
   type Start,
 } from './download-starts.ts'
 import { codeOf } from './error-code.ts'
-import { readJson, writeJson } from './json-file.ts'
+import { readJson, renameWhenFree, writeJson } from './json-file.ts'
 import { texts } from './language.ts'
 import type { Asker } from './vault/vault.ts'
 
@@ -1036,7 +1028,7 @@ export class Downloads {
     mkdirSync(folder, { recursive: true })
     const path = freePath(folder, parse(held).base, RESERVED)
     try {
-      renameSync(held, path)
+      renameWhenFree(held, path)
       return path
     } catch (error: unknown) {
       if (codeOf(error) !== 'EXDEV') throw error
@@ -1059,7 +1051,7 @@ export class Downloads {
       await markDownload(part, this)
       if (!isWanted() || isUnmarked(part)) return ''
       const name = freePath(folder, parse(held).base, RESERVED)
-      renameSync(part, name)
+      renameWhenFree(part, name)
       return name
     } finally {
       this.#discard(part)

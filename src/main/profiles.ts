@@ -1291,7 +1291,7 @@ export class ProfileManager {
       }
       const markerPath = join(migratingDir, MIGRATION_MARKER_NAME)
       writeFileAtomic(markerPath, JSON.stringify({ version: 1, migratedAt: now, hashes }))
-      renameSync(migratingDir, defaultDir)
+      renameWhenFree(migratingDir, defaultDir)
       tryFsyncDir(this.profilesRoot)
       this.#migratedNow = true
     } catch (error: unknown) {

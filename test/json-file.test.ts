@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs, { mkdtempSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -18,6 +19,12 @@ void test('a file held for a moment is still saved', (t) => {
     if (held-- > 0) throw Object.assign(new Error('held'), { code: 'EPERM' })
     rename(from, to)
   })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
   writeJson(path, 'new')
+  assert.equal(held, -1, 'two renames failed, and the third went through')
   assert.equal(readJson(path), 'new')
 })

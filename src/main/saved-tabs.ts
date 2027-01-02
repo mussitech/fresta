@@ -336,7 +336,7 @@ export class SavedTabs {
     }
     const text = JSON.stringify(payload)
     if (text === this.#written) return
-    this.#written = text
     writeJson(this.#path, payload)
+    this.#written = text
   }
 }

@@ -35,7 +35,8 @@ keep them apart: `npm run dev -- -- --user-data-dir=/tmp/fresta-dev`.
   screens only when the owner authenticates with the system to reveal or copy it (hiding again after 30
   seconds).
 - Nothing an agent does may take the focus, the mouse or the keyboard of the person.
-- Do not disguise the browser or get around captchas.
+- Do not disguise the browser or get around captchas. Its user agent is plain Chromium's, with the real
+  version and system, and never claims another browser, version or system.
 - No `any`, casts to silence the compiler, disabled lint rules or skipped tests.
 - Text that a person reads lives in `src/shared/i18n`, in every language. Agents are answered in English.
 - Reuse before you add. A new dependency needs a reason in the pull request.
