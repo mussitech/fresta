@@ -886,7 +886,7 @@ export class ToolRunner {
       const apart =
         session === undefined
           ? undefined
-          : { id: `${agent.id}-${session}`, name: session, isTemporary: true }
+          : { id: agent.apartId(session), name: session, isTemporary: true }
       const others = this.#tabs.ownedBy(agent.id)
       const keep = account && this.#desk.reserveTab(agent, account)
       if (keep === null) {
