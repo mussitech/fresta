@@ -44,11 +44,9 @@ void test('suggests what starts as typed, then what the person opens most', () =
   assert.deepEqual(history.suggest('  '), [])
 })
 
-void test('completes a site that was opened, else the whole address of a page that was', () => {
-  const site = { url: 'http://www.shop.test/', title: '' }
-  assert.deepEqual(completionOf('Sho', site), { title: 'Shop.test', url: 'http://www.shop.test' })
+void test('completes the site first, and the whole address after a slash', () => {
   const page = { url: 'http://www.shop.test/cart/2', title: '' }
-  assert.equal(completionOf('Sho', page)?.url, page.url)
+  assert.deepEqual(completionOf('Sho', page), { title: 'Shop.test', url: 'http://www.shop.test' })
   assert.equal(completionOf('shop.test/c', page)?.title, 'shop.test/cart/2')
   assert.equal(completionOf('cart', page), null)
 })
@@ -74,11 +72,13 @@ void test('no step of signing in is suggested, and a page that only sounds like 
   assert.deepEqual(urlsOf(history.suggest('sign_in', [{ url: plain, title: '' }])), [plain])
 })
 
-void test('near-identical pages take one line, and one site leaves room for others', () => {
+void test('pages of one title take one line, and one site leaves room for others', () => {
   const history = newHistory()
   history.add('https://video.test/watch?v=1', 'Cats', null)
   history.add('https://video.test/watch?v=2', 'Dogs', null)
-  assert.equal(history.suggest('video').length, 1)
+  history.add('https://video.test/watch?v=3', 'Cats', null)
+  history.add('https://video.test/watch?v=4', '', null)
+  assert.equal(history.suggest('video').length, 2)
   assert.deepEqual(urlsOf(history.suggest('dogs')), ['https://video.test/watch?v=2'])
   for (const page of [1, 2, 3, 4, 5, 6])
     history.add(`https://wiki.test/${String(page)}`, `Note ${String(page)}`, null)

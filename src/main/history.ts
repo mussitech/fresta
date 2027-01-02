@@ -43,9 +43,9 @@ interface Line extends Suggestion {
 // Of an address as `keptAddress` writes it: parsing 10,000 of them at each key is too slow.
 const PARTS = /^https?:\/\/(?:www\.)?([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i
 
-/** One line for each site and title, and for each address whatever its query; best first. */
+/** One line for each site and title; a page with no title joins one of its address. Best first. */
 function linesOf(pages: Iterable<Page>, typed: string): Line[] {
-  const candidates: (Line & { keys: string[] })[] = []
+  const candidates: (Line & { address: string })[] = []
   for (const { url, title, start, weight, isBookmarked } of pages) {
     const [, site = '', path = '', query = '', hash = ''] = PARTS.exec(url) ?? []
     const step = signInStepOf(path, query, hash)
@@ -56,22 +56,25 @@ function linesOf(pages: Iterable<Page>, typed: string): Line[] {
       path === '/' &&
       query === '' &&
       (site.startsWith(typed) || brandNameOf(site).startsWith(typed))
-    const keys = [`${site}${path.replace(/\/$/, '')}`]
-    if (title !== '') keys.push(`${site}\n${title.toLowerCase()}`)
+    const address = `${site}${path.replace(/\/$/, '')}`
     const score = start + weight
-    candidates.push({ url, title, site, isNamedRoot, start, weight, score, keys })
+    candidates.push({ url, title, site, address, isNamedRoot, start, weight, score })
   }
   // A site that was typed by name stands for its own lines.
   candidates.sort(
     (one, other) =>
       Number(other.isNamedRoot) - Number(one.isNamedRoot) ||
+      Number(other.title !== '') - Number(one.title !== '') ||
       other.score - one.score ||
       one.url.length - other.url.length,
   )
   const lines: Line[] = []
-  const taken = new Map<string, Line>()
+  const titled = new Map<string, Line>()
+  const addressed = new Map<string, Line>()
   for (const candidate of candidates) {
-    const line = candidate.keys.map((key) => taken.get(key)).find(Boolean)
+    const { site, title, address } = candidate
+    const name = `${site}\n${title.toLowerCase()}`
+    const line = title === '' ? addressed.get(address) : titled.get(name)
     if (line) {
       // Their visits add up; that the address starts as typed counts once.
       line.start = Math.max(line.start, candidate.start)
@@ -79,7 +82,8 @@ function linesOf(pages: Iterable<Page>, typed: string): Line[] {
       line.score = line.start + line.weight
     } else {
       lines.push(candidate)
-      for (const key of candidate.keys) taken.set(key, candidate)
+      if (title !== '') titled.set(name, candidate)
+      if (!addressed.has(address)) addressed.set(address, candidate)
     }
   }
   const best = new Map<string, number>()
