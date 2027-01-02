@@ -56,6 +56,7 @@ const person: Author = { by: 'person' }
 const driven = (now: PageAuthors['now']): PageAuthors => ({
   ofMove: () => undefined,
   now,
+  isGiven: () => false,
 })
 const claude = { client: 'claude-code', folder: '~/shop', name: 'claude', connected: true }
 
@@ -586,6 +587,43 @@ void test('caps at 200 items, computes summary, and manages active vs finished',
 
   downloads.cancel(idB)
   downloads.flush()
+})
+
+void test('a file of a page given to the person is not handed to the agent', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'fresta-dl-given-'))
+  t.after(() => {
+    rmSync(folder, { recursive: true, force: true })
+  })
+  const { deps } = makeDeps(join(folder, 'Fresta'))
+  const added: string[] = []
+  const agent: DownloadAgent = {
+    id: 'agent-1',
+    ...claude,
+    refuseDownload: () => undefined,
+    title: 'Claude',
+    log: () => undefined,
+    addDownload: (path) => {
+      added.push(path)
+    },
+  }
+  const session = new FakeSession()
+  const downloads = new Downloads(join(folder, 'downloads.json'), () => undefined, deps)
+  downloads.watch(session, {
+    ...driven(() => authorOf(agent.id, () => agent)),
+    isGiven: (pageId) => pageId === 7,
+  })
+  const [given, kept] = [7, 8].map((id) => {
+    const item = new FakeDownload({ filename: `${id}.csv`, url: `https://app.test/${id}.csv` })
+    session.emit(item, { id, isDestroyed: () => false, getURL: () => 'https://app.test' })
+    writeFileSync(item.savePath, 'a,b')
+    item.finish('completed')
+    return item
+  })
+  await marked()
+
+  assert.ok(given && kept)
+  assert.deepEqual(added, [realpathSync(kept.savePath)])
+  downloads.dispose()
 })
 
 void test('agent downloads preserve auto-save, dedup, logging, and addDownload', async (t) => {

@@ -906,6 +906,7 @@ function startApp(): void {
           return agent === undefined ? undefined : authorOf(agent, find)
         },
         now: (pageId) => authorOf(target.tools?.driverOf(pageId), find),
+        isGiven: (pageId) => target.tools?.isGiven(pageId) ?? false,
       },
       partition,
     )

@@ -38,6 +38,8 @@ export interface Hands {
   readonly frames: LoginFrames
   isWatched: () => boolean
   isPaused: () => boolean
+  /** The tab was given to the person for good, not only taken for a while. */
+  isGiven: () => boolean
   /** A pop-up closes itself once the person is signed in. */
   isClosed: () => boolean
   isLoading: (withFrames: boolean) => boolean
@@ -99,6 +101,8 @@ export async function signIn(hands: Hands, credentials: Credentials): Promise<Si
   const flow = new Flow(hands, credentials)
   try {
     const result = await flow.run()
+    // The person may have taken the page as the last step ended.
+    flow.mustGoOn()
     const isIn = result.end === 'done' || result.end === 'needs-code'
     return isIn && !flow.typedPassword ? { ...result, withoutPassword: true } : result
   } finally {
@@ -129,8 +133,7 @@ class Flow {
     const given = this.#given
     let form = await this.#look()
     for (let step = 0; form && step < MOST_STEPS; step++) {
-      if (this.#hands.isPaused())
-        throw new AgentError('The person took control during the sign-in.')
+      this.mustGoOn()
       const { view } = form
       const { origin } = view
       if (!origins.includes(origin)) {
@@ -210,8 +213,7 @@ class Flow {
             : next === 'username'
               ? username
               : password
-        if (this.#hands.isPaused())
-          throw new AgentError('The person took control during the sign-in.')
+        this.mustGoOn()
         if (!(await this.#enter(form, next, value))) return { end: 'no-form' }
       }
       await this.#send(form, next).catch((error: unknown) => {
@@ -225,11 +227,18 @@ class Flow {
     return { end: password === '' && given.has('username') ? 'email-sent' : 'no-form' }
   }
 
+  /** Nothing read once the person has the page says anything of this sign-in. */
+  mustGoOn(): void {
+    if (this.#hands.isPaused()) throw new AgentError('The person took control during the sign-in.')
+  }
+
   get typedPassword(): boolean {
     return this.#given.has('password')
   }
 
   async clear(): Promise<void> {
+    // In a tab of the person for good, they may be typing in that field already.
+    if (this.#hands.isGiven()) return
     const { frames } = this.#hands
     const touched = (await frames.all()).filter(({ id }) => this.#touched.has(id))
     await frames.callEach(touched, 'clearLogin')
@@ -307,6 +316,8 @@ class Flow {
     let stable = 0
     while (this.#now() < deadline) {
       await this.#wait(100)
+      // Before the tab closing: a page the person has and then closes has accepted nothing.
+      this.mustGoOn()
       if (this.#hands.isClosed()) return null
       // Between two pages there is a moment with no page to ask.
       const now = await this.#look().catch(() => null)

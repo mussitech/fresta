@@ -27,6 +27,7 @@ import type { ToolPage, ToolTabs } from '../src/main/agents/run-tool.ts'
 import type { TabAccount } from '../src/main/profile-context.ts'
 import { Agent } from '../src/main/agents/agents.ts'
 import { ApprovedFiles, contentStamp, fileToSend } from '../src/main/agents/approved-files.ts'
+import { PersonHasControl } from '../src/main/agents/agent-error.ts'
 import { authorOf, DownloadStarts, type PageAuthors } from '../src/main/download-starts.ts'
 import type { DownloadPage } from '../src/main/downloads.ts'
 import { LoginDesk } from '../src/main/vault/login-desk.ts'
@@ -916,6 +917,129 @@ void test('C7: a tab is the agent doing until the person uses it, pop-ups includ
   assert.equal(runner.driverOf(99), undefined)
 })
 
+void test('a tab given to the person, and its pop-up, stay theirs once closed', async (t) => {
+  const { done, popUp, runner, tabs } = setup(t)
+  await done('open_tab', { url: site })
+  await done('open_tab', { url: site })
+  await done('release_tab', { tab: 1 })
+  const child = popUp(1)
+  runner.opened(child, 1)
+  tabs.close(1)
+  assert.deepEqual(
+    [1, child, 2].map((tab) => runner.isGiven(tab)),
+    [true, true, false],
+  )
+})
+
+void test('the cards about a tab go as it is given to the person, and its downloads stay', async (t) => {
+  const { vault, desk, runner, agent, call, done } = setup(t)
+  const login = await vault.save(own)
+  await done('open_tab', { url: site })
+  await done('open_tab', { url: site })
+  // From here on the person answers no card.
+  await call('list_tabs', {}, 'later')
+  const waits = [
+    desk.allow(agent, login, 60_000, { tabId: 1 }),
+    desk.allowChange(agent, login, 60_000, { tabId: 1 }),
+    desk.allowFiles(agent, { origin: site, paths: ['/cv.pdf'] }, 60_000, { tabId: 1 }),
+    // Asked from a tab the agent keeps too: it still waits there.
+    desk.allowFiles(agent, { origin: site, paths: ['/id.pdf'] }, 60_000, { tabId: 1 }),
+    desk.allowFiles(agent, { origin: site, paths: ['/id.pdf'] }, 60_000, { tabId: 2 }),
+  ]
+  // This desk lets agents download from any site: here it asks.
+  t.mock.method(desk, 'mayDownload', () => false)
+  const file = desk.allowDownload(
+    agent,
+    { origin: site, name: 'a.csv', isRetry: false },
+    {
+      tabId: 1,
+    },
+  )
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const waited = async (): Promise<string> => {
+    const waiting = call('wait_for_download', { seconds: 1 }, 'later')
+    await new Promise(setImmediate)
+    now += 1000
+    t.mock.timers.tick(1000)
+    return (await waiting).text
+  }
+  assert.match(await waited(), /waits for the person/)
+  await call('release_tab', { tab: 1 }, 'later')
+  // Looked at first: a card left up would keep its call waiting.
+  assert.deepEqual(
+    desk.pendingAgentPrompts().map(({ tabId }) => tabId),
+    [2, 1],
+  )
+  assert.deepEqual(await Promise.all(waits.slice(0, 3)), ['closed', 'closed', 'closed'])
+  assert.match(await waited(), /No download finished/)
+  desk.forget(agent.id)
+  await Promise.all([...waits, file])
+  assert.equal(runner.isGiven(2), false)
+})
+
+void test('a tab given to the person keeps the copies that another call asks about', async (t) => {
+  const { desk, runner, agent, call, done } = setup(t)
+  const path = join(folder(t), 'cv.pdf')
+  writeFileSync(path, 'mine')
+  t.mock.method(AgentPage.prototype, 'originOf', () => Promise.resolve(site))
+  const got: string[] = []
+  t.mock.method(AgentPage.prototype, 'upload', (_ref: number, [copy = '']: string[]) => {
+    got.push(readFileSync(copy, 'utf8'))
+    return Promise.resolve('Attach')
+  })
+  await done('open_tab', { url: site })
+  await done('open_tab', { url: site })
+  const copy: unknown = Reflect.get(ApprovedFiles.prototype, 'copy')
+  const both = Promise.withResolvers<boolean>()
+  const copied = t.mock.method(
+    ApprovedFiles.prototype,
+    'copy',
+    async function (this: ApprovedFiles, ...args: Parameters<ApprovedFiles['copy']>) {
+      assert.ok(typeof copy === 'function')
+      const made: unknown = await Reflect.apply(copy, this, args)
+      await both.promise
+      assert.ok(Array.isArray(made))
+      return made.map(String)
+    },
+  )
+  const asked = t.mock.method(desk, 'allowFiles', () => Promise.resolve('yes' as const))
+  const joined = t.mock.method(desk, 'hasRefusedFiles')
+  const upload = (tab: number) => call('upload_files', { ref: 1, paths: [path], tab })
+  const given = upload(1)
+  const kept = upload(2)
+  // Asked right before a call takes the copies of its question: both wait for them as the tab goes.
+  while (joined.mock.callCount() < 2) await new Promise(setImmediate)
+  runner.release(1, agent)
+  both.resolve(true)
+  const results = await Promise.all([given, kept])
+  assert.deepEqual(
+    results.map(({ isError }) => isError),
+    [true, false],
+  )
+  // Removed with the tab that was given, it would have had to be made again.
+  const made = copied.mock.calls.filter(({ arguments: [files] }) => files.length > 0)
+  assert.deepEqual([asked.mock.callCount(), made.length, got], [1, 1, ['mine']])
+})
+
+void test('a new password refused because the person has the tab is not saved as used', async (t) => {
+  const { vault, call, done, web } = setup(t)
+  await done('open_tab', { url: site })
+  const taken = (): Promise<never> => Promise.reject(new PersonHasControl())
+  web.fill = taken
+  assert.equal((await call('set_password', creating, 'now')).isError, true)
+  assert.deepEqual(vault.list(), [])
+  // One already tried may be in the site: it stays.
+  web.fill = () => Promise.resolve(true)
+  await call('set_password', creating, 'now')
+  const [made] = vault.list()
+  assert.ok(made)
+  const { password } = vault.reveal(made.id)
+  web.fill = taken
+  await call('set_password', creating, 'now')
+  assert.equal(vault.reveal(made.id).password, password)
+})
+
 void test('B6: a pop-up keeps who drove its opener when it opened', async (t) => {
   const { done, popUp, runner } = setup(t)
   await done('open_tab', { url: site })
@@ -1221,7 +1345,10 @@ void test('what a tab does as its agent closes it is the agent doing', async (t)
 })
 
 /** A watched page whose person presses in it, and so takes it, when `isPress` says. */
-function takenAt(isPress: (method: string, params: string) => boolean) {
+function takenAt(
+  isPress: (method: string, params: string) => boolean,
+  answerOf: (script: string) => unknown = () => undefined,
+) {
   const did: string[] = []
   const driver = { title: 'Claude', color: '#5aa9ff', paused: false, doing: null }
   let emit: (method: string, params: object) => void = () => undefined
@@ -1282,7 +1409,7 @@ function takenAt(isPress: (method: string, params: string) => boolean) {
                     toggle: null,
                   }
                 : 0
-          return Promise.resolve({ result: { value } })
+          return Promise.resolve({ result: { value: answerOf(script) ?? value } })
         },
       },
       loadURL: () => {
@@ -1364,6 +1491,33 @@ void test("the person's press as a form is looked for writes nothing into it", a
   assert.deepEqual(after(), [])
 })
 
+void test('a sign-in under way stops once its tab is given to the person', async () => {
+  let isSent = false
+  let isCleared = false
+  const answer = (script: string): unknown => {
+    if (script.includes('.viewLogin(')) {
+      const asks = { username: false, password: !isSent, code: false, usePassword: false }
+      return { origin: site, path: '/', alert: '', codePending: false, ...asks }
+    }
+    if (script.includes('.fillLogin(')) return true
+    return script.includes('.loginButton(') ? { x: 1, y: 1 } : undefined
+  }
+  const { page } = takenAt((_method, script) => {
+    if (script.includes('.clearLogin(')) isCleared = true
+    if (script.includes('mouseReleased')) {
+      isSent = true
+      void page.rest({ isGiven: true })
+    }
+    return false
+  }, answer)
+  // Reading on, it would find no form and take the password as accepted.
+  await assert.rejects(
+    page.signIn({ origins: [site], username: '', password: 'correct horse' }),
+    /took control/,
+  )
+  assert.equal(isCleared, false, 'the person may be typing there')
+})
+
 void test('a dialog that comes while the agent does nothing is not its doing', async () => {
   const { page, did, dialog } = takenAt(() => false)
   await page.do(() => page.read())
@@ -1401,6 +1555,7 @@ async function browser(t: TestContext) {
       return by === undefined ? undefined : authorOf(by, find)
     },
     now: authorNow,
+    isGiven: (id) => runner.isGiven(id),
   }
   return {
     agent,
@@ -1488,6 +1643,7 @@ async function movedTab(t: TestContext) {
         return by === undefined ? undefined : authorOf(by, find)
       },
       now: (id) => authorOf(runner.driverOf(id), find),
+      isGiven: (id) => runner.isGiven(id),
     }).by
   /** A new document begins to load: by the browser itself, or by a page. */
   const loads = (url: string, by: 'browser' | 'page' = 'browser', isMainFrame = true): void => {
